@@ -3056,10 +3056,9 @@ class ConfigMismatchTest < Minitest::Test
   end
 
   def test_missing_source_does_not_make_source_sensitive_settings_irrelevant
-    config = { 'Naming/MethodParameterName' =>
-                 DEFAULTS['Naming/MethodParameterName'].merge('AllowNamesEndingInNumbers' => false) }
-    assert_equal ['Naming/MethodParameterName AllowNamesEndingInNumbers=false'],
-                 mismatch('Naming/MethodParameterName', config, nil).first
+    config = { 'Layout/LineLength' => DEFAULTS['Layout/LineLength'].merge('AllowHeredoc' => false) }
+    assert_equal ['Layout/LineLength AllowHeredoc=false'],
+                 mismatch('Layout/LineLength', config, nil).first
   end
 
   def test_default_configuration_matches
