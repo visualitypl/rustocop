@@ -1068,6 +1068,8 @@ module Oracle
     "Layout/SpaceInsideArrayLiteralBrackets" => {
       "enforced_style" => %w[Layout/FirstArrayElementLineBreak Layout/LineLength]
     },
+    "Style/EmptyElse" => { "enforced_style" => %w[Style/MissingElse] },
+    "Style/MissingElse" => { "enforced_style" => %w[Style/EmptyElse] },
     "Style/StringLiterals" => {
       "enforced_style" => %w[Style/QuotedSymbols Style/EmptyHeredoc Style/EmptyLiteral Style/RedundantRegexpArgument]
     },
@@ -1317,9 +1319,15 @@ module Oracle
             values = values.reject { |key, _| key == 'Enabled' }
           end
           # EmptyElse withholds removal when MissingElse is configured on,
-          # independently of --only. Enabled is representable in strict TOML;
-          # alternate if/case styles remain genuine fixed-policy skips.
+          # independently of --only.
           if cop == 'Style/EmptyElse' && section == 'Style/MissingElse' &&
+             [true, false].include?(values['Enabled'])
+            toml[section] = (toml[section] || {}).merge('enabled' => values['Enabled'])
+            values = values.reject { |key, _| key == 'Enabled' }
+          end
+          # MissingElse leaves `unless` to a configured UnlessElse, even
+          # under --only.
+          if cop == 'Style/MissingElse' && section == 'Style/UnlessElse' &&
              [true, false].include?(values['Enabled'])
             toml[section] = (toml[section] || {}).merge('enabled' => values['Enabled'])
             values = values.reject { |key, _| key == 'Enabled' }

@@ -360,7 +360,17 @@ impl ResolvedConfig {
             bitwise_predicate: enabled("Style/BitwisePredicate"),
             guard_clause: enabled("Style/GuardClause"),
             unless_else: enabled("Style/UnlessElse"),
-            missing_else: enabled("Style/MissingElse"),
+            // `missing_cfg.fetch('Enabled') ? missing_cfg['EnforcedStyle'] : nil`.
+            missing_else: enabled("Style/MissingElse").then(|| {
+                settings
+                    .get("Style/MissingElse")
+                    .and_then(|values| values.choice("enforced_style"))
+                    .unwrap_or("both")
+            }),
+            empty_else_style: settings
+                .get("Style/EmptyElse")
+                .and_then(|values| values.choice("enforced_style"))
+                .unwrap_or("both"),
             frozen_string_literal_comment: enabled("Style/FrozenStringLiteralComment"),
             dig_chain: enabled("Style/DigChain"),
             constant_resolution: enabled("Lint/ConstantResolution"),

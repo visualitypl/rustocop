@@ -1,15 +1,31 @@
-//! `Style/EmptyElse` — fixed `both`, `AllowComments: false`.
+//! `Style/EmptyElse` — an `else` with no body (the `empty` style), with only
+//! `nil` (`nil`) or either (`both`, the default); `allow_comments` accepts
+//! one with a comment from the first `else` or `elsif` to the `end`.
 
 use crate::{
-    cops::{Companions, Cop, NodeContext},
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    Empty,
+    Nil,
+    #[default]
+    Both,
+}
+
+#[derive(Clone, Copy, Default)]
 pub struct EmptyElse {
-    missing_else: bool,
+    style: Style,
+    allow_comments: bool,
+    /// Style/MissingElse's style while it is enabled.
+    missing_else: Option<&'static str>,
 }
 
 impl Cop for EmptyElse {
@@ -19,9 +35,35 @@ impl Cop for EmptyElse {
     fn safe_fixes(&self) -> bool {
         true
     }
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: [Setting; 2] = [
+            Setting {
+                name: "enforced_style",
+                kind: Kind::Choice(&["empty", "nil", "both"]),
+            },
+            Setting {
+                name: "allow_comments",
+                kind: Kind::Flag,
+            },
+        ];
+        &SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            style: match values.choice("enforced_style") {
+                Some("empty") => Style::Empty,
+                Some("nil") => Style::Nil,
+                Some(_) => Style::Both,
+                None => self.style,
+            },
+            allow_comments: values.flag("allow_comments").unwrap_or(self.allow_comments),
+            ..*self
+        }))
+    }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             missing_else: companions.missing_else,
+            ..*self
         }))
     }
     fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
@@ -57,14 +99,23 @@ impl Cop for EmptyElse {
         }) {
             return;
         }
-        if other.statements().is_some_and(|s| {
-            s.body().len() != 1
-                || !s
-                    .body()
-                    .iter()
-                    .next()
-                    .is_some_and(|n| n.as_nil_node().is_some())
-        }) {
+        // `empty_check` and `nil_check`.
+        let reported = match other.statements() {
+            None => self.style != Style::Nil,
+            Some(s) => {
+                self.style != Style::Empty
+                    && s.body().len() == 1
+                    && s.body()
+                        .iter()
+                        .next()
+                        .is_some_and(|n| n.as_nil_node().is_some())
+            }
+        };
+        if !reported {
+            return;
+        }
+        let commented = comment_in_else(cx, file);
+        if self.allow_comments && commented {
             return;
         }
         let (line, col) = file.line_col(other.else_keyword_loc().start_offset());
@@ -78,12 +129,21 @@ impl Cop for EmptyElse {
             correction: cx
                 .corrections_requested()
                 .then(|| {
-                    if self.missing_else {
+                    // `autocorrect_forbidden?`: MissingElse wants this else.
+                    let kind = if cx.parent().is_some_and(|p| p.as_case_node().is_some()) {
+                        "case"
+                    } else {
+                        "if"
+                    };
+                    if self
+                        .missing_else
+                        .is_some_and(|style| style == kind || style == "both")
+                    {
                         return None;
                     }
                     let start = other.else_keyword_loc().start_offset();
                     let end = other.end_keyword_loc()?;
-                    if super::correction::contains_comment(file, start..end.end_offset()) {
+                    if commented {
                         return None;
                     }
                     // A heredoc begun in the preceding branch can have its body inside
@@ -100,6 +160,40 @@ impl Cop for EmptyElse {
                 .flatten(),
         });
     }
+}
+
+/// Upstream `comment_in_else?`: from an `elsif` up to the outermost `if`, a
+/// comment on a line from that node's first `else` or `elsif` keyword to its
+/// last line (`contains_comment?` compares lines).
+fn comment_in_else(cx: &NodeContext<'_, '_>, file: &SourceFile) -> bool {
+    let mut ancestors = cx.ancestors().peekable();
+    let mut owner = ancestors.next();
+    while let Some(Node::IfNode { .. }) = owner
+        && owner
+            .and_then(|o| o.as_if_node())
+            .and_then(|o| o.if_keyword_loc())
+            .is_some_and(|k| k.as_slice() == b"elsif")
+    {
+        owner = ancestors.next();
+    }
+    let Some(owner) = owner else {
+        return false;
+    };
+    let keyword = if let Some(n) = owner.as_if_node() {
+        n.subsequent().map(|s| match s.as_if_node() {
+            Some(elsif) => elsif.location().start_offset(),
+            None => s.location().start_offset(),
+        })
+    } else if let Some(n) = owner.as_unless_node() {
+        n.else_clause().map(|e| e.else_keyword_loc().start_offset())
+    } else if let Some(n) = owner.as_case_node() {
+        n.else_clause().map(|e| e.else_keyword_loc().start_offset())
+    } else {
+        None
+    };
+    keyword.is_some_and(|start| {
+        file.has_comment_in_lines(file.line_of(start)..file.last_line_of(owner.location()) + 1)
+    })
 }
 
 #[cfg(test)]
@@ -178,7 +272,8 @@ mod tests {
         for case in cases {
             let source = case["source"].as_str().unwrap();
             let cop = super::EmptyElse {
-                missing_else: case["missing_else"].as_bool().unwrap(),
+                missing_else: case["missing_else"].as_bool().unwrap().then_some("both"),
+                ..super::EmptyElse::default()
             };
             let found = crate::cops::testing::correction_offenses(&cop, source);
             let expected = case["positions"].as_array().unwrap();
@@ -252,5 +347,30 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn styles_and_comments() {
+        use super::{EmptyElse, Style};
+        let cop = |style, allow_comments| EmptyElse {
+            style,
+            allow_comments,
+            ..EmptyElse::default()
+        };
+        let found =
+            |cop: &EmptyElse, source: &str| crate::pipeline::lint_str_with(&[cop], source).len();
+        let empty = "if a\n  foo\nelse\nend\n";
+        let nil = "if a\n  foo\nelse\n  nil\nend\n";
+        assert_eq!(found(&cop(Style::Empty, false), empty), 1);
+        assert_eq!(found(&cop(Style::Empty, false), nil), 0);
+        assert_eq!(found(&cop(Style::Nil, false), empty), 0);
+        assert_eq!(found(&cop(Style::Nil, false), nil), 1);
+        let commented = "if a\n  foo\nelsif b\n  bar # why\nelse\nend\n";
+        assert_eq!(found(&cop(Style::Both, true), commented), 0);
+        assert_eq!(found(&cop(Style::Both, false), commented), 1);
+        // A comment on the `end` line counts too, and keeps the correction.
+        let trailing = "if a\n  foo\nelse\nend # done\n";
+        assert_eq!(found(&cop(Style::Both, true), trailing), 0);
+        crate::cops::testing::assert_correction(&cop(Style::Both, false), trailing, trailing);
     }
 }

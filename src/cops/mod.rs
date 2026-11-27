@@ -264,7 +264,10 @@ pub struct Companions {
     pub guard_clause: bool,
     pub unless_else: bool,
     /// Style/MissingElse: EmptyElse keeps the clauses it requires.
-    pub missing_else: bool,
+    pub missing_else: Option<&'static str>,
+    /// Style/EmptyElse's `enforced_style`, enabled or not, which decides
+    /// MissingElse's message and correction.
+    pub empty_else_style: &'static str,
     /// Style/FrozenStringLiteralComment, for EmptyLiteral.
     pub frozen_string_literal_comment: bool,
     /// Style/DigChain: SingleArgumentDig leaves chains to it.

@@ -150,6 +150,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `"mixed"` (backticks on one line, `%x` across lines). With the default
   `allow_inner_backticks = false`, a command that contains a backtick takes
   `%x` in every style but `percent_x`.
+- `Style/EmptyElse`: `"both"` (the default), `"empty"` or `"nil"`: whether an
+  `else` with no body, with only `nil`, or either is reported.
+  `allow_comments = true` accepts one with a comment on a line from the first
+  `else` or `elsif` to the `end`.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
 - `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`

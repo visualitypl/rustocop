@@ -1,20 +1,34 @@
-//! `Style/MissingElse` — opt-in exhaustive ordinary conditionals (fixed `both`).
+//! `Style/MissingElse` — opt-in exhaustive ordinary conditionals: `if` and
+//! `unless` (the `if` style), `case` (`case`) or both (`both`, the default).
+//! Style/EmptyElse's style decides the message and the correction: with
+//! `empty` an `else; nil; ` is inserted, with `nil` an `else; `, with `both`
+//! nothing.
 use crate::{
-    cops::{Companions, Cop, NodeContext},
-    offense::Offense,
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
+#[derive(Clone, Copy)]
 pub struct MissingElse {
     guard_clause: bool,
     unless_else: bool,
+    /// `enforced_style`: `if`, `case` or `both`.
+    style: &'static str,
+    /// Style/EmptyElse's `enforced_style`.
+    empty_else_style: &'static str,
 }
 impl Default for MissingElse {
     fn default() -> Self {
         Self {
             guard_clause: true,
             unless_else: true,
+            style: "both",
+            empty_else_style: "both",
         }
     }
 }
@@ -22,23 +36,46 @@ impl Cop for MissingElse {
     fn name(&self) -> &'static str {
         "Style/MissingElse"
     }
-    // Fixed EmptyElse=both leaves no compatible insertion: retain the finding.
     fn safe_fixes(&self) -> bool {
         true
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["if", "case", "both"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            style: values.choice("enforced_style").unwrap_or(self.style),
+            ..*self
+        }))
     }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             guard_clause: companions.guard_clause,
             unless_else: companions.unless_else,
+            empty_else_style: companions.empty_else_style,
+            ..*self
         }))
     }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        _cx: &NodeContext<'_, 'pr>,
+        cx: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
+        let kind = if node.as_case_node().is_some() {
+            "case"
+        } else {
+            "if"
+        };
+        // `case_style?` and `if_style?`.
+        if self.style != "both" && self.style != kind {
+            return;
+        }
         let kind = if let Some(n) = node.as_if_node() {
             // Ternaries have no keyword; modifier keywords follow the body.
             let Some(keyword) = n.if_keyword_loc() else {
@@ -79,14 +116,36 @@ impl Cop for MissingElse {
             return;
         };
         let (line, col) = file.line_col(node.location().start_offset());
+        let (message, insertion) = match self.empty_else_style {
+            "empty" => ("an `else`-clause with `nil` in it", Some("else; nil; ")),
+            "nil" => ("an empty `else`-clause", Some("else; ")),
+            _ => ("an `else`-clause", None),
+        };
+        // Before the `end` of the conditional, or of the `if` an `elsif`
+        // belongs to.
+        let end = std::iter::once(node).chain(cx.ancestors()).find_map(|n| {
+            n.as_if_node()
+                .and_then(|n| n.end_keyword_loc())
+                .or_else(|| n.as_unless_node().and_then(|n| n.end_keyword_loc()))
+                .or_else(|| n.as_case_node().map(|n| n.end_keyword_loc()))
+        });
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             line,
             col,
             end_line: file.last_line_of(node.location()),
-            message: format!("`{kind}` condition requires an `else`-clause."),
-            correction: None,
+            message: format!("`{kind}` condition requires {message}."),
+            correction: cx
+                .corrections_requested()
+                .then(|| {
+                    let at = end?.start_offset();
+                    Some(Correction {
+                        range: at..at,
+                        replacement: insertion?.to_owned(),
+                    })
+                })
+                .flatten(),
         });
     }
 }
@@ -147,6 +206,7 @@ mod tests {
         let disabled = MissingElse {
             guard_clause: false,
             unless_else: false,
+            ..MissingElse::default()
         };
         for source in ["if a; raise 'boom'; end", "unless a; work; end"] {
             assert_eq!(correction_offenses(&disabled, source).len(), 1, "{source}");
@@ -227,5 +287,39 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn styles_and_empty_else_insertions() {
+        let cop = |style, empty_else_style| MissingElse {
+            style,
+            empty_else_style,
+            ..MissingElse::default()
+        };
+        assert!(correction_offenses(&cop("case", "both"), "if a; b; end").is_empty());
+        assert_eq!(
+            correction_offenses(&cop("case", "both"), "case a; when 1; end").len(),
+            1
+        );
+        assert!(correction_offenses(&cop("if", "both"), "case a; when 1; end").is_empty());
+        let found = correction_offenses(&cop("both", "empty"), "if a; b; end");
+        assert_eq!(
+            found[0].message,
+            "`if` condition requires an `else`-clause with `nil` in it."
+        );
+        crate::cops::testing::assert_correction(
+            &cop("both", "empty"),
+            "if a; b; end",
+            "if a; b; else; nil; end",
+        );
+        crate::cops::testing::assert_correction(
+            &cop("both", "nil"),
+            "if a; b; elsif c; d; end",
+            "if a; b; elsif c; d; else; end",
+        );
+        assert_eq!(
+            correction_offenses(&cop("both", "nil"), "case a; when 1; end")[0].message,
+            "`case` condition requires an empty `else`-clause."
+        );
     }
 }
