@@ -2581,7 +2581,7 @@ mod tests {
             assert_eq!(parsed.errors().count(), 0);
             for fixes in [false, true] {
                 let mut found = Vec::new();
-                assert!(run_cops_with_corrections(&[&PredicateMethod], &parsed, &f, &mut found, fixes).is_empty());
+                assert!(run_cops_with_corrections(&[&PredicateMethod::default()], &parsed, &f, &mut found, fixes).is_empty());
                 assert_eq!(found.len(), expected);
                 assert!(found.iter().all(|o| o.correction.is_none()));
                 assert_eq!(crate::cops::naming::predicate_method::PREDICATE_METHOD_RETURNS.peek(&f).is_some(), indexed);

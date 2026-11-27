@@ -278,6 +278,10 @@ The parameter of the same name in RuboCop, with RuboCop's default.
 - `Lint/UnusedMethodArgument`: `allow_unused_keyword_arguments` (`false`),
   `ignore_empty_methods` (`true`) and `ignore_not_implemented_methods`
   (`true`, a body that raises `NotImplementedError`).
+- `Naming/PredicateMethod`: `allow_bang_methods` (`false`) leaves methods
+  whose names end with `!` alone, and `mode` is `"conservative"` (the
+  default), where a return value of an unknown method or `super` keeps the
+  cop quiet, or `"aggressive"`.
 
 ### `enforced_shorthand_syntax`
 

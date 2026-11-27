@@ -33,6 +33,8 @@ module FixedPolicy
     # `value`, from a RuboCop config, as the value of this setting in a
     # rustocop.toml; nil when the setting cannot say it.
     def toml_value(value)
+      # Cops read a choice with `to_sym`; a spec may give the Symbol.
+      value = value.to_s if value.is_a?(Symbol) && %w[choice choices].include?(kind)
       case kind
       when "count" then value if value.is_a?(Integer) && value.positive?
       when "size" then value if value.is_a?(Integer) && !value.negative?

@@ -944,7 +944,7 @@ impl Registry {
                 Box::new(naming::HeredocDelimiterCase),
                 Box::new(naming::HeredocDelimiterNaming),
                 Box::new(naming::MemoizedInstanceVariableName),
-                Box::new(naming::PredicateMethod),
+                Box::new(naming::PredicateMethod::default()),
                 Box::new(naming::RescuedExceptionsVariableName),
                 Box::new(naming::MethodParameterName::default()),
                 Box::new(naming::VariableName),

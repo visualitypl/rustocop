@@ -1,4 +1,7 @@
-//! `Naming/PredicateMethod` — the pinned conservative return-value matcher.
+//! `Naming/PredicateMethod` — the pinned return-value matcher, in the
+//! `conservative` mode (the default), where a return value of an unknown
+//! method or `super` vetoes both findings, or the `aggressive` one.
+//! `allow_bang_methods` accepts methods whose names end with `!`.
 //! This is deliberately syntax, not type/flow inference. In particular,
 //! descendant returns cross nested defs/blocks, and rescue/ensure/kwbegin are
 //! not conditional branches in the reference. No corrections are emitted.
@@ -10,17 +13,47 @@ use ruby_prism::Node;
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
         walk::{self, NodeVisitor},
     },
     offense::Offense,
     source::SourceFile,
 };
 
-pub struct PredicateMethod;
+#[derive(Default)]
+pub struct PredicateMethod {
+    aggressive: bool,
+    allow_bang_methods: bool,
+}
 
 impl Cop for PredicateMethod {
     fn name(&self) -> &'static str {
         "Naming/PredicateMethod"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: &[Setting] = &[
+            Setting {
+                name: "mode",
+                kind: Kind::Choice(&["conservative", "aggressive"]),
+            },
+            Setting {
+                name: "allow_bang_methods",
+                kind: Kind::Flag,
+            },
+        ];
+        SETTINGS
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(PredicateMethod {
+            aggressive: values
+                .choice("mode")
+                .map_or(self.aggressive, |mode| mode == "aggressive"),
+            allow_bang_methods: values
+                .flag("allow_bang_methods")
+                .unwrap_or(self.allow_bang_methods),
+        }))
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -40,6 +73,7 @@ impl Cop for PredicateMethod {
         let name = def.name();
         let name = name.as_slice();
         if matches!(name, b"initialize" | b"call")
+            || (self.allow_bang_methods && name.ends_with(b"!"))
             || ast::is_operator_method(name)
             || def.body().is_none()
         {
@@ -48,10 +82,18 @@ impl Cop for PredicateMethod {
         let root = cx.ancestors().last().unwrap_or(node);
         let values = file.predicate_method_returns(root).methods[&def.name_loc().start_offset()];
         let predicate = name.ends_with(b"?");
-        let message = if values == BOOLEAN && !predicate {
-            "Predicate method names should end with `?`."
-        } else if predicate && values & LITERAL != 0 && values & (BOOLEAN | CALL) == 0 {
+        // `acceptable?`: unknown calls and `super` veto in conservative mode.
+        if !self.aggressive && values & (CALL | SUPER) != 0 {
+            return;
+        }
+        // `all_return_values_boolean?` leaves `super` out.
+        let all_boolean = values & !SUPER == BOOLEAN;
+        // `potential_non_predicate?`.
+        let non_predicate = values & LITERAL != 0 && (self.aggressive || values & BOOLEAN == 0);
+        let message = if predicate && non_predicate {
             "Non-predicate method names should not end with `?`."
+        } else if !predicate && all_boolean {
+            "Predicate method names should end with `?`."
         } else {
             return;
         };
@@ -72,11 +114,13 @@ impl Cop for PredicateMethod {
 // Union of the reference's processed return values. Identity/deduplication does
 // not affect any of its any?/all? queries. Unknown calls (including wayward
 // predicates) and super veto both diagnostics in conservative mode; other
-// unknown expressions prevent only the all-boolean diagnostic.
+// unknown expressions prevent only the all-boolean diagnostic, which leaves
+// super out.
 const BOOLEAN: u8 = 1;
 const LITERAL: u8 = 2;
 const CALL: u8 = 4;
 const UNKNOWN: u8 = 8;
+const SUPER: u8 = 16;
 
 /// A lazy, source-local index. One complete main-AST walk folds descendant
 /// returns bottom-up, without per-method subtree walks or retained AST handles.
@@ -342,14 +386,14 @@ fn value(node: &Node<'_>) -> u8 {
             {
                 UNKNOWN
             } else {
-                CALL
+                SUPER
             }
         }
         Node::ForwardingSuperNode { .. } => {
             if node.as_forwarding_super_node().unwrap().block().is_some() {
                 UNKNOWN
             } else {
-                CALL
+                SUPER
             }
         }
         _ => UNKNOWN,
@@ -494,5 +538,46 @@ mod tests {
             assert_eq!(found[0].message, message);
             assert!(found[0].correction.is_none());
         }
+    }
+
+    #[test]
+    fn aggressive_mode_and_bang_methods() {
+        let found = |cop: PredicateMethod, source: &str| {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect::<Vec<_>>()
+        };
+        let aggressive = || PredicateMethod {
+            aggressive: true,
+            ..PredicateMethod::default()
+        };
+        // An unknown call vetoes only in conservative mode.
+        let source = "def foo\n  bar? ? true : baz\nend\n";
+        assert_eq!(
+            found(PredicateMethod::default(), source),
+            Vec::<String>::new()
+        );
+        assert_eq!(found(aggressive(), source), Vec::<String>::new());
+        let source = "def foo?\n  return 5 if bar?\n  true\nend\n";
+        assert!(found(PredicateMethod::default(), source).is_empty());
+        assert_eq!(
+            found(aggressive(), source),
+            ["Non-predicate method names should not end with `?`."]
+        );
+        // super is left out of the all-boolean check.
+        assert_eq!(
+            found(aggressive(), "def foo\n  return super if x\n  true\nend\n"),
+            ["Predicate method names should end with `?`."]
+        );
+        let bang = PredicateMethod {
+            allow_bang_methods: true,
+            ..PredicateMethod::default()
+        };
+        assert_eq!(
+            found(PredicateMethod::default(), "def save!\n  true\nend\n").len(),
+            1
+        );
+        assert!(found(bang, "def save!\n  true\nend\n").is_empty());
     }
 }
