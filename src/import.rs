@@ -187,6 +187,22 @@ fn carry_over(
         (Kind::Choice(choices), Yaml::String(choice)) if choices.contains(&choice.as_str()) => {
             let _ = writeln!(lines, "{name} = \"{choice}\"");
         }
+        (Kind::Choices(choices), Yaml::String(choice)) if choices.contains(&choice.as_str()) => {
+            let _ = writeln!(lines, "{name} = \"{choice}\"");
+        }
+        (Kind::Choices(choices), Yaml::Array(entries))
+            if !entries.is_empty()
+                && entries
+                    .iter()
+                    .all(|e| e.as_str().is_some_and(|c| choices.contains(&c))) =>
+        {
+            let quoted: Vec<_> = entries
+                .iter()
+                .filter_map(|e| e.as_str())
+                .map(|c| format!("\"{c}\""))
+                .collect();
+            let _ = writeln!(lines, "{name} = [{}]", quoted.join(", "));
+        }
         (Kind::Flag, Yaml::Boolean(flag)) => {
             let _ = writeln!(lines, "{name} = {flag}");
         }

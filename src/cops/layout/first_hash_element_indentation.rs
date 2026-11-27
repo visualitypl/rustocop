@@ -1,17 +1,17 @@
-//! `Layout/FirstHashElementIndentation`, with `HashAlignment`'s fixed `key`
-//! styles: the first pair of a multi-line braced hash that begins its line is
-//! indented two columns from its base, and a `}` that begins its line is
-//! aligned with the base. In the default `special_inside_parentheses` style the
-//! base is the parent hash key, the first position after a `(` on the brace's
-//! line, or the start of that line; `consistent` skips the parenthesis and
-//! `align_braces` takes the brace.
+//! `Layout/FirstHashElementIndentation`: the first pair of a multi-line
+//! braced hash that begins its line is indented two columns from its base
+//! (further by the longest key when HashAlignment aligns its separators),
+//! and a `}` that begins its line is aligned with the base. In the default
+//! `special_inside_parentheses` style the base is the parent hash key, the
+//! first position after a `(` on the brace's line, or the start of that line;
+//! `consistent` skips the parenthesis and `align_braces` takes the brace.
 use super::{
     element_indentation::column,
     multiline_element_indentation::{Base, Style, indent_base, left_parenthesis},
 };
 use crate::{
     cops::{
-        Companions, Cop, NodeContext,
+        Companions, Cop, HashSeparator, NodeContext,
         settings::{Kind, Setting, Values},
     },
     offense::Offense,
@@ -23,6 +23,8 @@ pub struct FirstHashElementIndentation {
     style: Style,
     /// Layout/ArgumentAlignment indents arguments to a fixed column.
     argument_alignment_fixed: bool,
+    /// Layout/HashAlignment aligns these delimiters by their separators.
+    separator: HashSeparator,
 }
 impl Cop for FirstHashElementIndentation {
     fn name(&self) -> &'static str {
@@ -46,6 +48,7 @@ impl Cop for FirstHashElementIndentation {
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(FirstHashElementIndentation {
             argument_alignment_fixed: companions.argument_alignment_fixed,
+            separator: companions.hash_alignment_separator,
             ..*self
         }))
     }
@@ -83,8 +86,9 @@ impl Cop for FirstHashElementIndentation {
                 return;
             }
             let (base, kind) = indent_base(file, left, true, &ancestors, paren, self.style);
-            let delta =
-                (base + super::alignment::INDENT) as i64 - column(file, loc.start_offset()) as i64;
+            let offset = self.longest_key_offset(file, &hash, pair);
+            let delta = (base + super::alignment::INDENT + offset) as i64
+                - column(file, loc.start_offset()) as i64;
             if super::alignment::starts_line(file, loc.start_offset()) && delta != 0 {
                 // A value starting below its key moves only the key's line.
                 let key_line = file.line_of(pair.key().location().start_offset());
@@ -166,6 +170,53 @@ impl Cop for FirstHashElementIndentation {
             col,
             end_line: line,
         });
+    }
+}
+impl FirstHashElementIndentation {
+    /// `check_based_on_longest_key`: with HashAlignment's `separator` style
+    /// for the first pair's delimiter, keys are right-aligned, so a short
+    /// first key sits further right by the difference to the longest
+    /// single-line key.
+    fn longest_key_offset(
+        &self,
+        file: &SourceFile,
+        hash: &ruby_prism::HashNode<'_>,
+        first: &ruby_prism::AssocNode<'_>,
+    ) -> usize {
+        let rocket = first.operator_loc().is_some();
+        if !(if rocket {
+            self.separator.rocket
+        } else {
+            self.separator.colon
+        }) {
+            return 0;
+        }
+        // A label's key is the label without its colon.
+        let key = |pair: &ruby_prism::AssocNode<'_>| {
+            let loc = pair.key().location();
+            let end = loc.end_offset() - usize::from(pair.operator_loc().is_none());
+            loc.start_offset()..end
+        };
+        let single_line = |range: &std::ops::Range<usize>| {
+            file.line_of(range.start) == file.line_of(range.end.saturating_sub(1).max(range.start))
+        };
+        let length = |range: std::ops::Range<usize>| {
+            String::from_utf8_lossy(&file.bytes[range]).chars().count()
+        };
+        let first_key = key(first);
+        if !single_line(&first_key) {
+            return 0;
+        }
+        let longest = hash
+            .elements()
+            .iter()
+            .filter_map(|e| e.as_assoc_node())
+            .map(|pair| key(&pair))
+            .filter(single_line)
+            .map(length)
+            .max()
+            .unwrap_or(0);
+        longest - length(first_key)
     }
 }
 #[cfg(test)]

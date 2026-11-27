@@ -127,6 +127,22 @@ of several values (`return 1, 2`) with `allow_multiple_return_values`;
 `Style/Semicolon` accepts a semicolon between two expressions on a line
 (`x = 1; y = 2`) with `allow_as_expression_separator`.
 
+### `enforced_hash_rocket_style`, `enforced_colon_style` and `enforced_last_argument_hash_style`
+
+The alignment of `Layout/HashAlignment`, for pairs with `=>` and with a
+colon: `"key"` (the default) aligns the keys, `"separator"` the separators
+(keys right-aligned) and `"table"` keys, separators and values. Each takes one
+style or a list of them, as in RuboCop: with a list, the style that the hash
+breaks least is reported. `enforced_last_argument_hash_style` is
+`"always_inspect"` (the default), `"always_ignore"`, `"ignore_implicit"` or
+`"ignore_explicit"`: which hashes that end a call's arguments are left alone,
+none, all, those without braces or those with braces.
+
+As in RuboCop, `Layout/FirstHashElementIndentation` indents a hash whose
+separators are aligned by its longest key, and `Layout/ArgumentAlignment` and
+`Layout/FirstArgumentIndentation` leave the pairs of such a hash to
+`Layout/HashAlignment`.
+
 ### `allowed_patterns`
 
 The `AllowedPatterns` of `Layout/LineLength`: a list of regular expressions,

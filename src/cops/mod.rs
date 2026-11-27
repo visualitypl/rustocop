@@ -295,6 +295,20 @@ pub struct Companions {
     /// Layout/FirstMethodArgumentLineBreak is enabled by its own name, for
     /// FirstArgumentIndentation.
     pub first_method_argument_line_break: bool,
+    /// Layout/HashAlignment's `enforced_colon_style` and
+    /// `enforced_hash_rocket_style` are the single string `"separator"`,
+    /// enabled or not, for FirstHashElementIndentation.
+    pub hash_alignment_separator: HashSeparator,
+    /// Layout/HashAlignment is enabled and either style names `separator`,
+    /// for ArgumentAlignment and FirstArgumentIndentation.
+    pub hash_argument_with_separator: bool,
+}
+
+/// Which delimiters Layout/HashAlignment aligns by their separators.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HashSeparator {
+    pub colon: bool,
+    pub rocket: bool,
 }
 
 /// One registered cop's per-file investigation facts. Absence from the universe

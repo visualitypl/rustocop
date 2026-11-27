@@ -29,6 +29,9 @@ pub enum Kind {
     Count,
     /// One of these strings.
     Choice(&'static [&'static str]),
+    /// One of these strings ([`Value::Choice`]), or a list of them
+    /// ([`Value::Choices`]).
+    Choices(&'static [&'static str]),
     /// A list of regular expressions, in the syntax of the `regex` crate.
     Patterns,
     /// `true` or `false`.
@@ -47,6 +50,8 @@ pub enum Value {
     Count(usize),
     /// The string as the setting declares it.
     Choice(&'static str),
+    /// The strings as the setting declares them, in the order given.
+    Choices(Vec<&'static str>),
     Patterns(Vec<Regex>),
     Flag(bool),
 }
@@ -80,6 +85,36 @@ impl Setting {
                 )
             }
             (Kind::Choice(_), _) => bail!("`{name}` for `{cop}` must be a string"),
+            (Kind::Choices(choices), toml::Value::String(_) | toml::Value::Array(_)) => {
+                let entries = match raw {
+                    toml::Value::Array(entries) => entries.iter().collect(),
+                    single => vec![single],
+                };
+                let mut picked = Vec::new();
+                for entry in entries {
+                    let Some(text) = entry.as_str() else {
+                        bail!("`{name}` for `{cop}` must be a string or a list of strings");
+                    };
+                    let Some(choice) = choices.iter().find(|choice| **choice == text) else {
+                        let known: Vec<_> = choices.iter().map(|c| format!("\"{c}\"")).collect();
+                        bail!(
+                            "unknown `{name}` value \"{text}\" for `{cop}`; use {}",
+                            known.join(" or ")
+                        )
+                    };
+                    picked.push(*choice);
+                }
+                if picked.is_empty() {
+                    bail!("`{name}` for `{cop}` must name at least one value");
+                }
+                Ok(match raw {
+                    toml::Value::Array(_) => Value::Choices(picked),
+                    _ => Value::Choice(picked[0]),
+                })
+            }
+            (Kind::Choices(_), _) => {
+                bail!("`{name}` for `{cop}` must be a string or a list of strings")
+            }
             (Kind::Patterns, toml::Value::Array(entries)) => {
                 let compile = |entry: &toml::Value| {
                     let Some(pattern) = entry.as_str() else {
@@ -128,6 +163,16 @@ impl Values {
     pub fn choice(&self, name: &str) -> Option<&'static str> {
         match self.0.get(name)? {
             Value::Choice(choice) => Some(choice),
+            _ => None,
+        }
+    }
+
+    /// The value of the [`Kind::Choices`] setting `name`, a single string
+    /// or a list. ([`Values::choice`] gives only a single string.)
+    pub fn choices(&self, name: &str) -> Option<&[&'static str]> {
+        match self.0.get(name)? {
+            Value::Choices(choices) => Some(choices),
+            Value::Choice(choice) => Some(std::slice::from_ref(choice)),
             _ => None,
         }
     }

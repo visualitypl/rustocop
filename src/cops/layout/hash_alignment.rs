@@ -1,13 +1,69 @@
-//! `Layout/HashAlignment` — fixed `key` style for both delimiters, every
-//! last-argument hash inspected.
+//! `Layout/HashAlignment`: the keys of a multi-line hash are aligned
+//! (`key`), its separators (`separator`) or its keys, separators and values
+//! (`table`), each style set for hash rockets and for colons, and either a
+//! style or a list of styles to accept. `enforced_last_argument_hash_style`
+//! skips the hash that ends a call's arguments.
 use crate::{
-    cops::{Companions, Cop, NodeContext},
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-#[derive(Clone, Copy, Default)]
+
+/// An alignment class of RuboCop's `HashAlignmentStyles`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Format {
+    Key,
+    Table,
+    Separator,
+    KeywordSplat,
+}
+impl Format {
+    fn parse(name: &str) -> Self {
+        match name {
+            "table" => Self::Table,
+            "separator" => Self::Separator,
+            _ => Self::Key,
+        }
+    }
+    fn message(self) -> &'static str {
+        match self {
+            Self::Key => "Align the keys of a hash literal if they span more than one line.",
+            Self::Separator => {
+                "Align the separators of a hash literal if they span more than one line."
+            }
+            Self::Table => {
+                "Align the keys and values of a hash literal if they span more than one line."
+            }
+            Self::KeywordSplat => {
+                "Align keyword splats with the rest of the hash if it spans more than one line."
+            }
+        }
+    }
+}
+
+/// `EnforcedLastArgumentHashStyle`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum LastArgument {
+    #[default]
+    AlwaysInspect,
+    AlwaysIgnore,
+    IgnoreImplicit,
+    IgnoreExplicit,
+}
+
+const STYLES: &[&str] = &["key", "separator", "table"];
+
+#[derive(Clone, Default)]
 pub struct HashAlignment {
+    /// `EnforcedHashRocketStyle` and `EnforcedColonStyle`, without repeats;
+    /// empty is `key`.
+    rocket: Vec<Format>,
+    colon: Vec<Format>,
+    last_argument: LastArgument,
     /// Layout/ArgumentAlignment indents arguments to a fixed column.
     argument_alignment_fixed: bool,
 }
@@ -15,9 +71,56 @@ impl Cop for HashAlignment {
     fn name(&self) -> &'static str {
         "Layout/HashAlignment"
     }
+    fn settings(&self) -> &'static [Setting] {
+        const ROCKET: Setting = Setting {
+            name: "enforced_hash_rocket_style",
+            kind: Kind::Choices(STYLES),
+        };
+        const COLON: Setting = Setting {
+            name: "enforced_colon_style",
+            kind: Kind::Choices(STYLES),
+        };
+        const LAST_ARGUMENT: Setting = Setting {
+            name: "enforced_last_argument_hash_style",
+            kind: Kind::Choice(&[
+                "always_inspect",
+                "always_ignore",
+                "ignore_implicit",
+                "ignore_explicit",
+            ]),
+        };
+        &[ROCKET, COLON, LAST_ARGUMENT]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let formats = |name, own: &Vec<Format>| match values.choices(name) {
+            Some(names) => {
+                let mut formats: Vec<Format> = Vec::new();
+                for format in names.iter().map(|n| Format::parse(n)) {
+                    if !formats.contains(&format) {
+                        formats.push(format);
+                    }
+                }
+                formats
+            }
+            None => own.clone(),
+        };
+        Some(Box::new(HashAlignment {
+            rocket: formats("enforced_hash_rocket_style", &self.rocket),
+            colon: formats("enforced_colon_style", &self.colon),
+            last_argument: match values.choice("enforced_last_argument_hash_style") {
+                Some("always_ignore") => LastArgument::AlwaysIgnore,
+                Some("ignore_implicit") => LastArgument::IgnoreImplicit,
+                Some("ignore_explicit") => LastArgument::IgnoreExplicit,
+                Some(_) => LastArgument::AlwaysInspect,
+                None => self.last_argument,
+            },
+            ..self.clone()
+        }))
+    }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(HashAlignment {
             argument_alignment_fixed: companions.argument_alignment_fixed,
+            ..self.clone()
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -49,66 +152,173 @@ impl Cop for HashAlignment {
         {
             return;
         }
-        let first = &elements[first_index];
-        // Upstream checks the first pair's own spacing, then every element
-        // (the first pair again, deduplicated by location) that begins its line.
-        let mut found: Vec<(usize, Deltas)> = Vec::new();
-        let mut record = |index: usize, deltas: Deltas| {
-            if deltas.is_zero() || deltas.key < -(elements[index].column as i64) {
+        if self.ignored_argument(node, cx) {
+            return;
+        }
+        let hash = Hash::new(&elements, first_index);
+        let checkable = |format: &Format| hash.checkable(*format);
+        if !(self.rockets().iter().any(checkable) && self.colons().iter().any(checkable)) {
+            return;
+        }
+        // Upstream `check_pairs`: the first pair's own deltas, then every
+        // element's (the first pair again), by alignment class.
+        let mut offenses_by: Vec<(Format, Vec<usize>)> = Vec::new();
+        let mut column_deltas: Vec<((Format, usize), Deltas)> = Vec::new();
+        let mut unalignable: Vec<Format> = Vec::new();
+        let mut check_delta = |format: Format, index: usize, deltas: Deltas| {
+            let slot = match offenses_by.iter().position(|(f, _)| *f == format) {
+                Some(slot) => slot,
+                None => {
+                    offenses_by.push((format, Vec::new()));
+                    offenses_by.len() - 1
+                }
+            };
+            if deltas.is_zero() {
                 return;
             }
-            // Only the first pair can be recorded twice; it is always first.
-            match found.first_mut() {
-                Some(slot) if slot.0 == index => slot.1 = deltas,
-                _ => found.push((index, deltas)),
+            if deltas.key < -(elements[index].column as i64) {
+                unalignable.push(format);
+                return;
             }
+            match column_deltas
+                .iter_mut()
+                .find(|(k, _)| *k == (format, index))
+            {
+                Some((_, old)) => *old = deltas,
+                None => column_deltas.push(((format, index), deltas)),
+            }
+            offenses_by[slot].1.push(index);
         };
-        record(first_index, first.spacing(file));
-        for (index, element) in elements.iter().enumerate() {
-            if !super::alignment::starts_line(file, element.range.start) {
-                continue;
-            }
-            let mut deltas = element.spacing(file);
-            deltas.key = if first.same_line(element) {
-                0
-            } else {
-                first.column as i64 - element.column as i64
-            };
-            record(index, deltas);
+        let first = &elements[first_index];
+        for &format in self.alignment_for(first) {
+            check_delta(format, first_index, hash.deltas_for_first_pair(format));
         }
-        for (index, deltas) in found {
-            let element = &elements[index];
-            let (line, col) = file.line_col(element.range.start);
-            out.push(Offense {
-                correction: cx
-                    .corrections_requested()
-                    .then(|| {
-                        correction(
-                            file,
-                            element,
-                            &deltas,
-                            cx.ancestors().next_back().unwrap_or(node),
-                        )
-                    })
-                    .flatten(),
-                cop: self.name(),
-                severity: self.severity(),
-                message: if element.pair.is_some() {
-                    "Align the keys of a hash literal if they span more than one line."
-                } else {
-                    "Align keyword splats with the rest of the hash if it spans more than one line."
+        for (index, element) in elements.iter().enumerate() {
+            for &format in self.alignment_for(element) {
+                check_delta(format, index, hash.deltas(file, format, element));
+            }
+        }
+        // Upstream `add_offenses`: keyword splats, then the class with the
+        // fewest offenses among those that can align every key.
+        let splats = offenses_by
+            .iter()
+            .position(|(f, _)| *f == Format::KeywordSplat)
+            .map(|i| offenses_by.remove(i));
+        let mut chosen: Option<&(Format, Vec<usize>)> = None;
+        for candidates in [true, false] {
+            for entry in &offenses_by {
+                if candidates && unalignable.contains(&entry.0) {
+                    continue;
                 }
-                .into(),
-                line,
-                col,
-                end_line: element.last_line,
-            });
+                if chosen.is_none_or(|c| entry.1.len() < c.1.len()) {
+                    chosen = Some(entry);
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        let mut reported: Vec<usize> = Vec::new();
+        for (format, indexes) in splats.iter().chain(chosen) {
+            for &index in indexes {
+                if reported.contains(&index) {
+                    continue;
+                }
+                reported.push(index);
+                let element = &elements[index];
+                // The correction's deltas are those of the element's first
+                // alignment class, whichever class reports it.
+                let deltas = column_deltas
+                    .iter()
+                    .find(|(k, _)| *k == (self.alignment_for(element)[0], index))
+                    .map(|(_, d)| d);
+                let (line, col) = file.line_col(element.range.start);
+                out.push(Offense {
+                    correction: cx
+                        .corrections_requested()
+                        .then(|| {
+                            correction(
+                                file,
+                                element,
+                                deltas?,
+                                cx.ancestors().next_back().unwrap_or(node),
+                            )
+                        })
+                        .flatten(),
+                    cop: self.name(),
+                    severity: self.severity(),
+                    message: format.message().into(),
+                    line,
+                    col,
+                    end_line: element.last_line,
+                });
+            }
         }
     }
 }
-/// The fixed `key` deltas: key column, one space before a rocket and one
-/// space before a value on the key's line.
-#[derive(Default)]
+impl HashAlignment {
+    fn rockets(&self) -> &[Format] {
+        if self.rocket.is_empty() {
+            &[Format::Key]
+        } else {
+            &self.rocket
+        }
+    }
+    fn colons(&self) -> &[Format] {
+        if self.colon.is_empty() {
+            &[Format::Key]
+        } else {
+            &self.colon
+        }
+    }
+    fn alignment_for(&self, element: &Element) -> &[Format] {
+        match &element.pair {
+            None => &[Format::KeywordSplat],
+            Some(pair) if pair.rocket => self.rockets(),
+            Some(_) => self.colons(),
+        }
+    }
+    /// Upstream `on_send` (and `on_csend`, `on_super`, `on_yield`) ignoring
+    /// the hash that is a call's last argument (a block pass is one too).
+    fn ignored_argument(&self, node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
+        let ignore = match self.last_argument {
+            LastArgument::AlwaysInspect => return false,
+            LastArgument::AlwaysIgnore => true,
+            LastArgument::IgnoreExplicit => node.as_hash_node().is_some(),
+            LastArgument::IgnoreImplicit => node.as_keyword_hash_node().is_some(),
+        };
+        if !ignore {
+            return false;
+        }
+        let mut ancestors = cx.ancestors();
+        let Some(arguments) = ancestors.next().and_then(|a| a.as_arguments_node()) else {
+            return false;
+        };
+        if !arguments
+            .arguments()
+            .iter()
+            .last()
+            .is_some_and(|a| same(&a, node))
+        {
+            return false;
+        }
+        let block_pass =
+            |block: Option<Node<'_>>| block.is_some_and(|b| b.as_block_argument_node().is_some());
+        match ancestors.next() {
+            Some(parent @ Node::CallNode { .. }) => {
+                !block_pass(parent.as_call_node().and_then(|c| c.block()))
+            }
+            Some(parent @ Node::SuperNode { .. }) => {
+                !block_pass(parent.as_super_node().and_then(|c| c.block()))
+            }
+            Some(Node::YieldNode { .. }) => true,
+            _ => false,
+        }
+    }
+}
+/// Upstream's deltas: how far the key, the separator and the value are from
+/// where the alignment wants them (absent ones are 0).
+#[derive(Default, Clone, Copy)]
 struct Deltas {
     key: i64,
     separator: i64,
@@ -127,14 +337,25 @@ struct Pair {
     rocket: bool,
     value: Option<usize>,
 }
-/// A `pair` or `kwsplat` (including an anonymous `**`) hash element.
+/// A `pair` or `kwsplat` (including an anonymous `**`) hash element, with
+/// the columns the alignments measure (character columns, as upstream's).
 struct Element {
     range: std::ops::Range<usize>,
     first_line: u32,
     last_line: u32,
-    /// Character column of the element (its key) start, as upstream `loc.column`.
+    /// Column of the element (its key) start, as upstream `loc.column`.
     column: usize,
     pair: Option<Pair>,
+    /// The key's lines and its last column; a keyword splat is its own key.
+    key_first_line: u32,
+    key_last_line: u32,
+    key_end_column: usize,
+    /// The key's length in characters.
+    key_length: usize,
+    operator_column: usize,
+    operator_end_column: usize,
+    value_line: Option<u32>,
+    value_column: usize,
 }
 impl Element {
     fn new(file: &SourceFile, node: &Node<'_>) -> Self {
@@ -158,10 +379,24 @@ impl Element {
                     .then(|| value.location().start_offset()),
             }
         });
+        let col = |offset| super::alignment::effective_column(file, offset);
+        let last_line =
+            |r: &std::ops::Range<usize>| file.line_of(r.end.saturating_sub(1).max(r.start));
+        let key = pair.as_ref().map_or(range.clone(), |p| p.key.clone());
         Self {
             first_line: file.line_of(range.start),
-            last_line: file.line_of(range.end.saturating_sub(1).max(range.start)),
-            column: super::alignment::effective_column(file, range.start),
+            last_line: last_line(&range),
+            column: col(range.start),
+            key_first_line: file.line_of(key.start),
+            key_last_line: last_line(&key),
+            key_end_column: col(key.end),
+            key_length: String::from_utf8_lossy(&file.bytes[key.clone()])
+                .chars()
+                .count(),
+            operator_column: pair.as_ref().map_or(0, |p| col(p.operator.start)),
+            operator_end_column: pair.as_ref().map_or(0, |p| col(p.operator.end)),
+            value_line: pair.as_ref().and_then(|p| p.value).map(|v| file.line_of(v)),
+            value_column: pair.as_ref().and_then(|p| p.value).map_or(0, col),
             range,
             pair,
         }
@@ -170,28 +405,182 @@ impl Element {
     fn same_line(&self, other: &Element) -> bool {
         self.last_line == other.first_line || self.first_line == other.last_line
     }
-    /// `KeyAlignment#separator_delta` and `#value_delta` for a pair.
-    fn spacing(&self, file: &SourceFile) -> Deltas {
-        let Some(pair) = &self.pair else {
-            return Deltas::default();
-        };
-        let col = |offset| super::alignment::effective_column(file, offset) as i64;
-        let separator = if pair.rocket {
-            col(pair.key.end) + 1 - col(pair.operator.start)
-        } else {
+    fn rocket(&self) -> bool {
+        self.pair.as_ref().is_some_and(|p| p.rocket)
+    }
+    fn omission(&self) -> bool {
+        self.pair.as_ref().is_some_and(|p| p.value.is_none())
+    }
+    fn multiline_key(&self) -> bool {
+        self.key_first_line != self.key_last_line
+    }
+    /// `key_delta`: left or right key edges, 0 on a shared line (and for a
+    /// keyword splat when aligning right).
+    fn key_delta(&self, other: &Element, right: bool) -> i64 {
+        if self.same_line(other) {
             0
-        };
-        let value = match pair.value {
-            Some(value) if file.line_of(value) == file.line_of(pair.key.start) => {
-                col(pair.operator.end) + 1 - col(value)
+        } else if right {
+            if self.pair.is_none() || other.pair.is_none() {
+                0
+            } else {
+                self.key_end_column as i64 - other.key_end_column as i64
             }
-            _ => 0,
-        };
-        Deltas {
-            key: 0,
-            separator,
-            value,
+        } else {
+            self.column as i64 - other.column as i64
         }
+    }
+}
+/// The facts about a hash that the alignments share.
+struct Hash<'a> {
+    first: &'a Element,
+    /// `target_operator_column` and `max_delimiter_width` of the table.
+    operator_column: i64,
+    delimiter_width: i64,
+    pairs_on_same_line: bool,
+    mixed_delimiters: bool,
+    alignable_values: bool,
+}
+impl<'a> Hash<'a> {
+    fn new(elements: &'a [Element], first_index: usize) -> Self {
+        let first = &elements[first_index];
+        let pairs: Vec<&Element> = elements.iter().filter(|e| e.pair.is_some()).collect();
+        let mut candidates: Vec<i64> = pairs
+            .iter()
+            .filter(|p| p.multiline_key())
+            .map(|p| p.key_end_column as i64 + 1)
+            .collect();
+        let key_width = pairs
+            .iter()
+            .filter(|p| !p.multiline_key())
+            .map(|p| p.key_length)
+            .max()
+            .unwrap_or(0);
+        if key_width > 0 {
+            candidates.push((first.column + key_width + 1) as i64);
+        }
+        Hash {
+            first,
+            operator_column: candidates.into_iter().max().unwrap_or(0),
+            delimiter_width: if pairs.iter().any(|p| p.rocket()) {
+                4
+            } else {
+                2
+            },
+            pairs_on_same_line: pairs.windows(2).any(|w| w[0].same_line(w[1])),
+            mixed_delimiters: pairs.iter().any(|p| p.rocket()) && pairs.iter().any(|p| !p.rocket()),
+            alignable_values: !first.omission()
+                && pairs.iter().all(|p| {
+                    p.omission() || p.value_line.is_none_or(|line| line == p.key_last_line)
+                }),
+        }
+    }
+    /// `checkable_layout?`.
+    fn checkable(&self, format: Format) -> bool {
+        match format {
+            Format::Table | Format::Separator => {
+                !self.pairs_on_same_line && !self.mixed_delimiters && self.alignable_values
+            }
+            Format::Key | Format::KeywordSplat => true,
+        }
+    }
+    /// `deltas_for_first_pair`.
+    fn deltas_for_first_pair(&self, format: Format) -> Deltas {
+        let first = self.first;
+        match format {
+            Format::Key => key_spacing(first),
+            Format::Table => {
+                let separator = if first.rocket() {
+                    self.operator_column - first.operator_column as i64
+                } else {
+                    0
+                };
+                Deltas {
+                    key: 0,
+                    separator,
+                    value: self.table_value_delta(first) - separator,
+                }
+            }
+            Format::Separator | Format::KeywordSplat => Deltas::default(),
+        }
+    }
+    /// `deltas(first_pair, current_pair)`.
+    fn deltas(&self, file: &SourceFile, format: Format, current: &Element) -> Deltas {
+        let first = self.first;
+        let begins_line = super::alignment::starts_line(file, current.range.start);
+        match format {
+            Format::Key if begins_line => Deltas {
+                key: first.key_delta(current, false),
+                ..key_spacing(current)
+            },
+            Format::KeywordSplat if begins_line => Deltas {
+                key: first.key_delta(current, false),
+                ..Deltas::default()
+            },
+            Format::Key | Format::KeywordSplat => Deltas::default(),
+            Format::Separator if first.multiline_key() || current.multiline_key() => {
+                Deltas::default()
+            }
+            Format::Table | Format::Separator => {
+                let table = format == Format::Table;
+                let key = first.key_delta(current, !table);
+                let shift = if current.multiline_key() { 0 } else { key };
+                let separator = if current.rocket() {
+                    let rocket = if table {
+                        self.operator_column - current.operator_column as i64
+                    } else if first.same_line(current) || first.rocket() != current.rocket() {
+                        0
+                    } else {
+                        first.operator_column as i64 - current.operator_column as i64
+                    };
+                    rocket - shift
+                } else {
+                    0
+                };
+                let value = if table {
+                    self.table_value_delta(current)
+                } else if std::ptr::eq(first, current) || current.omission() {
+                    0
+                } else {
+                    first.operator_end_column as i64 + 1 - current.value_column as i64
+                };
+                Deltas {
+                    key,
+                    separator,
+                    value: value - shift - separator,
+                }
+            }
+        }
+    }
+    /// `TableAlignment#value_delta`.
+    fn table_value_delta(&self, current: &Element) -> i64 {
+        if current.omission() {
+            0
+        } else {
+            self.operator_column + self.delimiter_width - 1 - current.value_column as i64
+        }
+    }
+}
+/// `KeyAlignment#separator_delta` and `#value_delta` for a pair: one space
+/// before a rocket and one space before a value on the key's line.
+fn key_spacing(element: &Element) -> Deltas {
+    let Some(pair) = &element.pair else {
+        return Deltas::default();
+    };
+    let separator = if pair.rocket {
+        element.key_end_column as i64 + 1 - element.operator_column as i64
+    } else {
+        0
+    };
+    let value = match element.value_line {
+        Some(line) if line == element.key_first_line => {
+            element.operator_end_column as i64 + 1 - element.value_column as i64
+        }
+        _ => 0,
+    };
+    Deltas {
+        key: 0,
+        separator,
+        value,
     }
 }
 /// Upstream `correct_node`: independent insertions before, or removals of
@@ -542,5 +931,82 @@ mod tests {
         let source = "h = {\n  a:  0,\n  b: 1\n}\n";
         let found = correction_offenses(&HashAlignment::default(), source);
         assert_eq!(found.len(), 1);
+    }
+
+    fn styled(cop: &HashAlignment, source: &str) -> Vec<(u32, u32, String)> {
+        crate::pipeline::lint_str_with(&[cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect()
+    }
+    fn cop(rocket: &[Format], colon: &[Format], last_argument: LastArgument) -> HashAlignment {
+        HashAlignment {
+            rocket: rocket.to_vec(),
+            colon: colon.to_vec(),
+            last_argument,
+            argument_alignment_fixed: false,
+        }
+    }
+
+    #[test]
+    fn table_and_separator_styles() {
+        use Format::{Key, Separator, Table};
+        const TABLE: &str =
+            "Align the keys and values of a hash literal if they span more than one line.";
+        const SEPARATOR: &str =
+            "Align the separators of a hash literal if they span more than one line.";
+        let table = cop(&[Table], &[Table], LastArgument::AlwaysInspect);
+        assert_eq!(styled(&table, "h = {\n  a:   1,\n  bbb: 2\n}\n"), []);
+        assert_eq!(
+            styled(&table, "h = {\n  a: 1,\n  bbb: 2\n}\n"),
+            [(2, 3, TABLE.into())]
+        );
+        assert_eq!(
+            styled(&table, "h = {\n  'a'   => 1,\n  'bbb' => 2\n}\n"),
+            []
+        );
+        assert_correction(
+            &table,
+            "h = {\n  a: 1,\n  bbb: 2\n}\n",
+            "h = {\n  a:   1,\n  bbb: 2\n}\n",
+        );
+        let separator = cop(&[Separator], &[Separator], LastArgument::AlwaysInspect);
+        assert_eq!(styled(&separator, "h = {\n    a: 1,\n  bbb: 2\n}\n"), []);
+        assert_eq!(
+            styled(&separator, "h = {\n  a: 1,\n  bbb: 2\n}\n"),
+            [(3, 3, SEPARATOR.into())]
+        );
+        // Mixed delimiters cannot be laid out as a table or by separators.
+        assert_eq!(styled(&table, "h = {\n  a: 1,\n  'b' => 2\n}\n"), []);
+        // With several styles, the one with the fewest offenses reports.
+        let either = cop(&[Key], &[Key, Table], LastArgument::AlwaysInspect);
+        assert_eq!(styled(&either, "h = {\n  a:   1,\n  bbb: 2\n}\n"), []);
+        assert_eq!(styled(&either, "h = {\n  a: 1,\n  bbb: 2\n}\n"), []);
+    }
+
+    #[test]
+    fn last_argument_hashes_can_be_ignored() {
+        let implicit = "def f\n  yield(a: 0,\n    b: 1)\nend\n";
+        let explicit = "def f\n  yield({a: 0,\n    b: 1})\nend\n";
+        let call = "foo(a: 0,\n  b: 1)\n";
+        for (style, ignored) in [
+            (LastArgument::AlwaysInspect, [false, false, false]),
+            (LastArgument::AlwaysIgnore, [true, true, true]),
+            (LastArgument::IgnoreImplicit, [true, false, true]),
+            (LastArgument::IgnoreExplicit, [false, true, false]),
+        ] {
+            let cop = cop(&[], &[], style);
+            for (source, ignored) in [implicit, explicit, call].into_iter().zip(ignored) {
+                assert_eq!(styled(&cop, source).is_empty(), ignored, "{source}");
+            }
+        }
+        // A block pass is the last argument.
+        let ignore = cop(&[], &[], LastArgument::AlwaysIgnore);
+        assert_eq!(styled(&ignore, "foo(a: 0,\n  b: 1, &blk)\n").len(), 1);
+        assert_correction(
+            &cop(&[], &[], LastArgument::IgnoreImplicit),
+            explicit,
+            "def f\n  yield({a: 0,\n         b: 1})\nend\n",
+        );
     }
 }

@@ -2,20 +2,23 @@
 //! with the first argument (`with_first_argument`, the default), or indented
 //! one step from the start of the method's line (`with_fixed_indentation`).
 //! An unbraced hash is aligned by its pairs: the first argument's in the
-//! default style, the last argument's in the fixed one. HashAlignment's
-//! styles are fixed at `key`, never `separator`.
+//! default style, the last argument's in the fixed one (unless HashAlignment
+//! aligns separators, which leaves the pairs, or in the default style every
+//! argument, to it).
 use crate::{
     cops::{
-        Cop, NodeContext,
+        Companions, Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ArgumentAlignment {
     fixed: bool,
+    /// Layout/HashAlignment is enabled and aligns some separators.
+    hash_separator: bool,
 }
 impl Cop for ArgumentAlignment {
     fn name(&self) -> &'static str {
@@ -33,6 +36,13 @@ impl Cop for ArgumentAlignment {
             fixed: values
                 .choice("enforced_style")
                 .map_or(self.fixed, |style| style == "with_fixed_indentation"),
+            ..*self
+        }))
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ArgumentAlignment {
+            hash_separator: companions.hash_argument_with_separator,
+            ..*self
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -55,6 +65,11 @@ impl Cop for ArgumentAlignment {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
+        // `autocorrect_incompatible_with_other_cops?`: HashAlignment's
+        // separators leave the first argument's alignment to it.
+        if !self.fixed && self.hash_separator {
+            return;
+        }
         let Some(arguments) = parser_arguments(node).filter(|a| multiple(a)) else {
             return;
         };
@@ -111,7 +126,10 @@ impl ArgumentAlignment {
             .filter(|n| n.as_assoc_node().is_some());
         if self.fixed {
             arguments.pop();
-            arguments.extend(pairs);
+            // HashAlignment aligns the pairs by their separators.
+            if !self.hash_separator {
+                arguments.extend(pairs);
+            }
             arguments
         } else {
             pairs.collect()
@@ -172,6 +190,7 @@ impl ArgumentAlignment {
                 let flattened = arguments[index].as_keyword_hash_node().is_some();
                 let is_flattened = same(&arguments[index], on_path);
                 let item = match (flattened, is_flattened) {
+                    (true, true) if self.fixed && self.hash_separator => None,
                     (true, true) => pair.filter(|p| p.as_assoc_node().is_some()),
                     // In the default style only a flattened hash's pairs
                     // are items.
@@ -473,7 +492,10 @@ mod tests {
 
     #[test]
     fn fixed_indentation_indents_from_the_method_line() {
-        let fixed = ArgumentAlignment { fixed: true };
+        let fixed = ArgumentAlignment {
+            fixed: true,
+            ..ArgumentAlignment::default()
+        };
         let found = |source: &str| -> Vec<(u32, u32)> {
             crate::pipeline::lint_str_with(&[&fixed], source)
                 .into_iter()

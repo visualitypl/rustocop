@@ -303,6 +303,7 @@ impl ResolvedConfig {
             configured.insert(name.clone(), cop);
         }
 
+        let hash_alignment = settings.get("Layout/HashAlignment");
         // Upstream's `for_enabled_cop(cop)['EnforcedStyle']`.
         let fixed_indentation = |cop: &str| {
             enabled(cop)
@@ -347,6 +348,22 @@ impl ResolvedConfig {
             // the opt-in FirstMethodArgumentLineBreak.
             first_method_argument_line_break: own("Layout/FirstMethodArgumentLineBreak")
                 .unwrap_or(false),
+            // `for_cop('Layout/HashAlignment')[key] == 'separator'`.
+            hash_alignment_separator: crate::cops::HashSeparator {
+                colon: hash_alignment.and_then(|v| v.choice("enforced_colon_style"))
+                    == Some("separator"),
+                rocket: hash_alignment.and_then(|v| v.choice("enforced_hash_rocket_style"))
+                    == Some("separator"),
+            },
+            // `for_enabled_cop('Layout/HashAlignment')[key]&.include?('separator')`.
+            hash_argument_with_separator: enabled("Layout/HashAlignment")
+                && ["enforced_colon_style", "enforced_hash_rocket_style"]
+                    .iter()
+                    .any(|key| {
+                        hash_alignment
+                            .and_then(|v| v.choices(key))
+                            .is_some_and(|styles| styles.contains(&"separator"))
+                    }),
         };
         for cop in registry.cops() {
             let base = configured

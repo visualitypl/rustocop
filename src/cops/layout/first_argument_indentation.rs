@@ -29,6 +29,8 @@ pub struct FirstArgumentIndentation {
     argument_alignment_fixed: bool,
     /// Layout/FirstMethodArgumentLineBreak is enabled by its own name.
     first_method_argument_line_break: bool,
+    /// Layout/HashAlignment is enabled and aligns some separators.
+    hash_separator: bool,
 }
 impl Cop for FirstArgumentIndentation {
     fn name(&self) -> &'static str {
@@ -60,6 +62,7 @@ impl Cop for FirstArgumentIndentation {
         Some(Box::new(FirstArgumentIndentation {
             argument_alignment_fixed: companions.argument_alignment_fixed,
             first_method_argument_line_break: companions.first_method_argument_line_break,
+            hash_separator: companions.hash_argument_with_separator,
             ..*self
         }))
     }
@@ -362,6 +365,7 @@ impl FirstArgumentIndentation {
             delta: check.delta,
         };
         if self.argument_alignment_fixed
+            && !self.hash_separator
             && argument_alignment_applies(node)
             && let Some(element) = check
                 .first

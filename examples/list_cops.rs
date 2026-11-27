@@ -14,6 +14,7 @@ fn main() {
             let kind = match setting.kind {
                 Kind::Count => "count".to_owned(),
                 Kind::Choice(choices) => format!("choice\t{}", choices.join(",")),
+                Kind::Choices(choices) => format!("choices\t{}", choices.join(",")),
                 Kind::Patterns => "patterns".to_owned(),
                 Kind::Flag => "flag".to_owned(),
             };

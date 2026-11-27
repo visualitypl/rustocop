@@ -1083,6 +1083,8 @@ module Oracle
   # that is not nil (`cop_config.fetch(key, fallback)`).
   FALLBACKS = {
     "Style/HashSyntax" => { "EnforcedShorthandSyntax" => "always" },
+    # `ignore_hash_argument?` matches no case, like always_inspect.
+    "Layout/HashAlignment" => { "EnforcedLastArgumentHashStyle" => "always_inspect" },
     "Lint/DuplicateMethods" => { "DelegatingMethods" => ["delegate"] }
   }.freeze
 
@@ -1097,6 +1099,10 @@ module Oracle
       "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]
     },
     "Layout/ArrayAlignment" => { "enforced_style" => %w[Layout/FirstArrayElementIndentation] },
+    "Layout/HashAlignment" => {
+      "enforced_colon_style" => %w[Layout/ArgumentAlignment Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation],
+      "enforced_hash_rocket_style" => %w[Layout/ArgumentAlignment Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation]
+    },
     "Layout/EndAlignment" => {
       "enforced_style_align_with" => %w[Layout/ElseAlignment Layout/IndentationWidth Style/ConditionalAssignment]
     },
