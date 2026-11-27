@@ -14,6 +14,9 @@
     ],
     "correction": "def foo; end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -31,6 +34,9 @@
     ],
     "correction": "def foo(bar, baz); end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -48,6 +54,9 @@
     ],
     "correction": "def foo bar, baz; end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -65,6 +74,9 @@
     ],
     "correction": "def foo; end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -82,6 +94,9 @@
     ],
     "correction": "def foo(arg); end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -96,6 +111,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -110,6 +128,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -124,6 +145,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -138,6 +162,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -152,6 +179,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -169,6 +199,9 @@
     ],
     "correction": "def self.foo; end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -186,6 +219,9 @@
     ],
     "correction": "def self.foo(bar, baz); end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -203,6 +239,9 @@
     ],
     "correction": "def self.foo; end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -217,6 +256,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -231,6 +273,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -245,6 +290,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -259,6 +307,9 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      }
     }
   },
   {
@@ -276,6 +327,9 @@
     ],
     "correction": "def foo(abc: '10000', def: '20000', ghi: '30000'); end\n",
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      },
       "Layout/LineLength": {
         "enabled": false,
         "max": 20
@@ -297,6 +351,262 @@
     ],
     "correction": null,
     "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      },
+      "Layout/LineLength": {
+        "max": 20
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 216,
+    "source": "def foo\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 223,
+    "source": "def foo\n\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 231,
+    "source": "def foo; end\n",
+    "positions": [
+      [
+        1,
+        1
+      ]
+    ],
+    "messages": [
+      "Put the `end` of empty method definitions on the next line."
+    ],
+    "correction": "def foo\nend\n",
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 245,
+    "source": "def foo\n  bar\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 253,
+    "source": "def foo; bar; end",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 257,
+    "source": "def foo\n  # bar\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 267,
+    "source": "def self.foo\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 274,
+    "source": "def self.foo\n\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 282,
+    "source": "def self.foo; end\n",
+    "positions": [
+      [
+        1,
+        1
+      ]
+    ],
+    "messages": [
+      "Put the `end` of empty method definitions on the next line."
+    ],
+    "correction": "def self.foo\nend\n",
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 296,
+    "source": "def self.foo\n  bar\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 304,
+    "source": "def self.foo; bar; end",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 308,
+    "source": "def self.foo\n  # bar\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 318,
+    "source": "class Foo\n  def bar; end\nend\n",
+    "positions": [
+      [
+        2,
+        3
+      ]
+    ],
+    "messages": [
+      "Put the `end` of empty method definitions on the next line."
+    ],
+    "correction": "class Foo\n  def bar\n  end\nend\n",
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 345,
+    "source": "def foo(abc: '10000', def: '20000', ghi: '30000'); end\n",
+    "positions": [
+      [
+        1,
+        1
+      ]
+    ],
+    "messages": [
+      "Put the `end` of empty method definitions on the next line."
+    ],
+    "correction": "def foo(abc: '10000', def: '20000', ghi: '30000')\nend\n",
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      },
       "Layout/LineLength": {
         "max": 20
       }

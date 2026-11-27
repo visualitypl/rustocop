@@ -1,22 +1,46 @@
-//! `Style/EmptyMethod` — compact empty method definitions.
+//! `Style/EmptyMethod`: an empty method definition on a single line
+//! (`compact`, the default) or with its `end` on the next line (`expanded`).
 use crate::{
-    cops::{Companions, Cop, NodeContext},
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{DefNode, Node};
 
+#[derive(Clone, Copy)]
 pub struct EmptyMethod {
     max: Option<usize>,
+    expanded: bool,
 }
 impl Default for EmptyMethod {
     fn default() -> Self {
-        Self { max: Some(120) }
+        Self {
+            max: Some(120),
+            expanded: false,
+        }
     }
 }
 impl Cop for EmptyMethod {
     fn name(&self) -> &'static str {
         "Style/EmptyMethod"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["compact", "expanded"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            expanded: values
+                .choice("enforced_style")
+                .map_or(self.expanded, |style| style == "expanded"),
+            ..*self
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -24,6 +48,7 @@ impl Cop for EmptyMethod {
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max: companions.line_length_limit,
+            ..*self
         }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -41,11 +66,20 @@ impl Cop for EmptyMethod {
             return;
         };
         let range = def.location();
+        let single_line = file.line_of(range.start_offset()) == file.last_line_of(def.location());
         if def.body().is_some()
             || def.equal_loc().is_some()
-            || file.line_of(range.start_offset()) == file.last_line_of(def.location())
             || super::correction::contains_comment(file, range.start_offset()..range.end_offset())
         {
+            return;
+        }
+        if self.expanded {
+            if single_line {
+                self.check_expanded(&def, cx, file, out);
+            }
+            return;
+        }
+        if single_line {
             return;
         }
         let args = arguments(&def);
@@ -66,6 +100,56 @@ impl Cop for EmptyMethod {
                 .corrections_requested()
                 .then(|| self.correction(node, &def, &args, cx, file))
                 .flatten(),
+        });
+    }
+}
+impl EmptyMethod {
+    /// The `expanded` style: `def ...; end` becomes `def ...` and `end` on
+    /// the next line, at the column of `def`.
+    fn check_expanded(
+        &self,
+        def: &DefNode<'_>,
+        cx: &NodeContext<'_, '_>,
+        file: &SourceFile,
+        out: &mut Vec<Offense>,
+    ) {
+        let loc = def.location();
+        let range = loc.start_offset()..loc.end_offset();
+        let (line, col) = file.line_col(range.start);
+        let correction = cx.corrections_requested().then(|| {
+            let args = arguments(def);
+            let mut replacement =
+                std::str::from_utf8(&file.bytes[range.start..def.name_loc().end_offset()])
+                    .ok()?
+                    .to_string();
+            if !args.is_empty() {
+                let joined = args
+                    .iter()
+                    .map(|a| std::str::from_utf8(a.location().as_slice()).ok())
+                    .collect::<Option<Vec<_>>>()?
+                    .join(", ");
+                if def.lparen_loc().is_some() {
+                    replacement.push_str(&format!("({joined})"));
+                } else {
+                    replacement.push_str(&format!(" {joined}"));
+                }
+            }
+            replacement.push('\n');
+            replacement.push_str(&" ".repeat(col as usize - 1));
+            replacement.push_str("end");
+            Some(Correction {
+                range: range.clone(),
+                replacement,
+            })
+        });
+        out.push(Offense {
+            cop: self.name(),
+            severity: self.severity(),
+            line,
+            col,
+            end_line: file.last_line_of(loc),
+            message: "Put the `end` of empty method definitions on the next line.".into(),
+            correction: correction.flatten(),
         });
     }
 }
@@ -183,13 +267,17 @@ mod tests {
                         .unwrap_or(120) as usize,
                 )
             };
-            let found = crate::cops::testing::correction_offenses(&EmptyMethod { max }, before);
+            let cop = EmptyMethod {
+                max,
+                expanded: case["toml"]["Style/EmptyMethod"]["enforced_style"] == "expanded",
+            };
+            let found = crate::cops::testing::correction_offenses(&cop, before);
             let positions: Vec<_> = found.iter().map(|o| vec![o.line, o.col]).collect();
             assert_eq!(serde_json::json!(positions), case["positions"], "{case}");
             let messages: Vec<_> = found.iter().map(|o| &o.message).collect();
             assert_eq!(serde_json::json!(messages), case["messages"], "{case}");
             if let Some(after) = case["correction"].as_str() {
-                assert_correction(&EmptyMethod { max }, before, after);
+                assert_correction(&cop, before, after);
             } else {
                 assert!(found.iter().all(|o| o.correction.is_none()), "{case}");
             }
@@ -258,6 +346,40 @@ mod tests {
                 "Put empty method definitions on a single line."
             );
             assert_correction(&EmptyMethod::default(), before, after);
+        }
+    }
+}
+
+#[cfg(test)]
+mod expanded_tests {
+    use super::*;
+    use crate::cops::testing::{assert_correction, correction_offenses};
+
+    #[test]
+    fn expanded_style_moves_end_to_the_next_line() {
+        let cop = EmptyMethod {
+            expanded: true,
+            ..EmptyMethod::default()
+        };
+        let found = correction_offenses(&cop, "def foo; end\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].message,
+            "Put the `end` of empty method definitions on the next line."
+        );
+        assert_correction(&cop, "def foo; end\n", "def foo\nend\n");
+        assert_correction(
+            &cop,
+            "class C\n  def self.foo(a, b); end\nend\n",
+            "class C\n  def self.foo(a, b)\n  end\nend\n",
+        );
+        assert_correction(&cop, "def foo a, b; end\n", "def foo a, b\nend\n");
+        for accepted in [
+            "def foo\nend\n",
+            "def foo; bar; end\n",
+            "def foo; # c\nend\n",
+        ] {
+            assert!(correction_offenses(&cop, accepted).is_empty(), "{accepted}");
         }
     }
 }

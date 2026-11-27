@@ -260,7 +260,7 @@ class RemainingRedundancyPolicyTest < Minitest::Test
       corrections[Oracle.recorder.expectations.last.object_id] = source
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [['EmptyMethod', 'empty_method', 19, 9, 16, 0],
+    [['EmptyMethod', 'empty_method', 33, 13, 2, 0],
      ['RedundantConstantBase', 'redundant_constant_base', 7, 5, 1, 3],
      ['RedundantFetchBlock', 'redundant_fetch_block', 21, 9, 1, 0]].each do |name, snake, calls, fixes, skips, groups|
       cop = "Style/#{name}"
@@ -303,7 +303,7 @@ class RemainingRedundancyPolicyTest < Minitest::Test
     refute_nil Oracle.config_mismatch(cop, config, defaults, nil).first
     reason, toml = Oracle.config_mismatch('Style/EmptyMethod', {'Style/EmptyMethod' => defaults.fetch('Style/EmptyMethod'), 'Layout/LineLength' => {'Enabled' => false, 'Max' => 20}}, defaults, "def foo\nend\n")
     assert_nil reason
-    assert_equal({'Layout/LineLength' => {'enabled' => false, 'max' => 20}}, toml)
+    assert_equal({'Style/EmptyMethod' => {'enforced_style' => 'compact'}, 'Layout/LineLength' => {'enabled' => false, 'max' => 20}}, toml)
   end
 end
 
