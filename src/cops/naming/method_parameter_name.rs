@@ -1,42 +1,96 @@
 //! `Naming/MethodParameterName` — flags method parameter names that are
-//! too short or hold uppercase characters.
+//! forbidden, hold uppercase characters, are too short or end in a number.
 //!
-//! Matches RuboCop's semantics at its defaults: `MinNameLength: 3`,
-//! `AllowNamesEndingInNumbers: true`, no `ForbiddenNames`, and
-//! `AllowedNames` `as at by cc db id if in io ip of on os pp to`. Every named
+//! Its settings are RuboCop's: `min_name_length` (3),
+//! `allow_names_ending_in_numbers` (true), `forbidden_names` (none) and
+//! `allowed_names` (`as at by cc db id if in io ip of on os pp to`). Every named
 //! parameter of a `def` (block and lambda parameters are not checked) is
 //! judged without its leading underscores; `_` alone is accepted. The
 //! offense starts at the parameter, sigil included (`*c`, `**opts`, `&b`).
-//! RuboCop keeps one offense per location, so a short name with an
-//! uppercase character reports only the uppercase. A destructured parameter
-//! (`(a, b)`) is flagged, at its parenthesis, only for an uppercase
-//! character in its first element (RuboCop stringifies that element's AST
-//! as the parameter's name, excluding comments).
+//! RuboCop keeps one offense per location, so a name reports only its first
+//! problem, in that order. A destructured parameter (`(a, b)`) is flagged,
+//! at its parenthesis, for an uppercase character in its first element or
+//! for a length below the minimum: RuboCop stringifies that element's AST as
+//! the parameter's name, excluding comments.
 
 use ruby_prism::{MultiTargetNode, Node};
 
 use super::block_parameter_name::destructured_has_uppercase;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
 /// The `Naming/MethodParameterName` cop.
-pub struct MethodParameterName;
+pub struct MethodParameterName {
+    min_name_length: usize,
+    allow_names_ending_in_numbers: bool,
+    allowed_names: Vec<String>,
+    forbidden_names: Vec<String>,
+}
 
-/// RuboCop's default `MinNameLength`.
-const MIN_NAME_LENGTH: usize = 3;
-
-/// RuboCop's default `AllowedNames`.
-const ALLOWED_NAMES: [&str; 15] = [
-    "as", "at", "by", "cc", "db", "id", "if", "in", "io", "ip", "of", "on", "os", "pp", "to",
-];
+impl Default for MethodParameterName {
+    fn default() -> Self {
+        MethodParameterName {
+            min_name_length: 3,
+            allow_names_ending_in_numbers: true,
+            allowed_names: [
+                "as", "at", "by", "cc", "db", "id", "if", "in", "io", "ip", "of", "on", "os", "pp",
+                "to",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            forbidden_names: Vec::new(),
+        }
+    }
+}
 
 impl Cop for MethodParameterName {
     fn name(&self) -> &'static str {
         "Naming/MethodParameterName"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: [Setting; 4] = [
+            Setting {
+                name: "min_name_length",
+                kind: Kind::Count,
+            },
+            Setting {
+                name: "allow_names_ending_in_numbers",
+                kind: Kind::Flag,
+            },
+            Setting {
+                name: "allowed_names",
+                kind: Kind::Strings,
+            },
+            Setting {
+                name: "forbidden_names",
+                kind: Kind::Strings,
+            },
+        ];
+        &SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let list = |name, own: &Vec<String>| {
+            values
+                .strings(name)
+                .map_or_else(|| own.clone(), <[String]>::to_vec)
+        };
+        Some(Box::new(MethodParameterName {
+            min_name_length: values
+                .count("min_name_length")
+                .unwrap_or(self.min_name_length),
+            allow_names_ending_in_numbers: values
+                .flag("allow_names_ending_in_numbers")
+                .unwrap_or(self.allow_names_ending_in_numbers),
+            allowed_names: list("allowed_names", &self.allowed_names),
+            forbidden_names: list("forbidden_names", &self.forbidden_names),
+        }))
     }
 
     fn check_node<'pr>(
@@ -60,9 +114,9 @@ impl Cop for MethodParameterName {
             .chain(parameters.block().map(|block| block.as_node()));
         for parameter in all {
             let message = if let Some(target) = parameter.as_multi_target_node() {
-                destructured_problem(&target, file)
+                self.destructured_problem(&target, file)
             } else if let Some(name) = parameter_name(&parameter) {
-                problem(name, file)
+                self.problem(name, file)
             } else {
                 None
             };
@@ -105,7 +159,7 @@ impl Cop for MethodParameterName {
                 correction: None,
                 cop: self.name(),
                 severity: self.severity(),
-                message: message.to_string(),
+                message,
                 line,
                 // Parser::Source::Range#last_line uses the end position
                 // itself, even at the start of a line. Retain the EOF clamp.
@@ -136,17 +190,6 @@ pub(super) fn parameter_name<'pr>(parameter: &Node<'pr>) -> Option<&'pr [u8]> {
         _ => return None,
     };
     Some(name.as_slice())
-}
-
-/// What RuboCop finds wrong with a destructured parameter. It takes the
-/// parameter's first child node as its name, so the "name" is that node's
-/// text (`(arg :aB)`, `(restarg :aB)`, or a nested `(mlhs …)` with every
-/// name in it): it is never short or allowed, but holds an uppercase
-/// character exactly when one of the names in the first element does.
-fn destructured_problem(target: &MultiTargetNode<'_>, file: &SourceFile) -> Option<&'static str> {
-    let first = destructured_first(target)?;
-    destructured_has_uppercase(&first, file)
-        .then_some("Only use lowercase characters for method parameter.")
 }
 
 pub(super) fn destructured_first<'pr>(target: &MultiTargetNode<'pr>) -> Option<Node<'pr>> {
@@ -202,26 +245,64 @@ pub(super) fn encoded_name_length(mut name: &[u8], file: &SourceFile) -> usize {
     count
 }
 
-/// What is wrong with a parameter name, as RuboCop's first offense for it.
-fn problem(full_name: &[u8], file: &SourceFile) -> Option<&'static str> {
-    if full_name == b"_" {
-        return None;
+impl MethodParameterName {
+    /// What RuboCop finds wrong with a destructured parameter. It takes the
+    /// parameter's first child node as its name, so the "name" is that
+    /// node's text (`(arg :aB)`, `(restarg :aB)`, or a nested `(mlhs …)` with
+    /// every name in it): never allowed or ending in a number, but holding an
+    /// uppercase character exactly when one of the names in the first
+    /// element does, and as long as that text.
+    fn destructured_problem(
+        &self,
+        target: &MultiTargetNode<'_>,
+        file: &SourceFile,
+    ) -> Option<String> {
+        let first = destructured_first(target)?;
+        if destructured_has_uppercase(&first, file) {
+            return Some(CASE_MESSAGE.into());
+        }
+        let length =
+            parameter_node_text_length_with(&first, 0, |name| encoded_name_length(name, file));
+        (length < self.min_name_length).then(|| self.length_message())
     }
-    // A leading underscore marks the parameter unused; judge the rest.
-    let name = &full_name[full_name.iter().take_while(|&&byte| byte == b'_').count()..];
-    if ALLOWED_NAMES
-        .iter()
-        .any(|allowed| allowed.as_bytes() == name)
-    {
-        None
-    } else if file.identifier_has_uppercase(name) {
-        Some("Only use lowercase characters for method parameter.")
-    } else if encoded_name_length(name, file) < MIN_NAME_LENGTH {
-        Some("Method parameter must be at least 3 characters long.")
-    } else {
-        None
+
+    /// What is wrong with a parameter name, as RuboCop's first offense for
+    /// it: forbidden, uppercase, short, then ending in a number.
+    fn problem(&self, full_name: &[u8], file: &SourceFile) -> Option<String> {
+        if full_name == b"_" {
+            return None;
+        }
+        // A leading underscore marks the parameter unused; judge the rest.
+        let name = &full_name[full_name.iter().take_while(|&&byte| byte == b'_').count()..];
+        let is = |list: &[String]| list.iter().any(|entry| entry.as_bytes() == name);
+        if is(&self.allowed_names) {
+            None
+        } else if is(&self.forbidden_names) {
+            Some(format!(
+                "Do not use {} as a name for a method parameter.",
+                String::from_utf8_lossy(name)
+            ))
+        } else if file.identifier_has_uppercase(name) {
+            Some(CASE_MESSAGE.into())
+        } else if encoded_name_length(name, file) < self.min_name_length {
+            Some(self.length_message())
+        } else if !self.allow_names_ending_in_numbers && name.last().is_some_and(u8::is_ascii_digit)
+        {
+            Some("Do not end method parameter with a number.".into())
+        } else {
+            None
+        }
+    }
+
+    fn length_message(&self) -> String {
+        format!(
+            "Method parameter must be at least {} characters long.",
+            self.min_name_length
+        )
     }
 }
+
+const CASE_MESSAGE: &str = "Only use lowercase characters for method parameter.";
 
 #[cfg(test)]
 mod tests {
@@ -300,7 +381,7 @@ mod tests {
                 path,
                 path,
                 Some(&source),
-                &[&super::MethodParameterName],
+                &[&super::MethodParameterName::default()],
                 &crate::config::ResolvedConfig::default(),
             );
             assert!(report.errors.is_empty(), "{row}: {:?}", report.errors);
@@ -581,5 +662,46 @@ mod tests {
         ] {
             assert!(found(source).is_empty(), "should not flag {source:?}");
         }
+    }
+
+    #[test]
+    fn configured_names_lengths_and_numbers() {
+        use super::MethodParameterName;
+        let cop = MethodParameterName {
+            min_name_length: 5,
+            allow_names_ending_in_numbers: false,
+            allowed_names: vec!["id".into()],
+            forbidden_names: vec!["value".into()],
+        };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(found("def f(id, other); end"), Vec::<String>::new());
+        assert_eq!(
+            found("def f(_value); end"),
+            ["Do not use value as a name for a method parameter."]
+        );
+        assert_eq!(
+            found("def f(abc); end"),
+            ["Method parameter must be at least 5 characters long."]
+        );
+        assert_eq!(
+            found("def f(param1); end"),
+            ["Do not end method parameter with a number."]
+        );
+        // The destructured parameter's "name" is `(arg :a)`, 8 characters.
+        let long = MethodParameterName {
+            min_name_length: 9,
+            ..MethodParameterName::default()
+        };
+        let found = crate::pipeline::lint_str_with(&[&long], "def f((a, b)); end");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].message,
+            "Method parameter must be at least 9 characters long."
+        );
     }
 }

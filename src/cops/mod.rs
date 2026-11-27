@@ -943,7 +943,7 @@ impl Registry {
                 Box::new(naming::MemoizedInstanceVariableName),
                 Box::new(naming::PredicateMethod),
                 Box::new(naming::RescuedExceptionsVariableName),
-                Box::new(naming::MethodParameterName),
+                Box::new(naming::MethodParameterName::default()),
                 Box::new(naming::VariableName),
                 Box::new(layout::LineLength::default()),
                 Box::new(layout::TrailingWhitespace::default()),

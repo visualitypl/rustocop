@@ -310,6 +310,9 @@ A list of strings, the same parameter of the cop in RuboCop.
   (`["define_method", "define_singleton_method"]`, the calls whose symbol
   names a method). `use_sorbet_sigs = true` checks only methods whose Sorbet
   `sig` returns `T::Boolean`.
+- `Naming/MethodParameterName`: `allowed_names` (`as at by cc db id if in io
+  ip of on os pp to`) and `forbidden_names` (none), with `min_name_length`
+  (3, a whole number) and `allow_names_ending_in_numbers` (`true`).
 
 ### `allowed_patterns`
 
