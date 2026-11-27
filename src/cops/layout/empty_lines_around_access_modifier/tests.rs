@@ -24,7 +24,7 @@ fn findings(source: &str) -> Vec<(u32, u32, bool)> {
         0,
         "{source:?}"
     );
-    let mut found: Vec<_> = lint_str_with(&[&EmptyLinesAroundAccessModifier], source)
+    let mut found: Vec<_> = lint_str_with(&[&EmptyLinesAroundAccessModifier::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -46,7 +46,7 @@ fn findings(source: &str) -> Vec<(u32, u32, bool)> {
 
 /// The single finding's correction, `None` when withheld.
 fn corrected(source: &str) -> Option<String> {
-    let found = correction_offenses(&EmptyLinesAroundAccessModifier, source);
+    let found = correction_offenses(&EmptyLinesAroundAccessModifier::default(), source);
     assert_eq!(found.len(), 1, "{source:?}");
     found[0].correction.as_ref()?;
     let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
@@ -354,7 +354,7 @@ fn run(table: &[Pinned], modifiers: &[&str]) -> usize {
                 } else {
                     let after = after.replace("%m", modifier);
                     assert_eq!(fixed.as_deref(), Some(after.as_str()), "{modifier} {line}");
-                    assert_correction(&EmptyLinesAroundAccessModifier, &source, &after);
+                    assert_correction(&EmptyLinesAroundAccessModifier::default(), &source, &after);
                 }
             }
             count += 1;
@@ -376,7 +376,7 @@ fn pinned_examples() {
 fn messages_name_the_modifier() {
     for modifier in MODIFIERS {
         let found = lint_str_with(
-            &[&EmptyLinesAroundAccessModifier],
+            &[&EmptyLinesAroundAccessModifier::default()],
             &format!("foo\n{modifier}\nbar\nclass A\n  {modifier}\n  x\nend\n"),
         );
         let messages: Vec<_> = found.iter().map(|o| o.message.as_str()).collect();
@@ -395,7 +395,7 @@ fn check(source: &str, expected: &[(u32, u32, bool)], after: Option<&str>) {
     if expected.len() == 1 {
         assert_eq!(corrected(source).as_deref(), after, "{source:?}");
         if let Some(after) = after {
-            assert_correction(&EmptyLinesAroundAccessModifier, source, after);
+            assert_correction(&EmptyLinesAroundAccessModifier::default(), source, after);
         }
     }
 }
@@ -580,11 +580,44 @@ fn state_is_built_per_source() {
 
 #[test]
 fn metadata_is_default_on_and_safe() {
-    let cop = EmptyLinesAroundAccessModifier;
+    let cop = EmptyLinesAroundAccessModifier::default();
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert!(cop.department_selection_enables());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
     assert!(cop.autocorrect_incompatible_with().is_empty());
+}
+
+#[test]
+fn only_before_style() {
+    let cop = EmptyLinesAroundAccessModifier { only_before: true };
+    let found = |source: &str| -> Vec<(u32, String)> {
+        crate::pipeline::lint_str_with(&[&cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.message))
+            .collect()
+    };
+    assert_eq!(
+        found("class A\n  def a; end\n\n  private\n  def b; end\nend\n"),
+        []
+    );
+    assert_eq!(
+        found("class A\n  def a; end\n\n  private\n\n  def b; end\nend\n"),
+        [(4, "Remove a blank line after `private`.".to_owned())]
+    );
+    assert_eq!(
+        found("class A\n  def a; end\n  private\n  def b; end\nend\n"),
+        [(3, "Keep a blank line before `private`.".to_owned())]
+    );
+    // `public` may have a blank line after it.
+    assert_eq!(
+        found("class A\n  def a; end\n\n  public\n\n  def b; end\nend\n"),
+        []
+    );
+    crate::cops::testing::assert_correction(
+        &cop,
+        "class A\n  def a; end\n\n  private\n\n  def b; end\nend\n",
+        "class A\n  def a; end\n\n  private\n  def b; end\nend\n",
+    );
 }

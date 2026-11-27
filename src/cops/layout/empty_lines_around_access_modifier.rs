@@ -1,8 +1,10 @@
 //! `Layout/EmptyLinesAroundAccessModifier` — a bare access modifier is
 //! surrounded by blank lines.
 //!
-//! Port of upstream's callbacks at the fixed `around` style over the parser
-//! AST that RuboCop builds from Prism. A bare `private`/`protected`/`public`/
+//! Port of upstream's callbacks over the parser AST that RuboCop builds from
+//! Prism, in the `around` style (the default) or `only_before`, which wants a
+//! blank line before the modifier and, after `private` or `protected`, none
+//! after it. A bare `private`/`protected`/`public`/
 //! `module_function` (no receiver, arguments or block, in a macro scope: the
 //! shared `layout::indentation_width::bare_access`) is checked unless the
 //! next statement starts on its line. It needs a blank previous line (comment
@@ -37,16 +39,38 @@ use ruby_prism::Node;
 
 use super::{empty_line_after_guard_clause::line_break_after, indentation_width::bare_access};
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct EmptyLinesAroundAccessModifier;
+#[derive(Default)]
+pub struct EmptyLinesAroundAccessModifier {
+    only_before: bool,
+}
 
 impl Cop for EmptyLinesAroundAccessModifier {
     fn name(&self) -> &'static str {
         "Layout/EmptyLinesAroundAccessModifier"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["around", "only_before"]),
+        };
+        &[STYLE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(EmptyLinesAroundAccessModifier {
+            only_before: values
+                .choice("enforced_style")
+                .map_or(self.only_before, |style| style == "only_before"),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -122,11 +146,32 @@ impl EmptyLinesAroundAccessModifier {
             .unwrap_or_default();
         let before_empty = previous_line_empty(file, first_line, state);
         let after_empty = next_line_empty(file, last_line, state);
-        if before_empty && after_empty {
+        let name = String::from_utf8_lossy(node.location().as_slice());
+        // `next_line_empty_and_exists?`.
+        let after_exists = after_empty && last_line + 1 != processed_line_count(file);
+        let expected = if self.only_before {
+            // `allowed_only_before_style?`: `private` and `protected` are
+            // fine before an unindented `end` and must not have a blank line
+            // after them.
+            let special = matches!(&*name, "private" | "protected");
+            if special && file.line_text(last_line + 1) == b"end" {
+                true
+            } else {
+                !(special && after_exists) && before_empty
+            }
+        } else {
+            before_empty && after_empty
+        };
+        if expected {
             return None;
         }
-        let name = String::from_utf8_lossy(node.location().as_slice());
-        let message = if state.block_start(first_line) || state.class_def(first_line) {
+        let message = if self.only_before {
+            if after_empty {
+                format!("Remove a blank line after `{name}`.")
+            } else {
+                format!("Keep a blank line before `{name}`.")
+            }
+        } else if state.block_start(first_line) || state.class_def(first_line) {
             format!("Keep a blank line after `{name}`.")
         } else {
             format!("Keep a blank line before and after `{name}`.")
@@ -136,20 +181,41 @@ impl EmptyLinesAroundAccessModifier {
         // or a `begin` in one.
         let block = cx.parent().is_some_and(plain_block);
         let insert_before = !before_empty && !(block && position.first && !position.last);
-        let insert_after = !after_empty && !(block && position.last);
+        let after_allowed = !(block && position.last);
+        let insert_after = !self.only_before && !after_empty && after_allowed;
+        // `only_before`: the first character of the next line goes, when that
+        // line reads as empty and exists.
+        let remove_after = self.only_before && after_allowed && after_exists;
         let (line, col) = file.line_col(start);
         Some(Offense {
             correction: cx
                 .corrections_requested()
                 .then(|| {
-                    correction(
+                    let insertion = correction(
                         file,
                         root,
                         first_line,
                         last_line,
                         insert_before,
                         insert_after,
-                    )
+                    );
+                    if !remove_after {
+                        return insertion;
+                    }
+                    let next = file.line_start(last_line + 1);
+                    let width = std::str::from_utf8(&file.bytes[next..])
+                        .ok()
+                        .and_then(|rest| rest.chars().next())
+                        .map_or(1, char::len_utf8);
+                    if next >= file.bytes.len() || file.literal_interior_at(root, next) {
+                        return None;
+                    }
+                    let mut edits = vec![(next..next + width, String::new())];
+                    if insert_before {
+                        let insertion = insertion?;
+                        edits.push((insertion.range, insertion.replacement));
+                    }
+                    Correction::from_edits(&file.bytes, edits)
                 })
                 .flatten(),
             cop: self.name(),

@@ -94,6 +94,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `Layout/FirstArrayElementIndentation` that of `Layout/ArrayAlignment`.
 - `Layout/CaseIndentation`: `"case"` (the default) or `"end"`, the keyword
   that `when` and `in` are as deep as.
+- `Layout/EmptyLinesAroundAccessModifier`: `"around"` (the default) or
+  `"only_before"`, which wants a blank line before a bare access modifier
+  and, after `private` or `protected`, none after it.
 - `Layout/FirstArgumentIndentation`:
   `"special_for_inner_method_call_in_parentheses"` (the default),
   `"special_for_inner_method_call"`, `"consistent"` or

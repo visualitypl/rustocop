@@ -1007,7 +1007,7 @@ impl Registry {
                 Box::new(layout::EmptyLineAfterMultilineCondition),
                 Box::new(layout::EmptyLinesAfterModuleInclusion),
                 Box::new(layout::EmptyLinesAroundAttributeAccessor),
-                Box::new(layout::EmptyLinesAroundAccessModifier),
+                Box::new(layout::EmptyLinesAroundAccessModifier::default()),
                 Box::new(layout::EmptyLinesAroundBeginBody),
                 Box::new(layout::EmptyLinesAroundBlockBody),
                 Box::new(layout::EmptyLinesAroundExceptionHandlingKeywords),
