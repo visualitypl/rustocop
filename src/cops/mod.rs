@@ -1001,7 +1001,7 @@ impl Registry {
                 Box::new(layout::LeadingCommentSpace::default()),
                 Box::new(layout::EmptyComment),
                 Box::new(layout::LeadingEmptyLines),
-                Box::new(layout::EndOfLine),
+                Box::new(layout::EndOfLine::default()),
                 Box::new(layout::EmptyLineAfterMagicComment),
                 Box::new(layout::EmptyLineAfterGuardClause),
                 Box::new(layout::EmptyLineAfterMultilineCondition),

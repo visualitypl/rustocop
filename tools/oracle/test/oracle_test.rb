@@ -3240,19 +3240,6 @@ class ConfigMismatchTest < Minitest::Test
     end
   end
 
-  def test_one_line_definition_allowance_only_matters_for_consecutive_one_liners
-    cop = "Layout/EmptyLineBetweenDefs"
-    config = { cop => DEFAULTS[cop].merge("AllowAdjacentOneLineDefs" => false) }
-    ["def a\nend\ndef b\nend\n", "class K\ndef a; end\ndef b\nend\nend\n",
-     "def a; end\nprivate\ndef b; end\n", "def a; end\n\ndef b; end\n"].each do |source|
-      assert_nil mismatch(cop, config, source).first, source
-    end
-    ["def a; end\ndef b; end\n", "class K\ndef a = x\ndef b = y\nend\n",
-     "class A; end; module B; end\n", "def a; end\n\n\ndef b; end\n"].each do |source|
-      assert_equal ["#{cop} AllowAdjacentOneLineDefs=false"], mismatch(cop, config, source).first, source
-    end
-  end
-
   def test_magic_directive_case_is_source_sensitive_not_a_blanket_nil_skip
     cop = 'Style/MagicCommentFormat'
     config = { cop => DEFAULTS[cop].merge('DirectiveCapitalization' => nil) }

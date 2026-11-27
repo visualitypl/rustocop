@@ -499,6 +499,11 @@ module Oracle
     # checks, not evidence that a snippet was linted.
     def expect(*, **, &block)
       @__example.helper_only = "assertion without source expectations"
+      # The only block of source expectations that is meant to fail.
+      if block && cop_class.cop_name == 'Layout/EndOfLine'
+        raise SkipExample, "skip: asserts that expect_no_offenses fails"
+      end
+
       instance_exec(&block) if block
       Blackhole.new
     end
@@ -702,9 +707,8 @@ end
 module RSpec
   # Layout/EndOfLine's `iso-8859-15` shared examples assert that a nested
   # `expect_no_offenses` fails (`raise_error(RSpec::Expectations::
-  # ExpectationNotMetError)`). Their recorded source keeps its `crlf`/`lf`
-  # configuration, so the detection oracle skips it like any custom-config
-  # example; they are replayed at the fixed style in Rust unit tests.
+  # ExpectationNotMetError)`): `expect` skips them (see `ExampleGroup#expect`),
+  # and Rust unit tests replay them.
   module Expectations
     class ExpectationNotMetError < StandardError; end
   end

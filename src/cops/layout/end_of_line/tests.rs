@@ -21,13 +21,13 @@ fn findings(source: &[u8]) -> Vec<(u32, u32)> {
         Path::new("example.rb"),
         Path::new("example.rb"),
         Some(source),
-        &[&EndOfLine],
+        &[&EndOfLine::default()],
         &ResolvedConfig::default(),
     );
     assert!(report.errors.is_empty(), "{source:?} {:?}", report.errors);
     let offenses = &report.result.offenses;
     assert!(
-        crate::pipeline::lint_str_with_corrections(&[&EndOfLine], "x = 1\r\n")
+        crate::pipeline::lint_str_with_corrections(&[&EndOfLine::default()], "x = 1\r\n")
             .iter()
             .all(|o| o.correction.is_none())
     );
@@ -161,10 +161,28 @@ fn lines_after_the_last_token_are_not_checked() {
 
 #[test]
 fn metadata_is_fixed_and_detection_only() {
-    let cop = EndOfLine;
+    let cop = EndOfLine::default();
     assert!(cop.default_enabled() && !cop.safe_fixes());
     assert!(cop.department_selection_enables());
     assert_eq!(cop.severity(), Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
+}
+
+#[test]
+fn crlf_style_wants_carriage_returns() {
+    let cop = EndOfLine { crlf: true };
+    let found = |source: &str| -> Vec<(u32, String)> {
+        crate::pipeline::lint_str_with(&[&cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.message))
+            .collect()
+    };
+    assert_eq!(found("x = 1\r\ny = 2\r\n"), []);
+    // A last line without any line break is fine.
+    assert_eq!(found("x = 1\r\ny = 2"), []);
+    assert_eq!(
+        found("x = 1\r\ny = 2\nz = 3\r\n"),
+        [(2, "Carriage return character missing.".to_owned())]
+    );
 }

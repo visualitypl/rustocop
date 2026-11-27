@@ -394,32 +394,6 @@ module Oracle
     end
   end
 
-  # The definition-spacing spec globally disallows adjacent one-liners. That
-  # option cannot affect pairs containing a multiline definition (or pairs
-  # already separated by exactly one blank). Keep those matching examples.
-  module AdjacentOneLineDefs
-    def self.match?(source)
-      require "prism"
-      lines = source.lines
-      candidate = ->(n) { n.is_a?(Prism::DefNode) || n.is_a?(Prism::ClassNode) || n.is_a?(Prism::ModuleNode) }
-      visit = lambda do |node|
-        if node.is_a?(Prism::StatementsNode)
-          relevant = node.body.each_cons(2).any? do |a, b|
-            next false unless [a, b].all? { |n| candidate.call(n) && n.location.start_line == n.location.end_line }
-
-            gap = lines[a.location.end_line...b.location.start_line - 1] || []
-            blanks = gap.map { |line| line.match?(/\A[[:space:]]*\z/) }
-            nonblank = blanks.index(false)
-            blanks.count(true) != 1 && !(nonblank && blanks.rindex(true) && blanks.rindex(true) > nonblank)
-          end
-          return true if relevant
-        end
-        node.compact_child_nodes.any? { |child| visit.call(child) }
-      end
-      visit.call(Prism.parse(source).value)
-    end
-  end
-
   # Ruby <=3.3 suppresses anonymous forwarding of captured method parameters
   # because of ruby-lang bug #20090; fixed Ruby 3.4 deliberately reports it.
   # Do not discard the entire older-version group: ordinary forwarding still
@@ -934,9 +908,6 @@ module Oracle
     "Layout/ExtraSpacing" => { "Enabled" => INERT },
     "Layout/EndAlignment" => {
       "EnforcedStyleAlignWith" => Relevant.new("keyword", InlineConditional)
-    },
-    "Layout/EmptyLineBetweenDefs" => {
-      "AllowAdjacentOneLineDefs" => Relevant.new(true, AdjacentOneLineDefs)
     },
     # The HashAlignment spec builds its config without the defaults. Only the
     # validator reads AllowMultipleStyles/Supported*; the cop's `case` on an

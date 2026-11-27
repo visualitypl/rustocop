@@ -97,6 +97,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Layout/EmptyLinesAroundAccessModifier`: `"around"` (the default) or
   `"only_before"`, which wants a blank line before a bare access modifier
   and, after `private` or `protected`, none after it.
+- `Layout/EndOfLine`: `"native"` (the default, `"lf"` on every platform
+  rustocop runs on), `"lf"` or `"crlf"`: the line ending that the first line
+  with another one is reported for.
 - `Layout/FirstArgumentIndentation`:
   `"special_for_inner_method_call_in_parentheses"` (the default),
   `"special_for_inner_method_call"`, `"consistent"` or

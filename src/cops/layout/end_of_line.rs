@@ -1,9 +1,11 @@
 //! `Layout/EndOfLine` — line endings follow the host platform.
 //!
-//! Fixed `EnforcedStyle: native`, which is `lf` on every host rustocop
-//! supports (`Platform.windows?` is false): the first raw line, split after
-//! each LF as Ruby's `each_line` does, that ends in CR or CR LF is reported
-//! at its first column, and only that one. Lines after the last token are
+//! `enforced_style` is `native` (the default), which is `lf` on every host
+//! rustocop supports (`Platform.windows?` is false), `lf` or `crlf`. In the
+//! `lf` style the first raw line, split after each LF as Ruby's `each_line`
+//! does, that ends in CR or CR LF is reported at its first column, and only
+//! that one; in the `crlf` style the first that does not end in CR LF, except
+//! a last line without any line break. Lines after the last token are
 //! not checked; without any token every raw line is, data section included.
 //!
 //! The last token follows the Prism token stream that RuboCop translates for
@@ -18,16 +20,38 @@
 //! normalizes line endings.
 use super::space_before_comment::{blank, bom_end};
 use crate::{
-    cops::Cop,
+    cops::{
+        Cop,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Offense, Severity},
     source::SourceFile,
 };
 
-pub struct EndOfLine;
+#[derive(Default)]
+pub struct EndOfLine {
+    crlf: bool,
+}
 
 impl Cop for EndOfLine {
     fn name(&self) -> &'static str {
         "Layout/EndOfLine"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["native", "lf", "crlf"]),
+        };
+        &[STYLE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(EndOfLine {
+            crlf: values
+                .choice("enforced_style")
+                .map_or(self.crlf, |style| style == "crlf"),
+        }))
     }
 
     fn check_parse(
@@ -43,12 +67,21 @@ impl Cop for EndOfLine {
             if line > last {
                 return;
             }
-            if text.ends_with(b"\r") || text.ends_with(b"\r\n") {
+            let message = if !self.crlf {
+                (text.ends_with(b"\r") || text.ends_with(b"\r\n"))
+                    .then_some("Carriage return character detected.")
+            } else {
+                // `unimportant_missing_cr?`: the last line, with no line
+                // break at all, is the only line without one.
+                (!text.ends_with(b"\r\n") && text.ends_with(b"\n"))
+                    .then_some("Carriage return character missing.")
+            };
+            if let Some(message) = message {
                 out.push(Offense {
                     correction: None,
                     cop: self.name(),
                     severity: Severity::Convention,
-                    message: "Carriage return character detected.".into(),
+                    message: message.into(),
                     line,
                     end_line: line,
                     col: 1,
