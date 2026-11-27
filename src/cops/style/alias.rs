@@ -1,14 +1,37 @@
-//! `Style/Alias` — fixed `prefer_alias`, with source-proven safe edits.
+//! `Style/Alias`, with `EnforcedStyle` `prefer_alias` (the default) or
+//! `prefer_alias_method`.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{self, Setting, Values},
+    },
     offense::{Correction, Offense, single_line},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct Alias;
+#[derive(Default)]
+pub struct Alias {
+    prefer_alias_method: bool,
+}
 impl Cop for Alias {
     fn name(&self) -> &'static str {
         "Style/Alias"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: settings::Kind::Choice(&["prefer_alias", "prefer_alias_method"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Alias {
+            prefer_alias_method: values
+                .choice("enforced_style")
+                .map_or(self.prefer_alias_method, |style| {
+                    style == "prefer_alias_method"
+                }),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -21,7 +44,8 @@ impl Cop for Alias {
         out: &mut Vec<Offense>,
     ) {
         if let Some(call) = node.as_call_node() {
-            if call.receiver().is_some()
+            if self.prefer_alias_method
+                || call.receiver().is_some()
                 || call.name().as_slice() != b"alias_method"
                 || super::accessors::literal_block(&call)
                 || scope(cx) == Scope::Dynamic
@@ -73,7 +97,7 @@ impl Cop for Alias {
             {
                 return;
             }
-            if scope(cx) == Scope::Dynamic {
+            if self.prefer_alias_method || scope(cx) == Scope::Dynamic {
                 let keyword = alias.keyword_loc();
                 report(
                     self,
@@ -308,7 +332,7 @@ mod tests {
                 format!("Use `alias ala bala` instead of `{}`.", before.trim())
             );
             assert!(found[0].correction.is_none());
-            assert_correction(&Alias, before, after);
+            assert_correction(&Alias::default(), before, after);
         }
     }
     #[test]
@@ -379,5 +403,70 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+    #[test]
+    fn prefer_alias_method_reports_every_alias() {
+        let cop = Alias {
+            prefer_alias_method: true,
+        };
+        let found = |source: &str| {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect::<Vec<_>>()
+        };
+        let msg = "Use `alias_method` instead of `alias`.".to_string();
+        assert_eq!(
+            found(
+                "class C
+  alias foo bar
+end
+"
+            ),
+            [(2, 3, msg.clone())]
+        );
+        assert_eq!(
+            found(
+                "alias :foo :bar
+"
+            ),
+            [(1, 1, msg)]
+        );
+        assert!(
+            found(
+                "class C
+  alias_method :foo, :bar
+end
+"
+            )
+            .is_empty()
+        );
+        assert!(
+            found(
+                "def f
+  alias foo bar
+end
+"
+            )
+            .is_empty()
+        );
+        assert!(
+            found(
+                "alias $a $b
+"
+            )
+            .is_empty()
+        );
+        assert_correction(
+            &cop,
+            "class C
+  alias foo bar
+end
+",
+            "class C
+  alias_method :foo, :bar
+end
+",
+        );
     }
 }

@@ -669,7 +669,7 @@ impl Registry {
                 Box::new(style::MethodDefParentheses),
                 Box::new(style::AmbiguousEndlessMethodDefinition),
                 Box::new(style::DefWithParentheses),
-                Box::new(style::Alias),
+                Box::new(style::Alias::default()),
                 Box::new(style::OneClassPerFile),
                 Box::new(style::StaticClass),
                 Box::new(style::OpenStructUse),

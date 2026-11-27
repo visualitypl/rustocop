@@ -109,6 +109,7 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `"no_space"` or `"compact"` (spaces, except between the braces of nested
   hashes: `{ a: { b: 1 }}`). With `"no_space"`, `Layout/SpaceAfterComma`
   accepts a comma right before `}`, as in RuboCop.
+- `Style/Alias`: `"prefer_alias"` (the default) or `"prefer_alias_method"`.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
 - `Style/StringLiterals`: `"double_quotes"` (the default) or
