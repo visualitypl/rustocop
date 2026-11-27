@@ -1,14 +1,71 @@
-//! `Style/SymbolProc` — fixed-default `&:method` for single-call blocks.
+//! `Style/SymbolProc` — `&:method` for single-call blocks, except for the
+//! `allowed_methods` and `allowed_patterns` the block is passed to, calls
+//! with arguments (`allow_methods_with_arguments`) and blocks with comments
+//! (`allow_comments`).
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
+use regex::bytes::Regex;
 use ruby_prism::Node;
-pub struct SymbolProc;
+pub struct SymbolProc {
+    allowed_methods: Vec<String>,
+    allowed_patterns: Vec<Regex>,
+    allow_methods_with_arguments: bool,
+    allow_comments: bool,
+}
+impl Default for SymbolProc {
+    fn default() -> Self {
+        SymbolProc {
+            allowed_methods: vec!["define_method".to_owned()],
+            allowed_patterns: Vec::new(),
+            allow_methods_with_arguments: false,
+            allow_comments: false,
+        }
+    }
+}
 impl Cop for SymbolProc {
     fn name(&self) -> &'static str {
         "Style/SymbolProc"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: [Setting; 4] = [
+            Setting {
+                name: "allowed_methods",
+                kind: Kind::Strings,
+            },
+            Setting {
+                name: "allowed_patterns",
+                kind: Kind::Patterns,
+            },
+            Setting {
+                name: "allow_methods_with_arguments",
+                kind: Kind::Flag,
+            },
+            Setting {
+                name: "allow_comments",
+                kind: Kind::Flag,
+            },
+        ];
+        &SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SymbolProc {
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map_or_else(|| self.allowed_methods.clone(), <[String]>::to_vec),
+            allowed_patterns: values
+                .patterns("allowed_patterns")
+                .map_or_else(|| self.allowed_patterns.clone(), <[Regex]>::to_vec),
+            allow_methods_with_arguments: values
+                .flag("allow_methods_with_arguments")
+                .unwrap_or(self.allow_methods_with_arguments),
+            allow_comments: values.flag("allow_comments").unwrap_or(self.allow_comments),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -25,45 +82,63 @@ impl Cop for SymbolProc {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let (params, body, start, dispatch, literal) = if let Some(block) = node.as_block_node() {
-            let Some(parent) = cx.parent() else { return };
-            let name = if let Some(call) = parent.as_call_node() {
-                if call.name().as_slice() == b"define_method"
-                    || call.receiver().is_some_and(|r| {
+        // The dispatch's method name, whether it has arguments, and where the
+        // parser's block node starts (at its call).
+        let (params, body, start, dispatch, literal, arguments, parser_start) =
+            if let Some(block) = node.as_block_node() {
+                let Some(parent) = cx.parent() else { return };
+                let (name, arguments) = if let Some(call) = parent.as_call_node() {
+                    if call.receiver().is_some_and(|r| {
                         (r.as_hash_node().is_some()
                             && matches!(call.name().as_slice(), b"select" | b"reject"))
                             || (r.as_array_node().is_some()
                                 && matches!(call.name().as_slice(), b"min" | b"max"))
-                    })
-                {
+                    }) {
+                        return;
+                    }
+                    (
+                        String::from_utf8_lossy(call.name().as_slice()).into_owned(),
+                        call.arguments().is_some(),
+                    )
+                } else if let Some(call) = parent.as_super_node() {
+                    ("super".to_owned(), call.arguments().is_some())
+                } else if parent.as_forwarding_super_node().is_some() {
+                    ("super".to_owned(), false)
+                } else {
                     return;
-                }
-                String::from_utf8_lossy(call.name().as_slice()).into_owned()
-            } else if parent.as_super_node().is_some()
-                || parent.as_forwarding_super_node().is_some()
-            {
-                "super".to_owned()
+                };
+                (
+                    block.parameters(),
+                    block.body(),
+                    block.opening_loc().start_offset(),
+                    name,
+                    false,
+                    arguments,
+                    parent.location().start_offset(),
+                )
+            } else if let Some(lambda) = node.as_lambda_node() {
+                (
+                    lambda.parameters(),
+                    lambda.body(),
+                    node.location().start_offset(),
+                    "lambda".to_owned(),
+                    true,
+                    false,
+                    node.location().start_offset(),
+                )
             } else {
                 return;
             };
-            (
-                block.parameters(),
-                block.body(),
-                block.opening_loc().start_offset(),
-                name,
-                false,
-            )
-        } else if let Some(lambda) = node.as_lambda_node() {
-            (
-                lambda.parameters(),
-                lambda.body(),
-                node.location().start_offset(),
-                "lambda".to_owned(),
-                true,
-            )
-        } else {
+        // `allowed_method_name?` and `allow_if_method_has_argument?`.
+        if self.allowed_methods.iter().any(|m| *m == dispatch)
+            || self
+                .allowed_patterns
+                .iter()
+                .any(|p| p.is_match(dispatch.as_bytes()))
+            || (self.allow_methods_with_arguments && arguments)
+        {
             return;
-        };
+        }
         let Some([param]) = parameter_names::<1>(params, false) else {
             return;
         };
@@ -81,6 +156,16 @@ impl Cop for SymbolProc {
         let method = String::from_utf8_lossy(call.name().as_slice());
         let (line, col) = file.line_col(start);
         let end_line = file.last_line_of(node.location());
+        // `allow_comments?`: a comment from the block's first line up to its
+        // closing line, unless it is a directive that disables this cop.
+        if self.allow_comments {
+            let lines = file.line_of(parser_start)..end_line;
+            if file.has_comment_in_lines(lines.clone())
+                && !file.comments_contain_disables(self.name(), lines)
+            {
+                return;
+            }
+        }
         let message = if literal {
             let original = if line == end_line {
                 format!("`{}`", String::from_utf8_lossy(node.location().as_slice()))
@@ -366,5 +451,30 @@ mod tests {
         ] {
             assert!(offenses(s).is_empty(), "{s}");
         }
+    }
+
+    #[test]
+    fn configured_allowances() {
+        use super::SymbolProc;
+        let cop = |f: fn(&mut SymbolProc)| {
+            let mut cop = SymbolProc::default();
+            f(&mut cop);
+            cop
+        };
+        let found =
+            |cop: &SymbolProc, source: &str| crate::pipeline::lint_str_with(&[cop], source).len();
+        let allowed = cop(|c| c.allowed_methods = vec!["respond_to".into(), "super".into()]);
+        assert_eq!(found(&allowed, "respond_to { |f| f.html }"), 0);
+        assert_eq!(found(&allowed, "def x; super { |f| f.html }; end"), 0);
+        assert_eq!(found(&allowed, "define_method(:x) { |f| f.html }"), 1);
+        let patterns =
+            cop(|c| c.allowed_patterns = vec![regex::bytes::Regex::new("^each").unwrap()]);
+        assert_eq!(found(&patterns, "each_batch { |f| f.html }"), 0);
+        let arguments = cop(|c| c.allow_methods_with_arguments = true);
+        assert_eq!(found(&arguments, "foo(1) { |f| f.html }"), 0);
+        assert_eq!(found(&arguments, "foo { |f| f.html }"), 1);
+        let comments = cop(|c| c.allow_comments = true);
+        assert_eq!(found(&comments, "foo do |f| # why\n  f.html\nend\n"), 0);
+        assert_eq!(found(&comments, "foo do |f|\n  f.html\nend # after\n"), 1);
     }
 }

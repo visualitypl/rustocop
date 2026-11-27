@@ -903,7 +903,7 @@ impl Registry {
                 Box::new(style::SlicingWithRange),
                 Box::new(style::WordArray::default()),
                 Box::new(style::SymbolArray::default()),
-                Box::new(style::SymbolProc),
+                Box::new(style::SymbolProc::default()),
                 Box::new(style::TallyMethod),
                 Box::new(style::Sample),
                 Box::new(style::LineEndConcatenation),

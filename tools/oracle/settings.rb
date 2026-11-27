@@ -1038,7 +1038,8 @@ module Oracle
     "Lint/DuplicateMethods" => { "DelegatingMethods" => ["delegate"] },
     # The AllowedMethods mixin's `cop_config.fetch('AllowedMethods', [])`.
     "Lint/SafeNavigationChain" => { "AllowedMethods" => [] },
-    "Naming/PredicatePrefix" => { "AllowedMethods" => [] }
+    "Naming/PredicatePrefix" => { "AllowedMethods" => [] },
+    "Style/SymbolProc" => { "AllowedMethods" => [] }
   }.freeze
 
   # Keys that never change which offenses a cop reports.

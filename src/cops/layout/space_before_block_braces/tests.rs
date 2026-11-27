@@ -247,7 +247,7 @@ fn upstream_incompatible_companions_take_precedence_only_when_they_edit() {
     // SymbolProc's edits are unsafe: a safe pass (this seam) does not apply
     // them, so they defer nothing.
     let found = crate::pipeline::lint_str_with_corrections(
-        &[&SpaceBeforeBlockBraces::default(), &SymbolProc],
+        &[&SpaceBeforeBlockBraces::default(), &SymbolProc::default()],
         "a.map{ |x| x.to_s }\n",
     );
     assert!(found.iter().any(|o| o.cop == COP && o.correction.is_some()));

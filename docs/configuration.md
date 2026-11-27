@@ -314,6 +314,11 @@ A list of strings, the same parameter of the cop in RuboCop.
   `sig` returns `T::Boolean`.
 - `Lint/SafeNavigationChain`: `allowed_methods` (`present? blank? presence try
   try! in?`), methods that may follow `&.` like those `nil` answers.
+- `Style/SymbolProc`: `allowed_methods` (`["define_method"]`) and
+  `allowed_patterns` (regular expressions), the methods whose blocks are left
+  alone, also `super` and `lambda`; `allow_methods_with_arguments` and
+  `allow_comments` (both `false`) leave a block alone when its method has
+  arguments, or when it holds a comment.
 - `Naming/MethodParameterName`: `allowed_names` (`as at by cc db id if in io
   ip of on os pp to`) and `forbidden_names` (none), with `min_name_length`
   (3, a whole number) and `allow_names_ending_in_numbers` (`true`).
