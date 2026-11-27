@@ -1,6 +1,14 @@
-//! `Style/FormatStringToken` — fixed annotated, aggressive, maximum one unnamed token.
+//! `Style/FormatStringToken` — format tokens in the `enforced_style`
+//! (`annotated`, the default, `template` or `unannotated`), with up to
+//! `max_unannotated_placeholders_allowed` (1) unannotated tokens accepted,
+//! every string checked (`mode = "aggressive"`) or only the format strings of
+//! `format`, `sprintf`, `printf` and `%` (`"conservative"`), and the strings
+//! inside the calls `allowed_methods` and `allowed_patterns` name left alone.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -67,10 +75,172 @@ fn format_context(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
                 .is_some_and(|c| typical(&c, d))
     })
 }
-pub struct FormatStringToken;
+/// `EnforcedStyle`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    Annotated,
+    Template,
+    Unannotated,
+}
+
+impl Style {
+    fn text(self) -> &'static str {
+        match self {
+            Style::Annotated => "annotated tokens (like `%<foo>s`)",
+            Style::Template => "template tokens (like `%{foo}`)",
+            Style::Unannotated => "unannotated tokens (like `%s`)",
+        }
+    }
+}
+
+pub struct FormatStringToken {
+    style: Style,
+    /// `MaxUnannotatedPlaceholdersAllowed`.
+    max_unannotated: usize,
+    /// `Mode: conservative`.
+    conservative: bool,
+    allowed_methods: Vec<String>,
+    allowed_patterns: Vec<Regex>,
+}
+
+impl Default for FormatStringToken {
+    fn default() -> Self {
+        FormatStringToken {
+            style: Style::Annotated,
+            max_unannotated: 1,
+            conservative: false,
+            allowed_methods: Vec::new(),
+            allowed_patterns: Vec::new(),
+        }
+    }
+}
+
+/// A `FormatSequence` of RuboCop's `Utils::FormatString`, split from a token
+/// that `TOKENS` matched: its flags (with any after the name), width,
+/// precision (without its `.`), name and type (none for a template).
+struct Sequence {
+    style: Style,
+    flags: String,
+    width: String,
+    precision: String,
+    name: Option<String>,
+    kind: Option<u8>,
+}
+
+const FLAG: &str = r"(?:[ #0+\-]|[0-9]+\$)";
+const NUMBER: &str = r"(?:[0-9]+|\*(?:[0-9]+\$)?|\#\{[^\n]*?\})";
+
+/// `SEQUENCE`'s typed alternatives, anchored, with Ruby's preferences.
+static TYPED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?-u)\A%(?P<flags>{FLAG}*)(?:(?P<w1>{NUMBER})?(?:\.(?P<p1>{NUMBER}?))?(?:<(?P<n1>[A-Za-z0-9_]+)>)?|(?P<w2>{NUMBER})?<(?P<n2>[A-Za-z0-9_]+)>(?:\.(?P<p2>{NUMBER}?))?|<(?P<n3>[A-Za-z0-9_]+)>(?P<more>{FLAG}*)(?P<w3>{NUMBER})?(?:\.(?P<p3>{NUMBER}?))?)(?P<kind>[bBdiouxXeEfgGaAcps])\z"
+    ))
+    .unwrap()
+});
+
+/// `SEQUENCE`'s template alternative, anchored: flags not ending in `#`
+/// right before the name, which Ruby's `(?<!\#)` rejects.
+static TEMPLATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?-u)\A%(?:(?P<f1>{FLAG}*)(?P<w>{NUMBER})(?:\.(?P<p1>{NUMBER}?))?|(?P<f2>{FLAG}*)\.(?P<p2>{NUMBER}?)|(?P<f3>(?:{FLAG}*(?:[ 0+\-]|[0-9]+\$))?))\{{(?P<name>[A-Za-z0-9_]+)\}}\z"
+    ))
+    .unwrap()
+});
+
+impl Sequence {
+    fn parse(token: &[u8]) -> Option<Sequence> {
+        let text = |caps: &regex::bytes::Captures<'_>, names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| caps.name(name))
+                .map(|m| String::from_utf8_lossy(m.as_bytes()).into_owned())
+        };
+        let (flags, width, precision, name, kind) = if token.ends_with(b"}")
+            && let Some(caps) = TEMPLATE.captures(token)
+        {
+            (
+                text(&caps, &["f1", "f2", "f3"]).unwrap_or_default(),
+                text(&caps, &["w"]).unwrap_or_default(),
+                text(&caps, &["p1", "p2"]).unwrap_or_default(),
+                text(&caps, &["name"]),
+                None,
+            )
+        } else {
+            let caps = TYPED.captures(token)?;
+            (
+                text(&caps, &["flags"]).unwrap_or_default()
+                    + &text(&caps, &["more"]).unwrap_or_default(),
+                text(&caps, &["w1", "w2", "w3"]).unwrap_or_default(),
+                text(&caps, &["p1", "p2", "p3"]).unwrap_or_default(),
+                text(&caps, &["n1", "n2", "n3"]),
+                caps.name("kind").map(|m| m.as_bytes()[0]),
+            )
+        };
+        let style = match &name {
+            Some(_) if token.contains(&b'<') => Style::Annotated,
+            Some(_) if token.contains(&b'{') => Style::Template,
+            _ => Style::Unannotated,
+        };
+        Some(Sequence {
+            style,
+            flags,
+            width,
+            precision,
+            name,
+            kind,
+        })
+    }
+}
+
 impl Cop for FormatStringToken {
     fn name(&self) -> &'static str {
         "Style/FormatStringToken"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["annotated", "template", "unannotated"]),
+        };
+        const MAX: Setting = Setting {
+            name: "max_unannotated_placeholders_allowed",
+            kind: Kind::Size,
+        };
+        const MODE: Setting = Setting {
+            name: "mode",
+            kind: Kind::Choice(&["aggressive", "conservative"]),
+        };
+        const ALLOWED_METHODS: Setting = Setting {
+            name: "allowed_methods",
+            kind: Kind::Strings,
+        };
+        const ALLOWED_PATTERNS: Setting = Setting {
+            name: "allowed_patterns",
+            kind: Kind::Patterns,
+        };
+        &[STYLE, MAX, MODE, ALLOWED_METHODS, ALLOWED_PATTERNS]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(FormatStringToken {
+            style: match values.choice("enforced_style") {
+                Some("template") => Style::Template,
+                Some("unannotated") => Style::Unannotated,
+                Some(_) => Style::Annotated,
+                None => self.style,
+            },
+            max_unannotated: values
+                .count("max_unannotated_placeholders_allowed")
+                .unwrap_or(self.max_unannotated),
+            conservative: values
+                .choice("mode")
+                .map_or(self.conservative, |mode| mode == "conservative"),
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map_or_else(|| self.allowed_methods.clone(), <[String]>::to_vec),
+            allowed_patterns: values
+                .patterns("allowed_patterns")
+                .map_or_else(|| self.allowed_patterns.clone(), <[Regex]>::to_vec),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -99,12 +269,15 @@ impl Cop for FormatStringToken {
                         | Node::InterpolatedRegularExpressionNode { .. }
                 )
             })
+            || self.in_allowed_method(node, cx)
         {
             return;
         }
         let content = string.content_loc();
         let bytes = content.as_slice();
         let context = direct_context(node, cx);
+        // `collect_detections`, without the sequences `allowed_string?`
+        // accepts.
         let detections: Vec<_> = TOKENS
             .captures_iter(bytes)
             .filter_map(|caps| {
@@ -112,62 +285,106 @@ impl Cop for FormatStringToken {
                 if token.as_bytes() == b"%%" {
                     return None;
                 }
-                let template = caps.name("template");
-                let named = template.is_some()
-                    || ["name_after", "name_middle", "name_before"]
-                        .iter()
-                        .any(|name| caps.name(name).is_some());
-                let annotated = named && token.as_bytes().contains(&b'<');
-                (template.is_some() || annotated || context).then_some((
-                    token,
-                    template.is_some(),
-                    annotated,
-                ))
+                let sequence = Sequence::parse(token.as_bytes())?;
+                let allowed =
+                    (sequence.style == Style::Unannotated || self.conservative) && !context;
+                (!allowed).then_some((token.start()..token.end(), sequence))
             })
             .collect();
-        if detections.len() <= 1 && detections.iter().all(|(_, t, a)| !t && !a) {
+        if detections.is_empty() || self.allowed_unannotated(&detections) {
             return;
         }
-        for (token, template, annotated) in detections {
-            if annotated {
+        for (range, sequence) in detections {
+            if sequence.style == self.style || !self.correctable(sequence.kind) {
                 continue;
             }
-            let start = content.start_offset() + token.start();
-            let end = content.start_offset() + token.end();
+            let start = content.start_offset() + range.start;
+            let end = content.start_offset() + range.end;
             let (line, col) = file.line_col(start);
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
                 message: format!(
-                    "Prefer annotated tokens (like `%<foo>s`) over {}.",
-                    if template {
-                        "template tokens (like `%{foo}`)"
-                    } else {
-                        "unannotated tokens (like `%s`)"
-                    }
+                    "Prefer {} over {}.",
+                    self.style.text(),
+                    sequence.style.text()
                 ),
                 line,
                 col,
                 end_line: file.line_of(end.saturating_sub(1)),
-                correction: (cx.corrections_requested() && template && format_context(node, cx))
-                    .then(|| correction(file, start..end))
+                correction: (cx.corrections_requested() && format_context(node, cx))
+                    .then(|| self.correction(&sequence, start..end))
                     .flatten(),
             });
         }
     }
 }
-/// RuboCop's correction of a template token to the annotated style:
-/// `%-10{foo}` becomes `%<foo>-10s`.
-fn correction(file: &SourceFile, range: std::ops::Range<usize>) -> Option<Correction> {
-    let token = std::str::from_utf8(&file.bytes[range.clone()]).ok()?;
-    let (flags, name) = token
-        .strip_prefix('%')?
-        .strip_suffix('}')?
-        .split_once('{')?;
-    Some(Correction {
-        range,
-        replacement: format!("%<{name}>{flags}s"),
-    })
+
+impl FormatStringToken {
+    /// `use_allowed_method?`: the nearest parser `send` around the string
+    /// (not `csend`, and not a call whose block holds the string).
+    fn in_allowed_method(&self, node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
+        if self.allowed_methods.is_empty() && self.allowed_patterns.is_empty() {
+            return false;
+        }
+        let mut child = node.location().start_offset()..node.location().end_offset();
+        for ancestor in cx.ancestors() {
+            if let Some(call) = ancestor.as_call_node()
+                && !call.is_safe_navigation()
+                && !call.block().is_some_and(|block| {
+                    let loc = block.location();
+                    block.as_block_node().is_some()
+                        && (loc.start_offset(), loc.end_offset()) == (child.start, child.end)
+                })
+            {
+                let name = call.name().as_slice();
+                return self.allowed_methods.iter().any(|m| m.as_bytes() == name)
+                    || self.allowed_patterns.iter().any(|p| p.is_match(name));
+            }
+            child = ancestor.location().start_offset()..ancestor.location().end_offset();
+        }
+        false
+    }
+
+    /// `correctable_sequence?`.
+    fn correctable(&self, kind: Option<u8>) -> bool {
+        kind == Some(b's') || matches!(self.style, Style::Annotated | Style::Unannotated)
+    }
+
+    /// `allowed_unannotated?`.
+    fn allowed_unannotated(&self, detections: &[(std::ops::Range<usize>, Sequence)]) -> bool {
+        if !detections
+            .iter()
+            .all(|(_, s)| s.style == Style::Unannotated)
+        {
+            return false;
+        }
+        detections.len() <= self.max_unannotated
+            || detections.iter().any(|(_, s)| !self.correctable(s.kind))
+    }
+
+    /// `autocorrect_sequence`.
+    fn correction(&self, sequence: &Sequence, range: std::ops::Range<usize>) -> Option<Correction> {
+        let name = sequence.name.as_ref()?;
+        let Sequence {
+            flags,
+            width,
+            precision,
+            ..
+        } = sequence;
+        let replacement = match self.style {
+            Style::Unannotated => return None,
+            Style::Annotated => {
+                let kind = match sequence.style {
+                    Style::Template => 's',
+                    _ => char::from(sequence.kind?),
+                };
+                format!("%<{name}>{flags}{width}{precision}{kind}")
+            }
+            Style::Template => format!("%{flags}{width}{precision}{{{name}}}"),
+        };
+        Some(Correction { range, replacement })
+    }
 }
 
 #[cfg(test)]
@@ -179,7 +396,7 @@ mod tests {
     fn offenses(s: &str) -> Vec<Offense> {
         lint_str(s)
             .into_iter()
-            .filter(|o| o.cop == FormatStringToken.name())
+            .filter(|o| o.cop == FormatStringToken::default().name())
             .collect()
     }
     #[test]
@@ -284,7 +501,7 @@ mod tests {
             ),
             ("format(%q[%{a}], a: 1)", "format(%q[%<a>s], a: 1)"),
         ] {
-            assert_correction(&FormatStringToken, before, after);
+            assert_correction(&FormatStringToken::default(), before, after);
         }
     }
     #[test]
@@ -312,7 +529,7 @@ mod tests {
                 "{ bar: format('%<foo>s', foo: 'foo') }\n",
             ),
         ] {
-            assert_correction(&FormatStringToken, before, after);
+            assert_correction(&FormatStringToken::default(), before, after);
         }
     }
     #[test]
@@ -343,7 +560,7 @@ mod tests {
             "foo('%{bar}')",
             "'%{foo}'",
         ] {
-            let o = correction_offenses(&FormatStringToken, s);
+            let o = correction_offenses(&FormatStringToken::default(), s);
             assert!(!o.is_empty(), "{s}");
             assert!(o.iter().all(|o| o.correction.is_none()), "{s}");
         }
@@ -363,7 +580,7 @@ mod tests {
         ] {
             let before = format!("format('{format}', x: 1, y: 2)");
             let after = before.replace("%{x}", "%<x>s").replace("%{y}", "%<y>s");
-            assert_correction(&FormatStringToken, &before, &after);
+            assert_correction(&FormatStringToken::default(), &before, &after);
         }
     }
     #[test]
@@ -388,5 +605,86 @@ mod tests {
         ] {
             assert!(offenses(s).is_empty(), "{s}");
         }
+    }
+
+    fn styled(cop: &FormatStringToken, source: &str) -> Vec<(u32, String)> {
+        crate::pipeline::lint_str_with(&[cop], source)
+            .into_iter()
+            .map(|o| (o.col, o.message))
+            .collect()
+    }
+
+    #[test]
+    fn template_and_unannotated_styles() {
+        use crate::cops::testing::assert_correction;
+        let template = FormatStringToken {
+            style: Style::Template,
+            ..FormatStringToken::default()
+        };
+        assert_eq!(styled(&template, "format('%{a} %{b}', a: 1, b: 2)\n"), []);
+        assert_eq!(
+            styled(&template, "format('%<a>s', a: 1)\n"),
+            [(
+                9,
+                "Prefer template tokens (like `%{foo}`) over annotated tokens (like `%<foo>s`)."
+                    .to_owned()
+            )]
+        );
+        // Not correctable to a template: another type than `s`.
+        assert_eq!(styled(&template, "format('%<a>d', a: 1)\n"), []);
+        assert_correction(
+            &template,
+            "format('%<a>-5s', a: 1)\n",
+            "format('%-5{a}', a: 1)\n",
+        );
+        let unannotated = FormatStringToken {
+            style: Style::Unannotated,
+            ..FormatStringToken::default()
+        };
+        assert_eq!(
+            styled(&unannotated, "format('%{a}', a: 1)\n"),
+            [(
+                9,
+                "Prefer unannotated tokens (like `%s`) over template tokens (like `%{foo}`)."
+                    .to_owned()
+            )]
+        );
+        // RuboCop drops a template's `.` before its precision.
+        assert_correction(
+            &FormatStringToken::default(),
+            "format('%.2{a}', a: 1)\n",
+            "format('%<a>2s', a: 1)\n",
+        );
+    }
+
+    #[test]
+    fn placeholders_mode_and_allowed_methods() {
+        let source = "format('%s %s', a, b)\n";
+        assert_eq!(styled(&FormatStringToken::default(), source).len(), 2);
+        let two = FormatStringToken {
+            max_unannotated: 2,
+            ..FormatStringToken::default()
+        };
+        assert_eq!(styled(&two, source), []);
+        let conservative = FormatStringToken {
+            conservative: true,
+            ..FormatStringToken::default()
+        };
+        assert_eq!(styled(&conservative, "puts '%{a}'\n"), []);
+        assert_eq!(
+            styled(&FormatStringToken::default(), "puts '%{a}'\n").len(),
+            1
+        );
+        let allowed = FormatStringToken {
+            allowed_methods: vec!["redirect".into()],
+            ..FormatStringToken::default()
+        };
+        assert_eq!(styled(&allowed, "redirect('%{a}')\n"), []);
+        assert_eq!(styled(&allowed, "redirect(x) { '%{a}' }\n").len(), 1);
+        let pattern = FormatStringToken {
+            allowed_patterns: vec![Regex::new("^redir").unwrap()],
+            ..FormatStringToken::default()
+        };
+        assert_eq!(styled(&pattern, "redirect('%{a}')\n"), []);
     }
 }

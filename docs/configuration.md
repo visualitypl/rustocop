@@ -402,6 +402,13 @@ A list of strings, the same parameter of the cop in RuboCop.
   and `allowed_patterns` (none): the blocks of these methods are left alone.
   A `->` literal is `lambda` and a `super` call is `super`, as in RuboCop, so
   without `"lambda"` in the list a multi-line `-> { }` is reported too.
+- `Style/FormatStringToken`: `allowed_methods` and `allowed_patterns` (both
+  empty): the strings inside a call of these methods (the nearest one around
+  the string) are left alone. Its other settings are `enforced_style`
+  (`"annotated"`, the default, `"template"` or `"unannotated"`),
+  `max_unannotated_placeholders_allowed` (1, a whole number from 0) and
+  `mode` (`"aggressive"`, the default, or `"conservative"`, which checks
+  only the format strings of `format`, `sprintf`, `printf` and `%`).
 - `Naming/MethodParameterName`: `allowed_names` (`as at by cc db id if in io
   ip of on os pp to`) and `forbidden_names` (none), with `min_name_length`
   (3, a whole number) and `allow_names_ending_in_numbers` (`true`).

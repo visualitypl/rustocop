@@ -38,7 +38,8 @@ module FixedPolicy
       case kind
       when "count" then value if value.is_a?(Integer) && value.positive?
       when "size" then value if value.is_a?(Integer) && !value.negative?
-      when "choice" then value if choices.include?(value)
+      # A cop reads a style with `to_sym`, so a spec may give a symbol.
+      when "choice" then value.to_s if (value.is_a?(String) || value.is_a?(Symbol)) && choices.include?(value.to_s)
       when "choices"
         value if Array(value).any? && Array(value).all? { |entry| choices.include?(entry) }
       # Cops test these for truthiness: an unset key is off.

@@ -747,35 +747,6 @@ module Oracle
     end
   end
 
-  # Threshold differences matter only for entirely unnamed detections in a
-  # direct formatter argument. Named sequences and non-format data do not read
-  # this threshold. Use the pinned token grammar and source-map ownership.
-  module FormatTokenThreshold
-    def self.equivalent?(limit, source)
-      return false unless limit.is_a?(Integer) && source
-      ast = RuboCop::ProcessedSource.new(source, 3.4, :prism).ast
-      return false unless ast
-      ast.each_node(:str).all? do |node|
-        parent = node.parent
-        typical = parent&.send_type? &&
-          ((%i[format sprintf printf].include?(parent.method_name) && parent.first_argument.equal?(node)) ||
-           (parent.method?(:%) && parent.receiver.equal?(node) && parent.arguments.one?))
-        next true unless typical
-        map = node.loc
-        contents = if map.is_a?(Parser::Source::Map::Heredoc)
-                     map.heredoc_body
-                   elsif map.begin
-                     map.expression.adjust(begin_pos: +1, end_pos: -1)
-                   else
-                     map.expression
-                   end
-        tokens = RuboCop::Cop::Utils::FormatString.new(contents.source).format_sequences.reject(&:percent?)
-        next true unless tokens.all? { |token| token.style == :unannotated }
-        (tokens.size <= limit) == (tokens.size <= 1)
-      end
-    end
-  end
-
   # The ParameterLists main spec globally uses Max=4. Retain every unchanged
   # example whose actual offense locations agree at fixed Max=5/keywords=true/
   # optional=3; count genuinely different threshold cases as exclusions. This
@@ -860,10 +831,6 @@ module Oracle
     },
     'Gemspec/DevelopmentDependencies' => {
       'AllowedGems' => GemspecAllowedGems.new([], %i[add_development_dependency gem])
-    },
-    'Style/FormatStringToken' => {
-      'EnforcedStyle' => AnyOf.new(['annotated', :annotated]),
-      'Mode' => AnyOf.new(['aggressive', :aggressive])
     },
     'Style/SpecialGlobalVars' => { 'RequireEnglish' => INERT },
     'Style/MagicCommentFormat' => {
@@ -1049,16 +1016,8 @@ module Oracle
               values = values.merge('DeprecatedConstants' => fixed_table)
             end
           end
-          if cop == 'Naming/HeredocDelimiterNaming' &&
-             HeredocForbiddenSettings.equivalent?(values['ForbiddenDelimiters'], defaults.fetch(cop).fetch('ForbiddenDelimiters'), source)
-            values = values.merge('ForbiddenDelimiters' => defaults.fetch(cop).fetch('ForbiddenDelimiters'))
-          end
           if cop == 'Style/RescueModifier' && values['Exclude'].is_a?(Array)
             toml[section] = (toml[section] || {}).merge('exclude' => values['Exclude'])
-          end
-          if cop == 'Style/FormatStringToken' &&
-             FormatTokenThreshold.equivalent?(values['MaxUnannotatedPlaceholdersAllowed'], source)
-            values = values.merge('MaxUnannotatedPlaceholdersAllowed' => 1)
           end
           if cop == 'Style/ClassEqualityComparison'
             fixed = defaults.fetch(cop, {})

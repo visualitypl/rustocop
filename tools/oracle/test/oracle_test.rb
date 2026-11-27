@@ -2518,16 +2518,6 @@ class SpecEvaluationTest < Minitest::Test
     refute_nil Oracle.config_mismatch(cop, config, defaults, "'x'.intern").first
   end
 
-  def test_format_token_threshold_only_skips_behavior_changing_limits
-    helper = Oracle::FormatTokenThreshold
-    assert helper.equivalent?(0, 'format("%{x}", x: 1)')
-    assert helper.equivalent?(0, 'format("%s %s", 1, 2)')
-    refute helper.equivalent?(0, 'format("%s", 1)')
-    refute helper.equivalent?(2, 'format("%s %s", 1, 2)')
-    assert helper.equivalent?(2, 'format("%s", 1)')
-    assert helper.equivalent?(0, 'foo("%s")')
-  end
-
   def test_all_applicable_format_token_examples_are_evaluated
     recorder = Oracle::Recorder.new
     cop = 'Style/FormatStringToken'
@@ -2535,8 +2525,8 @@ class SpecEvaluationTest < Minitest::Test
     assert_empty recorder.errors
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     applicable = recorder.expectations.select { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
-    assert_equal 154, applicable.size
-    assert_equal 101, applicable.map { |e| Oracle.case_id(cop, e, {}) }.uniq.size
+    assert_equal 366, applicable.size
+    assert_equal 164, applicable.map { |e| Oracle.case_id(cop, e, {}) }.uniq.size
     assert applicable.any? { |e| e.source.include?("sprintf('%{foo}'") }
     assert applicable.any? { |e| e.source.include?('%-20s %-30s') }
     assert applicable.any? { |e| e.source.include?("format('%A %s'") }

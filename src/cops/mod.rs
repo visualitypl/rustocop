@@ -791,7 +791,7 @@ impl Registry {
                 Box::new(style::CharacterLiteral),
                 Box::new(style::CommandLiteral::default()),
                 Box::new(style::FormatString::default()),
-                Box::new(style::FormatStringToken),
+                Box::new(style::FormatStringToken::default()),
                 Box::new(style::RedundantFormat),
                 Box::new(style::StringConcatenation),
                 Box::new(style::StringChars),
