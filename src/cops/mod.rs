@@ -942,7 +942,7 @@ impl Registry {
                 Box::new(naming::InclusiveLanguage::default()),
                 Box::new(naming::FileName),
                 Box::new(naming::HeredocDelimiterCase),
-                Box::new(naming::HeredocDelimiterNaming),
+                Box::new(naming::HeredocDelimiterNaming::default()),
                 Box::new(naming::MemoizedInstanceVariableName),
                 Box::new(naming::PredicateMethod::default()),
                 Box::new(naming::RescuedExceptionsVariableName),

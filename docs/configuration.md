@@ -415,6 +415,11 @@ A list of strings, the same parameter of the cop in RuboCop.
 
 ### `allowed_patterns`
 
+`Naming/HeredocDelimiterNaming`'s `forbidden_delimiters` is a list of regular
+expressions too: a heredoc label that one of them matches, or that has no
+word character, is reported. Without the key, RuboCop's
+`/(^|\s)(EO[A-Z]{1}|END)(\s|$)/i` applies, with Ruby's ASCII `\s`.
+
 The `AllowedPatterns` of `Layout/LineLength`: a list of regular expressions,
 and a line longer than `max` is accepted when one of them matches it. The
 syntax is that of Rust's [`regex`](https://docs.rs/regex/latest/regex/#syntax)

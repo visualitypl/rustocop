@@ -22,23 +22,6 @@ module Oracle
   # the spec sets.
   Relevant = Struct.new(:value, :pattern)
 
-  # The assigned Naming spec uses ForbiddenDelimiters=['END']. Admit each
-  # unchanged example only when that list and the fixed exact pattern agree
-  # on every real heredoc label (not comments, strings or a substring guess).
-  module HeredocForbiddenSettings
-    def self.equivalent?(wanted, fixed, source)
-      return false unless source && wanted.is_a?(Array)
-      processed = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism)
-      return false unless processed.valid_syntax?
-      lists = [wanted, fixed].map { |list| list.map { |pattern| Regexp.new(pattern) } }
-      !processed.ast || processed.ast.each_node(:str, :dstr, :xstr).all? do |node|
-        next true unless node.heredoc?
-        label = node.source.match(RuboCop::Cop::Heredoc::OPENING_DELIMITER)&.captures&.[](1) || ''
-        lists.map { |patterns| !/\w/.match?(label) || patterns.any? { |pattern| pattern.match?(label) } }.uniq.size == 1
-      end
-    end
-  end
-
   module NonAsciiConstantToken
     def self.match?(source)
       processed = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism)

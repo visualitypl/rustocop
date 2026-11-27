@@ -1,14 +1,40 @@
-//! `Naming/HeredocDelimiterNaming` — meaningful fixed-policy labels, no edits.
+//! `Naming/HeredocDelimiterNaming` — meaningful heredoc labels, no edits. A
+//! label needs a word character and must match none of
+//! `forbidden_delimiters`, regular expressions whose default is RuboCop's
+//! `/(^|\s)(EO[A-Z]{1}|END)(\s|$)/i`, checked here with Ruby's ASCII classes.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
+use regex::bytes::Regex;
 use ruby_prism::Node;
-pub struct HeredocDelimiterNaming;
+#[derive(Default)]
+pub struct HeredocDelimiterNaming {
+    /// `ForbiddenDelimiters`; `None` is RuboCop's default pattern.
+    forbidden: Option<Vec<Regex>>,
+}
 impl Cop for HeredocDelimiterNaming {
     fn name(&self) -> &'static str {
         "Naming/HeredocDelimiterNaming"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const FORBIDDEN: Setting = Setting {
+            name: "forbidden_delimiters",
+            kind: Kind::Patterns,
+        };
+        &[FORBIDDEN]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(HeredocDelimiterNaming {
+            forbidden: values
+                .patterns("forbidden_delimiters")
+                .map(<[Regex]>::to_vec)
+                .or_else(|| self.forbidden.clone()),
+        }))
     }
     fn check_node<'pr>(
         &self,
@@ -24,14 +50,17 @@ impl Cop for HeredocDelimiterNaming {
         // Ruby /\\w/ and /\\s/ here are ASCII, not POSIX Unicode classes.
         // Only character heads may supply ASCII in legacy encodings.
         let word = file.heredoc_has_ascii_word(label);
-        let forbidden = label
-            .split(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c))
-            .any(|part| {
-                part.eq_ignore_ascii_case(b"END")
-                    || part.len() >= 3
-                        && part[..2].eq_ignore_ascii_case(b"EO")
-                        && file.heredoc_ascii_letter(&part[2..])
-            });
+        let forbidden = match &self.forbidden {
+            Some(patterns) => patterns.iter().any(|p| p.is_match(label)),
+            None => label
+                .split(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c))
+                .any(|part| {
+                    part.eq_ignore_ascii_case(b"END")
+                        || part.len() >= 3
+                            && part[..2].eq_ignore_ascii_case(b"EO")
+                            && file.heredoc_ascii_letter(&part[2..])
+                }),
+        };
         if word && !forbidden {
             return;
         }
@@ -62,7 +91,7 @@ mod tests {
                     let source = format!("{op}{quote}{label}{quote}\n  foo\n{label}\n");
                     let found: Vec<_> = lint_str(&source)
                         .into_iter()
-                        .filter(|o| o.cop == HeredocDelimiterNaming.name())
+                        .filter(|o| o.cop == HeredocDelimiterNaming::default().name())
                         .collect();
                     assert_eq!(found.len(), 1, "{source}");
                     assert_eq!((found[0].line, found[0].col), (3, 1));
@@ -79,7 +108,7 @@ mod tests {
             assert!(
                 lint_str(&source)
                     .iter()
-                    .all(|o| o.cop != HeredocDelimiterNaming.name()),
+                    .all(|o| o.cop != HeredocDelimiterNaming::default().name()),
                 "{source}"
             );
         }
@@ -87,7 +116,7 @@ mod tests {
             let source = format!("p {op}'\"sql'\nbody\n\"sql\n");
             let found: Vec<_> = lint_str(&source)
                 .into_iter()
-                .filter(|o| o.cop == HeredocDelimiterNaming.name())
+                .filter(|o| o.cop == HeredocDelimiterNaming::default().name())
                 .collect();
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (3, 1));
@@ -106,9 +135,25 @@ mod tests {
             assert!(
                 lint_str(&source)
                     .iter()
-                    .all(|o| o.cop != HeredocDelimiterNaming.name()),
+                    .all(|o| o.cop != HeredocDelimiterNaming::default().name()),
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn forbidden_delimiters_replace_the_default() {
+        let cop = HeredocDelimiterNaming {
+            forbidden: Some(vec![Regex::new("^SQL$").unwrap()]),
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("x = <<~SQL\n  a\nSQL\n"), 1);
+        assert_eq!(found("x = <<~END\n  a\nEND\n"), 0);
+        // A label without a word character is never meaningful.
+        assert_eq!(found("x = <<~'+'\n  a\n+\n"), 1);
+        let none = HeredocDelimiterNaming {
+            forbidden: Some(Vec::new()),
+        };
+        assert!(crate::pipeline::lint_str_with(&[&none], "x = <<~EOS\n  a\nEOS\n").is_empty());
     }
 }
