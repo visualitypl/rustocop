@@ -837,7 +837,7 @@ impl Registry {
                 Box::new(style::ExponentialNotation),
                 Box::new(style::FloatDivision),
                 Box::new(style::NumericLiteralPrefix),
-                Box::new(style::NumericLiterals),
+                Box::new(style::NumericLiterals::default()),
                 Box::new(style::NumericPredicate),
                 Box::new(style::UnlessLogicalOperators),
                 Box::new(style::YodaCondition),
