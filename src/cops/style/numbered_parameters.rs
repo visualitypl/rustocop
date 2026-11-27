@@ -81,12 +81,16 @@ mod tests {
                 .supports(DEFAULT_RUBY_VERSION)
         );
         assert_eq!(
-            ItBlockParameter.ruby_versions().minimum,
+            ItBlockParameter::default().ruby_versions().minimum,
             Some(RubyVersion(3, 4))
         );
-        assert!(!ItBlockParameter.ruby_versions().supports(RubyVersion(3, 3)));
         assert!(
-            ItBlockParameter
+            !ItBlockParameter::default()
+                .ruby_versions()
+                .supports(RubyVersion(3, 3))
+        );
+        assert!(
+            ItBlockParameter::default()
                 .ruby_versions()
                 .supports(DEFAULT_RUBY_VERSION)
         );

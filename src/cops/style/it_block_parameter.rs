@@ -1,15 +1,56 @@
-//! `Style/ItBlockParameter` — fixed Ruby 3.4, allow_single_line policy.
+//! `Style/ItBlockParameter`, for Ruby 3.4 and later. `enforced_style`:
+//! `allow_single_line` (the default) reports `_1` alone and a multi-line
+//! block that reads `it`; `only_numbered_parameters` reports `_1` alone;
+//! `always` also reports a block's only named parameter; `disallow` reports
+//! every `it` read.
 use super::implicit_parameters;
 use crate::{
-    cops::{Cop, NodeContext},
-    offense::Offense,
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+        walk::{NodeVisitor, walk},
+    },
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct ItBlockParameter;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    AllowSingleLine,
+    OnlyNumberedParameters,
+    Always,
+    Disallow,
+}
+#[derive(Default)]
+pub struct ItBlockParameter {
+    style: Style,
+}
 impl Cop for ItBlockParameter {
     fn name(&self) -> &'static str {
         "Style/ItBlockParameter"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&[
+                "allow_single_line",
+                "only_numbered_parameters",
+                "always",
+                "disallow",
+            ]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let style = match values.choice("enforced_style") {
+            Some("only_numbered_parameters") => Style::OnlyNumberedParameters,
+            Some("always") => Style::Always,
+            Some("disallow") => Style::Disallow,
+            Some(_) => Style::AllowSingleLine,
+            None => self.style,
+        };
+        Some(Box::new(ItBlockParameter { style }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -27,22 +68,45 @@ impl Cop for ItBlockParameter {
         out: &mut Vec<Offense>,
     ) {
         if let Some(b) = implicit_parameters::block(node) {
-            if b.parameters
-                .is_some_and(|p| p.as_it_parameters_node().is_some())
-                && file.line_of(b.opening.start_offset()) != file.line_of(b.closing.start_offset())
-            {
-                implicit_parameters::report(
-                    self,
-                    node,
-                    cx,
-                    file,
-                    out,
-                    "Avoid using `it` block parameter for multi-line blocks.",
-                );
+            let it_block = b
+                .parameters
+                .as_ref()
+                .is_some_and(|p| p.as_it_parameters_node().is_some());
+            match self.style {
+                Style::AllowSingleLine
+                    if it_block
+                        && file.line_of(b.opening.start_offset())
+                            != file.line_of(b.closing.start_offset()) =>
+                {
+                    implicit_parameters::report(
+                        self,
+                        node,
+                        cx,
+                        file,
+                        out,
+                        "Avoid using `it` block parameter for multi-line blocks.",
+                    );
+                }
+                Style::Disallow if it_block => {
+                    for read in block_variables(&b, ReadName::It).outside {
+                        let (line, col) = file.line_col(read.start);
+                        out.push(Offense {
+                            cop: self.name(),
+                            severity: self.severity(),
+                            message: "Avoid using `it` block parameter.".into(),
+                            line,
+                            col,
+                            end_line: line,
+                            correction: None,
+                        });
+                    }
+                }
+                Style::Always => self.check_named(&b, cx, file, out),
+                _ => {}
             }
             return;
         }
-        if !numbered_read(node, cx) {
+        if self.style == Style::Disallow || !numbered_read(node, cx) {
             return;
         }
         let (line, col) = file.line_col(node.location().start_offset());
@@ -65,6 +129,153 @@ impl Cop for ItBlockParameter {
                 .flatten(),
         });
     }
+}
+impl ItBlockParameter {
+    /// `on_block` of the `always` style: a block whose only parameter is a
+    /// plain name reads `it` instead, unless an inner block reads the name.
+    fn check_named(
+        &self,
+        b: &implicit_parameters::Block<'_>,
+        cx: &NodeContext<'_, '_>,
+        file: &SourceFile,
+        out: &mut Vec<Offense>,
+    ) {
+        let Some(parameters) = b
+            .parameters
+            .as_ref()
+            .and_then(|p| p.as_block_parameters_node())
+        else {
+            return;
+        };
+        let Some(list) = parameters.parameters() else {
+            return;
+        };
+        let only = list.requireds().len() == 1
+            && list.optionals().is_empty()
+            && list.rest().is_none()
+            && list.posts().is_empty()
+            && list.keywords().is_empty()
+            && list.keyword_rest().is_none()
+            && list.block().is_none()
+            && parameters.locals().is_empty();
+        let Some(name) = list
+            .requireds()
+            .iter()
+            .next()
+            .filter(|_| only)
+            .and_then(|p| p.as_required_parameter_node())
+            .map(|p| p.name().as_slice().to_vec())
+        else {
+            return;
+        };
+        let reads = block_variables(b, ReadName::Local(&name));
+        if reads.inside {
+            return;
+        }
+        let edits: Vec<Correction> = std::iter::once(Correction {
+            range: parameters.location().start_offset()..parameters.location().end_offset(),
+            replacement: String::new(),
+        })
+        .chain(reads.outside.iter().map(|read| Correction {
+            range: read.clone(),
+            replacement: "it".into(),
+        }))
+        .collect();
+        let combined = cx
+            .corrections_requested()
+            .then(|| super::correction::combine(file, edits))
+            .flatten();
+        for (index, read) in reads.outside.iter().enumerate() {
+            let (line, col) = file.line_col(read.start);
+            out.push(Offense {
+                cop: self.name(),
+                severity: self.severity(),
+                message: "Use `it` block parameter.".into(),
+                line,
+                col,
+                end_line: line,
+                correction: if index == 0 { combined.clone() } else { None },
+            });
+        }
+    }
+}
+/// The variable whose reads `find_block_variables` collects.
+#[derive(Clone, Copy)]
+enum ReadName<'a> {
+    It,
+    Local(&'a [u8]),
+}
+/// The reads of a block's variable among the descendants of its body (not
+/// the body itself), split by whether an inner block's braces or `do`...`end`
+/// contain them (`inner_block_ranges`).
+struct Reads {
+    outside: Vec<std::ops::Range<usize>>,
+    inside: bool,
+}
+fn block_variables(b: &implicit_parameters::Block<'_>, name: ReadName<'_>) -> Reads {
+    struct Collect<'a> {
+        name: ReadName<'a>,
+        reads: Vec<std::ops::Range<usize>>,
+        blocks: Vec<std::ops::Range<usize>>,
+    }
+    impl<'pr> NodeVisitor<'pr> for Collect<'_> {
+        fn enter(&mut self, node: Node<'pr>) {
+            if let Some(inner) = implicit_parameters::block(&node) {
+                self.blocks
+                    .push(inner.opening.start_offset()..inner.closing.end_offset());
+            }
+            let read = match (self.name, &node) {
+                (ReadName::It, Node::ItLocalVariableReadNode { .. }) => true,
+                (ReadName::Local(name), Node::LocalVariableReadNode { .. }) => {
+                    node.as_local_variable_read_node()
+                        .unwrap()
+                        .name()
+                        .as_slice()
+                        == name
+                }
+                _ => false,
+            };
+            if read {
+                let loc = node.location();
+                self.reads.push(loc.start_offset()..loc.end_offset());
+            }
+        }
+    }
+    let Some(body) = &b.body else {
+        return Reads {
+            outside: Vec::new(),
+            inside: false,
+        };
+    };
+    let mut collect = Collect {
+        name,
+        reads: Vec::new(),
+        blocks: Vec::new(),
+    };
+    walk(&mut collect, body);
+    let root = body
+        .as_statements_node()
+        .and_then(|s| (s.body().len() == 1).then(|| s.body().first()).flatten())
+        .map_or_else(
+            || body.location().start_offset()..body.location().end_offset(),
+            |r| r.location().start_offset()..r.location().end_offset(),
+        );
+    let mut reads = Reads {
+        outside: Vec::new(),
+        inside: false,
+    };
+    for read in collect.reads.into_iter().filter(|r| *r != root) {
+        if collect
+            .blocks
+            .iter()
+            .any(|block| block.start <= read.start && read.end <= block.end)
+        {
+            reads.inside = true;
+        } else {
+            reads.outside.push(read);
+        }
+    }
+    reads
 }
 /// Pinned matching excludes inner block bodies, but includes a nested lambda's
 /// header/default expressions before its opening delimiter. It deliberately
@@ -317,7 +528,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == ItBlockParameter.name())
+            .filter(|o| o.cop == ItBlockParameter::default().name())
             .collect()
     }
     #[test]
@@ -391,7 +602,7 @@ mod tests {
                 "foo { bar(_1, _2) }.baz { qux(it) }",
             ),
         ] {
-            crate::cops::testing::assert_correction(&ItBlockParameter, before, after);
+            crate::cops::testing::assert_correction(&ItBlockParameter::default(), before, after);
         }
     }
     #[test]
@@ -439,7 +650,7 @@ mod tests {
                 "foo { use(it); class C; it; end }",
             ),
         ] {
-            assert_correction(&ItBlockParameter, before, after);
+            assert_correction(&ItBlockParameter::default(), before, after);
         }
     }
     #[test]
@@ -458,7 +669,11 @@ mod tests {
                 "begin; use(_1); rescue; use(_1); ensure; use(_1); end",
             ] {
                 let before = format!("{prefix} {{ {body} }}");
-                assert_correction(&ItBlockParameter, &before, &before.replace("_1", "it"));
+                assert_correction(
+                    &ItBlockParameter::default(),
+                    &before,
+                    &before.replace("_1", "it"),
+                );
             }
         }
     }
@@ -473,11 +688,15 @@ mod tests {
             "module build(<<~TXT)::M; end",
         ] {
             let before = format!("foo {{ use(_1); {header} }}\n#{{_1}}\nTXT\n");
-            assert_correction(&ItBlockParameter, &before, &before.replace("_1", "it"));
+            assert_correction(
+                &ItBlockParameter::default(),
+                &before,
+                &before.replace("_1", "it"),
+            );
             // An `it` binding introduced in the outer header would capture the
             // newly spelled read, even past the inline definition's end.
             let collision = format!("foo {{ use(_1); {header} }}\n#{{it=7}}\nTXT\n");
-            assert_correction(&ItBlockParameter, &collision, &collision);
+            assert_correction(&ItBlockParameter::default(), &collision, &collision);
         }
         for closed in [
             "def f(x=<<~TXT); x; end",
@@ -488,7 +707,7 @@ mod tests {
         ] {
             let before = format!("foo {{ use(_1); {closed} }}\n#{{it=7}}\nTXT\n");
             assert_correction(
-                &ItBlockParameter,
+                &ItBlockParameter::default(),
                 &before,
                 &before.replace("use(_1)", "use(it)"),
             );
@@ -527,7 +746,7 @@ mod tests {
                 assert_eq!(it.references.len(), 1); // naive edit changed binding AND proc arity
             }
         }
-        crate::cops::testing::assert_correction(&ItBlockParameter, before, before);
+        crate::cops::testing::assert_correction(&ItBlockParameter::default(), before, before);
     }
     #[test]
     fn invalid_nested_implicit_and_explicit_combinations_are_not_corrected() {
@@ -544,7 +763,8 @@ mod tests {
                 "{source}"
             );
             assert!(
-                crate::cops::testing::correction_offenses(&ItBlockParameter, source).is_empty(),
+                crate::cops::testing::correction_offenses(&ItBlockParameter::default(), source)
+                    .is_empty(),
                 "{source}"
             );
         }
@@ -562,6 +782,48 @@ mod tests {
             "block do |arg|\n foo(arg)\nend",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn styles_choose_what_to_report() {
+        let cop = |style| ItBlockParameter { style };
+        let found = |style, source: &str| -> Vec<(u32, u32, String)> {
+            crate::cops::testing::correction_offenses(&cop(style), source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect()
+        };
+        let multiline = "block do\n  foo(it)\nend\n";
+        assert_eq!(found(Style::AllowSingleLine, multiline).len(), 1);
+        assert!(found(Style::OnlyNumberedParameters, multiline).is_empty());
+        assert_eq!(
+            found(Style::OnlyNumberedParameters, "block { foo(_1) }\n"),
+            [(1, 13, "Use `it` block parameter.".into())]
+        );
+        assert_eq!(
+            found(Style::Disallow, multiline),
+            [(2, 7, "Avoid using `it` block parameter.".into())]
+        );
+        assert!(found(Style::Disallow, "block { foo(_1) }\n").is_empty());
+        // The body itself is not one of its descendants.
+        assert!(found(Style::Disallow, "block { it }\n").is_empty());
+        assert_eq!(
+            found(Style::Always, "block { |arg| foo(arg) }\n"),
+            [(1, 19, "Use `it` block parameter.".into())]
+        );
+        crate::cops::testing::assert_correction(
+            &cop(Style::Always),
+            "block do |arg|\n  foo(arg)\n  bar(arg)\nend\n",
+            "block do \n  foo(it)\n  bar(it)\nend\n",
+        );
+        for accepted in [
+            "block { |arg| other { |x, y| arg } }\n",
+            "block { |a, b| foo(a) }\n",
+            "block { |a = 1| foo(a) }\n",
+            "block { |a; b| foo(a) }\n",
+        ] {
+            assert!(found(Style::Always, accepted).is_empty(), "{accepted}");
         }
     }
 }

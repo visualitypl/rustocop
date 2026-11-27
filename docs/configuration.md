@@ -145,6 +145,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
   and in single quotes when this cop is disabled, as in RuboCop.
 - `Style/StringLiteralsInInterpolation`: the same two values, for the strings
   inside `#{}`. It does not follow `Style/StringLiterals`.
+- `Style/ItBlockParameter`: `"allow_single_line"` (the default) reports a
+  block that reads `_1` alone and a multi-line block that reads `it`;
+  `"only_numbered_parameters"` reports only the first, `"always"` also a
+  block's only named parameter, and `"disallow"` every read of `it`.
 - `Style/QuotedSymbols`: the same two values, or `"same_as_string_literals"`.
   Without a setting it has the style of `Style/StringLiterals`, and single
   quotes when that cop is disabled.
