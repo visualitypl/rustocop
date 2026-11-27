@@ -753,7 +753,7 @@ impl Registry {
                 Box::new(style::BeginBlock),
                 Box::new(style::EndBlock),
                 Box::new(style::RedundantBegin::default()),
-                Box::new(style::RescueStandardError),
+                Box::new(style::RescueStandardError::default()),
                 Box::new(style::ReturnNil),
                 Box::new(style::ReturnNilInPredicateMethodDefinition),
                 Box::new(style::SoleNestedConditional),

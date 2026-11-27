@@ -90,7 +90,7 @@ mod tests {
         let cop = ConstantOverwrittenInRescue;
         for peer in [
             &crate::cops::naming::RescuedExceptionsVariableName as &dyn Cop,
-            &crate::cops::style::RescueStandardError as &dyn Cop,
+            &crate::cops::style::RescueStandardError::default() as &dyn Cop,
         ] {
             for active in [vec![&cop as &dyn Cop, peer], vec![peer, &cop as &dyn Cop]] {
                 let found = crate::pipeline::lint_str_with_corrections(&active, before);

@@ -172,7 +172,7 @@ fn fixed_options_are_rejected_and_disabled_fixes_keep_bytes() {
     let dir = project();
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{STANDARD}\"]\nenforced_style = 'implicit'\n"),
+        format!("[cops.\"{STANDARD}\"]\nEnforcedStyle = 'implicit'\n"),
     )
     .unwrap();
     unchanged(

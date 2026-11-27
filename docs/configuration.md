@@ -112,6 +112,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/Alias`: `"prefer_alias"` (the default) or `"prefer_alias_method"`.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
+- `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`
+  names its error class, or `"implicit"`, a `rescue` of `StandardError`
+  alone omits it.
 - `Style/StringLiterals`: `"double_quotes"` (the default) or
   `"single_quotes"`. `Style/EmptyLiteral`, `Style/EmptyHeredoc` and
   `Style/RedundantRegexpArgument` write a string in the quotes of this style,

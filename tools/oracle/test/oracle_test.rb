@@ -410,13 +410,22 @@ class RescueStylesFixtureTest < Minitest::Test
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     [['RescueModifier', 'rescue_modifier', 25, 15, 1],
-     ['RescueStandardError', 'rescue_standard_error', 17, 4, 20]].each do |name, snake, calls, fixes, skips|
+     ['RescueStandardError', 'rescue_standard_error', 17, 4, 0]].each do |name, snake, calls, fixes, skips|
       cop = "Style/#{name}"
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
       matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      if name == 'RescueStandardError'
+        # The implicit style runs under its setting; the fixture pins the
+        # explicit one.
+        implicit, matching = matching.partition { |e| e.config.dig(cop, 'EnforcedStyle') == 'implicit' }
+        assert_equal 20, implicit.size
+        implicit.each do |e|
+          assert_equal 'implicit', Oracle.config_mismatch(cop, e.config, defaults, e.source).last.dig(cop, 'enforced_style')
+        end
+      end
       assert_equal calls, matching.size
       assert_equal fixes, matching.count { |e| corrections[e.object_id] }
       assert_equal skips, skipped.size
