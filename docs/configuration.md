@@ -152,6 +152,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/ClassMethodsDefinitions`: `"def_self"` (the default) reports
   public methods inside `class << self`; `"self_class"` reports each
   `def self.name`.
+- `Style/FormatString`: `"format"` (the default), `"sprintf"` or
+  `"percent"` (`String#%`), the one way to format a string.
 - `Style/FrozenStringLiteralComment`: `"always"` (the default), the comment
   is set to `true` or `false`; `"always_true"`, it is set to `true`; or
   `"never"`, there is none.
