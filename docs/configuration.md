@@ -395,6 +395,9 @@ A list of strings, the same parameter of the cop in RuboCop.
   alone, also `super` and `lambda`; `allow_methods_with_arguments` and
   `allow_comments` (both `false`) leave a block alone when its method has
   arguments, or when it holds a comment.
+- `Lint/AmbiguousBlockAssociation`: `allowed_methods` and `allowed_patterns`
+  (both empty): an inner call with one of these names, or whose source one of
+  the regular expressions matches (`change`, `data.map`), is left alone.
 - `Naming/MethodParameterName`: `allowed_names` (`as at by cc db id if in io
   ip of on os pp to`) and `forbidden_names` (none), with `min_name_length`
   (3, a whole number) and `allow_names_ending_in_numbers` (`true`).

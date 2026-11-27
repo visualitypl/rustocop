@@ -11,15 +11,18 @@
 //!   block-taking enumerable method, takes no arguments, and ends the outer
 //!   call's arguments.
 //!
-//! Matches RuboCop's semantics with its default (empty) `AllowedMethods` and
-//! `AllowedPatterns`.
+//! `allowed_methods` names inner calls (by method name) and
+//! `allowed_patterns` matches their source (`change`, `data.map`) to accept;
+//! both are empty by default, as in RuboCop.
 
+use regex::bytes::Regex;
 use ruby_prism::{CallNode, Node};
 
 use crate::{
     cops::{
         Cop, NodeContext,
         ast::{is_global_const, is_operator_method, source_end},
+        settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
     offense::Offense,
@@ -51,7 +54,19 @@ fn wrap_in_parentheses(
 }
 
 /// The `Lint/AmbiguousBlockAssociation` cop.
-pub struct AmbiguousBlockAssociation;
+#[derive(Default)]
+pub struct AmbiguousBlockAssociation {
+    allowed_methods: Vec<String>,
+    allowed_patterns: Vec<Regex>,
+}
+
+impl AmbiguousBlockAssociation {
+    /// `allowed_method?(name) || matches_allowed_pattern?(source)`.
+    fn allowed(&self, name: &[u8], source: &[u8]) -> bool {
+        self.allowed_methods.iter().any(|m| m.as_bytes() == name)
+            || self.allowed_patterns.iter().any(|p| p.is_match(source))
+    }
+}
 
 /// Methods that are pointless without the block a `do … end` steals.
 const BLOCK_METHODS: [&[u8]; 20] = [
@@ -82,6 +97,29 @@ impl Cop for AmbiguousBlockAssociation {
         "Lint/AmbiguousBlockAssociation"
     }
 
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOWED_METHODS: Setting = Setting {
+            name: "allowed_methods",
+            kind: Kind::Strings,
+        };
+        const ALLOWED_PATTERNS: Setting = Setting {
+            name: "allowed_patterns",
+            kind: Kind::Patterns,
+        };
+        &[ALLOWED_METHODS, ALLOWED_PATTERNS]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(AmbiguousBlockAssociation {
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map_or_else(|| self.allowed_methods.clone(), <[String]>::to_vec),
+            allowed_patterns: values
+                .patterns("allowed_patterns")
+                .map_or_else(|| self.allowed_patterns.clone(), <[Regex]>::to_vec),
+        }))
+    }
+
     fn safe_fixes(&self) -> bool {
         true
     }
@@ -100,7 +138,9 @@ impl Cop for AmbiguousBlockAssociation {
         let Some(call) = node.as_call_node() else {
             return;
         };
-        if let Some(param) = brace_block_argument(&call) {
+        if let Some(param) =
+            brace_block_argument(&call).filter(|p| !self.allowed(p.name, p.send_source))
+        {
             let (line, col) = file.line_col(node.location().start_offset());
             out.push(Offense {
                 correction: cx
@@ -120,7 +160,9 @@ impl Cop for AmbiguousBlockAssociation {
                 col,
             });
         }
-        if let Some(inner) = blockless_enumerable_argument(&call) {
+        if let Some(inner) = blockless_enumerable_argument(&call)
+            .filter(|inner| !self.allowed(inner.name().as_slice(), inner.location().as_slice()))
+        {
             let (line, col) = file.line_col(inner.location().start_offset());
             out.push(Offense {
                 correction: None,
@@ -162,6 +204,10 @@ struct BlockParam<'pr> {
     source: &'pr [u8],
     /// The source of the call the block belongs to (`a`).
     method: &'pr [u8],
+    /// That call's method name (`super` for a `super`).
+    name: &'pr [u8],
+    /// That call's own source, up to the block (`send_node.source`).
+    send_source: &'pr [u8],
 }
 
 /// The last argument of an unparenthesized `call` when it is a call (or
@@ -182,22 +228,25 @@ fn brace_block_argument<'pr>(call: &CallNode<'pr>) -> Option<BlockParam<'pr>> {
         return None;
     }
     let last = call.arguments()?.arguments().iter().last()?;
-    let block = match &last {
+    let (block, name): (_, &'pr [u8]) = match &last {
         Node::CallNode { .. } => {
             let inner = last.as_call_node().unwrap();
             if inner.arguments().is_some() || is_lambda_or_proc(&inner) {
                 return None;
             }
-            inner.block()?.as_block_node()?
+            let name = inner.name().as_slice();
+            (inner.block()?.as_block_node()?, name)
         }
         Node::SuperNode { .. } => {
             let inner = last.as_super_node().unwrap();
             if inner.arguments().is_some() {
                 return None;
             }
-            inner.block()?.as_block_node()?
+            (inner.block()?.as_block_node()?, b"super")
         }
-        Node::ForwardingSuperNode { .. } => last.as_forwarding_super_node().unwrap().block()?,
+        Node::ForwardingSuperNode { .. } => {
+            (last.as_forwarding_super_node().unwrap().block()?, b"super")
+        }
         _ => return None,
     };
     let location = last.location();
@@ -206,6 +255,8 @@ fn brace_block_argument<'pr>(call: &CallNode<'pr>) -> Option<BlockParam<'pr>> {
     Some(BlockParam {
         source,
         method: trim_trailing_gap(before_block),
+        name,
+        send_source: before_block.trim_ascii_end(),
     })
 }
 
@@ -573,5 +624,31 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "should not flag {source:?}");
         }
+    }
+
+    #[test]
+    fn allowed_methods_and_patterns_accept_inner_calls() {
+        let found = |cop: &AmbiguousBlockAssociation, source: &str| {
+            crate::pipeline::lint_str_with(&[cop], source).len()
+        };
+        let source = "expect { order.save }.to change { orders.size }\n";
+        assert_eq!(found(&AmbiguousBlockAssociation::default(), source), 1);
+        let methods = AmbiguousBlockAssociation {
+            allowed_methods: vec!["change".into()],
+            ..AmbiguousBlockAssociation::default()
+        };
+        assert_eq!(found(&methods, source), 0);
+        let patterns = AmbiguousBlockAssociation {
+            allowed_patterns: vec![regex::bytes::Regex::new("chang").unwrap()],
+            ..AmbiguousBlockAssociation::default()
+        };
+        assert_eq!(found(&patterns, source), 0);
+        let source = "render json: data.map do |x|\n  x\nend\n";
+        assert_eq!(found(&AmbiguousBlockAssociation::default(), source), 1);
+        let patterns = AmbiguousBlockAssociation {
+            allowed_patterns: vec![regex::bytes::Regex::new(r"\Adata\.map\z").unwrap()],
+            ..AmbiguousBlockAssociation::default()
+        };
+        assert_eq!(found(&patterns, source), 0);
     }
 }

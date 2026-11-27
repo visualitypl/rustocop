@@ -600,7 +600,7 @@ impl Registry {
                 Box::new(lint::NonLocalExitFromIterator),
                 Box::new(lint::UnreachableCode),
                 Box::new(lint::Void),
-                Box::new(lint::AmbiguousBlockAssociation),
+                Box::new(lint::AmbiguousBlockAssociation::default()),
                 Box::new(lint::AmbiguousOperator),
                 Box::new(lint::AmbiguousRange),
                 Box::new(lint::AmbiguousRegexpLiteral),
