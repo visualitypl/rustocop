@@ -149,6 +149,18 @@ separators are aligned by its longest key, and `Layout/ArgumentAlignment` and
 `Layout/FirstArgumentIndentation` leave the pairs of such a hash to
 `Layout/HashAlignment`.
 
+### Comment and spacing allowances
+
+`true` or `false`, the `Allow…` parameters of the same cop in RuboCop.
+
+- `Layout/LeadingCommentSpace`, all `false` by default, accepts a comment
+  without a space after `#` when it is a Doxygen `#*` comment
+  (`allow_doxygen_comment_style`), a `#ruby` comment in a `Gemfile`
+  (`allow_gemfile_ruby_comment`), an RBS::Inline `#:`, `#[…]` or `#|`
+  annotation (`allow_rbs_inline_annotation`), a Steep `#$` or `#:`
+  annotation (`allow_steep_annotation`), or a YARD `#-` block separator
+  (`allow_yard_comment_block_separator`).
+
 ### `allowed_patterns`
 
 The `AllowedPatterns` of `Layout/LineLength`: a list of regular expressions,

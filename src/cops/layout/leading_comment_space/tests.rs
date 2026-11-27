@@ -35,14 +35,14 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 }
 
 fn path_positions(path: &str, source: &str) -> Vec<(u32, u32)> {
-    lint_path_with_corrections(&[&LeadingCommentSpace], path, source)
+    lint_path_with_corrections(&[&LeadingCommentSpace::default()], path, source)
         .into_iter()
         .map(|o| (o.line, o.col))
         .collect()
 }
 
 fn path_fixed(path: &str, source: &str) -> String {
-    let offenses = lint_path_with_corrections(&[&LeadingCommentSpace], path, source);
+    let offenses = lint_path_with_corrections(&[&LeadingCommentSpace::default()], path, source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
@@ -146,7 +146,7 @@ fn pinned_examples_at_fixed_defaults() {
     for &(spec_line, source, at, after) in PINNED {
         assert_eq!(positions(source), at, "spec line {spec_line}: {source:?}");
         if !at.is_empty() {
-            assert_correction(&LeadingCommentSpace, source, after);
+            assert_correction(&LeadingCommentSpace::default(), source, after);
         }
     }
     assert_eq!(PINNED.len(), 30);
@@ -243,7 +243,7 @@ fn matcher_boundaries() {
         ("\u{feff}#a\n", "\u{feff}# a\n", (1, 1)),
     ] {
         assert_eq!(positions(before), [at], "{before:?}");
-        assert_correction(&LeadingCommentSpace, before, after);
+        assert_correction(&LeadingCommentSpace::default(), before, after);
     }
 }
 
@@ -298,7 +298,7 @@ fn corrected_magic_comments_keep_their_meaning() {
             "# shareable_constant_value: literal\nX = [1]\n",
         ),
     ] {
-        assert_correction(&LeadingCommentSpace, before, after);
+        assert_correction(&LeadingCommentSpace::default(), before, after);
         let (old, new) = (magic(before), magic(after));
         assert!(!old.0.is_empty(), "{before:?}");
         assert_eq!(old, new, "{before:?}");
@@ -306,7 +306,7 @@ fn corrected_magic_comments_keep_their_meaning() {
     assert!(magic("#encoding: ascii-8bit\n").1);
     assert_eq!(magic("#frozen_string_literal: true\n").2, Some(true));
     // The line-1 shebang itself is never edited.
-    assert!(correction_offenses(&LeadingCommentSpace, "#!ruby -w\n").is_empty());
+    assert!(correction_offenses(&LeadingCommentSpace::default(), "#!ruby -w\n").is_empty());
 }
 
 #[test]
@@ -318,7 +318,7 @@ fn corrected_directives_keep_their_meaning_in_both_spellings() {
         let before = format!("#{prefix}:disable Lint/Debugger\nbinding.pry\n");
         let after = format!("# {prefix}:disable Lint/Debugger\nbinding.pry\n");
         assert_eq!(positions(&before), [(1, 1)]);
-        assert_correction(&LeadingCommentSpace, &before, &after);
+        assert_correction(&LeadingCommentSpace::default(), &before, &after);
         for source in [&before, &after] {
             assert!(
                 lint_str(source).iter().all(|o| o.cop != "Lint/Debugger"),
@@ -328,7 +328,7 @@ fn corrected_directives_keep_their_meaning_in_both_spellings() {
         // A commented-out directive stays commented out.
         let commented = format!("##{prefix}:disable Lint/Debugger\nbinding.pry\n");
         assert_correction(
-            &LeadingCommentSpace,
+            &LeadingCommentSpace::default(),
             &commented,
             &format!("# #{prefix}:disable Lint/Debugger\nbinding.pry\n"),
         );
@@ -342,4 +342,41 @@ fn corrected_directives_keep_their_meaning_in_both_spellings() {
             );
         }
     }
+}
+
+#[test]
+fn settings_allow_annotations() {
+    let all = LeadingCommentSpace {
+        doxygen: true,
+        gemfile_ruby: true,
+        rbs_inline: true,
+        steep: true,
+        yard_separator: true,
+    };
+    let found = |cop: &LeadingCommentSpace, path: &str, source: &str| {
+        lint_path_with_corrections(&[cop], path, source).len()
+    };
+    for source in [
+        "#*\n",
+        "#: Integer\n",
+        "#|\n",
+        "#[a]\n",
+        "#$x\n",
+        "#-\n",
+        "#-  \n",
+    ] {
+        assert_eq!(found(&all, "a.rb", source), 0, "{source}");
+        assert_eq!(
+            found(&LeadingCommentSpace::default(), "a.rb", source),
+            1,
+            "{source}"
+        );
+    }
+    // `#[.+]` needs a character between the brackets.
+    assert_eq!(found(&all, "a.rb", "#[]\n"), 1);
+    assert_eq!(found(&all, "a.rb", "#[a\n"), 1);
+    assert_eq!(found(&all, "a.rb", "#-a\n"), 1);
+    // `#ruby` only in a Gemfile.
+    assert_eq!(found(&all, "Gemfile", "#ruby=3.4\n"), 0);
+    assert_eq!(found(&all, "a.rb", "#ruby=3.4\n"), 1);
 }

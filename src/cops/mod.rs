@@ -973,7 +973,7 @@ impl Registry {
                 Box::new(layout::ConditionPosition),
                 Box::new(layout::MultilineAssignmentLayout),
                 Box::new(layout::SpaceBeforeComment),
-                Box::new(layout::LeadingCommentSpace),
+                Box::new(layout::LeadingCommentSpace::default()),
                 Box::new(layout::EmptyComment),
                 Box::new(layout::LeadingEmptyLines),
                 Box::new(layout::EndOfLine),
