@@ -145,6 +145,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
   hashes: `{ a: { b: 1 }}`). With `"no_space"`, `Layout/SpaceAfterComma`
   accepts a comma right before `}`, as in RuboCop.
 - `Style/Alias`: `"prefer_alias"` (the default) or `"prefer_alias_method"`.
+- `Style/ClassAndModuleChildren`: `"nested"` (the default) or `"compact"`
+  (`class Foo::Bar` instead of a class or module whose body is one class or
+  module). `enforced_style_for_classes` and `enforced_style_for_modules` take
+  the same values and override it for one kind.
 - `Style/FrozenStringLiteralComment`: `"always"` (the default), the comment
   is set to `true` or `false`; `"always_true"`, it is set to `true`; or
   `"never"`, there is none.

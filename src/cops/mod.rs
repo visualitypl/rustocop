@@ -680,7 +680,7 @@ impl Registry {
                 Box::new(style::PerlBackrefs),
                 Box::new(style::StderrPuts),
                 Box::new(style::PredicateWithKind),
-                Box::new(style::ClassAndModuleChildren),
+                Box::new(style::ClassAndModuleChildren::default()),
                 Box::new(style::ClassCheck),
                 Box::new(style::ClassVars),
                 Box::new(style::ColonMethodCall),

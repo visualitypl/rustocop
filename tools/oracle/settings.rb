@@ -1324,6 +1324,10 @@ module Oracle
                          else
                            ours.fetch(key) { defaults[key] }
                          end
+        # A declared setting whose RuboCop default is nil (`~`) reads nil as
+        # unset, as rustocop.toml says it without the key.
+        next if rustocop_value.is_a?(FixedPolicy::Declared) && spec_value.nil? &&
+                defaults.key?(key) && defaults[key].nil?
         next if setting_matches?(section, spec_value, rustocop_value, source, toml)
 
         mismatches << "#{section} #{key}=#{spec_value.inspect}"
