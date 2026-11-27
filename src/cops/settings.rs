@@ -41,6 +41,8 @@ pub enum Kind {
     /// A table from some of these keys to a pair of delimiter characters
     /// (`"()"`).
     Delimiters(&'static [&'static str]),
+    /// A list of strings.
+    Strings,
 }
 
 /// `max`, RuboCop's `Max`.
@@ -61,6 +63,7 @@ pub enum Value {
     Flag(bool),
     /// The keys as the setting declares them, with their two characters.
     Delimiters(Vec<(&'static str, [char; 2])>),
+    Strings(Vec<String>),
 }
 
 impl Setting {
@@ -165,6 +168,17 @@ impl Setting {
                 Ok(Value::Delimiters(pairs))
             }
             (Kind::Delimiters(_), _) => bail!("`{name}` for `{cop}` must be a table of strings"),
+            (Kind::Strings, toml::Value::Array(entries)) => entries
+                .iter()
+                .map(|entry| {
+                    entry
+                        .as_str()
+                        .map(str::to_owned)
+                        .with_context(|| format!("`{name}` for `{cop}` must be a list of strings"))
+                })
+                .collect::<Result<_>>()
+                .map(Value::Strings),
+            (Kind::Strings, _) => bail!("`{name}` for `{cop}` must be a list of strings"),
         }
     }
 }
@@ -221,6 +235,14 @@ impl Values {
         }
     }
 
+    /// The value of the [`Kind::Strings`] setting `name`.
+    pub fn strings(&self, name: &str) -> Option<&[String]> {
+        match self.0.get(name)? {
+            Value::Strings(strings) => Some(strings),
+            _ => None,
+        }
+    }
+
     /// The value of the [`Kind::Flag`] setting `name`.
     pub fn flag(&self, name: &str) -> Option<bool> {
         match self.0.get(name)? {
@@ -259,6 +281,8 @@ mod tests {
         assert_eq!(parse(choice, "'two'").unwrap().choice("key"), Some("two"));
         assert_eq!(parse(Kind::Flag, "true").unwrap().flag("key"), Some(true));
         assert_eq!(parse(Kind::Flag, "false").unwrap().flag("key"), Some(false));
+        let strings = parse(Kind::Strings, "['a', 'b']").unwrap();
+        assert_eq!(strings.strings("key").unwrap(), ["a", "b"]);
         let patterns = parse(Kind::Patterns, r"['^a', 'b$']").unwrap();
         assert_eq!(patterns.patterns("key").unwrap().len(), 2);
         // A value is read only as its own kind, and only under its name.
@@ -293,6 +317,16 @@ mod tests {
             (
                 Kind::Patterns,
                 "[1]",
+                "`key` for `Dept/Cop` must be a list of strings",
+            ),
+            (
+                Kind::Strings,
+                "['a', 1]",
+                "`key` for `Dept/Cop` must be a list of strings",
+            ),
+            (
+                Kind::Strings,
+                "'a'",
                 "`key` for `Dept/Cop` must be a list of strings",
             ),
             (

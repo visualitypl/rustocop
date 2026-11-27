@@ -19,6 +19,7 @@ fn main() {
                 Kind::Patterns => "patterns".to_owned(),
                 Kind::Flag => "flag".to_owned(),
                 Kind::Delimiters(keys) => format!("delimiters\t{}", keys.join(",")),
+                Kind::Strings => "strings".to_owned(),
             };
             println!("{}\t{}\t{kind}", cop.name(), setting.name);
         }

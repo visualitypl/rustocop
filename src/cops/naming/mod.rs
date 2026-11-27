@@ -186,7 +186,10 @@ mod pinned_naming_tests {
     fn ns03_many_sibling_definitions_and_macros_need_no_root_rescans() {
         let source = "def get_value; end\ndef set_value(value); end\ndef is_ready; false; end\ndefine_singleton_method(:does_work) {}\n".repeat(2000);
         let found = crate::pipeline::lint_str_with(
-            &[&super::AccessorMethodName, &super::PredicatePrefix],
+            &[
+                &super::AccessorMethodName,
+                &super::PredicatePrefix::default(),
+            ],
             &source,
         );
         assert_eq!(found.len(), 8000);

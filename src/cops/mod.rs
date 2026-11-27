@@ -933,7 +933,7 @@ impl Registry {
                 Box::new(naming::BlockParameterName),
                 Box::new(naming::VariableNumber),
                 Box::new(naming::AccessorMethodName),
-                Box::new(naming::PredicatePrefix),
+                Box::new(naming::PredicatePrefix::default()),
                 Box::new(naming::BinaryOperatorParameterName),
                 Box::new(naming::BlockForwarding),
                 Box::new(naming::InclusiveLanguage),

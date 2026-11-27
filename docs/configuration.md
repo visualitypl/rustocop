@@ -299,6 +299,18 @@ preferred_delimiters = { default = "[]", "%r" = "!!" }
 RuboCop. `Style/WordArray` and `Style/SymbolArray` still write `%w[]` and
 `%i[]`, which this cop then corrects.
 
+### Lists of names
+
+A list of strings, the same parameter of the cop in RuboCop.
+
+- `Naming/PredicatePrefix`: `name_prefix` (the prefixes of predicate names,
+  `["is_", "has_", "have_", "does_"]`), `forbidden_prefixes` (those a
+  predicate drops, the same four; each must also be in `name_prefix`),
+  `allowed_methods` (`["is_a?"]`) and `method_definition_macros`
+  (`["define_method", "define_singleton_method"]`, the calls whose symbol
+  names a method). `use_sorbet_sigs = true` checks only methods whose Sorbet
+  `sig` returns `T::Boolean`.
+
 ### `allowed_patterns`
 
 The `AllowedPatterns` of `Layout/LineLength`: a list of regular expressions,

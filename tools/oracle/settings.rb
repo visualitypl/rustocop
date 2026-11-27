@@ -1440,8 +1440,11 @@ module Oracle
         value = rustocop_value.toml_value(spec_value)
         return false if value.nil?
 
-        # No patterns is what a rustocop.toml without the key says.
-        toml[section] = (toml[section] || {}).merge(rustocop_value.key => value) unless value == []
+        # No patterns is what a rustocop.toml without the key says; an empty
+        # list of strings may replace a default list.
+        unless value == [] && rustocop_value.kind == "patterns"
+          toml[section] = (toml[section] || {}).merge(rustocop_value.key => value)
+        end
         true
       when AnyOf
         rustocop_value.choices.any? { |value| same_setting?(spec_value, value) }

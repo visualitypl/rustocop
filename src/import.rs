@@ -261,6 +261,13 @@ fn carry_over(
         (Kind::Flag, Yaml::Boolean(flag)) => {
             let _ = writeln!(lines, "{name} = {flag}");
         }
+        (Kind::Strings, Yaml::Array(entries)) if entries.iter().all(|e| e.as_str().is_some()) => {
+            let mut kept = String::new();
+            for entry in entries.iter().filter_map(|e| e.as_str()) {
+                let _ = writeln!(kept, "  {},", toml::Value::String(entry.into()));
+            }
+            let _ = write!(lines, "{name} = [\n{kept}]\n");
+        }
         (Kind::Patterns, Yaml::Array(patterns)) => {
             let mut kept = String::new();
             for pattern in patterns {
