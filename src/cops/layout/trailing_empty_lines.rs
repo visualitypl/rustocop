@@ -357,7 +357,7 @@ mod tests {
             for _ in 0..3 {
                 let text = std::str::from_utf8(&source).unwrap();
                 let found = crate::pipeline::lint_str_with_corrections(
-                    &[&TrailingEmptyLines, &TrailingWhitespace],
+                    &[&TrailingEmptyLines, &TrailingWhitespace::default()],
                     text,
                 );
                 source = crate::corrections::apply(&source, &found).unwrap().bytes;

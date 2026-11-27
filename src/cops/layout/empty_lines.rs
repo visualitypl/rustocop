@@ -436,7 +436,7 @@ mod tests {
         let mut source = b"x\r\n \t\r\n\r\n\r\ny\r\n".to_vec();
         for _ in 0..3 {
             let found = crate::pipeline::lint_str_with_corrections(
-                &[&EmptyLines, &TrailingWhitespace],
+                &[&EmptyLines, &TrailingWhitespace::default()],
                 std::str::from_utf8(&source).unwrap(),
             );
             source = crate::corrections::apply(&source, &found).unwrap().bytes;

@@ -169,6 +169,8 @@ separators are aligned by its longest key, and `Layout/ArgumentAlignment` and
   above or below with `allow_for_alignment` (`true` by default), and extra
   spaces before a trailing comment with `allow_before_trailing_comments`
   (`false` by default). Its `ForceEqualSignAlignment` stays `false`.
+- `Layout/TrailingWhitespace` accepts trailing blanks inside heredoc bodies
+  with `allow_in_heredoc` (`false` by default).
 
 ### `allowed_patterns`
 

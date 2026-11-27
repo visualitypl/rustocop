@@ -510,7 +510,7 @@ fn encoded_columns_do_not_change_correction_byte_ranges_or_output() {
     use crate::cops::{layout::TrailingWhitespace, lint::Debugger, style::SignalException};
 
     let registry = Registry::from_cops(vec![
-        Box::new(TrailingWhitespace),
+        Box::new(TrailingWhitespace::default()),
         Box::new(Debugger),
         Box::new(SignalException),
     ]);
@@ -524,7 +524,10 @@ fn encoded_columns_do_not_change_correction_byte_ranges_or_output() {
             &path,
             Path::new("x.rb"),
             SourceInput::Memory(&source),
-            &CopSelection::explicit(&[&TrailingWhitespace, &Debugger, &SignalException], &config),
+            &CopSelection::explicit(
+                &[&TrailingWhitespace::default(), &Debugger, &SignalException],
+                &config,
+            ),
             &config,
             CorrectionMode::Collect,
         );

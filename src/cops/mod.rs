@@ -927,7 +927,7 @@ impl Registry {
                 Box::new(naming::MethodParameterName),
                 Box::new(naming::VariableName),
                 Box::new(layout::LineLength::default()),
-                Box::new(layout::TrailingWhitespace),
+                Box::new(layout::TrailingWhitespace::default()),
                 Box::new(layout::TrailingEmptyLines),
                 Box::new(layout::EmptyLines),
                 Box::new(layout::EmptyLineBetweenDefs),

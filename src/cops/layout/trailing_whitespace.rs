@@ -1,18 +1,42 @@
-//! `Layout/TrailingWhitespace` — pinned `AllowInHeredoc: false` detection.
+//! `Layout/TrailingWhitespace` — blanks at the end of a line, also inside
+//! heredoc bodies unless `allow_in_heredoc` (RuboCop's `AllowInHeredoc`,
+//! false by default) is set.
 
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct TrailingWhitespace;
+#[derive(Default)]
+pub struct TrailingWhitespace {
+    allow_in_heredoc: bool,
+}
 
 impl Cop for TrailingWhitespace {
     fn name(&self) -> &'static str {
         "Layout/TrailingWhitespace"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOW_IN_HEREDOC: Setting = Setting {
+            name: "allow_in_heredoc",
+            kind: Kind::Flag,
+        };
+        &[ALLOW_IN_HEREDOC]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(TrailingWhitespace {
+            allow_in_heredoc: values
+                .flag("allow_in_heredoc")
+                .unwrap_or(self.allow_in_heredoc),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -34,15 +58,21 @@ impl Cop for TrailingWhitespace {
         if node.as_program_node().is_none() {
             return;
         }
-        let heredocs = if cx.corrections_requested() {
+        let heredocs = if cx.corrections_requested() || self.allow_in_heredoc {
             heredocs(node)
         } else {
             Vec::new()
         };
+        // `find_heredoc`: the lines of a heredoc's body, up to its terminator.
+        let in_heredoc = |line: u32| {
+            heredocs
+                .iter()
+                .any(|(body, _)| (file.line_of(body.start)..file.line_of(body.end)).contains(&line))
+        };
         for line in 1..=file.code_line_count() as u32 {
             let text = file.line_text(line);
             let start = trailing_start(text, file.encoding());
-            if start == text.len() {
+            if start == text.len() || (self.allow_in_heredoc && in_heredoc(line)) {
                 continue;
             }
             let range = file.line_start(line) + start..file.line_start(line) + text.len();
@@ -268,7 +298,7 @@ mod tests {
             ("x = 0\t\n", "x = 0\n"),
             ("# comment \n", "# comment\n"),
         ] {
-            assert_correction(&TrailingWhitespace, before, after);
+            assert_correction(&TrailingWhitespace::default(), before, after);
         }
     }
 
@@ -289,7 +319,7 @@ mod tests {
                     .collect::<Vec<_>>(),
                 positions
             );
-            assert_correction(&TrailingWhitespace, before, after);
+            assert_correction(&TrailingWhitespace::default(), before, after);
         }
     }
 
@@ -304,7 +334,7 @@ mod tests {
             let found = offenses(&source);
             assert_eq!(found.len(), 1, "{c:?}");
             assert_eq!((found[0].line, found[0].col), (1, 4));
-            assert_correction(&TrailingWhitespace, &source, "# é\n");
+            assert_correction(&TrailingWhitespace::default(), &source, "# é\n");
         }
         for c in [
             '\u{b}', '\u{c}', '\u{85}', '\u{200b}', '\u{2028}', '\u{2029}', '\u{feff}',
@@ -385,7 +415,7 @@ mod tests {
                 let found = offenses(&before);
                 assert_eq!(found.len(), 1, "{before}");
                 assert_eq!((found[0].line, found[0].col), (7, 6));
-                assert_correction(&TrailingWhitespace, &before, &after);
+                assert_correction(&TrailingWhitespace::default(), &before, &after);
             }
         }
     }
@@ -403,5 +433,20 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source:?}");
         }
+    }
+
+    #[test]
+    fn allow_in_heredoc_skips_heredoc_bodies() {
+        let cop = TrailingWhitespace {
+            allow_in_heredoc: true,
+        };
+        let found = |source: &str| -> Vec<u32> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.line)
+                .collect()
+        };
+        assert_eq!(found("x = <<~RUBY \n  a \n  b\t\nRUBY\n"), [1]);
+        assert_eq!(found("x = 0 \n"), [1]);
     }
 }
