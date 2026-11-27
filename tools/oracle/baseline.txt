@@ -13,11 +13,11 @@ c7dd98c1bc4a Gemspec/RequiredRubyVersion miss 2:32 -- the example sets TargetRub
 
 ## Layout/HashAlignment
 # spec/rubocop/cop/layout/hash_alignment_spec.rb:124 RuboCop::Cop::Layout::HashAlignment always inspect last argument hash registers an offense and corrects misaligned keys in implicit hash for yield
-5e48a9afdaa8 Layout/HashAlignment miss 2:3; error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); the exact method-wrapped diagnostic and correction are tested
+8a2f9753ecef Layout/HashAlignment miss 2:3; error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); the exact method-wrapped diagnostic and correction are tested
 # spec/rubocop/cop/layout/hash_alignment_spec.rb:137 RuboCop::Cop::Layout::HashAlignment always inspect last argument hash registers an offense and corrects misaligned keys in explicit hash for yield
-6b7787b705ce Layout/HashAlignment miss 2:3; error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); the exact method-wrapped diagnostic and correction are tested
+18826aae2058 Layout/HashAlignment miss 2:3; error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); the exact method-wrapped diagnostic and correction are tested
 # spec/rubocop/cop/layout/hash_alignment_spec.rb:1818 RuboCop::Cop::Layout::HashAlignment registers no offense for yield without args
-ed77fb0104d4 Layout/HashAlignment error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); in-method yield without arguments is tested
+b920cf5a6c26 Layout/HashAlignment error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); in-method yield without arguments is tested
 
 ## Layout/LineLength
 # spec/rubocop/cop/layout/line_length_spec.rb:69 RuboCop::Cop::Layout::LineLength when line is indented with tabs registers an offense for a long line

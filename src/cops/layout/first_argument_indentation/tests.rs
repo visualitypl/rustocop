@@ -9,7 +9,7 @@ use crate::{
 fn found(source: &str) -> Vec<(u32, u32, String)> {
     lint_str(source)
         .into_iter()
-        .filter(|o| o.cop == Cop.name())
+        .filter(|o| o.cop == Cop::default().name())
         .map(|o| (o.line, o.col, o.message))
         .collect()
 }
@@ -21,11 +21,11 @@ fn offense(source: &str, expected: &[(u32, u32, &str)]) {
     assert_eq!(found(source), expected, "{source}");
 }
 fn correction(before: &str, after: &str) {
-    assert_eq!(corrected(&Cop, before), after, "{before}");
+    assert_eq!(corrected(&Cop::default(), before), after, "{before}");
 }
 /// `expect_correction(..., loop: false)`: one correction pass.
 fn correction_once(before: &str, after: &str) {
-    let offenses = correction_offenses(&Cop, before);
+    let offenses = correction_offenses(&Cop::default(), before);
     let applied = crate::corrections::apply(before.as_bytes(), &offenses).unwrap();
     assert_eq!(String::from_utf8(applied.bytes).unwrap(), after, "{before}");
 }
@@ -839,6 +839,72 @@ fn previous_code_lines_comments_and_columns() {
             (4, 5, "Bad indentation of the first argument."),
         ],
     );
-    let found = correction_offenses(&Cop, "foo(\n  bar(\n       baz(\n    1)))\n");
+    let found = correction_offenses(&Cop::default(), "foo(\n  bar(\n       baz(\n    1)))\n");
     assert!(found[0].correction.is_some() && found[1].correction.is_none());
+}
+
+fn styled(cop: Cop, source: &str) -> Vec<(u32, u32, String)> {
+    crate::pipeline::lint_str_with(&[&cop], source)
+        .into_iter()
+        .map(|o| (o.line, o.col, o.message))
+        .collect()
+}
+
+#[test]
+fn styles_choose_the_inner_calls() {
+    use super::Style;
+    let cop = |style| Cop {
+        style,
+        ..Cop::default()
+    };
+    let source = "foo bar(\n      1)\n";
+    // Without parentheses on `foo`, only `special_for_inner_method_call`
+    // indents from `bar(`.
+    assert_eq!(
+        styled(cop(Style::SpecialForInnerMethodCallInParentheses), source),
+        [(
+            2,
+            7,
+            "Indent the first argument one step more than the start of the previous line.".into()
+        )]
+    );
+    assert_eq!(styled(cop(Style::SpecialForInnerMethodCall), source), []);
+    let source = "foo(bar(\n  1))\n";
+    assert_eq!(styled(cop(Style::Consistent), source), []);
+    assert_eq!(
+        styled(cop(Style::SpecialForInnerMethodCallInParentheses), source),
+        [(
+            2,
+            3,
+            "Indent the first argument one step more than `bar(`.".into()
+        )]
+    );
+    // Every call is relative to its receiver, also a splatted one.
+    assert_eq!(
+        styled(
+            cop(Style::ConsistentRelativeToReceiver),
+            "x = *foo(\n  1)\n"
+        ),
+        [(
+            2,
+            3,
+            "Indent the first argument one step more than `*foo(`.".into()
+        )]
+    );
+}
+
+#[test]
+fn argument_alignment_with_fixed_indentation_needs_the_line_break_cop() {
+    let source = "foo(\n      1, 2)\n";
+    let fixed = Cop {
+        argument_alignment_fixed: true,
+        ..Cop::default()
+    };
+    assert_eq!(styled(fixed, source), []);
+    let line_break = Cop {
+        argument_alignment_fixed: true,
+        first_method_argument_line_break: true,
+        ..Cop::default()
+    };
+    assert_eq!(styled(line_break, source).len(), 1);
 }

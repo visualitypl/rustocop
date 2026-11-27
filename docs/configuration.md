@@ -67,8 +67,24 @@ cops is fixed at RuboCop's default.
 
 The `EnforcedStyle` of the same cop in RuboCop.
 
+- `Layout/ArgumentAlignment`, `Layout/ArrayAlignment` and
+  `Layout/ParameterAlignment`: `"with_first_argument"`,
+  `"with_first_element"` and `"with_first_parameter"` (the defaults) align
+  the items of a multi-line call, array or method definition with the first
+  one; `"with_fixed_indentation"` indents them one step from the start of the
+  line. As in RuboCop, `Layout/FirstArgumentIndentation`,
+  `Layout/FirstHashElementIndentation` and `Layout/HashAlignment` follow the
+  fixed style of `Layout/ArgumentAlignment` while it is enabled, and
+  `Layout/FirstArrayElementIndentation` that of `Layout/ArrayAlignment`.
 - `Layout/CaseIndentation`: `"case"` (the default) or `"end"`, the keyword
   that `when` and `in` are as deep as.
+- `Layout/FirstArgumentIndentation`:
+  `"special_for_inner_method_call_in_parentheses"` (the default),
+  `"special_for_inner_method_call"`, `"consistent"` or
+  `"consistent_relative_to_receiver"`: whether a first argument after a line
+  break is indented from the start of an inner call (one that is an argument
+  of a parenthesized call, of any call, of no call, or every call) instead of
+  the previous line.
 - `Layout/FirstArrayElementIndentation` and
   `Layout/FirstHashElementIndentation`: `"special_inside_parentheses"` (the
   default), `"consistent"`, or `"align_brackets"` and `"align_braces"`. The

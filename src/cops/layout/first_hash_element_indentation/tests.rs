@@ -713,10 +713,16 @@ fn first_pairs_splats_and_bases() {
 }
 
 fn styled(style: super::Style, source: &str) -> Vec<(u32, u32, String)> {
-    crate::pipeline::lint_str_with(&[&Cop { style }], source)
-        .into_iter()
-        .map(|o| (o.line, o.col, o.message))
-        .collect()
+    crate::pipeline::lint_str_with(
+        &[&Cop {
+            style,
+            ..Cop::default()
+        }],
+        source,
+    )
+    .into_iter()
+    .map(|o| (o.line, o.col, o.message))
+    .collect()
 }
 
 #[test]
@@ -743,7 +749,13 @@ fn consistent_style_ignores_the_left_parenthesis() {
         ]
     );
     assert_eq!(
-        corrected(&Cop { style: Consistent }, "func({\n       a: 1\n     })\n"),
+        corrected(
+            &Cop {
+                style: Consistent,
+                ..Cop::default()
+            },
+            "func({\n       a: 1\n     })\n"
+        ),
         "func({\n  a: 1\n})\n"
     );
 }

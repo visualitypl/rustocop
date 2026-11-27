@@ -1,15 +1,24 @@
 //! `Layout/HashAlignment` — fixed `key` style for both delimiters, every
 //! last-argument hash inspected.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct HashAlignment;
+#[derive(Clone, Copy, Default)]
+pub struct HashAlignment {
+    /// Layout/ArgumentAlignment indents arguments to a fixed column.
+    argument_alignment_fixed: bool,
+}
 impl Cop for HashAlignment {
     fn name(&self) -> &'static str {
         "Layout/HashAlignment"
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(HashAlignment {
+            argument_alignment_fixed: companions.argument_alignment_fixed,
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -35,6 +44,11 @@ impl Cop for HashAlignment {
         let Some(first_index) = elements.iter().position(|e| e.pair.is_some()) else {
             return;
         };
+        if self.argument_alignment_fixed
+            && first_pair_on_selector_line(node, cx, file, &elements[first_index])
+        {
+            return;
+        }
         let first = &elements[first_index];
         // Upstream checks the first pair's own spacing, then every element
         // (the first pair again, deduplicated by location) that begins its line.
@@ -240,6 +254,77 @@ fn correction(
         replacement: String::from_utf8(replacement).ok()?,
     })
 }
+/// `autocorrect_incompatible_with_other_cops?` under ArgumentAlignment's
+/// fixed indentation: a call's hash whose first pair is on the line of the
+/// argument before it (a double-splatted hash's first expression), or else of
+/// the selector, is left to that cop. The parser's parent of a hash argument
+/// or receiver is the call.
+fn first_pair_on_selector_line(
+    node: &Node<'_>,
+    cx: &NodeContext<'_, '_>,
+    file: &SourceFile,
+    first: &Element,
+) -> bool {
+    let mut ancestors = cx.ancestors();
+    let (call, argument) = match ancestors.next() {
+        Some(arguments) if arguments.as_arguments_node().is_some() => {
+            (ancestors.next().and_then(|c| c.as_call_node()), true)
+        }
+        Some(parent) => (
+            parent
+                .as_call_node()
+                .filter(|c| c.receiver().is_some_and(|r| same(&r, node))),
+            false,
+        ),
+        None => (None, false),
+    };
+    let Some(call) = call else {
+        return false;
+    };
+    let elements = match node {
+        Node::HashNode { .. } => node.as_hash_node().map(|h| h.elements()),
+        _ => node.as_keyword_hash_node().map(|h| h.elements()),
+    };
+    let splatted = elements
+        .and_then(|e| e.iter().next())
+        .and_then(|e| e.as_assoc_splat_node())
+        .and_then(|s| s.value());
+    let left_sibling = splatted.or_else(|| {
+        argument
+            .then(|| {
+                let arguments = call.arguments()?;
+                let mut previous = None;
+                for a in arguments.arguments().iter() {
+                    if same(&a, node) {
+                        return previous;
+                    }
+                    previous = Some(a);
+                }
+                None
+            })
+            .flatten()
+    });
+    let selector = left_sibling.map_or_else(
+        || {
+            call.message_loc().map_or_else(
+                || {
+                    let loc = call.location();
+                    loc.start_offset()..loc.end_offset()
+                },
+                |l| l.start_offset()..l.end_offset(),
+            )
+        },
+        |n| n.location().start_offset()..n.location().end_offset(),
+    );
+    // HashAlignment's own `same_line?`: the first or the last line.
+    let pair_line = file.line_of(first.range.start);
+    file.line_of(selector.start) == pair_line
+        || file.line_of(selector.end.saturating_sub(1).max(selector.start)) == pair_line
+}
+fn same(a: &Node<'_>, b: &Node<'_>) -> bool {
+    let (a, b) = (a.location(), b.location());
+    (a.start_offset(), a.end_offset()) == (b.start_offset(), b.end_offset())
+}
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop hash_alignment_spec.rb at 97f30c4
@@ -255,7 +340,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == HashAlignment.name())
+            .filter(|o| o.cop == HashAlignment::default().name())
             .collect()
     }
     fn check(before: &str, after: &str, expected: &[(u32, u32, u32, &str)]) {
@@ -268,7 +353,7 @@ mod tests {
             .map(|(l, c, e, m)| (*l, *c, *e, m.to_string()))
             .collect();
         assert_eq!(found, expected, "{before}");
-        assert_correction(&HashAlignment, before, after);
+        assert_correction(&HashAlignment::default(), before, after);
         assert!(offenses(after).is_empty(), "{after}");
     }
     #[test]
@@ -451,11 +536,11 @@ mod tests {
     #[test]
     fn wide_hashes_report_and_correct_each_pair_once() {
         let source = format!("h = {{\n  a0: 0,\n{}}}\n", "   b: 1,\n".repeat(5000));
-        let found = correction_offenses(&HashAlignment, &source);
+        let found = correction_offenses(&HashAlignment::default(), &source);
         assert_eq!(found.len(), 5000);
         assert!(found.iter().all(|o| o.correction.is_some()));
         let source = "h = {\n  a:  0,\n  b: 1\n}\n";
-        let found = correction_offenses(&HashAlignment, source);
+        let found = correction_offenses(&HashAlignment::default(), source);
         assert_eq!(found.len(), 1);
     }
 }

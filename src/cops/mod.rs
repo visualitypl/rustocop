@@ -292,6 +292,9 @@ pub struct Companions {
     /// Layout/ArgumentAlignment is enabled with `with_fixed_indentation`, for
     /// FirstArgumentIndentation, FirstHashElementIndentation and HashAlignment.
     pub argument_alignment_fixed: bool,
+    /// Layout/FirstMethodArgumentLineBreak is enabled by its own name, for
+    /// FirstArgumentIndentation.
+    pub first_method_argument_line_break: bool,
 }
 
 /// One registered cop's per-file investigation facts. Absence from the universe
@@ -929,16 +932,16 @@ impl Registry {
                 Box::new(layout::EndAlignment::default()),
                 Box::new(layout::AccessModifierIndentation),
                 Box::new(layout::AssignmentIndentation),
-                Box::new(layout::ArgumentAlignment),
+                Box::new(layout::ArgumentAlignment::default()),
                 Box::new(layout::ArrayAlignment::default()),
-                Box::new(layout::HashAlignment),
+                Box::new(layout::HashAlignment::default()),
                 Box::new(layout::ParameterAlignment::default()),
                 Box::new(layout::FirstParameterIndentation),
                 Box::new(layout::BeginEndAlignment),
                 Box::new(layout::DefEndAlignment),
                 Box::new(layout::BlockAlignment),
                 Box::new(layout::ClosingParenthesisIndentation),
-                Box::new(layout::FirstArgumentIndentation),
+                Box::new(layout::FirstArgumentIndentation::default()),
                 Box::new(layout::FirstArrayElementIndentation::default()),
                 Box::new(layout::FirstHashElementIndentation::default()),
                 Box::new(layout::CaseIndentation::default()),

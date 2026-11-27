@@ -369,7 +369,7 @@ mod tests {
                 "class C\nprivate\n  def f; end\nend\n",
                 "class C\n  private\n  def f; end\nend\n",
             ),
-            (&ArgumentAlignment, "f(1,\n2)\n", "f(1,\n  2)\n"),
+            (&ArgumentAlignment::default(), "f(1,\n2)\n", "f(1,\n  2)\n"),
         ] {
             for reader in [
                 "p File.read('example.rb')",

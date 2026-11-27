@@ -11,16 +11,18 @@ use super::{
 };
 use crate::{
     cops::{
-        Cop, NodeContext,
+        Companions, Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct FirstHashElementIndentation {
     style: Style,
+    /// Layout/ArgumentAlignment indents arguments to a fixed column.
+    argument_alignment_fixed: bool,
 }
 impl Cop for FirstHashElementIndentation {
     fn name(&self) -> &'static str {
@@ -38,6 +40,13 @@ impl Cop for FirstHashElementIndentation {
             style: values
                 .choice("enforced_style")
                 .map_or(self.style, Style::parse),
+            ..*self
+        }))
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(FirstHashElementIndentation {
+            argument_alignment_fixed: companions.argument_alignment_fixed,
+            ..*self
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -60,7 +69,11 @@ impl Cop for FirstHashElementIndentation {
         let (open, close) = (hash.opening_loc(), hash.closing_loc());
         let left = open.start_offset();
         let ancestors: Vec<&Node<'pr>> = cx.ancestors().collect();
-        let paren = left_parenthesis(file, node, left, &ancestors);
+        // Upstream's `on_send` claims no hash under ArgumentAlignment's fixed
+        // indentation.
+        let paren = (!self.argument_alignment_fixed)
+            .then(|| left_parenthesis(file, node, left, &ancestors))
+            .flatten();
         // `hash_node.pairs.first`: keyword splats are not pairs.
         let first = hash.elements().iter().find_map(|e| e.as_assoc_node());
         let root = || cx.ancestors().next_back().unwrap_or(node);

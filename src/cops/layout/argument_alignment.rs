@@ -1,14 +1,39 @@
-//! `Layout/ArgumentAlignment` — fixed alignment with the first argument.
+//! `Layout/ArgumentAlignment`: the arguments of a multi-line call are aligned
+//! with the first argument (`with_first_argument`, the default), or indented
+//! one step from the start of the method's line (`with_fixed_indentation`).
+//! An unbraced hash is aligned by its pairs: the first argument's in the
+//! default style, the last argument's in the fixed one. HashAlignment's
+//! styles are fixed at `key`, never `separator`.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct ArgumentAlignment;
+#[derive(Default)]
+pub struct ArgumentAlignment {
+    fixed: bool,
+}
 impl Cop for ArgumentAlignment {
     fn name(&self) -> &'static str {
         "Layout/ArgumentAlignment"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["with_first_argument", "with_fixed_indentation"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ArgumentAlignment {
+            fixed: values
+                .choice("enforced_style")
+                .map_or(self.fixed, |style| style == "with_fixed_indentation"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -30,9 +55,12 @@ impl Cop for ArgumentAlignment {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(items) = items(node) else { return };
-        let base = super::alignment::display_column(file, items[0].location().start_offset());
-        let enclosing = cx.corrections_requested() && enclosing_shift(node, cx, file);
+        let Some(arguments) = parser_arguments(node).filter(|a| multiple(a)) else {
+            return;
+        };
+        let base = self.base_of(node, &arguments, file);
+        let items = self.items(arguments);
+        let enclosing = cx.corrections_requested() && self.enclosing_shift(node, cx, file);
         let mut previous = 0;
         for item in items {
             let loc = item.location();
@@ -54,8 +82,13 @@ impl Cop for ArgumentAlignment {
                     .flatten(),
                 cop: self.name(),
                 severity: self.severity(),
-                message: "Align the arguments of a method call if they span more than one line."
-                    .into(),
+                message: if self.fixed {
+                    "Use one level of indentation for arguments following the first line of a \
+                     multi-line method call."
+                } else {
+                    "Align the arguments of a method call if they span more than one line."
+                }
+                .into(),
                 line,
                 col,
                 end_line: file.last_line_of(loc),
@@ -63,85 +96,149 @@ impl Cop for ArgumentAlignment {
         }
     }
 }
-/// HashAlignment's fixed defaults use `key` for both delimiters, never
-/// `separator`, so enabling or disabling that cop cannot change this fixed
-/// projection; do not expose alternative styles here.
-fn items<'pr>(node: &Node<'pr>) -> Option<Vec<Node<'pr>>> {
-    let (_, flatten) = first_item(node)?;
-    let (arguments, block) = argument_list(node)?;
-    let mut arguments: Vec<_> = arguments.arguments().iter().collect();
-    arguments.extend(block);
-    if flatten {
-        Some(
-            arguments[0]
-                .as_keyword_hash_node()?
+impl ArgumentAlignment {
+    /// Upstream `flattened_arguments`: in the default style an unbraced first
+    /// argument is replaced by its pairs, in the fixed one an unbraced last
+    /// argument.
+    fn items<'pr>(&self, mut arguments: Vec<Node<'pr>>) -> Vec<Node<'pr>> {
+        let index = if self.fixed { arguments.len() - 1 } else { 0 };
+        let Some(hash) = arguments[index].as_keyword_hash_node() else {
+            return arguments;
+        };
+        let pairs = hash
+            .elements()
+            .iter()
+            .filter(|n| n.as_assoc_node().is_some());
+        if self.fixed {
+            arguments.pop();
+            arguments.extend(pairs);
+            arguments
+        } else {
+            pairs.collect()
+        }
+    }
+
+    /// Upstream `base_column`: the first item's display column, or in the
+    /// fixed style (or without a first item) the indentation of the
+    /// selector's line plus one step.
+    fn base_of(&self, node: &Node<'_>, arguments: &[Node<'_>], file: &SourceFile) -> usize {
+        let first = match arguments[0].as_keyword_hash_node() {
+            Some(hash) => hash
                 .elements()
                 .iter()
-                .filter(|n| n.as_assoc_node().is_some())
-                .collect(),
-        )
-    } else {
-        Some(arguments)
+                .find(|n| n.as_assoc_node().is_some())
+                .map(|pair| pair.location().start_offset()),
+            None => Some(arguments[0].location().start_offset()),
+        };
+        match first.filter(|_| !self.fixed) {
+            Some(first) => super::alignment::display_column(file, first),
+            None => {
+                super::element_indentation::line_indentation(file, file.line_of(method_start(node)))
+                    + super::alignment::INDENT
+            }
+        }
     }
-}
-/// Reserve containing shifts even when their safety guard withholds the edit.
-/// Follow concrete argument edges using NodeContext, not repeated root scans.
-/// The ancestor probe does not collect positional siblings; only an initial
-/// implicit hash's prefix up to its first two real pairs is inspected.
-fn enclosing_shift(node: &Node<'_>, cx: &NodeContext<'_, '_>, file: &SourceFile) -> bool {
-    let mut child = node;
-    let mut argument = None;
-    let mut pair = None;
-    for parent in cx.ancestors() {
-        if parent.as_keyword_hash_node().is_some() {
-            pair = Some(child);
-        }
-        if parent.as_arguments_node().is_some() {
-            argument = Some(child);
-        }
-        if let Some((first, flatten)) = first_item(parent) {
-            let item = if child.as_arguments_node().is_some() {
-                if flatten { pair } else { argument }
-            } else if child.as_block_argument_node().is_some() && !flatten {
+
+    /// Reserve containing shifts even when their safety guard withholds the
+    /// edit. Follow concrete argument edges using NodeContext, not repeated
+    /// root scans: only the item on the path is measured.
+    fn enclosing_shift(
+        &self,
+        node: &Node<'_>,
+        cx: &NodeContext<'_, '_>,
+        file: &SourceFile,
+    ) -> bool {
+        let mut child = node;
+        let mut argument = None;
+        let mut pair = None;
+        for parent in cx.ancestors() {
+            if parent.as_keyword_hash_node().is_some() {
+                pair = Some(child);
+            }
+            if parent.as_arguments_node().is_some() {
+                argument = Some(child);
+            }
+            let on_path = if child.as_arguments_node().is_some() {
+                argument
+            } else if child.as_block_argument_node().is_some() {
                 Some(child)
             } else {
                 None
             };
-            if let Some(item) = item {
-                let loc = item.location();
-                if (!flatten || item.as_assoc_node().is_some())
-                    && super::alignment::starts_line(file, loc.start_offset())
-                    && super::alignment::display_column(file, loc.start_offset())
-                        != super::alignment::display_column(file, first.location().start_offset())
-                {
-                    return true;
+            if let Some(on_path) = on_path
+                && let Some(arguments) = parser_arguments(parent).filter(|a| multiple(a))
+            {
+                let index = if self.fixed { arguments.len() - 1 } else { 0 };
+                let flattened = arguments[index].as_keyword_hash_node().is_some();
+                let is_flattened = same(&arguments[index], on_path);
+                let item = match (flattened, is_flattened) {
+                    (true, true) => pair.filter(|p| p.as_assoc_node().is_some()),
+                    // In the default style only a flattened hash's pairs
+                    // are items.
+                    (true, false) if !self.fixed => None,
+                    _ => Some(on_path),
+                };
+                if let Some(item) = item {
+                    let start = item.location().start_offset();
+                    if super::alignment::starts_line(file, start)
+                        && super::alignment::display_column(file, start)
+                            != self.base_of(parent, &arguments, file)
+                    {
+                        return true;
+                    }
                 }
             }
+            child = parent;
         }
-        child = parent;
+        false
     }
-    false
 }
-/// First projected item and whether an initial implicit hash is flattened.
-fn first_item<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, bool)> {
+/// The parser's argument list: Prism's arguments, then a block pass.
+fn parser_arguments<'pr>(node: &Node<'pr>) -> Option<Vec<Node<'pr>>> {
     let (arguments, block) = argument_list(node)?;
-    let list = arguments.arguments();
-    let first = list.iter().next()?;
-    if let Some(hash) = first.as_keyword_hash_node() {
-        let mut pairs = hash
-            .elements()
+    let mut list: Vec<_> = arguments.arguments().iter().collect();
+    list.extend(block);
+    Some(list)
+}
+/// `multiple_arguments?`: two arguments, or a first argument that is a hash
+/// of two pairs.
+fn multiple(arguments: &[Node<'_>]) -> bool {
+    let pairs = |elements: ruby_prism::NodeList<'_>| {
+        elements
             .iter()
-            .filter(|n| n.as_assoc_node().is_some());
-        let first_pair = pairs.next()?;
-        if list.len() < 2 && block.is_none() && pairs.next().is_none() {
-            return None;
+            .filter(|e| e.as_assoc_node().is_some())
+            .count()
+    };
+    arguments.len() >= 2
+        || match arguments.first() {
+            Some(Node::KeywordHashNode { .. }) => {
+                pairs(arguments[0].as_keyword_hash_node().unwrap().elements()) >= 2
+            }
+            Some(Node::HashNode { .. }) => {
+                pairs(arguments[0].as_hash_node().unwrap().elements()) >= 2
+            }
+            _ => false,
         }
-        Some((first_pair, true))
-    } else if list.len() >= 2 || block.is_some() {
-        Some((first, false))
-    } else {
-        None
-    }
+}
+/// `target_method_lineno`: the selector, or the opening parenthesis of
+/// `a.()`. An index assignment's is its `[`.
+fn method_start(node: &Node<'_>) -> usize {
+    let loc = match node {
+        Node::CallNode { .. } => node
+            .as_call_node()
+            .and_then(|c| c.message_loc().or_else(|| c.opening_loc())),
+        Node::IndexAndWriteNode { .. } => node.as_index_and_write_node().map(|n| n.opening_loc()),
+        Node::IndexOrWriteNode { .. } => node.as_index_or_write_node().map(|n| n.opening_loc()),
+        Node::IndexOperatorWriteNode { .. } => {
+            node.as_index_operator_write_node().map(|n| n.opening_loc())
+        }
+        _ => None,
+    };
+    loc.map_or(node.location().start_offset(), |l| l.start_offset())
+}
+fn same(a: &Node<'_>, b: &Node<'_>) -> bool {
+    let (a, b) = (a.location(), b.location());
+    (a.start_offset(), a.end_offset()) == (b.start_offset(), b.end_offset())
 }
 /// Compound index assignments contain a real synthetic `[]` send upstream;
 /// ordinary/index-target setters instead contain `[]=` and remain excluded.
@@ -194,7 +291,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == ArgumentAlignment.name())
+            .filter(|o| o.cop == ArgumentAlignment::default().name())
             .collect()
     }
     #[test]
@@ -213,7 +310,7 @@ mod tests {
                 found[0].message,
                 "Align the arguments of a method call if they span more than one line."
             );
-            assert_correction(&ArgumentAlignment, before, after);
+            assert_correction(&ArgumentAlignment::default(), before, after);
             assert_eq!(offenses(after).is_empty(), before != after, "{after:?}");
         }
         for source in [
@@ -234,17 +331,22 @@ mod tests {
             ),
         ] {
             assert_eq!(offenses(before).len(), 1);
-            assert_correction(&ArgumentAlignment, before, after);
+            assert_correction(&ArgumentAlignment::default(), before, after);
             assert!(offenses(after).is_empty());
         }
     }
     #[test]
     fn nested_shifts_reserve_the_outer_expression_but_siblings_remain_independent() {
         let source = "f(a,\ng(b,\nc),\nd)\n";
-        let found = crate::cops::testing::correction_offenses(&ArgumentAlignment, source);
+        let found =
+            crate::cops::testing::correction_offenses(&ArgumentAlignment::default(), source);
         assert_eq!(found.len(), 3);
         assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 2);
-        assert_correction(&ArgumentAlignment, source, "f(a,\n  g(b,\n  c),\n  d)\n");
+        assert_correction(
+            &ArgumentAlignment::default(),
+            source,
+            "f(a,\n  g(b,\n  c),\n  d)\n",
+        );
     }
     #[test]
     fn shifts_continuations_and_blocks_but_not_heredoc_or_literal_contents() {
@@ -257,7 +359,7 @@ mod tests {
             ),
             ("f(a,\ng(b, \\\n  c))\n", "f(a,\n  g(b, \\\n    c))\n"),
         ] {
-            assert_correction(&ArgumentAlignment, before, after);
+            assert_correction(&ArgumentAlignment::default(), before, after);
         }
     }
     #[test]
@@ -267,7 +369,11 @@ mod tests {
             let found = offenses(&before);
             assert_eq!(found.len(), 1);
             assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 1, 2));
-            assert_correction(&ArgumentAlignment, &before, &format!("o[a,\n  b] {op} c\n"));
+            assert_correction(
+                &ArgumentAlignment::default(),
+                &before,
+                &format!("o[a,\n  b] {op} c\n"),
+            );
         }
         for source in ["o[a,\nb] = c\n", "o[a,\nb], c = values\n"] {
             assert!(offenses(source).is_empty());
@@ -279,16 +385,17 @@ mod tests {
             "f(a,\n  \tb)\n",
             "f(a,\nbegin\n=begin\ncomment\n=end\n  1\nend)\n",
         ] {
-            let found = crate::cops::testing::correction_offenses(&ArgumentAlignment, source);
+            let found =
+                crate::cops::testing::correction_offenses(&ArgumentAlignment::default(), source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none());
-            assert_correction(&ArgumentAlignment, source, source);
+            assert_correction(&ArgumentAlignment::default(), source, source);
         }
     }
     #[test]
     fn lines_indented_less_than_a_negative_shift_stay_as_rubocop_leaves_them() {
         assert_correction(
-            &ArgumentAlignment,
+            &ArgumentAlignment::default(),
             "f(a,\n          if true\n  1\n  end)\n",
             "f(a,\n  if true\n  1\n  end)\n",
         );
@@ -296,11 +403,12 @@ mod tests {
     #[test]
     fn wide_and_nested_argument_shifts_do_not_rescan_root_or_nested_expressions() {
         let source = "f(a,\n".repeat(24) + "b" + &")".repeat(24) + "\n";
-        let found = crate::cops::testing::correction_offenses(&ArgumentAlignment, &source);
+        let found =
+            crate::cops::testing::correction_offenses(&ArgumentAlignment::default(), &source);
         assert_eq!(found.len(), 24);
         assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 1);
         let wide = "f(a,\nb)\n".repeat(500);
-        let found = crate::cops::testing::correction_offenses(&ArgumentAlignment, &wide);
+        let found = crate::cops::testing::correction_offenses(&ArgumentAlignment::default(), &wide);
         assert_eq!(found.len(), 500);
         assert!(found.iter().all(|o| o.correction.is_some()));
     }
@@ -358,8 +466,34 @@ mod tests {
             );
             assert!(found.iter().all(|o| o.message
                 == "Align the arguments of a method call if they span more than one line."));
-            assert_correction(&ArgumentAlignment, before, after);
+            assert_correction(&ArgumentAlignment::default(), before, after);
             assert!(offenses(after).is_empty());
         }
+    }
+
+    #[test]
+    fn fixed_indentation_indents_from_the_method_line() {
+        let fixed = ArgumentAlignment { fixed: true };
+        let found = |source: &str| -> Vec<(u32, u32)> {
+            crate::pipeline::lint_str_with(&[&fixed], source)
+                .into_iter()
+                .map(|o| {
+                    assert_eq!(
+                        o.message,
+                        "Use one level of indentation for arguments following the first line of \
+                         a multi-line method call."
+                    );
+                    (o.line, o.col)
+                })
+                .collect()
+        };
+        assert_eq!(found("foo(a,\n  b)\n"), []);
+        assert_eq!(found("foo(a,\n    b)\n"), [(2, 5)]);
+        // The selector's line, not the receiver's.
+        assert_eq!(found("x\n  .foo(a,\n    b)\n"), []);
+        // The last argument's pairs are items; the first argument's are not.
+        assert_eq!(found("foo(a,\n  b: 1,\n  c: 2)\n"), []);
+        assert_eq!(found("foo(a: 1,\n    b: 2)\n"), [(2, 5)]);
+        assert_correction(&fixed, "foo(a,\n    b)\n", "foo(a,\n  b)\n");
     }
 }

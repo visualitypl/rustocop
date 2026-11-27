@@ -1093,6 +1093,9 @@ module Oracle
   # the examples that leave the setting at rustocop's default.
   READ_BY_OTHER_COPS = {
     "Layout/LineLength" => { "max" => :all },
+    "Layout/ArgumentAlignment" => {
+      "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]
+    },
     "Layout/ArrayAlignment" => { "enforced_style" => %w[Layout/FirstArrayElementIndentation] },
     "Layout/EndAlignment" => {
       "enforced_style_align_with" => %w[Layout/ElseAlignment Layout/IndentationWidth Style/ConditionalAssignment]
@@ -1383,6 +1386,14 @@ module Oracle
           # canonical corrections. Both enable states are representable; styles
           # other than the fixed allow_single_line remain genuine config skips.
           if cop == 'Style/SingleLineMethods' && section == 'Style/EndlessMethod' &&
+             [true, false].include?(values['Enabled'])
+            toml[section] = (toml[section] || {}).merge('enabled' => values['Enabled'])
+            values = values.reject { |key, _| key == 'Enabled' }
+          end
+          # FirstArgumentIndentation under ArgumentAlignment's fixed
+          # indentation checks only while FirstMethodArgumentLineBreak is
+          # enabled by its own name.
+          if cop == 'Layout/FirstArgumentIndentation' && section == 'Layout/FirstMethodArgumentLineBreak' &&
              [true, false].include?(values['Enabled'])
             toml[section] = (toml[section] || {}).merge('enabled' => values['Enabled'])
             values = values.reject { |key, _| key == 'Enabled' }

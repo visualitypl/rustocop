@@ -343,6 +343,10 @@ impl ResolvedConfig {
                     == Some("compact"),
             array_alignment_fixed: fixed_indentation("Layout/ArrayAlignment"),
             argument_alignment_fixed: fixed_indentation("Layout/ArgumentAlignment"),
+            // Upstream's `cop_enabled?`: only the cop's own setting enables
+            // the opt-in FirstMethodArgumentLineBreak.
+            first_method_argument_line_break: own("Layout/FirstMethodArgumentLineBreak")
+                .unwrap_or(false),
         };
         for cop in registry.cops() {
             let base = configured
