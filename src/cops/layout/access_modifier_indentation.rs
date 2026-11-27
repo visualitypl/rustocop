@@ -1,14 +1,36 @@
-//! `Layout/AccessModifierIndentation` — fixed two-space indent style.
+//! `Layout/AccessModifierIndentation`: a bare access modifier in a class,
+//! module or block body is indented one step from the body's `end` (`indent`,
+//! the default) or as deep as it (`outdent`).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct AccessModifierIndentation;
+#[derive(Default)]
+pub struct AccessModifierIndentation {
+    outdent: bool,
+}
 impl Cop for AccessModifierIndentation {
     fn name(&self) -> &'static str {
         "Layout/AccessModifierIndentation"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["indent", "outdent"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(AccessModifierIndentation {
+            outdent: values
+                .choice("enforced_style")
+                .map_or(self.outdent, |style| style == "outdent"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -92,7 +114,11 @@ impl Cop for AccessModifierIndentation {
         // RangeHelp uses effective character columns here, not display width
         // (notably a tab counts one). AssignmentIndentation uses display width.
         let expected = super::alignment::effective_column(file, end.start_offset()) as i64
-            + super::alignment::INDENT as i64;
+            + if self.outdent {
+                0
+            } else {
+                super::alignment::INDENT as i64
+            };
         let delta =
             expected - super::alignment::effective_column(file, location.start_offset()) as i64;
         if delta == 0 {
@@ -111,7 +137,8 @@ impl Cop for AccessModifierIndentation {
             cop: self.name(),
             severity: self.severity(),
             message: format!(
-                "Indent access modifiers like `{}`.",
+                "{} access modifiers like `{}`.",
+                if self.outdent { "Outdent" } else { "Indent" },
                 String::from_utf8_lossy(location.as_slice())
             ),
             line,
@@ -129,7 +156,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == AccessModifierIndentation.name())
+            .filter(|o| o.cop == AccessModifierIndentation::default().name())
             .collect()
     }
     #[test]
@@ -152,7 +179,7 @@ mod tests {
                     found[0].message,
                     format!("Indent access modifiers like `{name}`.")
                 );
-                assert_correction(&AccessModifierIndentation, &before, &after);
+                assert_correction(&AccessModifierIndentation::default(), &before, &after);
                 assert!(offenses(&after).is_empty());
             }
         }
@@ -165,8 +192,11 @@ mod tests {
                 let source = format!("{opening}\nprivate\n  {parameter}\n{closing}\n");
                 assert!(offenses(&source).is_empty(), "{source}");
                 assert!(
-                    crate::cops::testing::correction_offenses(&AccessModifierIndentation, &source,)
-                        .is_empty()
+                    crate::cops::testing::correction_offenses(
+                        &AccessModifierIndentation::default(),
+                        &source,
+                    )
+                    .is_empty()
                 );
             }
             for explicit in [false, true] {
@@ -183,7 +213,7 @@ mod tests {
                 assert_eq!((found[0].line, found[0].col), (2, 1));
                 assert_eq!(found[0].message, "Indent access modifiers like `private`.");
                 assert_correction(
-                    &AccessModifierIndentation,
+                    &AccessModifierIndentation::default(),
                     &source,
                     &source.replacen("\nprivate", "\n  private", 1),
                 );
@@ -211,7 +241,7 @@ mod tests {
                     "Indent access modifiers like `protected`."
                 );
                 assert_correction(
-                    &AccessModifierIndentation,
+                    &AccessModifierIndentation::default(),
                     &source,
                     &source.replacen("\nprotected", "\n    protected", 1),
                 );
@@ -233,5 +263,53 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn outdent_style_aligns_modifiers_with_end() {
+        let cop = AccessModifierIndentation { outdent: true };
+        let found = |source: &str| -> Vec<(u32, u32, String)> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect()
+        };
+        assert_eq!(
+            found(
+                "class A
+  def a; end
+private
+  def b; end
+end
+"
+            ),
+            []
+        );
+        assert_eq!(
+            found(
+                "class A
+  def a; end
+  private
+  def b; end
+end
+"
+            ),
+            [(3, 3, "Outdent access modifiers like `private`.".to_owned())]
+        );
+        crate::cops::testing::assert_correction(
+            &cop,
+            "class A
+  def a; end
+  private
+  def b; end
+end
+",
+            "class A
+  def a; end
+private
+  def b; end
+end
+",
+        );
     }
 }

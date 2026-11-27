@@ -239,13 +239,13 @@ fn pinned_accepted_examples() {
 fn pinned_reported_examples_and_single_pass_corrections() {
     for (line, source, expected, after) in REPORTED {
         assert_eq!(positions(source), *expected, "spec line {line}: {source}");
-        assert_correction(&IndentationConsistency, source, after);
+        assert_correction(&IndentationConsistency::default(), source, after);
     }
 }
 
 #[test]
 fn metadata_is_fixed() {
-    let cop = IndentationConsistency;
+    let cop = IndentationConsistency::default();
     assert_eq!(cop.name(), COP);
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
@@ -286,7 +286,7 @@ fn kwbegin_parentheses_and_rescue_bodies_check_direct_siblings() {
         ("BEGIN {\n  a\n b\n}\n", (3, 2), "BEGIN {\n  a\n  b\n}\n"),
     ] {
         assert_eq!(positions(source), [expected], "{source}");
-        assert_correction(&IndentationConsistency, source, after);
+        assert_correction(&IndentationConsistency::default(), source, after);
     }
 }
 
@@ -314,7 +314,11 @@ fn single_statements_and_same_line_statements_are_not_items() {
 fn the_first_statement_need_not_begin_its_line() {
     let source = "def f; a\n  b\nend\n";
     assert_eq!(positions(source), [(2, 3)]);
-    assert_correction(&IndentationConsistency, source, "def f; a\n       b\nend\n");
+    assert_correction(
+        &IndentationConsistency::default(),
+        source,
+        "def f; a\n       b\nend\n",
+    );
     // A later statement that does not begin its line is never checked.
     assert!(positions("def f\n  a\n  (b; c\n  )\nend\n").is_empty());
 }
@@ -355,7 +359,7 @@ fn leading_bare_access_modifiers_set_the_base_when_indented_deeper() {
         ),
     ] {
         assert_eq!(positions(source), [expected], "{source}");
-        assert_correction(&IndentationConsistency, source, after);
+        assert_correction(&IndentationConsistency::default(), source, after);
     }
     // Outdented to (or beyond) the parser parent: the first other statement
     // is the base.
@@ -393,13 +397,13 @@ fn display_columns_crlf_and_bom() {
     let source = "if a\r\n  b\r\n   c\r\nend\r\n";
     assert_eq!(positions(source), [(3, 4)]);
     assert_correction(
-        &IndentationConsistency,
+        &IndentationConsistency::default(),
         source,
         "if a\r\n  b\r\n  c\r\nend\r\n",
     );
     let source = "\u{feff}a\n b\n";
     assert_eq!(positions(source), [(2, 2)]);
-    assert_correction(&IndentationConsistency, source, "\u{feff}a\nb\n");
+    assert_correction(&IndentationConsistency::default(), source, "\u{feff}a\nb\n");
     // Fullwidth characters are two display columns wide.
     let source = format!("x = ['Ｒｕ', if a then b\n{}c\nend]\n", " ".repeat(23));
     assert!(positions(&source).is_empty(), "{source}");
@@ -411,16 +415,16 @@ fn display_columns_crlf_and_bom() {
 fn nested_offenses_inside_an_offense_are_reported_without_an_edit() {
     let source = "def f\n  a\n    foo do\n      b\n     c\n    end\nend\n";
     assert_eq!(positions(source), [(3, 5), (5, 6)]);
-    let found = correction_offenses(&IndentationConsistency, source);
+    let found = correction_offenses(&IndentationConsistency::default(), source);
     assert!(found[0].correction.is_some() && found[1].correction.is_none());
     assert_correction(
-        &IndentationConsistency,
+        &IndentationConsistency::default(),
         source,
         "def f\n  a\n  foo do\n    b\n   c\n  end\nend\n",
     );
     // A misaligned sibling elsewhere does not hold an unrelated edit.
     let source = "def f\n  a\n   b\nend\ndef g\n  c\n d\nend\n";
-    let found = correction_offenses(&IndentationConsistency, source);
+    let found = correction_offenses(&IndentationConsistency::default(), source);
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|o| o.correction.is_some()));
 }
@@ -431,13 +435,13 @@ fn literal_text_is_never_shifted() {
     let source = "def f\n  a\n   x = <<~E\n    body\n   E\nend\n";
     assert_eq!(positions(source), [(3, 4)]);
     assert_correction(
-        &IndentationConsistency,
+        &IndentationConsistency::default(),
         source,
         "def f\n  a\n  x = <<~E\n    body\n   E\nend\n",
     );
     let source = "def f\n  a\n   x = \"one\n   two\"\nend\n";
     assert_correction(
-        &IndentationConsistency,
+        &IndentationConsistency::default(),
         source,
         "def f\n  a\n  x = \"one\n   two\"\nend\n",
     );
@@ -445,12 +449,12 @@ fn literal_text_is_never_shifted() {
     // finding stays and no edit is made.
     let source = "x = \"#{a\n   b}\"\n";
     assert_eq!(positions(source), [(2, 4)]);
-    let found = correction_offenses(&IndentationConsistency, source);
+    let found = correction_offenses(&IndentationConsistency::default(), source);
     assert!(found[0].correction.is_none());
     // A block comment inside the shifted range holds the edit.
     let source = "def f\n  a\n   foo(\n=begin\n=end\n   )\nend\n";
     assert_eq!(positions(source), [(3, 4)]);
-    let found = correction_offenses(&IndentationConsistency, source);
+    let found = correction_offenses(&IndentationConsistency::default(), source);
     assert!(found[0].correction.is_none());
 }
 
@@ -463,7 +467,7 @@ fn literal_text_is_never_shifted() {
 fn items_at_the_body_width_defer_to_indentation_width_of_the_base() {
     use crate::cops::layout::IndentationWidth;
     let edits = |source: &str| -> Vec<bool> {
-        correction_offenses(&IndentationConsistency, source)
+        correction_offenses(&IndentationConsistency::default(), source)
             .iter()
             .map(|o| o.correction.is_some())
             .collect()
@@ -475,14 +479,17 @@ fn items_at_the_body_width_defer_to_indentation_width_of_the_base() {
         "  class Foo\n  a\n    b\n  end\n",
         "  module Foo\na\n    b\n  end\n",
     ] {
-        let found = correction_offenses(&IndentationConsistency, source);
+        let found = correction_offenses(&IndentationConsistency::default(), source);
         assert!(
             !found.is_empty() && found.iter().all(|o| o.correction.is_none()),
             "{source}"
         );
         // Together with IndentationWidth one pass makes the body consistent.
         let found = crate::pipeline::lint_str_with_corrections(
-            &[&IndentationConsistency, &IndentationWidth::default()],
+            &[
+                &IndentationConsistency::default(),
+                &IndentationWidth::default(),
+            ],
             source,
         );
         let fixed = crate::corrections::apply(source.as_bytes(), &found)
@@ -504,5 +511,29 @@ fn items_at_the_body_width_defer_to_indentation_width_of_the_base() {
     assert_eq!(
         edits("class Foo\n  def f\n  a\n    b\n  end\nend\n"),
         [true]
+    );
+}
+
+#[test]
+fn indented_internal_methods_checks_each_group_on_its_own() {
+    let cop = IndentationConsistency {
+        indented_internal_methods: true,
+    };
+    let found = |source: &str| -> Vec<(u32, u32)> {
+        crate::pipeline::lint_str_with(&[&cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col))
+            .collect()
+    };
+    let source = "class A\n  def a; end\n\n  private\n\n    def b; end\n\n    def c; end\nend\n";
+    assert_eq!(found(source), []);
+    assert_eq!(
+        found("class A\n  def a; end\n\n  private\n\n    def b; end\n\n  def c; end\nend\n"),
+        [(8, 3)]
+    );
+    // The normal style reports the indented group.
+    assert_eq!(
+        crate::pipeline::lint_str_with(&[&IndentationConsistency::default()], source).len(),
+        2
     );
 }

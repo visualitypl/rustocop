@@ -305,6 +305,12 @@ pub struct Companions {
     /// Layout/SpaceInsideHashLiteralBraces's `enforced_style` is `no_space`,
     /// enabled or not, so SpaceAfterComma accepts `,}`.
     pub hash_braces_no_space: bool,
+    /// Layout/IndentationConsistency's `enforced_style` is
+    /// `indented_internal_methods`, enabled or not, for IndentationWidth.
+    pub indented_internal_methods: bool,
+    /// Layout/AccessModifierIndentation's `enforced_style` is `outdent`,
+    /// enabled or not, for IndentationWidth.
+    pub outdent_access_modifiers: bool,
     /// Style/TernaryParentheses is enabled and requires parentheses
     /// (`require_parentheses` or `require_parentheses_when_complex`):
     /// RedundantParentheses accepts them on a ternary.
@@ -954,7 +960,7 @@ impl Registry {
                 Box::new(layout::IndentationStyle),
                 Box::new(layout::IndentationWidth::default()),
                 Box::new(layout::EndAlignment::default()),
-                Box::new(layout::AccessModifierIndentation),
+                Box::new(layout::AccessModifierIndentation::default()),
                 Box::new(layout::AssignmentIndentation),
                 Box::new(layout::ArgumentAlignment::default()),
                 Box::new(layout::ArrayAlignment::default()),
@@ -976,7 +982,7 @@ impl Registry {
                 Box::new(layout::CommentIndentation),
                 Box::new(layout::InitialIndentation),
                 Box::new(layout::HeredocArgumentClosingParenthesis),
-                Box::new(layout::IndentationConsistency),
+                Box::new(layout::IndentationConsistency::default()),
                 Box::new(layout::MultilineMethodCallIndentation::default()),
                 Box::new(layout::MultilineOperationIndentation::default()),
                 Box::new(layout::DotPosition),

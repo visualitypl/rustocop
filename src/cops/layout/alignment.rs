@@ -365,7 +365,7 @@ mod tests {
                 "value =\n  1\n",
             ),
             (
-                &AccessModifierIndentation,
+                &AccessModifierIndentation::default(),
                 "class C\nprivate\n  def f; end\nend\n",
                 "class C\n  private\n  def f; end\nend\n",
             ),

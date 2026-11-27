@@ -1,4 +1,6 @@
-//! `Layout/IndentationConsistency` — fixed `normal` style.
+//! `Layout/IndentationConsistency`, in the `normal` style (the default) or
+//! `indented_internal_methods`, which checks the statements between bare
+//! access modifiers as separate groups, each aligned with its own first.
 //!
 //! RuboCop checks the children of every `begin` and `kwbegin` node. In Prism
 //! those children are the statements of a `StatementsNode`: an implicit body,
@@ -17,19 +19,41 @@ use crate::{
         Cop, NodeContext,
         layout::alignment::{Alignment, INDENT, display_column, starts_line},
         layout::indentation_width::bare_access,
+        settings::{Kind, Setting, Values},
     },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct IndentationConsistency;
+#[derive(Clone, Copy, Default)]
+pub struct IndentationConsistency {
+    indented_internal_methods: bool,
+}
 
 const MSG: &str = "Inconsistent indentation detected.";
 
 impl Cop for IndentationConsistency {
     fn name(&self) -> &'static str {
         "Layout/IndentationConsistency"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["normal", "indented_internal_methods"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(IndentationConsistency {
+            indented_internal_methods: values
+                .choice("enforced_style")
+                .map_or(self.indented_internal_methods, |style| {
+                    style == "indented_internal_methods"
+                }),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -51,7 +75,7 @@ impl Cop for IndentationConsistency {
             return;
         }
         let ancestors: Vec<&Node<'pr>> = cx.ancestors().collect();
-        let bad = bad_items(node, &ancestors, file);
+        let bad = bad_items(node, &ancestors, file, self.indented_internal_methods);
         if bad.is_empty() {
             return;
         }
@@ -59,7 +83,8 @@ impl Cop for IndentationConsistency {
         // of an earlier offense of this cop: the outer realignment already
         // rewrites those lines. Earlier offenses that contain this list are
         // misaligned statements of enclosing lists.
-        let nested = cx.corrections_requested() && inside_bad_item(node, &ancestors, file);
+        let nested = cx.corrections_requested()
+            && inside_bad_item(node, &ancestors, file, self.indented_internal_methods);
         let root = ancestors.last().copied().unwrap_or(node);
         let keyword = flat_member_keyword(node, &ancestors, file);
         for (item, delta) in bad {
@@ -126,12 +151,15 @@ fn defers_to_width(file: &SourceFile, start: usize, delta: i64, keyword: usize) 
 }
 
 /// `Alignment#check_alignment` over the non-modifier statements of `list`
-/// (a `StatementsNode`), whose ancestors are `ancestors`, innermost first.
-/// Returns each misaligned statement with its column delta.
+/// (a `StatementsNode`), whose ancestors are `ancestors`, innermost first:
+/// all of them (`normal`), or each group between modifiers on its own
+/// (`indented_internal_methods`). Returns each misaligned statement with its
+/// column delta.
 fn bad_items<'pr>(
     list: &Node<'pr>,
     ancestors: &[&Node<'pr>],
     file: &SourceFile,
+    indented_internal_methods: bool,
 ) -> Vec<(Node<'pr>, i64)> {
     let body = list.as_statements_node().unwrap().body();
     if body.len() < 2 {
@@ -143,12 +171,41 @@ fn bad_items<'pr>(
             std::iter::once(list).chain(ancestors.iter().copied()),
         )
     };
+    if indented_internal_methods {
+        let mut groups: Vec<Vec<Node<'pr>>> = vec![Vec::new()];
+        for child in body.iter() {
+            if modifier(&child) {
+                groups.push(Vec::new());
+            } else if let Some(group) = groups.last_mut() {
+                group.push(child);
+            }
+        }
+        let mut bad = Vec::new();
+        for group in groups {
+            let Some(first) = group.first() else {
+                continue;
+            };
+            let base = display_column(file, first.location().start_offset());
+            bad.extend(misaligned(group.into_iter(), base, file));
+        }
+        return bad;
+    }
     let mut items = body.iter().filter(|child| !modifier(child)).peekable();
     let Some(first) = items.peek() else {
         return Vec::new();
     };
     let base = base_column(&body.iter().next().unwrap(), &modifier, ancestors, file)
         .unwrap_or_else(|| display_column(file, first.location().start_offset()));
+    misaligned(items, base, file)
+}
+
+/// `each_bad_alignment`: each item that begins its line, on a later line than
+/// the item before it, at another display column than `base`.
+fn misaligned<'pr>(
+    items: impl Iterator<Item = Node<'pr>>,
+    base: usize,
+    file: &SourceFile,
+) -> Vec<(Node<'pr>, i64)> {
     let mut bad = Vec::new();
     let mut previous_line = 0;
     for item in items {
@@ -233,19 +290,28 @@ fn kwbegin(node: &Node<'_>) -> bool {
 }
 
 /// Whether `list` lies inside a misaligned statement of an enclosing list.
-fn inside_bad_item<'pr>(list: &Node<'pr>, ancestors: &[&Node<'pr>], file: &SourceFile) -> bool {
+fn inside_bad_item<'pr>(
+    list: &Node<'pr>,
+    ancestors: &[&Node<'pr>],
+    file: &SourceFile,
+    indented_internal_methods: bool,
+) -> bool {
     let mut child = list;
     for (index, parent) in ancestors.iter().enumerate() {
         if parent.as_statements_node().is_some() {
             let location = child.location();
-            if bad_items(parent, &ancestors[index + 1..], file)
-                .iter()
-                .any(|(item, _)| {
-                    let item = item.location();
-                    item.start_offset() == location.start_offset()
-                        && item.end_offset() == location.end_offset()
-                })
-            {
+            if bad_items(
+                parent,
+                &ancestors[index + 1..],
+                file,
+                indented_internal_methods,
+            )
+            .iter()
+            .any(|(item, _)| {
+                let item = item.location();
+                item.start_offset() == location.start_offset()
+                    && item.end_offset() == location.end_offset()
+            }) {
                 return true;
             }
         }

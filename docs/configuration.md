@@ -78,6 +78,11 @@ not reported in their `percent` style.
 
 The `EnforcedStyle` of the same cop in RuboCop.
 
+- `Layout/AccessModifierIndentation`: `"indent"` (the default) or
+  `"outdent"`: a bare access modifier is one step deeper than the `end` of its
+  class, module or block, or as deep as it. While `"outdent"` is set, enabled
+  or not, `Layout/IndentationWidth` does not check a leading modifier, as in
+  RuboCop.
 - `Layout/ArgumentAlignment`, `Layout/ArrayAlignment` and
   `Layout/ParameterAlignment`: `"with_first_argument"`,
   `"with_first_element"` and `"with_first_parameter"` (the defaults) align
@@ -102,6 +107,12 @@ The `EnforcedStyle` of the same cop in RuboCop.
   first element is indented from the first position after a `(` on the line
   of the opening bracket or brace, from the start of that line (`consistent`),
   or from the bracket or brace itself.
+- `Layout/IndentationConsistency`: `"normal"` (the default) or
+  `"indented_internal_methods"`, which checks the statements between access
+  modifiers as separate groups. While it is set, enabled or not,
+  `Layout/IndentationWidth` checks the member after `private` or `protected`
+  one step deeper than the modifier, in classes, modules and blocks, as in
+  RuboCop.
 - `Layout/MultilineMethodCallIndentation`: `"aligned"` (the default),
   `"indented"` or `"indented_relative_to_receiver"`, for a method call that
   continues a chain on a new line.

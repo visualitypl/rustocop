@@ -15,12 +15,19 @@ use crate::{
     source::{SourceFile, literal_interior},
 };
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct IndentationWidth {
     /// Layout/EndAlignment's `enforced_style_align_with`: the base of the
     /// body of an `if`, `unless`, `while` or `until` that is the value of an
     /// assignment.
     end_align_with: EndAlignWith,
+    /// Layout/IndentationConsistency's `indented_internal_methods` style,
+    /// enabled or not: members after `private` or `protected` are indented
+    /// from it, also in blocks.
+    indented_internal_methods: bool,
+    /// Layout/AccessModifierIndentation's `outdent` style, enabled or not: a
+    /// leading access modifier is not checked.
+    outdent_access_modifiers: bool,
 }
 
 impl Cop for IndentationWidth {
@@ -35,6 +42,8 @@ impl Cop for IndentationWidth {
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(IndentationWidth {
             end_align_with: companions.end_align_with,
+            indented_internal_methods: companions.indented_internal_methods,
+            outdent_access_modifiers: companions.outdent_access_modifiers,
         }))
     }
 
@@ -45,13 +54,21 @@ impl Cop for IndentationWidth {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        checks(node, cx, file, self.end_align_with, &mut |check| {
+        checks(node, cx, file, self, &mut |check| {
             let (line, col) = file.line_col(check.highlight);
             out.push(Offense {
                 correction: None,
                 cop: self.name(),
                 severity: self.severity(),
-                message: format!("Use 2 (not {}) spaces for indentation.", check.indentation),
+                message: format!(
+                    "Use 2 (not {}) spaces for{} indentation.",
+                    check.indentation,
+                    if check.internal {
+                        " indented_internal_methods"
+                    } else {
+                        ""
+                    }
+                ),
                 line,
                 end_line: line,
                 col,
@@ -81,7 +98,7 @@ impl Cop for IndentationWidth {
         // errors must not cause quadratic rescans or interfering shifts.
         struct Plans<'a, 'pr> {
             file: &'a SourceFile,
-            end_align_with: EndAlignWith,
+            cop: IndentationWidth,
             ancestors: Vec<Node<'pr>>,
             checks: Vec<Check>,
             interiors: Vec<Range<usize>>,
@@ -94,7 +111,7 @@ impl Cop for IndentationWidth {
                     corrections_requested: true,
                     require_order_reports: &Default::default(),
                 };
-                checks(&node, &cx, self.file, self.end_align_with, &mut |c| {
+                checks(&node, &cx, self.file, &self.cop, &mut |c| {
                     self.checks.push(c)
                 });
                 if let Some(range) = literal_interior(&node, self.file) {
@@ -109,7 +126,7 @@ impl Cop for IndentationWidth {
         }
         let mut plans = Plans {
             file,
-            end_align_with: self.end_align_with,
+            cop: *self,
             ancestors: Vec::new(),
             checks: Vec::new(),
             interiors: Vec::new(),
@@ -156,6 +173,9 @@ struct Check {
     highlight: usize,
     expression: Range<usize>,
     indentation: i64,
+    /// Checked against the access modifier before it, in
+    /// IndentationConsistency's `indented_internal_methods` style.
+    internal: bool,
 }
 
 /// Map Prism's transparent statement lists and implicit rescue/ensure wrapper
@@ -313,9 +333,10 @@ fn checks<'pr>(
     node: &Node<'pr>,
     cx: &NodeContext<'_, 'pr>,
     file: &SourceFile,
-    end_align_with: EndAlignWith,
+    cop: &IndentationWidth,
     emit: &mut impl FnMut(Check),
 ) {
+    let end_align_with = cop.end_align_with;
     // `check_assignment`: a conditional or loop that is the value of an
     // assignment, or the last argument of a call (`&.` too), takes the
     // start of that assignment as the base when Layout/EndAlignment does
@@ -325,7 +346,7 @@ fn checks<'pr>(
             .filter(|owner| end_align_with.aligns_with_owner(file, owner, node))
             .map(|owner| owner.location().start_offset())
     };
-    let mut check_range = |base: usize, expression: Option<Range<usize>>| {
+    let mut check_from = |base: usize, expression: Option<Range<usize>>, internal: bool| {
         let Some(expression) = expression else {
             return;
         };
@@ -347,6 +368,7 @@ fn checks<'pr>(
             },
             expression,
             indentation,
+            internal,
         });
     };
     let mut check = |base: usize, body_node: Option<Node<'pr>>| {
@@ -356,7 +378,7 @@ fn checks<'pr>(
             .as_ref()
             .is_some_and(|b| starts_with_access(b, node, cx));
         if !skip {
-            check_range(base, body_node.as_ref().and_then(body));
+            check_from(base, body_node.as_ref().and_then(body), false);
         }
     };
     match node {
@@ -503,19 +525,61 @@ fn checks<'pr>(
                 .as_ref()
                 .is_some_and(|b| starts_with_access(b, node, cx));
             if !skip {
-                check_range(base, n.body().as_ref().and_then(body));
+                check_from(base, n.body().as_ref().and_then(body), false);
             }
         }
         Node::BlockNode { .. } => {
             let n = node.as_block_node().unwrap();
-            if starts_line(file, n.closing_loc().start_offset()) {
-                check(n.closing_loc().start_offset(), n.body());
+            let end = n.closing_loc().start_offset();
+            if starts_line(file, end) {
+                check(end, n.body());
+                // `check_members(end_loc, [node.body])` for a body that has
+                // an access modifier. A leading non-modifier member was
+                // just checked from the same base.
+                if cop.indented_internal_methods
+                    && let Some(members) = n.body()
+                    && let Some(statements) = members.as_statements_node()
+                {
+                    let list: Vec<Node<'pr>> = statements.body().iter().collect();
+                    let modifier = |member: &Node<'pr>| {
+                        bare_access(member, [&members, node].into_iter().chain(cx.ancestors()))
+                    };
+                    if list.len() > 1 && list.iter().any(&modifier) {
+                        if modifier(&list[0]) && !cop.outdent_access_modifiers {
+                            check_from(end, body(&list[0]), false);
+                        }
+                        after_special_modifiers(&list, modifier, |start, member| {
+                            check_from(start, body(member), true);
+                        });
+                    }
+                }
             }
         }
         Node::LambdaNode { .. } => {
             let n = node.as_lambda_node().unwrap();
-            if starts_line(file, n.closing_loc().start_offset()) {
-                check(n.closing_loc().start_offset(), n.body());
+            let end = n.closing_loc().start_offset();
+            if starts_line(file, end) {
+                check(end, n.body());
+                // `check_members(end_loc, [node.body])` for a body that has
+                // an access modifier. A leading non-modifier member was
+                // just checked from the same base.
+                if cop.indented_internal_methods
+                    && let Some(members) = n.body()
+                    && let Some(statements) = members.as_statements_node()
+                {
+                    let list: Vec<Node<'pr>> = statements.body().iter().collect();
+                    let modifier = |member: &Node<'pr>| {
+                        bare_access(member, [&members, node].into_iter().chain(cx.ancestors()))
+                    };
+                    if list.len() > 1 && list.iter().any(&modifier) {
+                        if modifier(&list[0]) && !cop.outdent_access_modifiers {
+                            check_from(end, body(&list[0]), false);
+                        }
+                        after_special_modifiers(&list, modifier, |start, member| {
+                            check_from(start, body(member), true);
+                        });
+                    }
+                }
             }
         }
         Node::BeginNode { .. } => {
@@ -524,7 +588,7 @@ fn checks<'pr>(
                 && let Some(end) = n.end_keyword_loc()
                 && starts_line(file, end.start_offset())
             {
-                check_range(end.start_offset(), protected_body(&n));
+                check_from(end.start_offset(), protected_body(&n), false);
             }
         }
         Node::ParenthesesNode { .. } => {
@@ -535,7 +599,7 @@ fn checks<'pr>(
                     .iter()
                     .take_while(|b| matches!(b, b' ' | b'\t'))
                     .count();
-                check_range(start + prefix, n.body().as_ref().and_then(body));
+                check_from(start + prefix, n.body().as_ref().and_then(body), false);
             }
         }
         Node::ClassNode { .. } | Node::ModuleNode { .. } | Node::SingletonClassNode { .. } => {
@@ -556,19 +620,51 @@ fn checks<'pr>(
                 return;
             }
             if let Some(statements) = members.as_statements_node() {
-                for (index, member) in statements.body().iter().enumerate() {
-                    if index != 0
-                        && bare_access(&member, [&members, node].into_iter().chain(cx.ancestors()))
-                    {
-                        continue;
+                let list: Vec<Node<'pr>> = statements.body().iter().collect();
+                let modifier = |member: &Node<'pr>| {
+                    bare_access(member, [&members, node].into_iter().chain(cx.ancestors()))
+                };
+                // `select_check_member`: the first member, unless it is an
+                // access modifier that AccessModifierIndentation outdents.
+                if let Some(first) = list.first()
+                    && !(cop.outdent_access_modifiers && modifier(first))
+                {
+                    check_from(base.start_offset(), body(first), false);
+                }
+                if cop.indented_internal_methods {
+                    after_special_modifiers(&list, modifier, |start, member| {
+                        check_from(start, body(member), true);
+                    });
+                } else {
+                    for member in list.iter().skip(1) {
+                        if !modifier(member) {
+                            check_from(base.start_offset(), body(member), false);
+                        }
                     }
-                    check_range(base.start_offset(), body(&member));
                 }
             } else {
-                check_range(base.start_offset(), body(&members));
+                check_from(base.start_offset(), body(&members), false);
             }
         }
         _ => {}
+    }
+}
+
+/// `each_member`: each member right after a bare `private` or `protected`,
+/// with that modifier's start. Any other member (another modifier too) ends
+/// the modifier's turn.
+fn after_special_modifiers<'pr>(
+    list: &[Node<'pr>],
+    modifier: impl Fn(&Node<'pr>) -> bool,
+    mut each: impl FnMut(usize, &Node<'pr>),
+) {
+    let mut previous = None;
+    for member in list {
+        if modifier(member) && matches!(member.location().as_slice(), b"private" | b"protected") {
+            previous = Some(member.location().start_offset());
+        } else if let Some(start) = previous.take() {
+            each(start, member);
+        }
     }
 }
 
@@ -1615,5 +1711,64 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn member_styles_of_other_cops() {
+        let found = |cop: &IndentationWidth, source: &str| -> Vec<(u32, u32, String)> {
+            crate::pipeline::lint_str_with(&[cop], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect()
+        };
+        let internal = IndentationWidth {
+            indented_internal_methods: true,
+            ..IndentationWidth::default()
+        };
+        let source = "class A
+  def a; end
+
+  private
+
+  def b; end
+end
+";
+        assert_eq!(
+            found(&internal, source),
+            [(
+                6,
+                3,
+                "Use 2 (not 0) spaces for indented_internal_methods indentation.".to_owned()
+            )]
+        );
+        assert_eq!(found(&IndentationWidth::default(), source), []);
+        // In a block too.
+        assert_eq!(
+            found(
+                &internal,
+                "included do
+  def a; end
+
+  private
+
+  def b; end
+end
+"
+            )
+            .len(),
+            1
+        );
+        // An outdented leading modifier is not checked.
+        let outdent = IndentationWidth {
+            outdent_access_modifiers: true,
+            ..IndentationWidth::default()
+        };
+        let source = "class A
+private
+  def b; end
+end
+";
+        assert_eq!(found(&outdent, source), []);
+        assert_eq!(found(&IndentationWidth::default(), source).len(), 1);
     }
 }
