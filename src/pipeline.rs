@@ -414,6 +414,7 @@ struct UniverseFact {
     name: &'static str,
     slot: usize,
     configured_enabled: bool,
+    pending_held_back: bool,
     selected: bool,
     gated: bool,
 }
@@ -469,6 +470,14 @@ impl<'a> CopSelection<'a> {
                     name,
                     slot: *name_slots.entry(name).or_insert(index),
                     configured_enabled: crate::cops::configured_enabled(*cop, config),
+                    // A disabled department makes the cop's `Enabled` false
+                    // in RuboCop, no longer `pending`.
+                    pending_held_back: crate::cops::pending_held_back(name, config)
+                        && config
+                            .cop_settings
+                            .get(name.split('/').next().unwrap_or(name))
+                            .and_then(|settings| settings.enabled)
+                            != Some(false),
                     selected: selected.contains(name),
                     gated: path_gated(*cop, config),
                 }
@@ -833,6 +842,7 @@ fn lint_file(
                 crate::cops::InvestigatedCop {
                     name: fact.name,
                     configured_enabled: fact.configured_enabled,
+                    pending_held_back: fact.pending_held_back,
                     available: fact.selected && (!fact.gated || eligible(cop)),
                     investigated,
                     completed: investigated
@@ -870,6 +880,12 @@ fn lint_file(
     offenses.retain(|offense| {
         directives.is_enabled_for_lines(offense.cop, offense.line, offense.end_line)
     });
+    // `AutoCorrect: false`: RuboCop's offense keeps no correction.
+    for offense in &mut offenses {
+        if offense.correction.is_some() && !config.autocorrects(offense.cop) {
+            offense.correction = None;
+        }
+    }
     offenses.sort_by(|a, b| {
         (a.line, a.col, a.cop, a.message.as_str()).cmp(&(b.line, b.col, b.cop, b.message.as_str()))
     });

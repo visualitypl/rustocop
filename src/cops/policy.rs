@@ -80,6 +80,182 @@ pub(crate) fn default_enabled(name: &str) -> bool {
     !OPT_IN.contains(&name)
 }
 
+/// The cops whose `Enabled` is `pending` in RuboCop's config/default.yml,
+/// sorted: RuboCop runs them only with `AllCops: NewCops: enable` or their
+/// own `Enabled: true`. rustocop runs them unless `new_cops` says otherwise.
+/// A test checks the list against `$RUBOCOP_SRC/config/default.yml`.
+const PENDING: &[&str] = &[
+    "Gemspec/AddRuntimeDependency",
+    "Gemspec/AttributeAssignment",
+    "Gemspec/DeprecatedAttributeAssignment",
+    "Gemspec/DevelopmentDependencies",
+    "Gemspec/RequireMFA",
+    "Layout/EmptyLinesAfterModuleInclusion",
+    "Layout/LineContinuationLeadingSpace",
+    "Layout/LineContinuationSpacing",
+    "Layout/LineEndStringConcatenationIndentation",
+    "Layout/SpaceBeforeBrackets",
+    "Lint/AmbiguousAssignment",
+    "Lint/AmbiguousOperatorPrecedence",
+    "Lint/AmbiguousRange",
+    "Lint/ArgumentMismatch",
+    "Lint/ArrayLiteralInRegexp",
+    "Lint/ConstantOverwrittenInRescue",
+    "Lint/ConstantReassignment",
+    "Lint/DataDefineOverride",
+    "Lint/DeprecatedConstants",
+    "Lint/DeprecatedReference",
+    "Lint/DuplicateBranch",
+    "Lint/DuplicateMagicComment",
+    "Lint/DuplicateMatchPattern",
+    "Lint/DuplicateRegexpCharacterClassElement",
+    "Lint/DuplicateSetElement",
+    "Lint/EmptyBlock",
+    "Lint/EmptyClass",
+    "Lint/EmptyInPattern",
+    "Lint/HashNewWithKeywordArgumentsAsDefault",
+    "Lint/IncompatibleIoSelectWithFiberScheduler",
+    "Lint/ItWithoutArgumentsInBlock",
+    "Lint/LambdaWithoutLiteralBlock",
+    "Lint/LiteralAssignmentInCondition",
+    "Lint/MisplacedMagicComment",
+    "Lint/MixedCaseRange",
+    "Lint/NameTypo",
+    "Lint/NoReturnInBeginEndBlocks",
+    "Lint/NonAtomicFileOperation",
+    "Lint/NumberedParameterAssignment",
+    "Lint/NumericOperationWithConstantResult",
+    "Lint/OrAssignmentToConstant",
+    "Lint/RedundantDirGlobSort",
+    "Lint/RedundantRegexpQuantifiers",
+    "Lint/RedundantTypeConversion",
+    "Lint/RefinementImportMethods",
+    "Lint/RequireRangeParentheses",
+    "Lint/RequireRelativeSelfPath",
+    "Lint/SharedMutableDefault",
+    "Lint/SuperArgumentMismatch",
+    "Lint/SuppressedExceptionInNumberConversion",
+    "Lint/SymbolConversion",
+    "Lint/ToEnumArguments",
+    "Lint/TripleQuotes",
+    "Lint/UnescapedBracketInRegexp",
+    "Lint/UnexpectedBlockArity",
+    "Lint/UnmodifiedReduceAccumulator",
+    "Lint/UnreachablePatternBranch",
+    "Lint/UselessConstantScoping",
+    "Lint/UselessDefaultValueArgument",
+    "Lint/UselessDefined",
+    "Lint/UselessNumericOperation",
+    "Lint/UselessOr",
+    "Lint/UselessRescue",
+    "Lint/UselessRuby2Keywords",
+    "Metrics/CollectionLiteralLength",
+    "Naming/BlockForwarding",
+    "Naming/PredicateMethod",
+    "Security/CompoundHash",
+    "Security/IoMethods",
+    "Style/AmbiguousEndlessMethodDefinition",
+    "Style/ArgumentsForwarding",
+    "Style/ArrayIntersect",
+    "Style/ArrayIntersectWithSingleElement",
+    "Style/BitwisePredicate",
+    "Style/CollectionCompact",
+    "Style/CollectionQuerying",
+    "Style/CombinableDefined",
+    "Style/ComparableBetween",
+    "Style/ComparableClamp",
+    "Style/ConcatArrayLiterals",
+    "Style/DataInheritance",
+    "Style/DigChain",
+    "Style/DirEmpty",
+    "Style/DirectiveScope",
+    "Style/DocumentDynamicEvalDefinition",
+    "Style/EmptyClassDefinition",
+    "Style/EmptyHeredoc",
+    "Style/EmptyStringInsideInterpolation",
+    "Style/EndlessMethod",
+    "Style/EnvHome",
+    "Style/ExactRegexpMatch",
+    "Style/FetchEnvVar",
+    "Style/FileEmpty",
+    "Style/FileNull",
+    "Style/FileOpen",
+    "Style/FileRead",
+    "Style/FileTouch",
+    "Style/FileWrite",
+    "Style/HashConversion",
+    "Style/HashExcept",
+    "Style/HashFetchChain",
+    "Style/HashSlice",
+    "Style/IfWithBooleanLiteralBranches",
+    "Style/InPatternThen",
+    "Style/ItAssignment",
+    "Style/ItBlockParameter",
+    "Style/KeywordArgumentsMerging",
+    "Style/MagicCommentFormat",
+    "Style/MapCompactWithConditionalBlock",
+    "Style/MapIntoArray",
+    "Style/MapJoin",
+    "Style/MapToHash",
+    "Style/MapToSet",
+    "Style/MinMaxComparison",
+    "Style/ModuleMemberExistenceCheck",
+    "Style/MultilineInPatternThen",
+    "Style/NegatedIfElseCondition",
+    "Style/NegativeArrayIndex",
+    "Style/NestedFileDirname",
+    "Style/NilLambda",
+    "Style/NumberedParameters",
+    "Style/NumberedParametersLimit",
+    "Style/ObjectThen",
+    "Style/OneClassPerFile",
+    "Style/OpenStructUse",
+    "Style/OperatorMethodCall",
+    "Style/PartitionInsteadOfDoubleSelect",
+    "Style/PredicateWithKind",
+    "Style/QuotedSymbols",
+    "Style/ReduceToHash",
+    "Style/RedundantArgument",
+    "Style/RedundantArrayConstructor",
+    "Style/RedundantArrayFlatten",
+    "Style/RedundantConstantBase",
+    "Style/RedundantCurrentDirectoryInPath",
+    "Style/RedundantDoubleSplatHashBraces",
+    "Style/RedundantEach",
+    "Style/RedundantFilterChain",
+    "Style/RedundantFormat",
+    "Style/RedundantHeredocDelimiterQuotes",
+    "Style/RedundantInitialize",
+    "Style/RedundantInterpolationUnfreeze",
+    "Style/RedundantLineContinuation",
+    "Style/RedundantMinMaxBy",
+    "Style/RedundantRegexpArgument",
+    "Style/RedundantRegexpConstructor",
+    "Style/RedundantSelfAssignmentBranch",
+    "Style/RedundantStringEscape",
+    "Style/ReturnNilInPredicateMethodDefinition",
+    "Style/ReverseFind",
+    "Style/SafeNavigationChainLength",
+    "Style/SelectByKind",
+    "Style/SelectByRange",
+    "Style/SelectByRegexp",
+    "Style/SendWithLiteralMethodName",
+    "Style/SingleLineDoEndBlock",
+    "Style/StringChars",
+    "Style/SuperArguments",
+    "Style/SuperWithArgsParentheses",
+    "Style/SwapValues",
+    "Style/TallyMethod",
+    "Style/TimeNow",
+    "Style/YAMLFileRead",
+];
+
+/// Whether RuboCop has `name` pending, a new cop that runs only when the
+/// config asks for new cops.
+pub(crate) fn pending(name: &str) -> bool {
+    PENDING.binary_search(&name).is_ok()
+}
+
 /// Whether `name` is opt-in by rustocop's own choice while RuboCop has it on.
 /// A `rubocop:disable` comment for such a cop may serve RuboCop, so it is not
 /// redundant while the cop does not run.
@@ -281,6 +457,34 @@ pub(crate) fn path_policy(name: &str) -> Option<&'static PathPolicy> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pending_list_matches_the_pinned_default_config() {
+        let Some(src) = std::env::var_os("RUBOCOP_SRC") else {
+            return;
+        };
+        let Ok(yaml) =
+            std::fs::read_to_string(std::path::Path::new(&src).join("config/default.yml"))
+        else {
+            return;
+        };
+        // A cop section starts at the first column; its `Enabled` is indented.
+        let mut pending = Vec::new();
+        let mut section = "";
+        for line in yaml.lines() {
+            if !line.starts_with([' ', '#']) && !line.is_empty() {
+                section = line.trim_end_matches(':');
+            } else if matches!(line.trim(), "Enabled: pending" | "Enabled: 'pending'")
+                && section.contains('/')
+            {
+                pending.push(section);
+            }
+        }
+        pending.sort_unstable();
+        assert_eq!(pending, PENDING);
+        assert!(super::pending("Style/MapJoin"));
+        assert!(!super::pending("Style/MapJoi"));
+    }
+
     use super::*;
     use crate::config::{RawConfig, ResolvedConfig};
     use crate::cops::{Cop, Registry, select_active};

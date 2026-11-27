@@ -29,6 +29,8 @@ pub const RUBOCOP_FILE_NAME: &str = ".rubocop.yml";
 /// The settings of a `rustocop.toml` whose default in RuboCop is another
 /// one: a RuboCop config that does not name the setting means this value.
 const RUBOCOP_DEFAULTS: &[(&str, &str, &str)] = &[
+    // RuboCop runs no pending cop unless asked to; rustocop runs them all.
+    ("AllCops", "NewCops", "pending"),
     ("Style/StringLiterals", "EnforcedStyle", "single_quotes"),
     (
         "Style/StringLiteralsInInterpolation",
@@ -72,6 +74,8 @@ pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
     }
     let mut settings = String::new();
     let mut unknown = Vec::new();
+    // `AllCops: NewCops`, once read: whether pending cops run.
+    let mut new_cops = None;
     // `AllCops` first: its keys are top-level ones, which TOML wants before
     // the tables.
     let all_cops = sections.remove_entry("AllCops");
@@ -92,6 +96,34 @@ pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
             match (key.as_str(), value) {
                 ("Enabled", Yaml::Boolean(on)) if !top => {
                     let _ = writeln!(lines, "enabled = {on}");
+                }
+                ("NewCops", Yaml::String(value))
+                    if top && matches!(value.as_str(), "enable" | "disable" | "pending") =>
+                {
+                    let on = value == "enable";
+                    new_cops = Some(on);
+                    let value = if on { "enable" } else { "disable" };
+                    let _ = writeln!(lines, "new_cops = \"{value}\"");
+                }
+                // A cop that RuboCop has pending follows `new_cops`; another
+                // one that the config makes pending runs as `NewCops` says.
+                ("Enabled", Yaml::String(value))
+                    if cop && value == "pending" && crate::cops::policy::pending(&name) => {}
+                ("Enabled", Yaml::String(value))
+                    if cop && value == "pending" && new_cops.is_some() =>
+                {
+                    let on = new_cops.unwrap_or_default();
+                    let _ = writeln!(lines, "enabled = {on}");
+                }
+                // `AutoCorrect: contextual` corrects on the command line.
+                ("AutoCorrect", Yaml::Boolean(true)) if cop => {}
+                ("AutoCorrect", Yaml::String(value))
+                    if cop && matches!(value.as_str(), "always" | "contextual") => {}
+                ("AutoCorrect", Yaml::Boolean(false)) if cop => {
+                    let _ = writeln!(lines, "autocorrect = false");
+                }
+                ("AutoCorrect", Yaml::String(value)) if cop && value == "disabled" => {
+                    let _ = writeln!(lines, "autocorrect = false");
                 }
                 // A department takes no `exclude` or `include`.
                 ("Include", Yaml::Array(patterns)) if cop => {
@@ -370,8 +402,8 @@ mod tests {
              AllCops:\n  NewCops: enable\n  TargetRubyVersion: 4.0\n  Exclude:\n    - 'bin/**/*'\n    - ./tmp/*\n    - !ruby/regexp /_pb\\.rb$/\n\
              Style:\n  Enabled: false\n  Exclude: ['a.rb']\n\
              Style/StringLiterals:\n  Enabled: true\n  EnforcedStyle: single_quotes\n\
-             Style/HashSyntax:\n  EnforcedStyle: hash_rockets\n  EnforcedShorthandSyntax: always\n\
-             Layout/LineLength:\n  Max: 100\n  Exclude:\n    - \"spec/**/*\"\n  AllowedPatterns:\n    - !ruby/regexp /\\A +(it|describe) [\"']/i\n    - '^\\s*#'\n    - '(?<=a)b'\n\
+             Style/HashSyntax:\n  EnforcedStyle: hash_rockets\n  EnforcedShorthandSyntax: always\n  AutoCorrect: contextual\n\
+             Layout/LineLength:\n  AutoCorrect: disabled\n  Max: 100\n  Exclude:\n    - \"spec/**/*\"\n  AllowedPatterns:\n    - !ruby/regexp /\\A +(it|describe) [\"']/i\n    - '^\\s*#'\n    - '(?<=a)b'\n\
              Metrics/MethodLength:\n  Max: 20\n  Enabled: pending\n\
              Rails/Output:\n  Enabled: false\n\
              Lint/Debugger:\n  Exclude: []\n",
@@ -381,14 +413,17 @@ mod tests {
             import.toml,
             "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n\
              exclude = [\n  \"bin/**/*\",\n  \"tmp/*\",\n]\n\
+             new_cops = \"enable\"\n\
              ruby_version = \"4.0\"\n\
              \n\
              [cops.\"Layout/LineLength\"]\n\
              allowed_patterns = [\n  '''(?i)\\A +(it|describe) [\"']''',\n  '^\\s*#',\n]\n\
+             autocorrect = false\n\
              exclude = [\n  \"spec/**/*\",\n]\n\
              max = 100\n\
              \n\
              [cops.\"Metrics/MethodLength\"]\n\
+             enabled = true\n\
              max = 20\n\
              \n\
              [cops.\"Style\"]\n\
@@ -408,9 +443,8 @@ mod tests {
             import.dropped,
             [
                 "require",
-                "AllCops: Exclude `/_pb\\.rb$/`, NewCops",
+                "AllCops: Exclude `/_pb\\.rb$/`",
                 "Layout/LineLength: AllowedPatterns `(?<=a)b`",
-                "Metrics/MethodLength: Enabled",
                 "Style: Exclude",
                 "Style/HashSyntax: EnforcedShorthandSyntax",
                 "not rustocop cops or departments: Rails/Output",
@@ -421,6 +455,37 @@ mod tests {
         let config = ResolvedConfig::resolve(raw, None, &Registry::new()).unwrap();
         assert!(matches_any(&config.global_excludes, Path::new("tmp/x.rb")));
         assert_eq!(config.settings["Layout/LineLength"].count("max"), Some(100));
+        assert!(config.new_cops);
+        assert!(!config.autocorrects("Layout/LineLength"));
+        assert!(config.autocorrects("Style/HashSyntax"));
+    }
+
+    #[test]
+    fn new_cops_follow_rubocop_and_a_pending_cop_follows_them() {
+        let toml = |yml: &str| import_files(&[(".rubocop.yml", yml)]).unwrap().toml;
+        let header = "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n";
+        let quotes = "\n[cops.\"Style/StringLiterals\"]\nenforced_style = \"single_quotes\"\n\
+                      \n[cops.\"Style/StringLiteralsInInterpolation\"]\nenforced_style = \"single_quotes\"\n";
+        for (setting, written) in [
+            ("enable", "enable"),
+            ("disable", "disable"),
+            ("pending", "disable"),
+        ] {
+            assert_eq!(
+                toml(&format!("AllCops:\n  NewCops: {setting}\n")),
+                format!("{header}new_cops = \"{written}\"\n{quotes}")
+            );
+        }
+        // RuboCop's own pending cop needs nothing; another one made pending
+        // runs as NewCops says.
+        assert_eq!(
+            toml("Style/MapJoin:\n  Enabled: pending\nStyle/Alias:\n  Enabled: pending\n"),
+            format!(
+                "{header}new_cops = \"disable\"\n\n[cops.\"Style/Alias\"]\nenabled = false\n{quotes}"
+            )
+        );
+        let import = import_files(&[(".rubocop.yml", "AllCops:\n  NewCops: '1.50'\n")]).unwrap();
+        assert_eq!(import.dropped, ["AllCops: NewCops"]);
     }
 
     #[test]
@@ -527,6 +592,7 @@ mod tests {
         assert_eq!(
             import_files(&[(".rubocop.yml", "")]).unwrap().toml,
             "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n\
+             new_cops = \"disable\"\n\
              \n\
              [cops.\"Style/StringLiterals\"]\n\
              enforced_style = \"single_quotes\"\n\

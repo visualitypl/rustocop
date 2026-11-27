@@ -4061,3 +4061,96 @@ fn explicitly_named_non_rb_files_are_still_linted() {
         "{lines:#?}"
     );
 }
+
+#[test]
+fn new_cops_disable_holds_back_rubocops_pending_cops() {
+    // Style/MapJoin is pending in RuboCop 1.92; Style/StringLiterals is not.
+    let source = "x = foo.map(&:to_s).join + 'a'\n";
+    let found = |config: &str, args: &[&str]| {
+        let dir = project(&[("rustocop.toml", config), ("a.rb", source)]);
+        let output = rustocop(dir.path(), &[args, &["a.rb"]].concat(), "");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let count = |cop: &str| text.matches(&format!("({cop})")).count();
+        (count("Style/MapJoin"), count("Style/StringLiterals"))
+    };
+    let disable = "new_cops = \"disable\"\n";
+    assert_eq!(found("", &[]), (1, 1));
+    assert_eq!(found("new_cops = \"enable\"\n", &[]), (1, 1));
+    assert_eq!(found(disable, &[]), (0, 1));
+    assert_eq!(found("new_cops = \"pending\"\n", &[]), (0, 1));
+    // Only the cop's own setting enables it, not its department's.
+    assert_eq!(
+        found(
+            &format!("{disable}[cops.\"Style/MapJoin\"]\nenabled = true\n"),
+            &[]
+        ),
+        (1, 1)
+    );
+    assert_eq!(
+        found(&format!("{disable}[cops.Style]\nenabled = true\n"), &[]),
+        (0, 1)
+    );
+    // `--only` runs a pending cop by its name, not by its department.
+    assert_eq!(found(disable, &["--only", "Style/MapJoin"]), (1, 0));
+    assert_eq!(found(disable, &["--only", "Style"]), (0, 1));
+
+    // RuboCop does not judge the directives of a pending cop it does not run.
+    let directive = |config: &str| {
+        let dir = project(&[
+            ("rustocop.toml", config),
+            ("a.rb", "puts 1 # rubocop:disable Style/MapJoin\n"),
+        ]);
+        let output = rustocop(dir.path(), &["a.rb"], "");
+        String::from_utf8_lossy(&output.stdout)
+            .matches("(Lint/RedundantCopDisableDirective)")
+            .count()
+    };
+    assert_eq!(directive(""), 1);
+    assert_eq!(directive(disable), 0);
+
+    let dir = project(&[("rustocop.toml", "new_cops = \"yes\"\n"), ("a.rb", source)]);
+    let output = rustocop(dir.path(), &["a.rb"], "");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unsupported `new_cops = \"yes\"`"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn autocorrect_false_reports_offenses_without_corrections() {
+    let config = "[cops.\"Style/StringLiterals\"]\nautocorrect = false\n";
+    let dir = project(&[("rustocop.toml", config), ("a.rb", "puts 'a'\n")]);
+    let output = rustocop(dir.path(), &["-a", "a.rb"], "");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.rb")).unwrap(),
+        "puts 'a'\n"
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("(Style/StringLiterals)"), "{text}");
+    assert!(text.contains("0 corrections applied"), "{text}");
+    // RuboCop's JSON says such an offense is not correctable.
+    let correctable = |config: &str| {
+        let dir = project(&[("rustocop.toml", config), ("a.rb", "puts 'a'\n")]);
+        let output = rustocop(
+            dir.path(),
+            &["--format", "json", "--only", "Style/StringLiterals", "a.rb"],
+            "",
+        );
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        json["files"][0]["offenses"][0]["correctable"].clone()
+    };
+    assert_eq!(correctable(""), true);
+    assert_eq!(correctable(config), false);
+
+    let dir = project(&[
+        ("rustocop.toml", "[cops.Style]\nautocorrect = false\n"),
+        ("a.rb", "puts 'a'\n"),
+    ]);
+    let output = rustocop(dir.path(), &["a.rb"], "");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("`autocorrect` is not a valid setting for department `Style`"),
+        "{output:?}"
+    );
+}

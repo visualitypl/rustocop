@@ -24,10 +24,7 @@ fn import_writes_the_config_of_the_next_run_and_lists_what_it_drops() {
         rustocop(dir.path(), &import),
         (
             0,
-            "Wrote rustocop.toml from .rubocop_todo.yml and .rubocop.yml.\n\
-             Not carried over; rustocop has no setting for these:\n  \
-             AllCops: NewCops\n"
-                .into(),
+            "Wrote rustocop.toml from .rubocop_todo.yml and .rubocop.yml.\n".into(),
             String::new()
         )
     );
@@ -37,6 +34,7 @@ fn import_writes_the_config_of_the_next_run_and_lists_what_it_drops() {
         written,
         "# Written by `rustocop --import-rubocop-config` from .rubocop_todo.yml and .rubocop.yml.\n\
          exclude = [\n  \"gen/**/*\",\n]\n\
+         new_cops = \"enable\"\n\
          \n\
          [cops.\"Lint/Debugger\"]\n\
          exclude = [\n  \"lib/old.rb\",\n]\n\
@@ -295,6 +293,7 @@ fn an_imported_omakase_config_lints_as_rubocop_does() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join("rustocop.toml")).unwrap(),
         "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n\
+         new_cops = \"disable\"\n\
          \n[cops.\"Layout/CaseIndentation\"]\nenabled = true\nenforced_style = \"end\"\n\
          \n[cops.\"Layout/EndAlignment\"]\nenabled = true\nenforced_style_align_with = \"variable\"\n\
          \n[cops.\"Layout/SpaceInsideArrayLiteralBrackets\"]\nenabled = true\n\

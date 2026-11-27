@@ -323,6 +323,9 @@ pub struct InvestigatedCop {
     pub name: &'static str,
     /// Configuration/default enablement, independent of selectors and gates.
     pub configured_enabled: bool,
+    /// A cop RuboCop has pending that the config does not ask for
+    /// (`new_cops`, its own `enabled`): RuboCop does not judge its directives.
+    pub pending_held_back: bool,
     /// Selected candidate eligible at fixed Ruby3.4 and this supplied path;
     /// includes disabled candidates that a source enable could mobilize.
     pub available: bool,
@@ -1103,6 +1106,9 @@ pub(crate) fn select_active_for_version<'r>(
 pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool {
     let name = cop.name();
     let department = name.split('/').next().unwrap_or(name);
+    if pending_held_back(name, config) {
+        return false;
+    }
     // Department first, then per-cop: the more specific key wins.
     config
         .cop_settings
@@ -1116,6 +1122,19 @@ pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool
                 .filter(|&on| !on || cop.default_enabled() || cop.department_selection_enables())
         })
         .unwrap_or_else(|| cop.default_enabled())
+}
+
+/// RuboCop's `enabled_pending_cop?` without `NewCops: enable`: a cop RuboCop
+/// has pending runs only by its own `enabled = true` (or by name in
+/// `--only`); its department does not enable it.
+pub(crate) fn pending_held_back(name: &str, config: &ResolvedConfig) -> bool {
+    !config.new_cops
+        && policy::pending(name)
+        && config
+            .cop_settings
+            .get(name)
+            .and_then(|settings| settings.enabled)
+            .is_none()
 }
 
 fn select_active_at_version<'r>(
@@ -1135,7 +1154,9 @@ fn select_active_at_version<'r>(
             if !only.is_empty() {
                 enabled = only.iter().any(|entry| entry == name)
                     || (only.iter().any(|entry| entry == department)
-                        && (enabled || cop.department_selection_enables()));
+                        && (enabled
+                            || (cop.department_selection_enables()
+                                && !pending_held_back(name, config))));
             }
             if matches_selection(except, name, department) {
                 enabled = false;

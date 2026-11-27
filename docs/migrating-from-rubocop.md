@@ -16,7 +16,7 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
    Wrote rustocop.toml from .rubocop_todo.yml and .rubocop.yml.
    Not carried over; rustocop has no setting for these:
      plugins
-     AllCops: NewCops, SuggestExtensions, TargetRubyVersion, UseProjectIndex
+     AllCops: SuggestExtensions, TargetRubyVersion, UseProjectIndex
      Layout/HashAlignment: EnforcedColonStyle, EnforcedHashRocketStyle
      ...
      not rustocop cops or departments: RSpec, RSpec/AnyInstance, Rake/MethodDefinitionInTask
@@ -67,7 +67,12 @@ The import carries over:
 
 - `AllCops: Exclude`, as the top-level `exclude`;
 - `AllCops: TargetRubyVersion` when it is 3.4 or 4.0, as `ruby_version`;
-- `Enabled: true` and `Enabled: false` of a cop or a department;
+- `AllCops: NewCops` when it is `enable`, `disable` or `pending`, as
+  [`new_cops`](configuration.md#new-cops);
+- `Enabled: true` and `Enabled: false` of a cop or a department, and
+  `Enabled: pending` of a cop, which follows `NewCops`;
+- `AutoCorrect` of a cop, as `autocorrect = false` when it is `false` or
+  `disabled`;
 - `Exclude` of a cop;
 - `Include` of a cop, when every entry is a relative glob;
 - `Max` of `Layout/LineLength` and of a Metrics cop, when it is a whole
@@ -88,8 +93,9 @@ The import carries over:
 RuboCop's default for string literals is single quotes and rustocop's is
 double quotes. A config that names no quote style means RuboCop's default, so
 the import writes `enforced_style = "single_quotes"` for the two string cops.
-It does not when the config inherits from a gem or a URL, because it cannot
-read what those say.
+In the same way, a config without `NewCops` runs no pending cop in RuboCop, so
+the import writes `new_cops = "disable"`. It does neither when the config
+inherits from a gem or a URL, because it cannot read what those say.
 
 It lists everything else: other style parameters, cops that rustocop does not
 have, `require`, `plugins`, `inherit_gem`, an `inherit_from` URL, and

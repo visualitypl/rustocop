@@ -35,8 +35,8 @@ enforced_style = "single_quotes"
 
 Validation is strict: unknown keys, unknown cops or departments, invalid globs
 and unsupported Ruby versions are errors before any linting. Department tables
-accept only `enabled`. Every cop table accepts `enabled`, `exclude` and
-`include`. `include` is RuboCop's `Include` of a cop: the cop checks only the
+accept only `enabled`. Every cop table accepts `enabled`, `exclude`, `include`
+and `autocorrect`. `include` is RuboCop's `Include` of a cop: the cop checks only the
 files that one of its globs matches, as in
 
 ```toml
@@ -46,6 +46,11 @@ include = ["app/**/*", "config/**/*", "lib/**/*", "test/**/*", "Gemfile"]
 
 It replaces the paths a cop is fixed to (such as the Gemfiles of the Bundler
 cops), but not the paths it is fixed to skip.
+
+`autocorrect = false` is RuboCop's `AutoCorrect: false` of a cop: the cop
+reports its offenses, `-a` and `-A` leave them, and `--format json` says they
+are not `correctable`. `true`, the default, keeps the cop's corrections, which
+is what RuboCop's `always` and `contextual` mean on the command line.
 
 ## Settings
 
@@ -205,6 +210,22 @@ because RuboCop may still need the comment.
 Cops with a fixed path policy (for example `Style/FrozenStringLiteralComment`
 skipping `*.arb` files) keep it even under `--only`, and the policy applies to
 `--stdin PATH` as well.
+
+### New cops
+
+```toml
+new_cops = "disable"
+```
+
+`new_cops` is RuboCop's `AllCops: NewCops`, for the 163 cops that RuboCop
+1.92 has `pending`, new cops that it runs only when a config asks for them.
+rustocop runs them unless the config says otherwise:
+
+- `"enable"`, or no `new_cops`: they run like any other cop.
+- `"disable"` or `"pending"`: as in RuboCop, a pending cop runs only when its
+  own table says `enabled = true` or `--only` names it. Its department's
+  `enabled = true` and a department in `--only` do not enable it, and a
+  `# rubocop:disable` comment for it is never reported as unnecessary.
 
 ## Ruby version
 

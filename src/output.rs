@@ -9,7 +9,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::{cops::Registry, pipeline::RunReport};
+use crate::{config::ResolvedConfig, cops::Registry, pipeline::RunReport};
 
 /// The supported output formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -112,12 +112,12 @@ pub fn render_offenses(report: &RunReport) -> String {
 /// - A whole-file finding is at line 1, column 1, where RuboCop reports the
 ///   same cops.
 /// - `correctable` says that the cop has corrections, safe or unsafe, not
-///   that this offense has one.
+///   that this offense has one; never for a cop with `autocorrect = false`.
 /// - A syntax error is an offense of `Lint/Syntax` with the severity
 ///   `fatal`, as in RuboCop. Any other file error, and each internal error,
 ///   is a string in the `errors` of its file and counts in `error_count` of
 ///   the summary. Both keys are absent when there are no such errors.
-pub fn render_json(report: &RunReport, registry: &Registry) -> String {
+pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedConfig) -> String {
     // Typed and borrowed, not a `serde_json::Value` tree: a tree of a million
     // offenses takes gigabytes. Fields are in alphabetical order, the order
     // of RuboCop's keys in rustocop's output since 1.0.
@@ -168,7 +168,7 @@ pub fn render_json(report: &RunReport, registry: &Registry) -> String {
 
     let cops = registry.cops().iter();
     let correctable: HashSet<&str> = cops
-        .filter(|cop| cop.safe_fixes() || cop.unsafe_fixes())
+        .filter(|cop| (cop.safe_fixes() || cop.unsafe_fixes()) && config.autocorrects(cop.name()))
         .map(|cop| cop.name())
         .collect();
     let offense = |severity, message, cop, (line, column): (u32, u32)| JsonOffense {
@@ -552,7 +552,7 @@ mod tests {
                 "corrected": false, "correctable": correctable, "location": location,
             })
         };
-        let rendered = render_json(&report, &Registry::new());
+        let rendered = render_json(&report, &Registry::new(), &ResolvedConfig::default());
         assert!(rendered.ends_with("}\n") && rendered.lines().count() == 1);
         let internal = report.internal_errors[0].to_string();
         assert_eq!(
@@ -605,7 +605,11 @@ mod tests {
             })
         );
 
-        let clean = render_json(&RunReport::default(), &Registry::new());
+        let clean = render_json(
+            &RunReport::default(),
+            &Registry::new(),
+            &ResolvedConfig::default(),
+        );
         assert_eq!(
             serde_json::from_str::<Value>(&clean).unwrap(),
             json!({

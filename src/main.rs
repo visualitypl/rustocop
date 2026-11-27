@@ -108,7 +108,7 @@ fn real_main() -> i32 {
             output::Format::Text => output::render_text(&report),
             output::Format::Github => output::render_github(&report),
             output::Format::Offenses => output::render_offenses(&report),
-            output::Format::Json => output::render_json(&report, &registry),
+            output::Format::Json => output::render_json(&report, &registry, &config),
         };
         print(&rendered);
         Ok(report.exit_code())

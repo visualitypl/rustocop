@@ -112,7 +112,7 @@ fn defaults_selectors_and_strict_toml_keep_metadata_and_source_policy_separate()
         "max = 1",
         "Include = [\"*\"]",
         "permission = true",
-        "autocorrect = false",
+        "AutoCorrect = false",
         "target_ruby = \"3.4\"",
     ] {
         fs::write(

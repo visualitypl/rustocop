@@ -7,8 +7,8 @@
 //! - Strict: unknown keys, unknown cops/departments, or invalid settings fail
 //!   the run instead of being silently ignored.
 //! - Per-cop and per-department `enabled`, per-cop and global `exclude`
-//!   globs, per-cop `include` globs, and for each cop the settings that it
-//!   declares
+//!   globs, per-cop `include` globs and `autocorrect`, the top-level
+//!   `new_cops`, and for each cop the settings that it declares
 //!   (`Cop::settings`), such as `max` for `Layout/LineLength`.
 
 use std::{
@@ -44,6 +44,9 @@ pub const BUILTIN_EXCLUDES: &[&str] = &["db/schema.rb", "vendor/**", "node_modul
 pub struct RawConfig {
     /// The Ruby version the code runs on, as `"3.4"` or `"4.0"`.
     pub ruby_version: Option<String>,
+    /// RuboCop's `AllCops: NewCops`: whether the cops RuboCop has pending
+    /// run, `"enable"`, or not, `"disable"` or `"pending"`.
+    pub new_cops: Option<String>,
     /// Glob patterns for paths to skip, relative to the config file.
     pub exclude: Vec<String>,
     /// Per-cop or per-department settings, keyed by full cop name (`Lint/Debugger`)
@@ -63,6 +66,9 @@ pub struct RawCopSettings {
     /// Glob patterns for the only paths this cop checks, RuboCop's `Include`
     /// of a cop (not valid for departments).
     pub include: Option<Vec<String>>,
+    /// RuboCop's `AutoCorrect` of a cop: `false` reports its offenses without
+    /// corrections (not valid for departments).
+    pub autocorrect: Option<bool>,
     /// Every other key: the cop's own settings, such as `max`. A key is
     /// valid when the cop declares it (`Cop::settings`), which `resolve`
     /// checks. A `max` on a cop that is off by default also switches the
@@ -79,6 +85,9 @@ pub struct ResolvedConfig {
     pub root: PathBuf,
     /// The Ruby version the run targets: the parser grammar and the cops that apply.
     pub ruby_version: RubyVersion,
+    /// Whether the cops RuboCop has pending run (`new_cops`); true without
+    /// the key.
+    pub new_cops: bool,
     /// Where `ruby_version` comes from.
     pub ruby_version_source: RubyVersionSource,
     /// Combined builtin + user global excludes.
@@ -115,6 +124,8 @@ pub struct CopSettings {
     /// Include globs for this cop, which replace those of its pinned path
     /// policy; `None` when the config sets none.
     pub includes: Option<Vec<GlobMatcher>>,
+    /// `autocorrect = false`: the cop's offenses carry no corrections.
+    pub autocorrect_disabled: bool,
 }
 
 impl Default for ResolvedConfig {
@@ -122,6 +133,7 @@ impl Default for ResolvedConfig {
         ResolvedConfig {
             root: PathBuf::new(),
             ruby_version: DEFAULT_RUBY_VERSION,
+            new_cops: true,
             ruby_version_source: RubyVersionSource::Default,
             global_excludes: Vec::new(),
             cop_settings: BTreeMap::new(),
@@ -148,6 +160,7 @@ impl ResolvedConfig {
                 ResolvedConfig {
                     root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                     ruby_version: DEFAULT_RUBY_VERSION,
+                    new_cops: true,
                     ruby_version_source: RubyVersionSource::Default,
                     global_excludes: compile_globs(BUILTIN_EXCLUDES, "builtin excludes")?,
                     cop_settings: BTreeMap::new(),
@@ -165,6 +178,14 @@ impl ResolvedConfig {
             };
         }
         Ok(config)
+    }
+
+    /// Whether the config keeps `cop`'s corrections: false for
+    /// `autocorrect = false`.
+    pub fn autocorrects(&self, cop: &str) -> bool {
+        self.cop_settings
+            .get(cop)
+            .is_none_or(|settings| !settings.autocorrect_disabled)
     }
 
     /// One line that names the Ruby version of the run and where it comes from.
@@ -215,6 +236,15 @@ impl ResolvedConfig {
                 })?,
         };
 
+        let new_cops = match raw.new_cops.as_deref() {
+            None | Some("enable") => true,
+            Some("disable" | "pending") => false,
+            Some(other) => bail!(
+                "unsupported `new_cops = \"{other}\"` in {}; use \"enable\", \"disable\" or \"pending\"",
+                config_path.map_or_else(|| CONFIG_FILE_NAME.into(), |p| p.display().to_string())
+            ),
+        };
+
         let mut cop_settings = BTreeMap::new();
         let mut settings = BTreeMap::new();
         let mut configured = BTreeMap::new();
@@ -240,6 +270,11 @@ impl ResolvedConfig {
             if is_department && raw.include.is_some() {
                 bail!("`include` is not a valid setting for department `{key}`; set it per cop");
             }
+            if is_department && raw.autocorrect.is_some() {
+                bail!(
+                    "`autocorrect` is not a valid setting for department `{key}`; set it per cop"
+                );
+            }
             let declared = registry.cop(&key).map_or(&[][..], |cop| cop.settings());
             let mut values = Values::default();
             for (name, value) in &raw.settings {
@@ -262,6 +297,7 @@ impl ResolvedConfig {
                     enabled: raw.enabled.or(wanted.then_some(true)),
                     excludes,
                     includes,
+                    autocorrect_disabled: raw.autocorrect == Some(false),
                 },
             );
             if !values.is_empty() {
@@ -384,6 +420,7 @@ impl ResolvedConfig {
         Ok(ResolvedConfig {
             root,
             ruby_version,
+            new_cops,
             ruby_version_source,
             global_excludes,
             cop_settings,
