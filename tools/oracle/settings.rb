@@ -433,7 +433,7 @@ module Oracle
     end
   end
 
-  # BlockDelimiters' specs customize allow/require lists for whole style
+  # BlockDelimiters' specs customize the required-braces list for whole style
   # groups. Compare their effect on actual literal-block method names, not
   # comments, strings or ordinary sends, so unrelated examples still run.
   BlockMethodList = Struct.new(:fixed, :patterns) do
@@ -880,8 +880,6 @@ module Oracle
       'Keywords' => CommentList.new(%w[TODO FIXME OPTIMIZE HACK REVIEW NOTE], :keywords)
     },
     'Style/BlockDelimiters' => {
-      'AllowedMethods' => BlockMethodList.new(%w[lambda proc it], false),
-      'AllowedPatterns' => BlockMethodList.new([], true),
       'BracesRequiredMethods' => BlockMethodList.new([], false)
     },
     # StringMethods' pinned spec has a legacy top-level alias key. The cop

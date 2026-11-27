@@ -2222,12 +2222,11 @@ class BlockDelimitersSettingsTest < Minitest::Test
     end
   end
 
-  def test_actual_changed_allowances_still_skip_including_arrow_lambdas_and_receivers
+  def test_declared_allowances_are_written_not_compared
     options = { 'AllowedMethods' => ['proc'], 'AllowedPatterns' => ['test'] }
     ['lambda do x end', '-> { x }', 'obj&.it do x end', "test_method {\n x\n}"].each do |source|
-      refute_nil mismatch(options, source), source
+      assert_nil mismatch(options, source), source
     end
-    refute_nil mismatch(options, nil), 'source-less helpers must not be assumed unrelated'
   end
 
   def test_braces_required_names_are_relevant_only_for_matching_blocks
@@ -2237,11 +2236,9 @@ class BlockDelimitersSettingsTest < Minitest::Test
     refute_nil mismatch(options, "sig do\n x\nend")
   end
 
-  def test_arbitrary_list_differences_and_regexes_are_compared_not_just_pinned_test_names
-    refute_nil mismatch({ 'AllowedMethods' => ['custom'] }, 'custom do x end')
-    assert_nil mismatch({ 'AllowedMethods' => ['custom'] }, 'other do x end')
-    refute_nil mismatch({ 'AllowedPatterns' => ['^work_'] }, 'work_now do x end')
-    assert_nil mismatch({ 'AllowedPatterns' => ['^work_'] }, 'now_work do x end')
+  def test_arbitrary_required_braces_differences_are_compared_not_just_pinned_test_names
+    refute_nil mismatch({ 'BracesRequiredMethods' => ['custom'] }, 'custom do x end')
+    assert_nil mismatch({ 'BracesRequiredMethods' => ['custom'] }, 'other do x end')
     refute_nil mismatch({ 'EnforcedStyle' => 'semantic' }, 'each do x end')
   end
 end
