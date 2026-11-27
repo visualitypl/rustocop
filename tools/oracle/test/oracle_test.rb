@@ -2867,8 +2867,14 @@ class SplitSpecEvaluationTest < Minitest::Test
     assert_empty recorder.skipped
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+    # The styles that require parentheses run under their setting; the
+    # fixture pins the default one.
+    required, matching = matching.partition do |e|
+      %w[require_parentheses require_parentheses_when_complex].include?(e.config.dig(cop, 'EnforcedStyle'))
+    end
+    assert_equal 55, required.size
     assert_equal 45, matching.size # 44 unique sources; range lookalike is repeated.
-    assert_equal 62, skipped.size # 61 alternate configs, one upstream Prism exclusion.
+    assert_equal 7, skipped.size # 6 with AllowSafeAssignment: false, one upstream Prism exclusion.
     assert_equal 27, matching.count { |e| corrections[e.object_id] }
     expected = matching.map do |e|
       {'spec_line' => e.spec_line, 'source' => e.source,

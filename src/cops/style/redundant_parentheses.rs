@@ -22,10 +22,11 @@
 //!    `cops::reparse`, also used by `Layout/RedundantLineBreak`). `^(var)`
 //!    pins need no verification.
 //!
-//! The defaults that RuboCop takes from other cops are fixed to theirs:
-//! `Style/TernaryParentheses` (`require_no_parentheses`, so a parenthesized
-//! ternary condition is flagged) and `Style/ParenthesesAroundCondition`
-//! (`AllowInMultilineConditions: false`).
+//! As in RuboCop, parentheses on a ternary are accepted while
+//! `Style/TernaryParentheses` is enabled and requires them
+//! (`require_parentheses` or `require_parentheses_when_complex`). The
+//! `Style/ParenthesesAroundCondition` setting RuboCop reads is fixed to its
+//! default (`AllowInMultilineConditions: false`).
 //!
 //! Deviation: RuboCop skips verification for code over 64 KiB outside any
 //! method or class (reporting its candidates unverified); rustocop always
@@ -47,7 +48,11 @@ use crate::{
 };
 
 /// The `Style/RedundantParentheses` cop.
-pub struct RedundantParentheses;
+#[derive(Default)]
+pub struct RedundantParentheses {
+    /// RuboCop's `ternary_parentheses_required?`.
+    ternary_required: bool,
+}
 
 /// RuboCop's message for parentheses directly around a block's body.
 const BLOCK_BODY: &str = "block body";
@@ -59,6 +64,12 @@ impl Cop for RedundantParentheses {
 
     fn safe_fixes(&self) -> bool {
         true
+    }
+
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(RedundantParentheses {
+            ternary_required: companions.ternary_parentheses_required,
+        }))
     }
 
     fn check_node<'pr>(
@@ -75,6 +86,7 @@ impl Cop for RedundantParentheses {
         }
         let mut finder = Finder {
             file,
+            ternary_required: self.ternary_required,
             stack: Vec::new(),
             candidates: BTreeMap::new(),
             pins: Vec::new(),
@@ -152,6 +164,7 @@ struct Edit {
 /// Walks the tree, keeping the ancestors, and collects candidates.
 struct Finder<'a, 'pr> {
     file: &'a SourceFile,
+    ternary_required: bool,
     stack: Vec<Node<'pr>>,
     /// Candidates by the offset of their `(`; a later rule's message wins,
     /// as RuboCop keys its pending offenses by node.
@@ -202,6 +215,7 @@ impl<'pr> Finder<'_, 'pr> {
         let chain = parser_ancestors(&self.stack, paren);
         let context = Context {
             file: self.file,
+            ternary_required: self.ternary_required,
             stack: &self.stack,
             paren,
             chain: &chain,
@@ -422,6 +436,7 @@ fn span(node: &Node<'_>) -> (usize, usize) {
 /// A parenthesized node and its surroundings.
 struct Context<'c, 'pr> {
     file: &'c SourceFile,
+    ternary_required: bool,
     stack: &'c [Node<'pr>],
     paren: &'c Node<'pr>,
     chain: &'c [Parent<'c, 'pr>],
@@ -512,7 +527,9 @@ impl<'pr> Context<'_, 'pr> {
                 )
             });
         let in_range = matches!(self.parent_node(), Some(Node::RangeNode { .. }));
-        allowed_ancestor || allowed_multiple || in_range
+        // `allowed_ternary?`
+        let ternary = self.ternary_required && self.parent_is_ternary();
+        allowed_ancestor || allowed_multiple || ternary || in_range
     }
 
     /// RuboCop's `parens_required?`: a letter touches the parentheses
@@ -1637,7 +1654,11 @@ mod tests {
             ),
             ("x = (<<~A\n  a\nA\n)\n", "x = <<~A\n  a\nA\n"),
         ] {
-            crate::cops::testing::assert_correction(&RedundantParentheses, before, after);
+            crate::cops::testing::assert_correction(
+                &RedundantParentheses::default(),
+                before,
+                after,
+            );
         }
     }
 
@@ -1654,7 +1675,7 @@ mod tests {
             assert!(found[0].correction.is_none(), "{source}");
         }
         crate::cops::testing::assert_correction(
-            &RedundantParentheses,
+            &RedundantParentheses::default(),
             "def foo\n  (1)\nend\np __LINE__\n",
             "def foo\n  1\nend\np __LINE__\n",
         );
@@ -2276,5 +2297,43 @@ mod tests {
     #[test]
     fn honors_directives() {
         assert!(offenses("(x) # rubocop:disable Style/RedundantParentheses\n").is_empty());
+    }
+
+    #[test]
+    fn ternary_parentheses_that_ternary_parentheses_requires_are_accepted() {
+        let source = "(X) ? Y : N\n";
+        let found = |cop: &RedundantParentheses| crate::pipeline::lint_str_with(&[cop], source);
+        assert_eq!(found(&RedundantParentheses::default()).len(), 1);
+        let required = RedundantParentheses {
+            ternary_required: true,
+        };
+        assert!(found(&required).is_empty());
+        let registry = crate::cops::Registry::new();
+        for (table, required) in [
+            ("enforced_style = \"require_no_parentheses\"", false),
+            ("enforced_style = \"require_parentheses\"", true),
+            (
+                "enforced_style = \"require_parentheses_when_complex\"",
+                true,
+            ),
+            (
+                "enforced_style = \"require_parentheses\"\nenabled = false",
+                false,
+            ),
+        ] {
+            let raw =
+                toml::from_str(&format!("[cops.\"Style/TernaryParentheses\"]\n{table}\n")).unwrap();
+            let config = crate::config::ResolvedConfig::resolve(raw, None, &registry).unwrap();
+            let active = crate::cops::select_active(&registry, &config, &[], &[]);
+            let cop = active
+                .into_iter()
+                .find(|cop| cop.name() == "Style/RedundantParentheses")
+                .unwrap();
+            assert_eq!(
+                crate::pipeline::lint_str_with(&[cop], source).is_empty(),
+                required,
+                "{table}"
+            );
+        }
     }
 }

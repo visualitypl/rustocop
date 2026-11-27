@@ -136,6 +136,11 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/SymbolArray` and `Style/WordArray`: `"percent"` (the default),
   `%i[]` and `%w[]`, or `"brackets"`, `[:a, :b]` and `['a', 'b']`.
   `Style/WordArray`'s `WordRegex` is fixed at RuboCop's default.
+- `Style/TernaryParentheses`: `"require_no_parentheses"` (the default),
+  `"require_parentheses"` or `"require_parentheses_when_complex"`, for the
+  condition of a ternary. While it is enabled with one of the last two,
+  `Style/RedundantParentheses` accepts parentheses on a ternary, as in
+  RuboCop.
 
 ### `enforced_style_align_with`
 

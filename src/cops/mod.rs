@@ -305,6 +305,10 @@ pub struct Companions {
     /// Layout/SpaceInsideHashLiteralBraces's `enforced_style` is `no_space`,
     /// enabled or not, so SpaceAfterComma accepts `,}`.
     pub hash_braces_no_space: bool,
+    /// Style/TernaryParentheses is enabled and requires parentheses
+    /// (`require_parentheses` or `require_parentheses_when_complex`):
+    /// RedundantParentheses accepts them on a ternary.
+    pub ternary_parentheses_required: bool,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.
@@ -866,7 +870,7 @@ impl Registry {
                 Box::new(style::ParenthesesAroundCondition),
                 Box::new(style::NestedModifier),
                 Box::new(style::NestedTernaryOperator),
-                Box::new(style::TernaryParentheses),
+                Box::new(style::TernaryParentheses::default()),
                 Box::new(style::NegatedIf),
                 Box::new(style::NegatedUnless),
                 Box::new(style::NegatedWhile),
@@ -909,7 +913,7 @@ impl Registry {
                 Box::new(style::RedundantConditional),
                 Box::new(style::RedundantReturn::default()),
                 Box::new(style::Semicolon::default()),
-                Box::new(style::RedundantParentheses),
+                Box::new(style::RedundantParentheses::default()),
                 Box::new(naming::ClassAndModuleCamelCase),
                 Box::new(naming::ConstantName),
                 Box::new(naming::MethodName),

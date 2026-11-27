@@ -404,6 +404,13 @@ impl ResolvedConfig {
                 .get("Layout/SpaceInsideHashLiteralBraces")
                 .and_then(|values| values.choice("enforced_style"))
                 == Some("no_space"),
+            ternary_parentheses_required: enabled("Style/TernaryParentheses")
+                && matches!(
+                    settings
+                        .get("Style/TernaryParentheses")
+                        .and_then(|values| values.choice("enforced_style")),
+                    Some("require_parentheses" | "require_parentheses_when_complex")
+                ),
         };
         for cop in registry.cops() {
             let base = configured

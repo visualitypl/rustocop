@@ -196,7 +196,11 @@ da2a8d135897 Style/RedundantParentheses error -- not valid Ruby: `yield` outside
 bea37911d012 Style/SafeNavigation error -- spec 222 uses yield FOO::BAR.bar outside a method (invalid Ruby); method-wrapped no-offense adaptation tested
 
 ## Style/TernaryParentheses
+# spec/rubocop/cop/style/ternary_parentheses_spec.rb:51 RuboCop::Cop::Style::TernaryParentheses when configured to enforce parentheses inclusion with a simple condition registers an offense for yield in condition
+500a03150b66 Style/TernaryParentheses miss 1:7; error -- invalid top-level yield (Prism and ruby -c reject it); method-wrapped detection and correction covered in ternary_parentheses.rs
 # spec/rubocop/cop/style/ternary_parentheses_spec.rb:252 RuboCop::Cop::Style::TernaryParentheses when configured to enforce parentheses omission with a simple condition registers an offense for yield in condition
-89ad1bbf7fc3 Style/TernaryParentheses miss 1:7; error -- invalid top-level yield (Prism and ruby -c reject it); method-wrapped detection and canonical correction covered in ternary_parentheses.rs
+d19f208f1daa Style/TernaryParentheses miss 1:7; error -- invalid top-level yield (Prism and ruby -c reject it); method-wrapped detection and canonical correction covered in ternary_parentheses.rs
 # spec/rubocop/cop/style/ternary_parentheses_spec.rb:390 RuboCop::Cop::Style::TernaryParentheses when configured to enforce parentheses omission with a complex condition registers an offense but does not autocorrect `yield` with unparenthesized arguments
-7c0d6bf2d35f Style/TernaryParentheses miss 1:7; error -- invalid top-level yield (Prism and ruby -c reject it); method-wrapped detection and withheld low-precedence correction covered in ternary_parentheses.rs
+c7da9c9aa3a2 Style/TernaryParentheses miss 1:7; error -- invalid top-level yield (Prism and ruby -c reject it); method-wrapped detection and withheld low-precedence correction covered in ternary_parentheses.rs
+# spec/rubocop/cop/style/ternary_parentheses_spec.rb:725 RuboCop::Cop::Style::TernaryParentheses configured for parentheses on complex and there are parens with a simple condition registers an offense for yield in condition
+9286b45c7b36 Style/TernaryParentheses miss 1:7; error -- invalid top-level yield (Prism and ruby -c reject it); method-wrapped detection and correction covered in ternary_parentheses.rs

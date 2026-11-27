@@ -1,15 +1,51 @@
-//! `Style/TernaryParentheses` — omit unnecessary grouping around ternary predicates.
+//! `Style/TernaryParentheses`, with `EnforcedStyle` `require_no_parentheses`
+//! (the default), `require_parentheses` or
+//! `require_parentheses_when_complex`.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{self, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct TernaryParentheses;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    NoParentheses,
+    Parentheses,
+    ParenthesesWhenComplex,
+}
+
+#[derive(Default)]
+pub struct TernaryParentheses {
+    style: Style,
+}
 impl Cop for TernaryParentheses {
     fn name(&self) -> &'static str {
         "Style/TernaryParentheses"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: settings::Kind::Choice(&[
+                "require_no_parentheses",
+                "require_parentheses",
+                "require_parentheses_when_complex",
+            ]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let style = match values.choice("enforced_style") {
+            Some("require_parentheses") => Style::Parentheses,
+            Some("require_parentheses_when_complex") => Style::ParenthesesWhenComplex,
+            Some(_) => Style::NoParentheses,
+            None => self.style,
+        };
+        Some(Box::new(TernaryParentheses { style }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -25,9 +61,6 @@ impl Cop for TernaryParentheses {
             return;
         };
         let condition = n.predicate();
-        let Some(p) = condition.as_parentheses_node() else {
-            return;
-        };
         let loc = condition.location();
         // Query the cached line index rather than splitting every nested predicate.
         let last_start = file
@@ -36,7 +69,11 @@ impl Cop for TernaryParentheses {
         if &file.bytes[last_start..loc.end_offset()] == b")" {
             return;
         }
-        let body = p.body().and_then(|b| b.as_statements_node());
+        let parens = condition.as_parentheses_node();
+        let body = parens
+            .as_ref()
+            .and_then(|p| p.body())
+            .and_then(|b| b.as_statements_node());
         let first = body.as_ref().and_then(|b| b.body().first());
         if first.as_ref().is_some_and(|first| {
             first
@@ -50,9 +87,43 @@ impl Cop for TernaryParentheses {
         }) {
             return;
         }
+        let offense = match self.style {
+            Style::NoParentheses => parens.is_some(),
+            Style::Parentheses => parens.is_none(),
+            Style::ParenthesesWhenComplex => complex_condition(&condition) == parens.is_none(),
+        };
+        if !offense {
+            return;
+        }
+        let message = match self.style {
+            Style::NoParentheses => "Omit parentheses for ternary conditions.",
+            Style::Parentheses => "Use parentheses for ternary conditions.",
+            Style::ParenthesesWhenComplex if parens.is_some() => {
+                "Only use parentheses for ternary expressions with complex conditions."
+            }
+            Style::ParenthesesWhenComplex => {
+                "Use parentheses for ternary expressions with complex conditions."
+            }
+        };
         let correction = cx
             .corrections_requested()
             .then(|| {
+                if parens.is_none() {
+                    // `corrector.wrap(condition, '(', ')')`
+                    return super::correction::combine(
+                        file,
+                        vec![
+                            Correction {
+                                range: loc.start_offset()..loc.start_offset(),
+                                replacement: "(".into(),
+                            },
+                            Correction {
+                                range: loc.end_offset()..loc.end_offset(),
+                                replacement: ")".into(),
+                            },
+                        ],
+                    );
+                }
                 let body = body.as_ref()?;
                 if body.body().len() != 1 {
                     return None;
@@ -67,10 +138,44 @@ impl Cop for TernaryParentheses {
             line,
             col,
             end_line: file.last_line_of(node.location()),
-            message: "Omit parentheses for ternary conditions.".into(),
+            message: message.into(),
             correction,
         });
     }
+}
+
+/// RuboCop's `complex_condition?`: parentheses hold a complex statement, or
+/// the condition is not a variable, constant, `defined?`, `yield` or a call
+/// of a method other than an operator (`[]` aside).
+fn complex_condition(condition: &Node<'_>) -> bool {
+    if let Some(parens) = condition.as_parentheses_node() {
+        return match parens.body() {
+            None => false,
+            Some(body) => match body.as_statements_node() {
+                Some(statements) => statements.body().iter().any(|n| complex_condition(&n)),
+                None => complex_condition(&body),
+            },
+        };
+    }
+    let non_complex = match condition {
+        Node::LocalVariableReadNode { .. }
+        | Node::ItLocalVariableReadNode { .. }
+        | Node::InstanceVariableReadNode { .. }
+        | Node::ClassVariableReadNode { .. }
+        | Node::GlobalVariableReadNode { .. }
+        | Node::ConstantReadNode { .. }
+        | Node::ConstantPathNode { .. }
+        | Node::DefinedNode { .. }
+        | Node::YieldNode { .. } => true,
+        // A call with a literal block is a `block` node.
+        Node::CallNode { .. } => condition.as_call_node().is_some_and(|call| {
+            call.block().is_none_or(|b| b.as_block_node().is_none())
+                && (!ast::is_operator_method(call.name().as_slice())
+                    || call.name().as_slice() == b"[]")
+        }),
+        _ => false,
+    };
+    !non_complex
 }
 
 fn safe_assignment(n: &Node<'_>) -> bool {
@@ -314,13 +419,13 @@ mod tests {
                 corrections += 1;
                 let wrapped_after = format!("def f\n{after}end\n");
                 assert_correction(
-                    &TernaryParentheses,
+                    &TernaryParentheses::default(),
                     before,
                     if invalid { &wrapped_after } else { after },
                 );
             } else {
                 assert!(
-                    correction_offenses(&TernaryParentheses, before)
+                    correction_offenses(&TernaryParentheses::default(), before)
                         .iter()
                         .all(|o| o.correction.is_none()),
                     "{case}"
@@ -360,7 +465,7 @@ mod tests {
                 let before =
                     format!("def f; loop {{ {keyword}({predicate}) ? :yes : :no }}; end\n");
                 let after = format!("def f; loop {{ {keyword} {predicate} ? :yes : :no }}; end\n");
-                assert_correction(&TernaryParentheses, &before, &after);
+                assert_correction(&TernaryParentheses::default(), &before, &after);
             }
         }
     }
@@ -440,7 +545,7 @@ mod tests {
                 if parsed.errors().count() != 0 {
                     continue;
                 }
-                let found = correction_offenses(&TernaryParentheses, &template);
+                let found = correction_offenses(&TernaryParentheses::default(), &template);
                 let applied = crate::corrections::apply(template.as_bytes(), &found).unwrap();
                 if applied.bytes == template.as_bytes() {
                     continue;
@@ -471,7 +576,7 @@ mod tests {
         assert_eq!(offenses(&source).len(), 3000);
         REWRITE_BYTES.with(|n| assert_eq!(n.get(), 0));
         assert_eq!(
-            correction_offenses(&TernaryParentheses, &source).len(),
+            correction_offenses(&TernaryParentheses::default(), &source).len(),
             3000
         );
         REWRITE_BYTES.with(|n| assert_eq!(n.get(), 7 * 3000));
@@ -490,7 +595,7 @@ mod tests {
         assert!(!tight(&expression, 0));
         let huge = format!("(ready{}) ? yes : no", " ".repeat(17000));
         assert!(
-            correction_offenses(&TernaryParentheses, &huge)[0]
+            correction_offenses(&TernaryParentheses::default(), &huge)[0]
                 .correction
                 .is_none()
         );
@@ -520,14 +625,14 @@ mod tests {
                 "(value = work) ? value : fallback\n",
             ),
         ] {
-            assert_correction(&TernaryParentheses, source, after);
+            assert_correction(&TernaryParentheses::default(), source, after);
         }
         for source in [
             "(begin; check; rescue; recover; ensure; cleanup; end) ? a : b",
             "(foo { work }) ? a : b",
             "(1..2) ? a : b",
         ] {
-            let found = correction_offenses(&TernaryParentheses, source);
+            let found = correction_offenses(&TernaryParentheses::default(), source);
             assert_eq!(found.len(), 1);
             assert!(found[0].correction.is_none(), "{source}");
         }
@@ -562,9 +667,93 @@ mod tests {
             "(foo;) ? x : y",
             "answer = (;foo) ? x : y",
         ] {
-            let found = correction_offenses(&TernaryParentheses, source);
+            let found = correction_offenses(&TernaryParentheses::default(), source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none(), "{source}");
         }
+    }
+
+    #[test]
+    fn styles_that_require_parentheses() {
+        let found = |style: Style, source: &str| {
+            crate::pipeline::lint_str_with(&[&TernaryParentheses { style }], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect::<Vec<_>>()
+        };
+        let require = Style::Parentheses;
+        assert_eq!(
+            found(require, "x = a ? b : c\n"),
+            [(1, 5, "Use parentheses for ternary conditions.".into())]
+        );
+        assert!(found(require, "x = (a) ? b : c\n").is_empty());
+        assert!(found(require, "x = (a = b) ? a : c\n").is_empty());
+        assert_correction(
+            &TernaryParentheses { style: require },
+            "x = a && b ? c : d\n",
+            "x = (a && b) ? c : d\n",
+        );
+        let complex = Style::ParenthesesWhenComplex;
+        assert_eq!(
+            found(complex, "x = a && b ? c : d\n"),
+            [(
+                1,
+                5,
+                "Use parentheses for ternary expressions with complex conditions.".into()
+            )]
+        );
+        assert_eq!(
+            found(complex, "x = (a.b) ? c : d\n"),
+            [(
+                1,
+                5,
+                "Only use parentheses for ternary expressions with complex conditions.".into()
+            )]
+        );
+        for source in [
+            "x = a ? b : c\n",
+            "x = @a ? b : c\n",
+            "x = A::B ? b : c\n",
+            "x = a.b(1) ? b : c\n",
+            "x = a[1] ? b : c\n",
+            "x = defined?(a) ? b : c\n",
+            "x = (a == b) ? c : d\n",
+            "x = (!a) ? c : d\n",
+        ] {
+            assert!(found(complex, source).is_empty(), "{source}");
+        }
+        for source in [
+            "x = !a ? b : c\n",
+            "x = a == 1 ? b : c\n",
+            "x = true ? b : c\n",
+            "x = self ? b : c\n",
+            "x = a { 1 } ? b : c\n",
+        ] {
+            assert_eq!(found(complex, source).len(), 1, "{source}");
+        }
+        assert_correction(
+            &TernaryParentheses { style: complex },
+            "x = (a.b) ? c : d\n",
+            "x = a.b ? c : d\n",
+        );
+        // RuboCop's `yield` examples, which are only valid in a method.
+        assert_correction(
+            &TernaryParentheses { style: require },
+            "def f\n  foo = yield ? a : b\nend\n",
+            "def f\n  foo = (yield) ? a : b\nend\n",
+        );
+        assert_eq!(
+            found(complex, "def f\n  foo = (yield) ? a : b\nend\n"),
+            [(
+                2,
+                9,
+                "Only use parentheses for ternary expressions with complex conditions.".into()
+            )]
+        );
+        assert_correction(
+            &TernaryParentheses { style: complex },
+            "def f\n  foo = (yield) ? a : b\nend\n",
+            "def f\n  foo = yield ? a : b\nend\n",
+        );
     }
 }

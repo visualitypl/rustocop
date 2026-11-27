@@ -1099,7 +1099,8 @@ module Oracle
     },
     "Style/StringLiterals" => {
       "enforced_style" => %w[Style/QuotedSymbols Style/EmptyHeredoc Style/EmptyLiteral Style/RedundantRegexpArgument]
-    }
+    },
+    "Style/TernaryParentheses" => { "enforced_style" => %w[Style/RedundantParentheses] }
   }.freeze
 
   INERT_KEYS = %w[
