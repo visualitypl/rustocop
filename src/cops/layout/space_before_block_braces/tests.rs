@@ -24,7 +24,7 @@ fn findings(source: &str) -> Vec<(u32, u32, &'static str)> {
         0,
         "{source:?}"
     );
-    let mut found: Vec<_> = lint_str_with(&[&SpaceBeforeBlockBraces], source)
+    let mut found: Vec<_> = lint_str_with(&[&SpaceBeforeBlockBraces::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -121,16 +121,16 @@ fn pinned_examples_match_the_fixed_replay() {
         assert_eq!(findings(source), expected, "spec line {line} {source:?}");
         if expected.is_empty() {
             assert!(corrected.is_empty());
-            assert!(correction_offenses(&SpaceBeforeBlockBraces, source).is_empty());
+            assert!(correction_offenses(&SpaceBeforeBlockBraces::default(), source).is_empty());
         } else {
-            assert_correction(&SpaceBeforeBlockBraces, source, corrected);
+            assert_correction(&SpaceBeforeBlockBraces::default(), source, corrected);
         }
     }
 }
 
 #[test]
 fn metadata() {
-    let cop = SpaceBeforeBlockBraces;
+    let cop = SpaceBeforeBlockBraces::default();
     assert!(cop.default_enabled());
     assert!(cop.department_selection_enables());
     assert!(cop.safe_fixes());
@@ -188,7 +188,7 @@ fn every_brace_block_and_lambda() {
         ("a{}\r\n", &[(1, 2, MISSING)], "a {}\r\n"),
     ] {
         assert_eq!(findings(source), expected, "{source:?}");
-        assert_correction(&SpaceBeforeBlockBraces, source, after);
+        assert_correction(&SpaceBeforeBlockBraces::default(), source, after);
     }
 }
 
@@ -218,8 +218,10 @@ fn lookalikes_are_accepted() {
 
 /// This cop's edit with the given companion also running.
 fn brace_edit(companion: &dyn crate::cops::Cop, source: &str) -> bool {
-    let found =
-        crate::pipeline::lint_str_with_corrections(&[&SpaceBeforeBlockBraces, companion], source);
+    let found = crate::pipeline::lint_str_with_corrections(
+        &[&SpaceBeforeBlockBraces::default(), companion],
+        source,
+    );
     let own: Vec<_> = found.iter().filter(|o| o.cop == COP).collect();
     assert_eq!(own.len(), 1, "{source:?}");
     let companion_edits = found
@@ -245,8 +247,46 @@ fn upstream_incompatible_companions_take_precedence_only_when_they_edit() {
     // SymbolProc's edits are unsafe: a safe pass (this seam) does not apply
     // them, so they defer nothing.
     let found = crate::pipeline::lint_str_with_corrections(
-        &[&SpaceBeforeBlockBraces, &SymbolProc],
+        &[&SpaceBeforeBlockBraces::default(), &SymbolProc],
         "a.map{ |x| x.to_s }\n",
     );
     assert!(found.iter().any(|o| o.cop == COP && o.correction.is_some()));
+}
+
+#[test]
+fn no_space_styles() {
+    let found = |cop: &SpaceBeforeBlockBraces, source: &str| -> Vec<(u32, u32, String)> {
+        lint_str_with(&[cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect()
+    };
+    let no_space = SpaceBeforeBlockBraces {
+        no_space: true,
+        empty_no_space: None,
+    };
+    assert_eq!(found(&no_space, "a.each{ |x| x }\n"), []);
+    assert_eq!(
+        found(&no_space, "a.each { |x| x }\n"),
+        [(1, 7, DETECTED.to_owned())]
+    );
+    assert_correction(&no_space, "a.each { |x| x }\n", "a.each{ |x| x }\n");
+    // A multi-line block is left to Style/BlockDelimiters.
+    assert_eq!(found(&no_space, "a.each { |x|\n  x\n}\n"), []);
+    // Empty braces follow their own style, or else the main one.
+    assert_eq!(found(&no_space, "a.each {}\n").len(), 1);
+    let empty_space = SpaceBeforeBlockBraces {
+        no_space: true,
+        empty_no_space: Some(false),
+    };
+    assert_eq!(found(&empty_space, "a.each {}\n"), []);
+    let empty_none = SpaceBeforeBlockBraces {
+        no_space: false,
+        empty_no_space: Some(true),
+    };
+    assert_eq!(
+        found(&empty_none, "a.each {}\n"),
+        [(1, 7, DETECTED.to_owned())]
+    );
+    assert_eq!(found(&empty_none, "a.each{}\n"), []);
 }

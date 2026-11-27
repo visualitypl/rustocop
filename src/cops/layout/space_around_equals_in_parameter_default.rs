@@ -1,17 +1,38 @@
-//! `Layout/SpaceAroundEqualsInParameterDefault` — spaces around positional defaults.
+//! `Layout/SpaceAroundEqualsInParameterDefault` — spaces around positional
+//! defaults (`space`, the default), or none (`no_space`).
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct SpaceAroundEqualsInParameterDefault;
+#[derive(Default)]
+pub struct SpaceAroundEqualsInParameterDefault {
+    no_space: bool,
+}
 
 impl Cop for SpaceAroundEqualsInParameterDefault {
     fn name(&self) -> &'static str {
         "Layout/SpaceAroundEqualsInParameterDefault"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["space", "no_space"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SpaceAroundEqualsInParameterDefault {
+            no_space: values
+                .choice("enforced_style")
+                .map_or(self.no_space, |style| style == "no_space"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -33,9 +54,14 @@ impl Cop for SpaceAroundEqualsInParameterDefault {
         let start = parameter.name_loc().end_offset();
         let operator = parameter.operator_loc();
         let end = operator.end_offset();
-        if file.bytes.get(start).is_some_and(u8::is_ascii_whitespace)
-            && file.bytes.get(end).is_some_and(u8::is_ascii_whitespace)
-        {
+        // The name's and the `=`'s `space_after?`.
+        let before = file.bytes.get(start).is_some_and(u8::is_ascii_whitespace);
+        let after = file.bytes.get(end).is_some_and(u8::is_ascii_whitespace);
+        if if self.no_space {
+            !before && !after
+        } else {
+            before && after
+        } {
             return;
         }
         let (line, col) = file.line_col(start);
@@ -52,10 +78,11 @@ impl Cop for SpaceAroundEqualsInParameterDefault {
                 finish += 1;
             }
             // Never collapse continuations, comments or line breaks.
-            let suffix = if file
-                .bytes
-                .get(finish)
-                .is_some_and(|b| matches!(b, b'\r' | b'\n'))
+            let suffix = if self.no_space
+                || file
+                    .bytes
+                    .get(finish)
+                    .is_some_and(|b| matches!(b, b'\r' | b'\n'))
             {
                 ""
             } else {
@@ -63,14 +90,21 @@ impl Cop for SpaceAroundEqualsInParameterDefault {
             };
             Correction {
                 range: start..finish,
-                replacement: format!(" ={suffix}"),
+                replacement: if self.no_space {
+                    "=".to_owned()
+                } else {
+                    format!(" ={suffix}")
+                },
             }
         });
         out.push(Offense {
             correction,
             cop: self.name(),
             severity: self.severity(),
-            message: "Surrounding space missing in default value assignment.".into(),
+            message: format!(
+                "Surrounding space {} in default value assignment.",
+                if self.no_space { "detected" } else { "missing" }
+            ),
             line,
             end_line: file.line_of(end - 1),
             col,
@@ -93,7 +127,7 @@ mod tests {
         );
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == SpaceAroundEqualsInParameterDefault.name())
+            .filter(|o| o.cop == SpaceAroundEqualsInParameterDefault::default().name())
             .collect()
     }
 
@@ -132,7 +166,11 @@ mod tests {
                 );
                 assert_eq!(o.severity, crate::offense::Severity::Convention);
             }
-            assert_correction(&SpaceAroundEqualsInParameterDefault, before, after);
+            assert_correction(
+                &SpaceAroundEqualsInParameterDefault::default(),
+                before,
+                after,
+            );
             assert!(offenses(after).is_empty());
         }
     }
@@ -156,7 +194,11 @@ mod tests {
             ),
         ] {
             assert!(!offenses(before).is_empty(), "{before}");
-            assert_correction(&SpaceAroundEqualsInParameterDefault, before, after);
+            assert_correction(
+                &SpaceAroundEqualsInParameterDefault::default(),
+                before,
+                after,
+            );
         }
     }
 
@@ -164,7 +206,7 @@ mod tests {
     fn reports_but_withholds_nonhorizontal_whitespace_before_equals() {
         for source in ["def f(x\\\n=1); end", "def f(x\\\n= 1); end"] {
             let found = crate::cops::testing::correction_offenses(
-                &SpaceAroundEqualsInParameterDefault,
+                &SpaceAroundEqualsInParameterDefault::default(),
                 source,
             );
             assert_eq!(found.len(), 1, "{source}");
@@ -187,5 +229,22 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn no_space_style() {
+        let cop = SpaceAroundEqualsInParameterDefault { no_space: true };
+        let found: Vec<_> =
+            crate::pipeline::lint_str_with(&[&cop], "def f(x=0, y = 1, z= 2)\nend\n")
+                .into_iter()
+                .map(|o| (o.col, o.message))
+                .collect();
+        let detected = "Surrounding space detected in default value assignment.".to_owned();
+        assert_eq!(found, [(13, detected.clone()), (20, detected)]);
+        assert_correction(
+            &cop,
+            "def f(x=0, y = 1, z= 2)\nend\n",
+            "def f(x=0, y=1, z=2)\nend\n",
+        );
     }
 }

@@ -119,6 +119,11 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Layout/MultilineOperationIndentation`: `"aligned"` (the default) or
   `"indented"`, for the right operand of a binary operator, `&&` or `||` on
   a new line.
+- `Layout/SpaceAroundEqualsInParameterDefault` and
+  `Layout/SpaceBeforeBlockBraces`: `"space"` (the default) or `"no_space"`,
+  around the `=` of a parameter's default value and before the `{` of a
+  block. In the `no_space` style a multi-line block is left alone, as in
+  RuboCop.
 - `Layout/SpaceInsideArrayLiteralBrackets`: `"no_space"` (the default),
   `"space"` or `"compact"`. `Layout/FirstArrayElementLineBreak` and
   `Layout/LineLength` read `"compact"`, as in RuboCop.
@@ -174,7 +179,8 @@ disabled.
 The spacing inside empty brackets of `Layout/SpaceInsideArrayLiteralBrackets`
 and inside empty braces of `Layout/SpaceInsideBlockBraces` and
 `Layout/SpaceInsideHashLiteralBraces`: `"no_space"` (the default) or
-`"space"`.
+`"space"`. For `Layout/SpaceBeforeBlockBraces`, `enforced_style_for_empty_braces`
+is the space before empty braces: `"space"` (the default) or `"no_space"`.
 
 ### `enforced_style_for_multiline`
 

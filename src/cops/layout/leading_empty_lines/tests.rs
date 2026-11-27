@@ -74,7 +74,7 @@ fn pinned_examples() {
 /// apply in one pass without a conflict.
 #[test]
 fn collaboration_with_space_around_equals_in_parameter_default() {
-    let peer = crate::cops::layout::SpaceAroundEqualsInParameterDefault;
+    let peer = crate::cops::layout::SpaceAroundEqualsInParameterDefault::default();
     let source = "\ndef bar(arg =1); end\n";
     let offenses = crate::pipeline::lint_str_with_corrections(&[&LeadingEmptyLines, &peer], source);
     assert_eq!(offenses.len(), 2, "{offenses:?}");
