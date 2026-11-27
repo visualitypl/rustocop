@@ -300,8 +300,8 @@ module Oracle
     end
   end
 
-  # PercentLiteralDelimiters specs override the default for all literal types.
-  # Keep examples whose actual types retain the fixed delimiter policy, including
+  # Word and symbol array specs override the delimiters of every literal type.
+  # Keep examples whose actual types retain the default delimiters, including
   # nested literals in interpolation; never let comment/string text select types.
   module PercentDelimiterSettings
     def self.equivalent?(options, fixed, source)
@@ -1045,6 +1045,7 @@ module Oracle
   # the examples that leave the setting at rustocop's default.
   READ_BY_OTHER_COPS = {
     "Layout/LineLength" => { "max" => :all },
+    "Style/PercentLiteralDelimiters" => { "preferred_delimiters" => %w[Style/RegexpLiteral] },
     "Layout/ArgumentAlignment" => {
       "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]
     },
@@ -1173,12 +1174,6 @@ module Oracle
             if OptionalParameterSettings.equivalent?(cop, fixed.merge(values), fixed, source)
               keys = cop == 'Style/OptionHash' ? %w[SuspiciousParamNames Allowlist] : ['AllowedMethods']
               values = values.merge(fixed.slice(*keys))
-            end
-          end
-          if cop == 'Style/PercentLiteralDelimiters'
-            fixed = defaults.fetch(cop, {})
-            if PercentDelimiterSettings.equivalent?(fixed.merge(values), fixed, source)
-              values = values.merge(fixed.slice('PreferredDelimiters'))
             end
           end
           # This flag is only read for an AND clause whose LHS is !x.nil?.
@@ -1378,16 +1373,6 @@ module Oracle
             map = values['PreferredDelimiters']
             fixed = defaults.fetch(section, {}).fetch('PreferredDelimiters', {})
             if map.fetch('%x', map.fetch('default', '()')) == fixed.fetch('%x', fixed.fetch('default', '()'))
-              values = values.merge('PreferredDelimiters' => fixed)
-            end
-          end
-          # RegexpLiteral reads the explicit %r entry, not the default or
-          # any of the other percent literal types in the partial spec config.
-          if cop == 'Style/RegexpLiteral' && section == 'Style/PercentLiteralDelimiters' &&
-             values['PreferredDelimiters'].is_a?(Hash)
-            map = values['PreferredDelimiters']
-            fixed = defaults.fetch(section, {}).fetch('PreferredDelimiters', {})
-            if map['%r'] == fixed['%r']
               values = values.merge('PreferredDelimiters' => fixed)
             end
           end

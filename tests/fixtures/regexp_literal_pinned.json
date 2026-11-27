@@ -124,6 +124,30 @@
   },
   {
     "cop": "Style/RegexpLiteral",
+    "spec_line": 134,
+    "source": "x = /<\\//",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null
+  },
+  {
+    "cop": "Style/RegexpLiteral",
+    "spec_line": 142,
+    "source": "x = /[abc]]\\//",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null
+  },
+  {
+    "cop": "Style/RegexpLiteral",
     "spec_line": 152,
     "source": "foo = /a/",
     "positions": [

@@ -1,17 +1,94 @@
-//! `Style/PercentLiteralDelimiters` — fixed `()`, word/symbol arrays `[]`, regexp `{}`.
+//! `Style/PercentLiteralDelimiters`: each kind of percent literal takes the
+//! delimiters of `preferred_delimiters`, RuboCop's `PreferredDelimiters`
+//! laid over its default table (`()`, word and symbol arrays `[]`, regexps
+//! `{}`).
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{Location, Node};
 
-pub struct PercentLiteralDelimiters;
+/// The kinds of percent literals, RuboCop's `PERCENT_LITERAL_TYPES`.
+const TYPES: [&str; 10] = ["%", "%i", "%I", "%q", "%Q", "%r", "%s", "%w", "%W", "%x"];
+
+/// The delimiters of each kind of percent literal, as RuboCop's
+/// `PreferredDelimiters` reads a config's `PreferredDelimiters` merged over
+/// its default one: a kind's own entry, else the default table's (`[]` for
+/// word and symbol arrays, `{}` for regexps), else `default`, else `()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PercentDelimiters {
+    pairs: [[u8; 2]; TYPES.len()],
+}
+
+impl Default for PercentDelimiters {
+    fn default() -> Self {
+        Self::new(&[])
+    }
+}
+
+impl PercentDelimiters {
+    pub fn new(entries: &[(&str, [char; 2])]) -> Self {
+        let get = |key: &str| {
+            entries
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, [open, close])| [*open as u8, *close as u8])
+        };
+        let default = get("default").unwrap_or(*b"()");
+        let mut pairs = [default; TYPES.len()];
+        for (pair, kind) in pairs.iter_mut().zip(TYPES) {
+            let fixed = match kind {
+                "%i" | "%I" | "%w" | "%W" => Some(*b"[]"),
+                "%r" => Some(*b"{}"),
+                _ => None,
+            };
+            *pair = get(kind).or(fixed).unwrap_or(default);
+        }
+        Self { pairs }
+    }
+
+    /// The opening and closing delimiter of `kind` (`%w`, `%r`, ...).
+    pub fn pair(&self, kind: &[u8]) -> (u8, u8) {
+        let index = TYPES.iter().position(|t| t.as_bytes() == kind).unwrap_or(0);
+        let [open, close] = self.pairs[index];
+        (open, close)
+    }
+}
+
+#[derive(Default)]
+pub struct PercentLiteralDelimiters {
+    delimiters: PercentDelimiters,
+}
 
 impl Cop for PercentLiteralDelimiters {
     fn name(&self) -> &'static str {
         "Style/PercentLiteralDelimiters"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const PREFERRED_DELIMITERS: Setting = Setting {
+            name: "preferred_delimiters",
+            kind: Kind::Delimiters(&[
+                "default", "%", "%i", "%I", "%q", "%Q", "%r", "%s", "%w", "%W", "%x",
+            ]),
+        };
+        &[PREFERRED_DELIMITERS]
+    }
+    /// The table reaches this cop, and the others that read it, as a
+    /// companion.
+    fn configure(&self, _values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(PercentLiteralDelimiters {
+            delimiters: self.delimiters,
+        }))
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(PercentLiteralDelimiters {
+            delimiters: companions.percent_delimiters,
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -47,11 +124,7 @@ impl Cop for PercentLiteralDelimiters {
                 return;
             }
         }
-        let (left, right) = match kind {
-            b"%w" | b"%W" | b"%i" | b"%I" => (b'[', b']'),
-            b"%r" => (b'{', b'}'),
-            _ => (b'(', b')'),
-        };
+        let (left, right) = self.delimiters.pair(kind);
         let used = source[prefix_len];
         if used == left {
             return;
@@ -277,13 +350,15 @@ mod tests {
     #[test]
     fn newline_delimiters_remain_reported_without_changing_physical_lines() {
         for source in ["%Q\nhello\n", "%q\r\nhello\r\n", "%\nhello\n"] {
-            let found =
-                crate::cops::testing::correction_offenses(&PercentLiteralDelimiters, source);
+            let found = crate::cops::testing::correction_offenses(
+                &PercentLiteralDelimiters::default(),
+                source,
+            );
             assert_eq!(found.len(), 1, "{source:?}");
             assert!(found[0].correction.is_none(), "{source:?}");
         }
         for (before, after) in [("%Q hello ", "%Q(hello)"), ("%Q\thello\t", "%Q(hello)")] {
-            assert_correction(&PercentLiteralDelimiters, before, after);
+            assert_correction(&PercentLiteralDelimiters::default(), before, after);
         }
     }
 
@@ -309,7 +384,7 @@ mod tests {
                 "{source}"
             );
         }
-        assert_correction(&PercentLiteralDelimiters, "%s[a\n]", "%s(a\n)");
+        assert_correction(&PercentLiteralDelimiters::default(), "%s[a\n]", "%s(a\n)");
     }
 
     #[test]
@@ -337,7 +412,7 @@ mod tests {
                 found[0].message,
                 format!("`{kind}`-literals should be delimited by `{left}` and `{right}`.")
             );
-            assert_correction(&PercentLiteralDelimiters, old, new);
+            assert_correction(&PercentLiteralDelimiters::default(), old, new);
         }
     }
 
@@ -352,7 +427,7 @@ mod tests {
             ("%x[#{(1)}]", "%x(#{(1)})"),
             (r"%{\x80}", r"%(\x80)"),
         ] {
-            assert_correction(&PercentLiteralDelimiters, before, after);
+            assert_correction(&PercentLiteralDelimiters::default(), before, after);
         }
     }
 
@@ -442,7 +517,7 @@ mod tests {
         }
         assert_eq!(pairs.len(), 23);
         for (before, after) in pairs {
-            assert_correction(&PercentLiteralDelimiters, &before, &after);
+            assert_correction(&PercentLiteralDelimiters::default(), &before, &after);
         }
     }
 
@@ -459,7 +534,7 @@ mod tests {
                     continue; // Empty symbols are upstream dsym, outside on_sym.
                 }
                 assert_correction(
-                    &PercentLiteralDelimiters,
+                    &PercentLiteralDelimiters::default(),
                     &format!("{kind}!{body}!"),
                     &format!("{kind}{open}{body}{close}"),
                 );
@@ -467,7 +542,7 @@ mod tests {
         }
         for kind in ["%", "%Q", "%W", "%x", "%I"] {
             assert_correction(
-                &PercentLiteralDelimiters,
+                &PercentLiteralDelimiters::default(),
                 &format!(r"{kind}!a\!b!"),
                 &format!(
                     r"{kind}{}a\!b{}",
@@ -498,7 +573,28 @@ mod tests {
             ("%r[a(b)c]", "%r{a(b)c}"),
             ("%I(a(b)c)", "%I[a(b)c]"),
         ] {
-            assert_correction(&PercentLiteralDelimiters, before, after);
+            assert_correction(&PercentLiteralDelimiters::default(), before, after);
         }
+    }
+
+    #[test]
+    fn preferred_delimiters_are_laid_over_the_default_table() {
+        use super::PercentDelimiters;
+        let table = PercentDelimiters::new(&[("default", ['[', ']']), ("%q", ['|', '|'])]);
+        assert_eq!(table.pair(b"%q"), (b'|', b'|'));
+        // The default table's own entries win over `default`.
+        assert_eq!(table.pair(b"%r"), (b'{', b'}'));
+        assert_eq!(table.pair(b"%w"), (b'[', b']'));
+        assert_eq!(table.pair(b"%x"), (b'[', b']'));
+        assert_eq!(PercentDelimiters::default().pair(b"%"), (b'(', b')'));
+        let cop = super::PercentLiteralDelimiters {
+            delimiters: PercentDelimiters::new(&[("%w", ['(', ')']), ("%r", ['!', '!'])]),
+        };
+        let found = crate::cops::testing::correction_offenses(&cop, "%w[a b]\n");
+        assert_eq!(
+            found[0].message,
+            "`%w`-literals should be delimited by `(` and `)`."
+        );
+        assert_correction(&cop, "%w[a b]\n%r{x}\n", "%w(a b)\n%r!x!\n");
     }
 }

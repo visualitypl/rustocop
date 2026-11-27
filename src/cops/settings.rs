@@ -38,6 +38,9 @@ pub enum Kind {
     Patterns,
     /// `true` or `false`.
     Flag,
+    /// A table from some of these keys to a pair of delimiter characters
+    /// (`"()"`).
+    Delimiters(&'static [&'static str]),
 }
 
 /// `max`, RuboCop's `Max`.
@@ -56,6 +59,8 @@ pub enum Value {
     Choices(Vec<&'static str>),
     Patterns(Vec<Regex>),
     Flag(bool),
+    /// The keys as the setting declares them, with their two characters.
+    Delimiters(Vec<(&'static str, [char; 2])>),
 }
 
 impl Setting {
@@ -136,6 +141,30 @@ impl Setting {
             (Kind::Patterns, _) => bail!("`{name}` for `{cop}` must be a list of strings"),
             (Kind::Flag, toml::Value::Boolean(flag)) => Ok(Value::Flag(*flag)),
             (Kind::Flag, _) => bail!("`{name}` for `{cop}` must be true or false"),
+            (Kind::Delimiters(keys), toml::Value::Table(table)) => {
+                let mut pairs = Vec::new();
+                for (key, value) in table {
+                    let Some(known) = keys.iter().find(|k| **k == key.as_str()) else {
+                        let known: Vec<_> = keys.iter().map(|k| format!("\"{k}\"")).collect();
+                        bail!(
+                            "unknown `{name}` key \"{key}\" for `{cop}`; use {}",
+                            known.join(", ")
+                        )
+                    };
+                    let chars: Vec<char> = value
+                        .as_str()
+                        .map_or_else(Vec::new, |v| v.chars().collect());
+                    let [open, close] = chars[..] else {
+                        bail!("`{name}.\"{key}\"` for `{cop}` must be two ASCII characters");
+                    };
+                    if !open.is_ascii() || !close.is_ascii() {
+                        bail!("`{name}.\"{key}\"` for `{cop}` must be two ASCII characters");
+                    }
+                    pairs.push((*known, [open, close]));
+                }
+                Ok(Value::Delimiters(pairs))
+            }
+            (Kind::Delimiters(_), _) => bail!("`{name}` for `{cop}` must be a table of strings"),
         }
     }
 }
@@ -180,6 +209,14 @@ impl Values {
         match self.0.get(name)? {
             Value::Choices(choices) => Some(choices),
             Value::Choice(choice) => Some(std::slice::from_ref(choice)),
+            _ => None,
+        }
+    }
+
+    /// The value of the [`Kind::Delimiters`] setting `name`.
+    pub fn delimiters(&self, name: &str) -> Option<&[(&'static str, [char; 2])]> {
+        match self.0.get(name)? {
+            Value::Delimiters(pairs) => Some(pairs),
             _ => None,
         }
     }
@@ -262,6 +299,32 @@ mod tests {
                 Kind::Patterns,
                 "['(?<=a)b']",
                 "invalid `key` entry `(?<=a)b` for `Dept/Cop`",
+            ),
+        ] {
+            assert_eq!(parse(kind, toml).unwrap_err(), message, "{toml}");
+        }
+    }
+
+    #[test]
+    fn delimiters_are_a_table_of_character_pairs() {
+        let kind = Kind::Delimiters(&["default", "%w"]);
+        let values = parse(kind, r#"{ default = "[]", "%w" = "||" }"#).unwrap();
+        let mut pairs = values.delimiters("key").unwrap().to_vec();
+        pairs.sort();
+        assert_eq!(pairs, [("%w", ['|', '|']), ("default", ['[', ']'])]);
+        for (toml, message) in [
+            ("'()'", "`key` for `Dept/Cop` must be a table of strings"),
+            (
+                r#"{ "%q" = "()" }"#,
+                "unknown `key` key \"%q\" for `Dept/Cop`; use \"default\", \"%w\"",
+            ),
+            (
+                r#"{ "%w" = "(" }"#,
+                "`key.\"%w\"` for `Dept/Cop` must be two ASCII characters",
+            ),
+            (
+                r#"{ "%w" = "«»" }"#,
+                "`key.\"%w\"` for `Dept/Cop` must be two ASCII characters",
             ),
         ] {
             assert_eq!(parse(kind, toml).unwrap_err(), message, "{toml}");

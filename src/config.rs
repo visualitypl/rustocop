@@ -408,6 +408,12 @@ impl ResolvedConfig {
                 .get("Layout/AccessModifierIndentation")
                 .and_then(|values| values.choice("enforced_style"))
                 == Some("outdent"),
+            percent_delimiters: crate::cops::style::PercentDelimiters::new(
+                settings
+                    .get("Style/PercentLiteralDelimiters")
+                    .and_then(|values| values.delimiters("preferred_delimiters"))
+                    .unwrap_or(&[]),
+            ),
             hash_braces_no_space: settings
                 .get("Layout/SpaceInsideHashLiteralBraces")
                 .and_then(|values| values.choice("enforced_style"))

@@ -501,7 +501,7 @@ pub use or_assignment::OrAssignment;
 pub use parallel_assignment::ParallelAssignment;
 pub use parentheses_around_condition::ParenthesesAroundCondition;
 pub use partition_instead_of_double_select::PartitionInsteadOfDoubleSelect;
-pub use percent_literal_delimiters::PercentLiteralDelimiters;
+pub use percent_literal_delimiters::{PercentDelimiters, PercentLiteralDelimiters};
 pub use percent_q_literals::PercentQLiterals;
 pub use perl_backrefs::PerlBackrefs;
 pub use predicate_with_kind::PredicateWithKind;

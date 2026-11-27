@@ -387,7 +387,11 @@ module Oracle
       head = version ? "ruby_version = #{version.inspect}\n" : ""
       head + toml.reject { |section, _| section == "ruby_version" }.sort.map do |section, values|
         # JSON for a number, a boolean, a string or a list of strings is TOML.
-        lines = values.sort.map { |key, value| "#{key} = #{value.to_json}" }
+        lines = values.sort.map do |key, value|
+          # A table of strings as an inline TOML table.
+          text = value.is_a?(Hash) ? "{ #{value.sort.map { |k, v| "#{k.to_json} = #{v.to_json}" }.join(", ")} }" : value.to_json
+          "#{key} = #{text}"
+        end
         "[cops.#{section.inspect}]\n#{lines.join("\n")}\n"
       end.join
     end

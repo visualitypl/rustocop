@@ -41,6 +41,13 @@ module FixedPolicy
         value if Array(value).any? && Array(value).all? { |entry| choices.include?(entry) }
       # Cops test these for truthiness: an unset key is off.
       when "flag" then value ? true : false
+      # A spec's map replaces RuboCop's default one, and a `default` entry
+      # serves every type it leaves out: name each type.
+      when "delimiters"
+        return unless value.is_a?(Hash) && value.all? { |k, v| choices.include?(k) && v.is_a?(String) && v.ascii_only? && v.size == 2 }
+
+        types = choices - ["default"]
+        value.key?("default") ? types.to_h { |type| [type, value[type] || value["default"]] } : value
       when "patterns"
         patterns = Array(value).map { |pattern| rust_regex(pattern) }
         patterns unless patterns.include?(nil)

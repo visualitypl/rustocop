@@ -1,15 +1,32 @@
 //! `Style/RegexpLiteral` — slashes unless static regexp text contains a slash.
+//! A correction to `%r` takes the `%r` delimiters of
+//! `Style/PercentLiteralDelimiters`.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{Companions, Cop, NodeContext, ast},
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{Location, Node};
 
-pub struct RegexpLiteral;
+pub struct RegexpLiteral {
+    /// The `%r` delimiters of Style/PercentLiteralDelimiters.
+    delimiters: (u8, u8),
+}
+impl Default for RegexpLiteral {
+    fn default() -> Self {
+        Self {
+            delimiters: super::PercentDelimiters::default().pair(b"%r"),
+        }
+    }
+}
 impl Cop for RegexpLiteral {
     fn name(&self) -> &'static str {
         "Style/RegexpLiteral"
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(RegexpLiteral {
+            delimiters: companions.percent_delimiters.pair(b"%r"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -32,7 +49,7 @@ impl Cop for RegexpLiteral {
         };
         let has_slash = body().any(|b| b == b'/');
         if slashes {
-            if !has_slash || !balanced_braces(body()) {
+            if !has_slash || !balanced(body(), self.delimiters) {
                 return;
             }
         } else if has_slash || allowed_argument(node, cx, &regexp) {
@@ -53,7 +70,7 @@ impl Cop for RegexpLiteral {
             end_line: file.last_line_of(node.location()),
             correction: cx
                 .corrections_requested()
-                .then(|| correction(&regexp, slashes, cx, file))
+                .then(|| correction(&regexp, slashes, self.delimiters, file))
                 .flatten(),
         });
     }
@@ -132,15 +149,22 @@ impl<'pr> Regexp<'pr> {
 fn correction(
     regexp: &Regexp<'_>,
     slashes: bool,
-    cx: &NodeContext<'_, '_>,
+    (left, right): (u8, u8),
     file: &SourceFile,
 ) -> Option<Correction> {
-    let _ = cx;
     let opening = &regexp.opening;
     let closing = &regexp.closing;
     let edit =
         |range: std::ops::Range<usize>, replacement: String| Correction { range, replacement };
-    let (new_open, new_close) = if slashes { ("%r{", "}") } else { ("/", "/") };
+    let percent = (
+        format!("%r{}", char::from(left)),
+        char::from(right).to_string(),
+    );
+    let (new_open, new_close) = if slashes {
+        (percent.0.as_str(), percent.1.as_str())
+    } else {
+        ("/", "/")
+    };
     let mut edits = vec![
         edit(
             opening.start_offset()..opening.end_offset(),
@@ -211,22 +235,27 @@ fn static_fragments(parts: ruby_prism::NodeList<'_>) -> Vec<Location<'_>> {
         .filter_map(|n| n.as_string_node().map(|n| n.content_loc()))
         .collect()
 }
-fn balanced_braces(bytes: impl Iterator<Item = u8>) -> bool {
+/// `percent_r_delimiters_conflict?`: with paired `%r` delimiters, the body
+/// must balance them (escapes skipped); other delimiters never conflict.
+fn balanced(bytes: impl Iterator<Item = u8>, (open, close): (u8, u8)) -> bool {
+    if !matches!(
+        (open, close),
+        (b'(', b')') | (b'[', b']') | (b'{', b'}') | (b'<', b'>')
+    ) {
+        return true;
+    }
     let mut depth = 0usize;
     let mut bytes = bytes;
     while let Some(b) = bytes.next() {
-        match b {
-            b'\\' => {
-                bytes.next();
-            }
-            b'{' => depth += 1,
-            b'}' => {
-                let Some(next) = depth.checked_sub(1) else {
-                    return false;
-                };
-                depth = next;
-            }
-            _ => {}
+        if b == b'\\' {
+            bytes.next();
+        } else if b == open {
+            depth += 1;
+        } else if b == close {
+            let Some(next) = depth.checked_sub(1) else {
+                return false;
+            };
+            depth = next;
         }
     }
     depth == 0
@@ -289,7 +318,7 @@ mod tests {
         let count = 2_000;
         let source = format!("consume {}\n", vec!["%r{a}"; count].join(", "));
         ast::CALL_ARGUMENT_VISITS.set(0);
-        let found = crate::cops::testing::correction_offenses(&RegexpLiteral, &source);
+        let found = crate::cops::testing::correction_offenses(&RegexpLiteral::default(), &source);
         assert_eq!(found.len(), count);
         assert!(
             ast::CALL_ARGUMENT_VISITS.get() < count * 10,
@@ -326,10 +355,10 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (1, 8));
         assert_eq!(found[0].message, "Use `//` around regular expression.");
-        assert_correction(&RegexpLiteral, "%r{café}imxou", "/café/imxou");
+        assert_correction(&RegexpLiteral::default(), "%r{café}imxou", "/café/imxou");
         for option in ["n", "e", "s", "u", "imx", "o"] {
             assert_correction(
-                &RegexpLiteral,
+                &RegexpLiteral::default(),
                 &format!("/home\\//{option}"),
                 &format!("%r{{home/}}{option}"),
             );
@@ -405,7 +434,7 @@ mod tests {
             ),
             ("foo =~ %r{\n  regexp\n}x", "foo =~ /\n  regexp\n/x"),
         ] {
-            assert_correction(&RegexpLiteral, before, after);
+            assert_correction(&RegexpLiteral::default(), before, after);
         }
     }
     #[test]

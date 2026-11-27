@@ -1846,10 +1846,10 @@ class RegexpDelimiterSettingsTest < Minitest::Test
     matching, skipped = recorder.expectations.partition do |e|
       !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first
     end
-    assert_equal 40, skipped.size
+    assert_equal 38, skipped.size
     assert skipped.all? { |e| !e.skip && Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
     matching = matching.uniq { |e| Oracle.case_id(cop, e, {}) }
-    assert_equal 37, matching.size
+    assert_equal 39, matching.size
     assert_equal 24, matching.count { |e| corrections[e.object_id] }
     expected = matching.map do |e|
       { 'cop' => cop, 'spec_line' => e.spec_line, 'source' => e.source,
@@ -1861,15 +1861,16 @@ class RegexpDelimiterSettingsTest < Minitest::Test
     Oracle::ExampleGroup.define_method(:expect_correction, original) if original
   end
 
-  def test_only_the_effective_regexp_delimiter_matters
+  def test_the_regexp_delimiters_are_written_for_the_cop
     cop = 'Style/RegexpLiteral'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [{ '%r' => '{}' }, { '%r' => '{}', 'default' => '[]' }].each do |map|
-      assert_nil Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => map } }, defaults, '/a/').first
+    [[{ '%r' => '[]' }, { '%r' => '[]' }],
+     [{ 'default' => '{}' }, %w[% %i %I %q %Q %r %s %w %W %x].to_h { |type| [type, '{}'] }]].each do |map, written|
+      reason, toml = Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => map } }, defaults, '/a/')
+      assert_nil reason
+      assert_equal written, toml.dig('Style/PercentLiteralDelimiters', 'preferred_delimiters')
     end
-    [{ '%r' => '[]' }, { 'default' => '{}' }].each do |map|
-      refute_nil Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => map } }, defaults, '/a/').first
-    end
+    refute_nil Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { '%r' => '{' } } }, defaults, '/a/').first
   end
 end
 
@@ -1880,20 +1881,16 @@ class PercentDelimiterSettingsTest < Minitest::Test
     Oracle.config_mismatch(cop, { cop => defaults.fetch(cop).merge('PreferredDelimiters' => map) }, defaults, source).first
   end
 
-  def test_global_override_retains_matching_types_but_not_changed_scalar_policies
-    ['%w(a b)', '%W(#{[1].first})', '%i[a b]', '%I(#{x})', '"%q(x)" # %r(x)'].each do |source|
-      assert_nil mismatch({ 'default' => '[]' }, source), source
+  def test_every_map_of_known_types_is_written_out
+    ['%(string)', '%q[string]', '%r(regexp)', '%x[command]', nil].each do |source|
+      assert_nil mismatch({ 'default' => '[]' }, source), source.inspect
     end
-    ['%(string)', '%q[string]', '%r(regexp)', '%x[command]', '%s[symbol]', '%W(#{%q[inner]})'].each do |source|
-      refute_nil mismatch({ 'default' => '[]' }, source), source
-    end
-    assert_nil mismatch({ 'default' => '[]', '%' => '()' }, '%w[string] + [%(string)]')
-    refute_nil mismatch({ 'default' => '[]' }, nil)
     refute_nil mismatch({ 'foobar' => '()' }, '%w[string]')
+    refute_nil mismatch({ '%w' => '(' }, '%w[string]')
   end
 
   def test_all_applicable_percent_examples_are_evaluated
-    { 'Style/BarePercentLiterals' => 11, 'Style/PercentLiteralDelimiters' => 35, 'Style/PercentQLiterals' => 8 }.each do |cop, count|
+    { 'Style/BarePercentLiterals' => 11, 'Style/PercentLiteralDelimiters' => 97, 'Style/PercentQLiterals' => 8 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors

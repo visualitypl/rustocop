@@ -265,6 +265,25 @@ instance variable, `allow_predicates` (on) accepts a reader ending in `?`,
 of these lets through is reported without a correction when it has no
 `attr_` form.
 
+### `preferred_delimiters`
+
+The `PreferredDelimiters` of `Style/PercentLiteralDelimiters`: a table from a
+kind of percent literal (`"%"`, `"%i"`, `"%I"`, `"%q"`, `"%Q"`, `"%r"`,
+`"%s"`, `"%w"`, `"%W"`, `"%x"`) or `"default"` to two ASCII characters, the
+opening and closing delimiter. As a `.rubocop.yml` does, it is laid over
+RuboCop's default table: a kind without an entry keeps `[]` (word and symbol
+arrays) or `{}` (regexps), and any other kind takes `default`, which is `()`
+unless the table names it.
+
+```toml
+[cops."Style/PercentLiteralDelimiters"]
+preferred_delimiters = { default = "[]", "%r" = "!!" }
+```
+
+`Style/RegexpLiteral` writes a `%r` literal with these delimiters, as in
+RuboCop. `Style/WordArray` and `Style/SymbolArray` still write `%w[]` and
+`%i[]`, which this cop then corrects.
+
 ### `allowed_patterns`
 
 The `AllowedPatterns` of `Layout/LineLength`: a list of regular expressions,

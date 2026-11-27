@@ -238,6 +238,26 @@ fn carry_over(
                 .collect();
             let _ = writeln!(lines, "{name} = [{}]", quoted.join(", "));
         }
+        (Kind::Delimiters(keys), Yaml::Hash(table))
+            if !table.is_empty()
+                && table.iter().all(|(key, value)| {
+                    key.as_str().is_some_and(|k| keys.contains(&k))
+                        && value.as_str().is_some_and(|v| v.is_ascii() && v.len() == 2)
+                }) =>
+        {
+            let pairs: Vec<_> = table
+                .iter()
+                .filter_map(|(key, value)| Some((key.as_str()?, value.as_str()?)))
+                .map(|(key, value)| {
+                    format!(
+                        "{} = {}",
+                        toml::Value::String(key.into()),
+                        toml::Value::String(value.into())
+                    )
+                })
+                .collect();
+            let _ = writeln!(lines, "{name} = {{ {} }}", pairs.join(", "));
+        }
         (Kind::Flag, Yaml::Boolean(flag)) => {
             let _ = writeln!(lines, "{name} = {flag}");
         }
@@ -543,6 +563,37 @@ mod tests {
     }
 
     #[test]
+    fn delimiters_are_carried_over_as_a_table() {
+        let import = import_files(&[(
+            ".rubocop.yml",
+            "Style/PercentLiteralDelimiters:\n  PreferredDelimiters:\n    default: '[]'\n    '%i': '()'\n",
+        )])
+        .unwrap();
+        assert!(
+            import.toml.contains(
+                "[cops.\"Style/PercentLiteralDelimiters\"]\n\
+                 preferred_delimiters = { \"default\" = \"[]\", \"%i\" = \"()\" }\n"
+            ),
+            "{}",
+            import.toml
+        );
+        let raw: RawConfig = toml::from_str(&import.toml).unwrap();
+        let config = ResolvedConfig::resolve(raw, None, &Registry::new()).unwrap();
+        let values = &config.settings["Style/PercentLiteralDelimiters"];
+        assert_eq!(values.delimiters("preferred_delimiters").unwrap().len(), 2);
+        // A table with a key RuboCop does not know is not carried over.
+        let import = import_files(&[(
+            ".rubocop.yml",
+            "Style/PercentLiteralDelimiters:\n  PreferredDelimiters:\n    '%z': '()'\n",
+        )])
+        .unwrap();
+        assert_eq!(
+            import.dropped,
+            ["Style/PercentLiteralDelimiters: PreferredDelimiters"]
+        );
+    }
+
+    #[test]
     fn a_flag_is_carried_over_as_a_boolean() {
         let import = import_files(&[(
             ".rubocop.yml",
@@ -616,7 +667,10 @@ mod tests {
         assert_eq!(import.toml, "");
         assert_eq!(
             import.dropped,
-            ["inherit_gem", "Style/HashSyntax: UseHashRocketsWithSymbolValues"]
+            [
+                "inherit_gem",
+                "Style/HashSyntax: UseHashRocketsWithSymbolValues"
+            ]
         );
         // RuboCop's own defaults are single quotes; rustocop's are double.
         assert_eq!(

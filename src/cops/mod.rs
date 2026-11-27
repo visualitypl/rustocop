@@ -315,6 +315,9 @@ pub struct Companions {
     /// (`require_parentheses` or `require_parentheses_when_complex`):
     /// RedundantParentheses accepts them on a ternary.
     pub ternary_parentheses_required: bool,
+    /// Style/PercentLiteralDelimiters' `preferred_delimiters`, enabled or
+    /// not, for RegexpLiteral.
+    pub percent_delimiters: style::PercentDelimiters,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.
@@ -776,7 +779,7 @@ impl Registry {
                 Box::new(style::MethodCalledOnDoEndBlock),
                 Box::new(style::OperatorMethodCall),
                 Box::new(style::NestedParenthesizedCalls),
-                Box::new(style::PercentLiteralDelimiters),
+                Box::new(style::PercentLiteralDelimiters::default()),
                 Box::new(style::PercentQLiterals),
                 Box::new(style::BarePercentLiterals),
                 Box::new(style::CharacterLiteral),
@@ -806,7 +809,7 @@ impl Registry {
                 Box::new(style::SelectByRange),
                 Box::new(style::SelectByRegexp),
                 Box::new(style::ExactRegexpMatch),
-                Box::new(style::RegexpLiteral),
+                Box::new(style::RegexpLiteral::default()),
                 Box::new(style::RedundantRegexpArgument::default()),
                 Box::new(style::RedundantRegexpCharacterClass),
                 Box::new(style::RedundantRegexpConstructor),
