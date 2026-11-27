@@ -939,7 +939,7 @@ impl Registry {
                 Box::new(naming::PredicatePrefix::default()),
                 Box::new(naming::BinaryOperatorParameterName),
                 Box::new(naming::BlockForwarding::default()),
-                Box::new(naming::InclusiveLanguage),
+                Box::new(naming::InclusiveLanguage::default()),
                 Box::new(naming::FileName),
                 Box::new(naming::HeredocDelimiterCase),
                 Box::new(naming::HeredocDelimiterNaming),

@@ -278,6 +278,11 @@ The parameter of the same name in RuboCop, with RuboCop's default.
 - `Lint/UnusedMethodArgument`: `allow_unused_keyword_arguments` (`false`),
   `ignore_empty_methods` (`true`) and `ignore_not_implemented_methods`
   (`true`, a body that raises `NotImplementedError`).
+- `Naming/InclusiveLanguage`: `check_identifiers`, `check_constants`,
+  `check_variables`, `check_symbols`, `check_comments` and `check_filepaths`
+  (all `true`) and `check_strings` (`false`, string, heredoc, regexp and
+  command text) choose what the cop reads. Its terms are RuboCop's three
+  defaults.
 - `Naming/PredicateMethod`: `allow_bang_methods` (`false`) leaves methods
   whose names end with `!` alone, and `mode` is `"conservative"` (the
   default), where a return value of an unknown method or `super` keeps the

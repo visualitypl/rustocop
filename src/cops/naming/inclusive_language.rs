@@ -1,55 +1,93 @@
-//! `Naming/InclusiveLanguage` — opt-in, fixed pinned three-term policy.
+//! `Naming/InclusiveLanguage` — opt-in, with the pinned three default terms
+//! (`FlaggedTerms` is fixed). The `check_*` settings choose the identifiers,
+//! constants, variables, strings, symbols, comments and file path it reads,
+//! all but strings by default.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct InclusiveLanguage;
+#[derive(Clone, Copy)]
+pub struct InclusiveLanguage {
+    identifiers: bool,
+    constants: bool,
+    variables: bool,
+    strings: bool,
+    symbols: bool,
+    comments: bool,
+    filepaths: bool,
+}
+
+impl Default for InclusiveLanguage {
+    fn default() -> Self {
+        InclusiveLanguage {
+            identifiers: true,
+            constants: true,
+            variables: true,
+            strings: false,
+            symbols: true,
+            comments: true,
+            filepaths: true,
+        }
+    }
+}
+
 impl Cop for InclusiveLanguage {
     fn name(&self) -> &'static str {
         "Naming/InclusiveLanguage"
     }
-    fn check_source(&self, file: &SourceFile, out: &mut Vec<Offense>) {
-        let path = file.path.to_string_lossy();
-        let matches = scan(
-            path.as_bytes(),
-            |b| (b[0].leading_ones() as usize).max(1),
-            |b| match b {
-                [0xc5, 0xbf] => [b's', 0],
-                [0xe2, 0x84, 0xaa] => [b'k', 0],
-                [0xef, 0xac, 0x85 | 0x86] => *b"st",
-                _ => [0, 0],
-            },
-        );
-        if !matches.is_empty() {
-            let message = if matches.len() == 1 {
-                let (start, end, term) = matches[0];
-                format!(
-                    "Consider replacing '{}' in file path{}.",
-                    &path[start..end],
-                    suggestions(term)
-                )
-            } else {
-                let words: Vec<_> = matches.iter().map(|&(s, e, _)| &path[s..e]).collect();
-                format!(
-                    "Consider replacing '{}' in file path with other terms.",
-                    words.join("', '")
-                )
-            };
-            out.push(Offense {
-                cop: self.name(),
-                severity: self.severity(),
-                line: 1,
-                end_line: 1,
-                col: 1,
-                message,
-                correction: None,
-            });
+    fn settings(&self) -> &'static [Setting] {
+        const fn flag(name: &'static str) -> Setting {
+            Setting {
+                name,
+                kind: Kind::Flag,
+            }
         }
-        for range in file.comments() {
-            self.check_range(file, range.clone(), out);
+        const SETTINGS: &[Setting] = &[
+            flag("check_identifiers"),
+            flag("check_constants"),
+            flag("check_variables"),
+            flag("check_strings"),
+            flag("check_symbols"),
+            flag("check_comments"),
+            flag("check_filepaths"),
+        ];
+        SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let flag = |name, own| values.flag(name).unwrap_or(own);
+        Some(Box::new(InclusiveLanguage {
+            identifiers: flag("check_identifiers", self.identifiers),
+            constants: flag("check_constants", self.constants),
+            variables: flag("check_variables", self.variables),
+            strings: flag("check_strings", self.strings),
+            symbols: flag("check_symbols", self.symbols),
+            comments: flag("check_comments", self.comments),
+            filepaths: flag("check_filepaths", self.filepaths),
+        }))
+    }
+    fn check_source(&self, file: &SourceFile, out: &mut Vec<Offense>) {
+        if self.filepaths {
+            self.check_filepath(file, out);
+        }
+        // `tSTRING` and `tSTRING_CONTENT` tokens: string, heredoc, regexp,
+        // command and quoted symbol text.
+        if self.strings {
+            for token in file.parser_tokens() {
+                if matches!(token.kind, "tSTRING" | "tSTRING_CONTENT") {
+                    self.check_range(file, token.start..token.end, out);
+                }
+            }
+        }
+        if self.comments {
+            for range in file.comments() {
+                self.check_range(file, range.clone(), out);
+            }
         }
     }
     fn check_node<'pr>(
@@ -59,18 +97,28 @@ impl Cop for InclusiveLanguage {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        if let Some((start, end, _)) = super::ascii_identifiers::token(node, cx, file) {
-            self.check_range(file, start..end, out);
+        if let Some((start, end, constant)) = super::ascii_identifiers::token(node, cx, file) {
+            if if constant {
+                self.constants
+            } else {
+                self.identifiers
+            } {
+                self.check_range(file, start..end, out);
+            }
             return;
         }
         // Quoted/dynamic symbols and percent symbol arrays use STRING_CONTENT,
         // not tSYMBOL. Labels and implicit shorthand values are not identifiers.
         if let Some(symbol) = node.as_symbol_node() {
-            if symbol.opening_loc().is_some_and(|l| l.as_slice() == b":")
+            if self.symbols
+                && symbol.opening_loc().is_some_and(|l| l.as_slice() == b":")
                 && let Some(loc) = symbol.value_loc()
             {
                 self.check_range(file, loc.start_offset()..loc.end_offset(), out);
             }
+            return;
+        }
+        if !self.variables {
             return;
         }
         macro_rules! read {
@@ -111,6 +159,45 @@ impl Cop for InclusiveLanguage {
 }
 
 impl InclusiveLanguage {
+    fn check_filepath(&self, file: &SourceFile, out: &mut Vec<Offense>) {
+        let path = file.path.to_string_lossy();
+        let matches = scan(
+            path.as_bytes(),
+            |b| (b[0].leading_ones() as usize).max(1),
+            |b| match b {
+                [0xc5, 0xbf] => [b's', 0],
+                [0xe2, 0x84, 0xaa] => [b'k', 0],
+                [0xef, 0xac, 0x85 | 0x86] => *b"st",
+                _ => [0, 0],
+            },
+        );
+        if !matches.is_empty() {
+            let message = if matches.len() == 1 {
+                let (start, end, term) = matches[0];
+                format!(
+                    "Consider replacing '{}' in file path{}.",
+                    &path[start..end],
+                    suggestions(term)
+                )
+            } else {
+                let words: Vec<_> = matches.iter().map(|&(s, e, _)| &path[s..e]).collect();
+                format!(
+                    "Consider replacing '{}' in file path with other terms.",
+                    words.join("', '")
+                )
+            };
+            out.push(Offense {
+                cop: self.name(),
+                severity: self.severity(),
+                line: 1,
+                end_line: 1,
+                col: 1,
+                message,
+                correction: None,
+            });
+        }
+    }
+
     fn check_range(
         &self,
         file: &SourceFile,
@@ -243,7 +330,7 @@ mod tests {
     use super::*;
     use crate::pipeline::{lint_str, lint_str_with};
     fn found(source: &str) -> Vec<Offense> {
-        lint_str_with(&[&InclusiveLanguage], source)
+        lint_str_with(&[&InclusiveLanguage::default()], source)
     }
     #[test]
     fn every_pinned_source_and_controlled_token_example_at_fixed_defaults() {
@@ -261,7 +348,7 @@ mod tests {
                     path,
                     path,
                     Some(source.as_bytes()),
-                    &[&InclusiveLanguage],
+                    &[&InclusiveLanguage::default()],
                     &crate::config::ResolvedConfig::default(),
                 );
                 assert!(report.errors.is_empty(), "{row}: {:?}", report.errors);
@@ -315,7 +402,7 @@ mod tests {
                 path,
                 path,
                 Some(&bytes),
-                &[&InclusiveLanguage],
+                &[&InclusiveLanguage::default()],
                 &Default::default(),
             );
             assert!(report.errors.is_empty(), "{row}: {:?}", report.errors);
@@ -364,7 +451,7 @@ mod tests {
         assert!(
             lint_str("whitelist = 1\n")
                 .iter()
-                .all(|o| o.cop != InclusiveLanguage.name())
+                .all(|o| o.cop != InclusiveLanguage::default().name())
         );
         for source in [
             "TeslaVehicle; SLAVersion; DatabaseSlave; Slave1",
@@ -418,5 +505,33 @@ mod tests {
             assert!(!found.is_empty(), "{source}");
             assert_eq!(found[0].col, col, "{source}");
         }
+    }
+
+    #[test]
+    fn check_settings_choose_what_is_read() {
+        let source =
+            "# whitelist\nwhitelist = 1\nWHITELIST = 2\n@whitelist = 3\n:whitelist\n'whitelist'\n";
+        let lines = |cop: InclusiveLanguage| -> Vec<u32> {
+            lint_str_with(&[&cop], source)
+                .iter()
+                .map(|o| o.line)
+                .collect()
+        };
+        assert_eq!(lines(InclusiveLanguage::default()), [1, 2, 3, 4, 5]);
+        let strings = InclusiveLanguage {
+            strings: true,
+            ..InclusiveLanguage::default()
+        };
+        assert_eq!(lines(strings), [1, 2, 3, 4, 5, 6]);
+        let none = InclusiveLanguage {
+            identifiers: false,
+            constants: false,
+            variables: false,
+            strings: false,
+            symbols: false,
+            comments: false,
+            filepaths: false,
+        };
+        assert_eq!(lines(none), Vec::<u32>::new());
     }
 }
