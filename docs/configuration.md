@@ -250,10 +250,13 @@ call, and no value is omitted in a hash that hash rockets are enforced for.
 
 ### `min_digits` and `strict`
 
+### `min_digits`, `strict` and `allow_if_method_is_empty`
+
 `Style/NumericLiterals` groups the digits of a number with at least
 `min_digits` characters (5); `strict = true` also rejects a short last group
 (`10_000_00`), and `allowed_patterns` (regular expressions matched against
-the whole integer part) exempts numbers.
+the whole integer part) exempts numbers. `Style/SingleLineMethods` reports an
+empty one-line method too with `allow_if_method_is_empty = false`.
 
 ### `enforced_hash_rocket_style`, `enforced_colon_style` and `enforced_last_argument_hash_style`
 

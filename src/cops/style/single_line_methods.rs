@@ -1,16 +1,25 @@
-//! `Style/SingleLineMethods` — allow empty and endless definitions.
+//! `Style/SingleLineMethods` — endless definitions are fine, and empty ones
+//! too unless `allow_if_method_is_empty` is `false`.
 use crate::{
-    cops::{Companions, Cop, NodeContext},
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
+#[derive(Clone, Copy)]
 pub struct SingleLineMethods {
     endless: bool,
+    allow_empty: bool,
 }
 impl Default for SingleLineMethods {
     fn default() -> Self {
-        Self { endless: true }
+        Self {
+            endless: true,
+            allow_empty: true,
+        }
     }
 }
 impl Cop for SingleLineMethods {
@@ -25,9 +34,25 @@ impl Cop for SingleLineMethods {
     fn safe_fixes(&self) -> bool {
         true
     }
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOW_EMPTY: Setting = Setting {
+            name: "allow_if_method_is_empty",
+            kind: Kind::Flag,
+        };
+        &[ALLOW_EMPTY]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            allow_empty: values
+                .flag("allow_if_method_is_empty")
+                .unwrap_or(self.allow_empty),
+            ..*self
+        }))
+    }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             endless: companions.endless_method,
+            ..*self
         }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -44,7 +69,7 @@ impl Cop for SingleLineMethods {
         let Some(def) = node.as_def_node() else {
             return;
         };
-        if def.equal_loc().is_some() || def.body().is_none() {
+        if def.equal_loc().is_some() || (self.allow_empty && def.body().is_none()) {
             return;
         }
         let (line, col) = file.line_col(def.location().start_offset());
@@ -108,9 +133,10 @@ fn rewrite(
     {
         return None;
     }
-    let body = def.body()?;
+    let body = def.body();
     let statement = body
-        .as_statements_node()
+        .as_ref()
+        .and_then(|b| b.as_statements_node())
         .filter(|s| s.body().len() == 1)
         .and_then(|s| s.body().iter().next());
     if endless
@@ -146,14 +172,17 @@ fn rewrite(
             replacement: format!("{header}{args} = {body_source}"),
         });
     }
-    let mut parts: Vec<usize> = if let Some(statements) = body.as_statements_node() {
-        statements
-            .body()
-            .iter()
-            .map(|n| n.location().start_offset())
-            .collect()
-    } else {
-        vec![body.location().start_offset()]
+    // An empty method only breaks before its `end`.
+    let mut parts: Vec<usize> = match &body {
+        Some(body) => match body.as_statements_node() {
+            Some(statements) => statements
+                .body()
+                .iter()
+                .map(|n| n.location().start_offset())
+                .collect(),
+            None => vec![body.location().start_offset()],
+        },
+        None => Vec::new(),
     };
     parts.push(def.end_keyword_loc()?.start_offset());
     let mut edits = Vec::new();
@@ -430,12 +459,18 @@ mod tests {
     #[test]
     fn multiline_body_literals_and_comments_are_never_reindented_or_split() {
         assert_correction(
-            &SingleLineMethods { endless: false },
+            &SingleLineMethods {
+                endless: false,
+                ..SingleLineMethods::default()
+            },
             "def f; a = %q(x; y); (a); end\n",
             "def f; \n  a = %q(x; y); \n  (a); \nend\n",
         );
         assert_correction(
-            &SingleLineMethods { endless: false },
+            &SingleLineMethods {
+                endless: false,
+                ..SingleLineMethods::default()
+            },
             "def f; return 1 rescue 2; end\n",
             "def f; \n  return 1 rescue 2; \nend\n",
         );
@@ -445,7 +480,13 @@ mod tests {
         use crate::cops::testing::correction_offenses;
         for (cop, body) in [
             (SingleLineMethods::default(), "1; 2"),
-            (SingleLineMethods { endless: false }, "2"),
+            (
+                SingleLineMethods {
+                    endless: false,
+                    ..SingleLineMethods::default()
+                },
+                "2",
+            ),
         ] {
             for bom in ["", "\u{feff}"] {
                 for newline in ["\n", "\r\n"] {
@@ -495,7 +536,10 @@ mod tests {
                         format!("1; {newline}  \"#!\""),
                     ),
                     (
-                        SingleLineMethods { endless: false },
+                        SingleLineMethods {
+                            endless: false,
+                            ..SingleLineMethods::default()
+                        },
                         "\"#!\"",
                         "\"#!\"".into(),
                     ),
@@ -570,7 +614,34 @@ mod tests {
                 "  def some_method; \n    b1; \n    b2; \n  end",
             ),
         ] {
-            assert_correction(&SingleLineMethods { endless: false }, before, after);
+            assert_correction(
+                &SingleLineMethods {
+                    endless: false,
+                    ..SingleLineMethods::default()
+                },
+                before,
+                after,
+            );
         }
+    }
+
+    #[test]
+    fn empty_methods_can_be_reported() {
+        let cop = super::SingleLineMethods {
+            allow_empty: false,
+            ..super::SingleLineMethods::default()
+        };
+        assert_eq!(
+            crate::pipeline::lint_str_with(&[&cop], "def foo; end\n").len(),
+            1
+        );
+        crate::cops::testing::assert_correction(&cop, "def foo; end\n", "def foo; \nend\n");
+        assert!(
+            crate::pipeline::lint_str_with(
+                &[&super::SingleLineMethods::default()],
+                "def foo; end\n"
+            )
+            .is_empty()
+        );
     }
 }
