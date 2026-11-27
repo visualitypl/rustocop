@@ -3171,9 +3171,9 @@ class ConfigMismatchTest < Minitest::Test
   end
 
   def test_keys_a_custom_config_leaves_out_read_as_nil
-    config = { "Lint/AssignmentInCondition" => {} }
-    assert_equal ["Lint/AssignmentInCondition AllowSafeAssignment=nil"],
-                 mismatch("Lint/AssignmentInCondition", config).first
+    config = { "Style/ParenthesesAroundCondition" => {} }
+    assert_equal ["Style/ParenthesesAroundCondition AllowSafeAssignment=nil"],
+                 mismatch("Style/ParenthesesAroundCondition", config).first
   end
 
   def test_nil_false_and_empty_are_the_same_setting
