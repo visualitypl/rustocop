@@ -1,14 +1,19 @@
-//! `Layout/MultilineMethodCallIndentation` — fixed `aligned` style.
+//! `Layout/MultilineMethodCallIndentation`, `enforced_style` `aligned` (the
+//! default), `indented` or `indented_relative_to_receiver`.
 //!
 //! For every `send`/`csend` with a dot whose selector (with the dot when on
-//! the same line) begins its line, the selector must align with a base: a
-//! dot directly above, the continuation of a multi-line block chain, the
-//! first call of the chain, or syntactically the keyword expression,
-//! assignment value or operand holding the call. Inside a hash pair the
-//! first dot of the chain is the base. Without a base it must be indented
-//! one step (two for a prefix keyword expression) from its chain's first
-//! line. Port of RuboCop's cop and its `MultilineExpressionIndentation`
-//! mixin over the parser-gem ancestor view of [`super::multiline_expression`].
+//! the same line) begins its line: in the `aligned` style the selector must
+//! align with a base: a dot directly above, the continuation of a multi-line
+//! block chain, the first call of the chain, or syntactically the keyword
+//! expression, assignment value or operand holding the call. Inside a hash
+//! pair the first dot of the chain is the base. Without a base it must be
+//! indented one step (two for a prefix keyword expression) from its chain's
+//! first line, which is the rule of the `indented` style. In that style a
+//! chain on a hash literal inside a hash pair is indented two steps from the
+//! pair's key. In the `indented_relative_to_receiver` style it is indented
+//! one step from the receiver of the chain's first dotted call. Port of
+//! RuboCop's cop and its `MultilineExpressionIndentation` mixin over the
+//! parser-gem ancestor view of [`super::multiline_expression`].
 use super::multiline_expression::{
     Anc, Parens, Span, any_block, argument_in_method_call, assignment_method, block_delimiters,
     call_type, column, correct_indentation, dot, grouped_expression, inside_arg_list_parentheses,
@@ -20,6 +25,7 @@ use crate::{
     cops::{
         Cop, NodeContext,
         layout::alignment::{Alignment, shift_lines, starts_line},
+        settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
     offense::Offense,
@@ -27,11 +33,41 @@ use crate::{
 };
 use ruby_prism::Node;
 
-pub struct MultilineMethodCallIndentation;
+/// `EnforcedStyle`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Style {
+    #[default]
+    Aligned,
+    Indented,
+    IndentedRelativeToReceiver,
+}
+
+#[derive(Default)]
+pub struct MultilineMethodCallIndentation {
+    style: Style,
+}
 
 impl Cop for MultilineMethodCallIndentation {
     fn name(&self) -> &'static str {
         "Layout/MultilineMethodCallIndentation"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["aligned", "indented", "indented_relative_to_receiver"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let style = match values.choice("enforced_style") {
+            Some("indented") => Style::Indented,
+            Some("indented_relative_to_receiver") => Style::IndentedRelativeToReceiver,
+            Some(_) => Style::Aligned,
+            None => self.style,
+        };
+        Some(Box::new(MultilineMethodCallIndentation { style }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -66,24 +102,47 @@ impl Cop for MultilineMethodCallIndentation {
             chain: chain(node),
             ancestors: &ancestors,
             rhs: rhs.clone(),
+            style: self.style,
         };
         let Some(found) = check.offending_range() else {
             return;
         };
-        let message = match &found.base {
-            Some(base) => format!(
+        let message = match (&found.base, self.style) {
+            (Some(base), Style::Aligned) => format!(
                 "Align `{}` with `{}` on line {}.",
                 text(file, &rhs),
                 first_line_text(file, base),
                 file.line_of(base.start)
             ),
-            None => {
-                let lhs = check.left_hand_side();
+            (Some(base), Style::IndentedRelativeToReceiver) => format!(
+                "Indent `{}` 2 spaces more than `{}` on line {}.",
+                text(file, &rhs),
+                first_line_text(file, base),
+                file.line_of(base.start)
+            ),
+            _ => {
+                let what = operation_description(&check.span, &rhs, &ancestors);
+                // Upstream keeps `@hash_pair_base_column` once a hash pair
+                // set it, for the later calls of the file too.
+                let pair_base = found.hash_pair_base.or_else(|| {
+                    (self.style == Style::Indented)
+                        .then(|| leaked_hash_pair_base(file, &prism, node))
+                        .flatten()
+                });
+                let (expected, used) = match pair_base {
+                    Some(base) => (2, column(file, rhs.start) as i64 - base as i64),
+                    None => {
+                        let lhs = check.left_hand_side();
+                        (
+                            correct_indentation(&check.span, &ancestors),
+                            column(file, rhs.start) as i64
+                                - line_indentation(file, lhs.start) as i64,
+                        )
+                    }
+                };
                 format!(
-                    "Use {} (not {}) spaces for indenting {} spanning multiple lines.",
-                    correct_indentation(&check.span, &ancestors),
-                    column(file, rhs.start) as i64 - line_indentation(file, lhs.start) as i64,
-                    operation_description(&check.span, &rhs, &ancestors),
+                    "Use {expected} (not {used}) spaces for indenting {what} spanning multiple \
+                     lines."
                 )
             }
         };
@@ -158,6 +217,8 @@ fn node_bytes_contain_newline(node: &Node<'_>, from: usize, to: usize) -> bool {
 struct Found {
     base: Option<Span>,
     delta: i64,
+    /// `@hash_pair_base_column`, set by `check_hash_pair_indented_style`.
+    hash_pair_base: Option<usize>,
 }
 
 struct Check<'c, 'b, 'pr> {
@@ -169,6 +230,7 @@ struct Check<'c, 'b, 'pr> {
     chain: Vec<Node<'pr>>,
     ancestors: &'c [Anc<'b, 'pr>],
     rhs: Span,
+    style: Style,
 }
 
 /// `node` and its receivers, through calls, index calls and blocks.
@@ -240,16 +302,29 @@ impl<'pr> Check<'_, '_, 'pr> {
 
     fn offending_range(&self) -> Option<Found> {
         if let Some(pair) = self.find_pair_ancestor() {
-            return self.check_hash_pair_indentation(pair);
-        }
-        if not_for_this_cop(&self.span, self.ancestors) {
+            if self.style == Style::Aligned {
+                return self.check_hash_pair_indentation(pair);
+            }
+            if self.hash_pair_indented() {
+                return self.check_hash_pair_indented_style(pair);
+            }
+            if self.inside_multiline_chain_arg(pair) {
+                return None;
+            }
+        } else if not_for_this_cop(&self.span, self.ancestors) {
             return None;
         }
-        let base = self
-            .semantic_alignment_base()
-            .or_else(|| self.syntactic_alignment_base());
+        let base = match self.style {
+            Style::Aligned => self
+                .semantic_alignment_base()
+                .or_else(|| self.syntactic_alignment_base()),
+            // Upstream raises on a dotless call here; the call is not
+            // reported.
+            Style::IndentedRelativeToReceiver => Some(self.receiver_alignment_base()?),
+            Style::Indented => None,
+        };
         let correct = match &base {
-            Some(base) => column(self.file, base.start),
+            Some(base) => column(self.file, base.start) + self.extra_indentation(),
             None => {
                 line_indentation(self.file, self.left_hand_side().start)
                     + correct_indentation(&self.span, self.ancestors)
@@ -260,7 +335,67 @@ impl<'pr> Check<'_, '_, 'pr> {
 
     fn delta(&self, base: Option<Span>, correct: usize) -> Option<Found> {
         let delta = correct as i64 - column(self.file, self.rhs.start) as i64;
-        (delta != 0).then_some(Found { base, delta })
+        (delta != 0).then_some(Found {
+            base,
+            delta,
+            hash_pair_base: None,
+        })
+    }
+
+    /// `hash_pair_indented?` past its pair: the `indented` style and a chain
+    /// on a hash literal.
+    fn hash_pair_indented(&self) -> bool {
+        self.style == Style::Indented && matches!(self.at(self.base_index()), Node::HashNode { .. })
+    }
+
+    /// `check_hash_pair_indented_style`: two steps from the pair's key.
+    fn check_hash_pair_indented_style(&self, pair: usize) -> Option<Found> {
+        let key = self.ancestors[pair].node().as_assoc_node()?.key();
+        let key_column = column(self.file, key.location().start_offset());
+        let mut found = self.delta(None, key_column + 4)?;
+        found.hash_pair_base = Some(key_column + 2);
+        Some(found)
+    }
+
+    /// `extra_indentation`: one step past the receiver in the
+    /// `indented_relative_to_receiver` style, less a splat operator.
+    fn extra_indentation(&self) -> usize {
+        if self.style != Style::IndentedRelativeToReceiver {
+            return 0;
+        }
+        let parent = match self.ancestors.first() {
+            Some(Anc::Block { .. }) => self.ancestors.get(1),
+            parent => parent,
+        };
+        match parent.map(|a| a.node()) {
+            Some(Node::SplatNode { .. }) => 1,
+            Some(Node::AssocSplatNode { .. }) => 0,
+            _ => 2,
+        }
+    }
+
+    /// `receiver_alignment_base`: the dotted call on a hash literal or on a
+    /// parenthesized receiver ending on its dot's line, else the receiver of
+    /// the chain's first dotted call. `None` where upstream raises.
+    fn receiver_alignment_base(&self) -> Option<Span> {
+        let mut index = 1;
+        while index <= self.base_index() && call_type(self.at(index)) {
+            let call = self.at(index);
+            let base = (index < self.base_index()).then(|| self.at(index + 1));
+            let hash = matches!(base, Some(Node::HashNode { .. }));
+            let begin = base.is_some_and(|b| {
+                matches!(b, Node::ParenthesesNode { .. })
+                    && dot(call).is_some_and(|d| {
+                        self.line(d.start_offset()) == self.line(b.location().end_offset())
+                    })
+            });
+            if hash || begin {
+                return dot_selector(call);
+            }
+            index += 1;
+        }
+        let first = self.at(self.first_call_has_a_dot());
+        Some(node_span(&receiver(first)?))
     }
 
     /// `find_pair_ancestor`: the index of the hash pair holding the call,
@@ -583,6 +718,81 @@ impl<'pr> Check<'_, '_, 'pr> {
         lines.dedup();
         shift_lines(self.file, root, lines, closing.end_offset(), delta)
     }
+}
+
+/// `@hash_pair_base_column` as the calls before `node` (in traversal order)
+/// leave it in the `indented` style: two columns past the key of the pair
+/// holding the last chain on a hash literal that
+/// `check_hash_pair_indented_style` checked.
+fn leaked_hash_pair_base(file: &SourceFile, prism: &[&Node<'_>], node: &Node<'_>) -> Option<usize> {
+    struct Scan<'f, 'pr> {
+        file: &'f SourceFile,
+        stack: Vec<Node<'pr>>,
+        target: (usize, usize),
+        done: bool,
+        last: Option<usize>,
+    }
+    impl<'pr> NodeVisitor<'pr> for Scan<'_, 'pr> {
+        fn enter(&mut self, node: Node<'pr>) {
+            if !self.done && call_type(&node) {
+                let location = node.location();
+                if (location.start_offset(), location.end_offset()) == self.target {
+                    self.done = true;
+                } else if let Some(base) = self.hash_pair_base(&node) {
+                    self.last = Some(base);
+                }
+            }
+            self.stack.push(node);
+        }
+        fn leave(&mut self) {
+            self.stack.pop();
+        }
+    }
+    impl<'pr> Scan<'_, 'pr> {
+        fn hash_pair_base(&self, node: &Node<'pr>) -> Option<usize> {
+            if method_name(node) == b"[]" {
+                return None;
+            }
+            let (Some(_), Some(dot)) = (receiver(node), dot(node)) else {
+                return None;
+            };
+            let chain = chain(node);
+            if !matches!(chain.last(), Some(Node::HashNode { .. })) {
+                return None;
+            }
+            let rhs = right_hand_side(node, &dot)?;
+            if !starts_line(self.file, rhs.start) {
+                return None;
+            }
+            let prism: Vec<&Node<'pr>> = self.stack.iter().rev().collect();
+            let ancestors = parser_ancestors(node, &prism);
+            let check = Check {
+                file: self.file,
+                node,
+                span: parser_span(node),
+                chain,
+                ancestors: &ancestors,
+                rhs,
+                style: Style::Indented,
+            };
+            let key = ancestors[check.find_pair_ancestor()?]
+                .node()
+                .as_assoc_node()?
+                .key();
+            Some(column(self.file, key.location().start_offset()) + 2)
+        }
+    }
+    let root = prism.last().copied().unwrap_or(node);
+    let location = node.location();
+    let mut scan = Scan {
+        file,
+        stack: Vec::new(),
+        target: (location.start_offset(), location.end_offset()),
+        done: false,
+        last: None,
+    };
+    walk(&mut scan, root);
+    scan.last
 }
 
 /// The first parser block (in pre-order) in `node`'s receiver and arguments:

@@ -3,7 +3,7 @@
 //! example of every style context (`aligned`, `indented`,
 //! `indented_relative_to_receiver`, per-cop `IndentationWidth`, the shared
 //! `common` groups and interpolated keyword/assignment groups) is replayed at
-//! the fixed `aligned` style; findings, messages and single-pass corrected
+//! the default `aligned` style; findings, messages and single-pass corrected
 //! bytes match the fixed replay recorded in
 //! the pinned RuboCop reference run. Sources shared by several
 //! examples are listed once with all their spec lines.
@@ -324,7 +324,7 @@ const USE_2: &str = "Use 2 (not 0) spaces for indenting an expression spanning m
 
 #[test]
 fn metadata_is_fixed() {
-    let cop = MultilineMethodCallIndentation;
+    let cop = MultilineMethodCallIndentation::default();
     assert_eq!(cop.name(), COP);
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
@@ -356,7 +356,7 @@ fn prism_dispatch_shapes_map_to_parser_sends() {
             expected,
             "{source}"
         );
-        assert_correction(&MultilineMethodCallIndentation, source, after);
+        assert_correction(&MultilineMethodCallIndentation::default(), source, after);
     }
     for source in [
         "a.b.c\n",
@@ -382,7 +382,7 @@ fn block_chains_shift_the_selector_line_and_the_block() {
         )]
     );
     assert_correction(
-        &MultilineMethodCallIndentation,
+        &MultilineMethodCallIndentation::default(),
         source,
         "a\n  .each do |x|\n    x\n  end\n",
     );
@@ -390,14 +390,14 @@ fn block_chains_shift_the_selector_line_and_the_block() {
     for parameter in ["_1", "it"] {
         let source = format!("a\n    .each {{\n      {parameter}\n    }}\n");
         let after = format!("a\n  .each {{\n    {parameter}\n  }}\n");
-        assert_correction(&MultilineMethodCallIndentation, &source, &after);
+        assert_correction(&MultilineMethodCallIndentation::default(), &source, &after);
     }
 }
 
 #[test]
 fn crlf_bom_and_wide_characters() {
     assert_correction(
-        &MultilineMethodCallIndentation,
+        &MultilineMethodCallIndentation::default(),
         "a\r\n.b\r\n",
         "a\r\n  .b\r\n",
     );
@@ -407,7 +407,7 @@ fn crlf_bom_and_wide_characters() {
         [(2, 3, "Align `.c` with `.b` on line 1.".to_owned())]
     );
     assert_correction(
-        &MultilineMethodCallIndentation,
+        &MultilineMethodCallIndentation::default(),
         source,
         "\u{feff}a.b\n .c\n",
     );
@@ -417,4 +417,82 @@ fn crlf_bom_and_wide_characters() {
         findings("'Ｒ'.b\n    .c\n"),
         [(2, 5, "Align `.c` with `.b` on line 1.".to_owned())]
     );
+}
+
+#[test]
+fn indented_styles_indent_from_the_chain_or_its_receiver() {
+    let found = |cop: &MultilineMethodCallIndentation, source: &str| {
+        crate::pipeline::lint_str_with(&[cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect::<Vec<_>>()
+    };
+    let indented = MultilineMethodCallIndentation {
+        style: Style::Indented,
+    };
+    assert!(found(&indented, "User.a\n  .c\n  .b\n").is_empty());
+    let source = "a = b\n    .c\n";
+    assert_eq!(
+        found(&indented, source),
+        [(
+            2,
+            5,
+            "Use 2 (not 4) spaces for indenting an expression in an assignment spanning \
+             multiple lines."
+                .to_owned()
+        )]
+    );
+    assert_correction(&indented, source, "a = b\n  .c\n");
+    // A chain on a hash literal in a hash pair: two steps from the key.
+    let source = "foo bar: {a: 1}\n  .merge(b)\n";
+    assert_eq!(
+        found(&indented, source),
+        [(
+            2,
+            3,
+            "Use 2 (not -4) spaces for indenting an expression spanning multiple lines.".to_owned()
+        )]
+    );
+    assert_correction(&indented, source, "foo bar: {a: 1}\n        .merge(b)\n");
+    // Upstream keeps that pair's column for the messages of later calls.
+    let source = "foo bar: {a: 1}\n        .merge(b)\nx = y\n    .z\n";
+    assert_eq!(
+        found(&indented, source),
+        [(
+            4,
+            5,
+            "Use 2 (not -2) spaces for indenting an expression in an assignment spanning \
+             multiple lines."
+                .to_owned()
+        )]
+    );
+
+    let relative = MultilineMethodCallIndentation {
+        style: Style::IndentedRelativeToReceiver,
+    };
+    assert!(found(&relative, "foo\n  .bar\n  .baz\n").is_empty());
+    let source = "foo\n.bar\n";
+    assert_eq!(
+        found(&relative, source),
+        [(
+            2,
+            1,
+            "Indent `.bar` 2 spaces more than `foo` on line 1.".to_owned()
+        )]
+    );
+    assert_correction(&relative, source, "foo\n  .bar\n");
+    let source = "{a: 1}.merge(b)\n  .c\n";
+    assert_eq!(
+        found(&relative, source),
+        [(
+            2,
+            3,
+            "Indent `.c` 2 spaces more than `.merge` on line 1.".to_owned()
+        )]
+    );
+    assert_correction(&relative, source, "{a: 1}.merge(b)\n        .c\n");
+    let source = "(a + b).foo\n  .bar\n";
+    assert_correction(&relative, source, "(a + b).foo\n         .bar\n");
+    // Upstream raises on the dotless index call; nothing is reported.
+    assert!(found(&relative, "{a: 1}[:a]\n  .b\n").is_empty());
 }

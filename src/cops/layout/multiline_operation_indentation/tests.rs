@@ -2,7 +2,7 @@
 //! at 97f30c4 (MIT License, Copyright (c) 2012-26 Bozhidar Batsov). Every
 //! example of every style context (`aligned`, `indented`, per-cop
 //! `IndentationWidth`, the shared `common` group and the interpolated keyword
-//! groups) is replayed at the fixed `aligned` style; findings, messages and
+//! groups) is replayed at the default `aligned` style; findings, messages and
 //! single-pass corrected bytes match the fixed replay recorded in
 //! the pinned RuboCop reference run. The two `next if`/`next unless`
 //! examples (`:ruby32, unsupported_on: :prism`) are top-level `next`, a Ruby
@@ -734,7 +734,7 @@ fn pinned_reported_examples_and_single_pass_corrections() {
             .collect();
         expected.sort();
         assert_eq!(findings(source), expected, "spec lines {lines:?}: {source}");
-        assert_correction(&MultilineOperationIndentation, source, after);
+        assert_correction(&MultilineOperationIndentation::default(), source, after);
     }
 }
 
@@ -763,7 +763,7 @@ fn top_level_next_is_a_syntax_error() {
 
 #[test]
 fn metadata_is_fixed() {
-    let cop = MultilineOperationIndentation;
+    let cop = MultilineOperationIndentation::default();
     assert_eq!(cop.name(), COP);
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
@@ -814,7 +814,7 @@ fn operators_keywords_and_contexts() {
         ),
     ] {
         assert_eq!(findings(source), [expected], "{source}");
-        assert_correction(&MultilineOperationIndentation, source, after);
+        assert_correction(&MultilineOperationIndentation::default(), source, after);
     }
     for source in [
         // Dotted calls belong to MultilineMethodCallIndentation.
@@ -831,4 +831,59 @@ fn operators_keywords_and_contexts() {
     ] {
         assert!(findings(source).is_empty(), "{source}");
     }
+}
+
+#[test]
+fn indented_style_indents_operands_one_step() {
+    let cop = MultilineOperationIndentation { indented: true };
+    let found = |source: &str| {
+        crate::pipeline::lint_str_with(&[&cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect::<Vec<_>>()
+    };
+    for source in [
+        "if a +\n    b\n  something\nend\n",
+        "a = b +\n  c +\n  d\n",
+        "Foo.new(a +\n  b)\n",
+        // An assignment value that begins its line is still aligned.
+        "a =\n  b +\n  c\n",
+    ] {
+        assert!(found(source).is_empty(), "{source}");
+    }
+    let source = "if a +\n   b\n  something\nend\n";
+    assert_eq!(
+        found(source),
+        [(
+            2,
+            4,
+            "Use 4 (not 3) spaces for indenting a condition in an `if` statement spanning \
+             multiple lines."
+                .to_owned()
+        )]
+    );
+    assert_correction(&cop, source, "if a +\n    b\n  something\nend\n");
+    let source = "a = b +\n    c\n";
+    assert_eq!(
+        found(source),
+        [(
+            2,
+            5,
+            "Use 2 (not 4) spaces for indenting an expression in an assignment spanning \
+             multiple lines."
+                .to_owned()
+        )]
+    );
+    assert_correction(&cop, source, "a = b +\n  c\n");
+    let source = "a =\n  b +\n    c\n";
+    assert_eq!(
+        found(source),
+        [(
+            3,
+            5,
+            "Align the operands of an expression in an assignment spanning multiple lines."
+                .to_owned()
+        )]
+    );
+    assert_correction(&cop, source, "a =\n  b +\n  c\n");
 }

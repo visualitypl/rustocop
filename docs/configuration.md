@@ -91,6 +91,12 @@ The `EnforcedStyle` of the same cop in RuboCop.
   first element is indented from the first position after a `(` on the line
   of the opening bracket or brace, from the start of that line (`consistent`),
   or from the bracket or brace itself.
+- `Layout/MultilineMethodCallIndentation`: `"aligned"` (the default),
+  `"indented"` or `"indented_relative_to_receiver"`, for a method call that
+  continues a chain on a new line.
+- `Layout/MultilineOperationIndentation`: `"aligned"` (the default) or
+  `"indented"`, for the right operand of a binary operator, `&&` or `||` on
+  a new line.
 - `Layout/SpaceInsideArrayLiteralBrackets`: `"no_space"` (the default),
   `"space"` or `"compact"`. `Layout/FirstArrayElementLineBreak` and
   `Layout/LineLength` read `"compact"`, as in RuboCop.

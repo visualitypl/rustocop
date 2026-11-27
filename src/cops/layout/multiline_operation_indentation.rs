@@ -1,11 +1,13 @@
-//! `Layout/MultilineOperationIndentation` — fixed `aligned` style.
+//! `Layout/MultilineOperationIndentation`, `enforced_style` `aligned` (the
+//! default) or `indented`.
 //!
 //! The right operand of a binary operator `send` (no dot, not unary, never
 //! `[]`) or of `&&`/`||`/`and`/`or` that begins its line is aligned with the
-//! start of the operation inside a keyword expression, an assignment value
-//! (or when that value begins its line) and a method argument (not of a
-//! `private def` modifier); elsewhere it is indented one step (two in a
-//! prefix keyword expression) from its left operand's line. Reuses the
+//! start of the operation when an assignment value holding it begins its
+//! line, and in the `aligned` style also inside a keyword expression, an
+//! assignment value and a method argument (not of a `private def`
+//! modifier); elsewhere it is indented one step (two in a prefix keyword
+//! expression) from its left operand's line. Reuses the
 //! `MultilineExpressionIndentation` port landed with
 //! `Layout/MultilineMethodCallIndentation`.
 use super::multiline_expression::{
@@ -18,17 +20,39 @@ use crate::{
     cops::{
         Cop, NodeContext,
         layout::alignment::{Alignment, starts_line},
+        settings::{Kind, Setting, Values},
     },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct MultilineOperationIndentation;
+#[derive(Default)]
+pub struct MultilineOperationIndentation {
+    /// `enforced_style = "indented"`: operands are aligned only after an
+    /// assignment value that begins its line.
+    indented: bool,
+}
 
 impl Cop for MultilineOperationIndentation {
     fn name(&self) -> &'static str {
         "Layout/MultilineOperationIndentation"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["aligned", "indented"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let indented = match values.choice("enforced_style") {
+            Some(style) => style == "indented",
+            None => self.indented,
+        };
+        Some(Box::new(MultilineOperationIndentation { indented }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -54,7 +78,7 @@ impl Cop for MultilineOperationIndentation {
         if not_for_this_cop(&span, &ancestors) {
             return;
         }
-        let align = should_align(&span, &rhs, &ancestors, file);
+        let align = should_align(&span, &rhs, &ancestors, file, self.indented);
         let correct = if align {
             column(file, span.start)
         } else {
@@ -125,18 +149,22 @@ fn unary_operation(node: &Node<'_>) -> bool {
     })
 }
 
-/// `should_align?` for the fixed `aligned` style.
+/// `should_align?`.
 fn should_align(
     span: &Span,
     rhs: &Span,
     ancestors: &[super::multiline_expression::Anc<'_, '_>],
     file: &SourceFile,
+    indented: bool,
 ) -> bool {
     let assignment = part_of_assignment_rhs(Some(rhs), ancestors);
     if let Some(value) = &assignment
         && starts_line(file, value.location().start_offset())
     {
         return true;
+    }
+    if indented {
+        return false;
     }
     if keyword_node(span, ancestors).is_some() || assignment.is_some() {
         return true;
