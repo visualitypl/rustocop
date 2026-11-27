@@ -435,6 +435,23 @@ preferred_methods = { "reduce" = "inject" }
   (`["inject", "reduce"]`) are checked with a final symbol argument, too.
   `Style/MapIntoArray` writes the `map` entry, enabled or not, instead of
   `map`.
+- `Style/InverseMethods`: `inverse_methods` (`:any?` ↔ `:none?`, `:even?` ↔
+  `:odd?`, `:==` ↔ `:!=`, `:=~` ↔ `:!~`, `:<` ↔ `:>=`, `:>` ↔ `:<=`) and
+  `inverse_blocks` (`:select` ↔ `:reject`, `:select!` ↔ `:reject!`). Each
+  entry works both ways, as RuboCop merges a table with its inversion.
+- `Style/InvertibleUnlessCondition`: `inverse_methods` (`:!=` → `:==`, `:>` →
+  `:<=`, `:<=` → `:>`, `:<` → `:>=`, `:>=` → `:<`, `:!~` → `:=~`, `:zero?` ↔
+  `:nonzero?`, `:any?` ↔ `:none?`, `:even?` ↔ `:odd?`).
+
+In these two cops only a symbol key names a method, as in RuboCop, and an
+entry without a value (`false`, other than one that drops a default entry)
+is left out.
+
+```toml
+[cops."Style/InvertibleUnlessCondition"]
+enabled = true
+inverse_methods = { ":==" = ":!=", ":zero?" = false }
+```
 
 ### `allowed_patterns`
 

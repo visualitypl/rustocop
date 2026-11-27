@@ -74,49 +74,6 @@ module Oracle
     end
   end
 
-  # InvertibleUnlessCondition installs a partial map plus Rails pairs globally.
-  # Project only when every send in an unless condition has the same mapping;
-  # keep actual include?/exclude? examples as counted alternate-config skips.
-  module UnlessInverseMapSettings
-    def self.equivalent?(wanted, fixed, source)
-      return false unless wanted.is_a?(Hash) && source
-
-      wanted = wanted.transform_keys(&:to_sym).transform_values(&:to_sym)
-      fixed = fixed.transform_keys(&:to_sym).transform_values(&:to_sym)
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      !ast || ast.each_node(:if).all? do |node|
-        !node.unless? || node.condition.each_node(:send).all? do |send|
-          wanted[send.method_name] == fixed[send.method_name]
-        end
-      end
-    end
-  end
-
-  # InverseMethods' spec installs ActiveSupport pairs globally. Only project
-  # the map when every syntactic inversion candidate keeps the same mapping;
-  # never translate the four actual present?/blank?/include?/exclude? examples.
-  module InverseMapSettings
-    def self.equivalent?(options, fixed, source)
-      return false unless source
-
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      return true unless ast
-
-      matcher = RuboCop::Cop::Style::InverseMethods.new
-      %w[InverseMethods InverseBlocks].all? do |key|
-        wanted = options.fetch(key, {}).transform_keys(&:to_sym).transform_values(&:to_sym)
-        pinned = fixed.fetch(key, {}).transform_keys(&:to_sym).transform_values(&:to_sym)
-        wanted = wanted.merge(wanted.invert)
-        pinned = pinned.merge(pinned.invert)
-        ast.each_node.all? do |node|
-          captures = key == 'InverseMethods' ? matcher.inverse_candidate?(node) : matcher.inverse_block?(node)
-          method = captures && captures[key == 'InverseMethods' ? 2 : 1]
-          !method || wanted[method] == pinned[method]
-        end
-      end
-    end
-  end
-
   # FetchBlock's SafeForConstants changes only constant block bodies. Its
   # pinned spec groups all numeric/string/negative examples under true; retain
   # those unchanged sources instead of silently skipping the whole group.
@@ -1033,18 +990,6 @@ module Oracle
             fixed = defaults.fetch(cop, {})
             if YodaOperatorSettings.equivalent?(values['SupportedOperators'], fixed.fetch('SupportedOperators'), source)
               values = values.merge(fixed.slice('SupportedOperators'))
-            end
-          end
-          if cop == 'Style/InvertibleUnlessCondition'
-            fixed = defaults.fetch(cop)
-            if UnlessInverseMapSettings.equivalent?(values['InverseMethods'], fixed.fetch('InverseMethods'), source)
-              values = values.merge('InverseMethods' => fixed.fetch('InverseMethods'))
-            end
-          end
-          if cop == 'Style/InverseMethods'
-            fixed = defaults.fetch(cop, {})
-            if InverseMapSettings.equivalent?(fixed.merge(values), fixed, source)
-              values = values.merge(fixed.slice('InverseMethods', 'InverseBlocks'))
             end
           end
           if cop == 'Style/CaseLikeIf' && values.key?('MinBranchesCount') &&

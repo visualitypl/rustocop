@@ -71,6 +71,48 @@ pub enum Value {
     Table(Vec<(String, Option<String>)>),
 }
 
+/// A [`Kind::Table`] laid over a cop's default table as RuboCop's
+/// `merge_with_default` does (`unset_nil`): an entry replaces the default
+/// one of its key, `false` (`nil`) removes it, and other keys follow in the
+/// order given, `false` ones too.
+pub fn lay_over(
+    default: &[(&str, &str)],
+    user: &[(String, Option<String>)],
+) -> Vec<(String, Option<String>)> {
+    let mut table: Vec<(String, Option<String>)> = default
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), Some((*v).to_owned())))
+        .collect();
+    for (key, value) in user {
+        match table.iter().position(|(k, _)| k == key) {
+            Some(i) if default.iter().any(|(k, _)| k == key) && value.is_none() => {
+                table.remove(i);
+            }
+            Some(i) => table[i].1 = value.clone(),
+            None => table.push((key.clone(), value.clone())),
+        }
+    }
+    table
+}
+
+/// The entries of a table whose key is a symbol (`":any?"`), as method
+/// names, with their value without a colon: RuboCop looks up a method's
+/// name, a symbol, so a string key never matches. Entries without a value
+/// are left out.
+pub fn symbol_entries(table: &[(String, Option<String>)]) -> Vec<(String, String)> {
+    table
+        .iter()
+        .filter_map(|(key, value)| {
+            let name = key.strip_prefix(':')?;
+            let value = value.as_deref()?;
+            Some((
+                name.to_owned(),
+                value.strip_prefix(':').unwrap_or(value).to_owned(),
+            ))
+        })
+        .collect()
+}
+
 impl Setting {
     /// Whether `key` is the name of this setting in a `.rubocop.yml`.
     // Compares without case and underscores, which needs no table

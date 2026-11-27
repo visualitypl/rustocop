@@ -1093,17 +1093,21 @@ class SemicolonUnlessFixtureTest < Minitest::Test
       corrections[Oracle.recorder.expectations.last.object_id] = source
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
+    # The fixture holds the examples whose expectations hold at the default
+    # settings; those at `configured` lines run with the spec's own table.
     [['IfWithSemicolon', 'if_with_semicolon', 45, 44, []],
-     ['InvertibleUnlessCondition', 'invertible_unless_condition', 14, 7, [58, 117, 128]]].each do |name, filename, calls, edits, skips|
+     ['InvertibleUnlessCondition', 'invertible_unless_condition', 14, 7, [58, 117, 128]]].each do |name, filename, calls, edits, configured|
       cop = "Style/#{name}"
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      applicable, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      assert_empty skipped
+      matching = applicable.reject { |e| configured.include?(e.spec_line) }
+      assert_equal configured, (applicable - matching).map(&:spec_line).sort
       assert_equal calls, matching.size
       assert_equal edits, matching.count { |e| corrections[e.object_id] }
-      assert_equal skips, skipped.map(&:spec_line).sort
       expected = matching.map do |e|
         offenses = e.offenses.sort_by { |o| [o.line, o.col] }
         {'spec_line' => e.spec_line, 'source' => e.source,
@@ -1118,15 +1122,13 @@ class SemicolonUnlessFixtureTest < Minitest::Test
 end
 
 class InvertibleUnlessSettingsTest < Minitest::Test
-  def test_only_source_relevant_inverse_pairs_are_projected
+  def test_inverse_methods_are_written_for_any_source
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     cop = 'Style/InvertibleUnlessCondition'
     config = {cop => {'InverseMethods' => {'!=' => '==', 'include?' => 'exclude?'}}}
-    assert_nil Oracle.config_mismatch(cop, config, defaults, 'foo unless x != y').first
-    assert_nil Oracle.config_mismatch(cop, config, defaults, 'foo if x.odd?').first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'foo unless x.odd?').first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'foo unless array.include?(x)').first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'foo unless x != y || array.include?(x)').first
+    ['foo unless x != y', 'foo unless x.odd?', 'foo unless array.include?(x)'].each do |source|
+      assert_nil Oracle.config_mismatch(cop, config, defaults, source).first, source
+    end
   end
 end
 
@@ -1440,12 +1442,19 @@ class InverseMultipleComparisonFixtureTest < Minitest::Test
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     expected = []
-    {'Style/InverseMethods' => [111, 4, 96], 'Style/MultipleComparison' => [27, 9, 15]}.each do |cop, (calls, skips, fixes)|
+    # The fixture holds the examples whose expectations hold at the default
+    # settings; those at `configured` lines run with the spec's own tables.
+    # (The spec's ActiveSupport pairs, present?/blank? and include?/exclude?.)
+    active_support = ->(e) { e.source.match?(/present\?|blank\?|include\?|exclude\?/) }
+    {'Style/InverseMethods' => [111, 0, 96, [225] * 4, active_support],
+     'Style/MultipleComparison' => [27, 9, 15, [], ->(_) { false }]}.each do |cop, (calls, skips, fixes, configured, configured_example)|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      applicable, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      matching = applicable.reject(&configured_example)
+      assert_equal configured, (applicable - matching).map(&:spec_line)
       assert_equal calls, matching.size
       assert_equal skips, skipped.size
       assert_equal fixes, matching.count { |e| corrections[e.object_id] }
@@ -1463,15 +1472,12 @@ class InverseMultipleComparisonFixtureTest < Minitest::Test
   def test_source_relevant_settings_never_skip_fixed_map_or_threshold_examples
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     cop = 'Style/InverseMethods'
+    # The tables are settings: the oracle writes them, for any source.
     options = defaults.fetch(cop).merge('InverseMethods' => defaults.fetch(cop).fetch('InverseMethods').merge('present?' => 'blank?'))
     mismatch = ->(source) { Oracle.config_mismatch(cop, {cop => options}, defaults, source).first }
-    assert_nil mismatch.call('!foo.none?')
-    assert_nil mismatch.call('foo.present?')
-    refute_nil mismatch.call('!foo.present?')
-    refute_nil mismatch.call('not foo.blank?')
+    assert_nil mismatch.call('!foo.present?')
     options = defaults.fetch(cop).merge('InverseBlocks' => {'select' => 'different'})
-    refute_nil mismatch.call('foo.select { |e| !e }')
-    assert_nil mismatch.call('foo.select { |e| e }')
+    assert_nil mismatch.call('foo.select { |e| !e }')
     cop = 'Style/MultipleComparison'
     options = defaults.fetch(cop).merge('ComparisonsThreshold' => 3)
     assert_nil mismatch.call('a=1; a == 1 || a == 2 || a == 3')

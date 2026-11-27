@@ -1,15 +1,94 @@
-//! `Style/InverseMethods` — fixed inverse predicates/blocks.
+//! `Style/InverseMethods` — inverse predicates and blocks: `inverse_methods`
+//! and `inverse_blocks` are laid over RuboCop's default tables, and each
+//! entry works both ways, as RuboCop merges a table with its inversion.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{self, Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
 
-pub struct InverseMethods;
+/// RuboCop's default `InverseMethods` and `InverseBlocks`.
+const METHODS: [(&str, &str); 6] = [
+    (":any?", ":none?"),
+    (":even?", ":odd?"),
+    (":==", ":!="),
+    (":=~", ":!~"),
+    (":<", ":>="),
+    (":>", ":<="),
+];
+const BLOCKS: [(&str, &str); 2] = [(":select", ":reject"), (":select!", ":reject!")];
+
+pub struct InverseMethods {
+    /// Each method name with its inverse, after the inversion.
+    methods: Vec<(String, String)>,
+    blocks: Vec<(String, String)>,
+}
+
+impl Default for InverseMethods {
+    fn default() -> Self {
+        InverseMethods {
+            methods: both_ways(&METHODS, &[]),
+            blocks: both_ways(&BLOCKS, &[]),
+        }
+    }
+}
+
+/// `cop_config[key].merge(cop_config[key].invert)`, its symbol entries.
+fn both_ways(default: &[(&str, &str)], user: &[(String, Option<String>)]) -> Vec<(String, String)> {
+    let table = settings::lay_over(default, user);
+    let mut inverted: Vec<(String, Option<String>)> = Vec::new();
+    for (key, value) in &table {
+        let Some(value) = value else { continue };
+        match inverted.iter_mut().find(|(k, _)| k == value) {
+            Some(entry) => entry.1 = Some(key.clone()),
+            None => inverted.push((value.clone(), Some(key.clone()))),
+        }
+    }
+    let mut merged = table;
+    for (key, value) in inverted {
+        match merged.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = value,
+            None => merged.push((key, value)),
+        }
+    }
+    settings::symbol_entries(&merged)
+}
+
+fn lookup<'a>(table: &'a [(String, String)], method: &[u8]) -> Option<&'a str> {
+    table
+        .iter()
+        .find(|(k, _)| k.as_bytes() == method)
+        .map(|(_, v)| v.as_str())
+}
+
 impl Cop for InverseMethods {
     fn name(&self) -> &'static str {
         "Style/InverseMethods"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const METHODS_SETTING: Setting = Setting {
+            name: "inverse_methods",
+            kind: Kind::Table,
+        };
+        const BLOCKS_SETTING: Setting = Setting {
+            name: "inverse_blocks",
+            kind: Kind::Table,
+        };
+        &[METHODS_SETTING, BLOCKS_SETTING]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(InverseMethods {
+            methods: values
+                .table("inverse_methods")
+                .map_or_else(|| self.methods.clone(), |user| both_ways(&METHODS, user)),
+            blocks: values
+                .table("inverse_blocks")
+                .map_or_else(|| self.blocks.clone(), |user| both_ways(&BLOCKS, user)),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -29,16 +108,13 @@ impl Cop for InverseMethods {
             return;
         };
         let mut edits = Vec::new();
-        let pair = if let Some((method, inverse, tail)) = inverse_block(&call) {
+        let pair = if let Some((method, inverse, tail)) = inverse_block(&call, &self.blocks) {
             let mut parents = cx.ancestors();
             if double_negated(&mut parents) || has_next(node, cx, file) {
                 return;
             }
             if let Some(selector) = call.message_loc() {
-                edits.push((
-                    range(&selector),
-                    String::from_utf8_lossy(inverse).into_owned(),
-                ));
+                edits.push((range(&selector), inverse.to_owned()));
             }
             let tail = tail.as_call_node().unwrap();
             if let Some(selector) = tail.message_loc() {
@@ -78,7 +154,7 @@ impl Cop for InverseMethods {
             // siblings or every predicate in the surrounding block.
             for (i, parent) in cx.ancestors().enumerate() {
                 if let Some(parent_call) = parent.as_call_node()
-                    && let Some((_, _, tail)) = inverse_block(&parent_call)
+                    && let Some((_, _, tail)) = inverse_block(&parent_call, &self.blocks)
                 {
                     let loc = tail.location();
                     // Lexical containment is not AST ownership: heredoc
@@ -124,7 +200,7 @@ impl Cop for InverseMethods {
                 return;
             }
             let method = candidate.name().as_slice();
-            let Some(inverse) = inverse_method(method) else {
+            let Some(inverse) = lookup(&self.methods, method) else {
                 return;
             };
             if candidate.is_safe_navigation()
@@ -141,10 +217,7 @@ impl Cop for InverseMethods {
             if cx.corrections_requested() {
                 negation_edits(&call, &candidate, method, cx, &mut edits);
                 if let Some(selector) = candidate.message_loc() {
-                    edits.push((
-                        range(&selector),
-                        String::from_utf8_lossy(inverse).into_owned(),
-                    ));
+                    edits.push((range(&selector), inverse.to_owned()));
                 }
             }
             Some((method, inverse))
@@ -164,7 +237,7 @@ impl Cop for InverseMethods {
             end_line: file.last_line_of(loc),
             message: format!(
                 "Use `{}` instead of inverting `{}`.",
-                String::from_utf8_lossy(inverse),
+                inverse,
                 String::from_utf8_lossy(method)
             ),
             correction: if cx.corrections_requested() {
@@ -229,23 +302,6 @@ fn negation_edits(
         ));
     }
 }
-fn inverse_method(method: &[u8]) -> Option<&'static [u8]> {
-    Some(match method {
-        b"any?" => b"none?",
-        b"none?" => b"any?",
-        b"even?" => b"odd?",
-        b"odd?" => b"even?",
-        b"==" => b"!=",
-        b"!=" => b"==",
-        b"=~" => b"!~",
-        b"!~" => b"=~",
-        b"<" => b">=",
-        b">=" => b"<",
-        b">" => b"<=",
-        b"<=" => b">",
-        _ => return None,
-    })
-}
 fn is_not(node: &Node<'_>) -> bool {
     node.as_call_node()
         .is_some_and(|c| c.name().as_slice() == b"!")
@@ -272,19 +328,16 @@ fn camel_constant(node: &Node<'_>) -> bool {
             .windows(2)
             .any(|w| w[0].is_ascii_uppercase() && w[1].is_ascii_lowercase())
 }
-fn inverse_block<'pr>(call: &CallNode<'pr>) -> Option<(&'pr [u8], &'static [u8], Node<'pr>)> {
+fn inverse_block<'pr, 'a>(
+    call: &CallNode<'pr>,
+    blocks: &'a [(String, String)],
+) -> Option<(&'pr [u8], &'a str, Node<'pr>)> {
     call.receiver()?;
     if !ast::call_arguments(call).is_empty() {
         return None;
     }
     let method = call.name().as_slice();
-    let inverse: &[u8] = match method {
-        b"select" => b"reject",
-        b"reject" => b"select",
-        b"select!" => b"reject!",
-        b"reject!" => b"select!",
-        _ => return None,
-    };
+    let inverse = lookup(blocks, method)?;
     let block = call.block()?.as_block_node()?;
     let body = block.body()?.as_statements_node()?;
     let mut tail = body.body().last()?;
@@ -368,7 +421,7 @@ mod tests {
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
-            .filter(|o| o.cop == InverseMethods.name())
+            .filter(|o| o.cop == InverseMethods::default().name())
             .collect()
     }
     #[test]
@@ -399,7 +452,7 @@ mod tests {
                         format!("Use `{inverse}` instead of inverting `{method}`.")
                     );
                     assert_eq!(
-                        crate::cops::testing::fix_until_stable(&InverseMethods, &s),
+                        crate::cops::testing::fix_until_stable(&InverseMethods::default(), &s),
                         format!("\n  {receiver}.{inverse}")
                     );
                 }
@@ -547,5 +600,50 @@ mod tests {
         }
         assert_eq!(offenses("!(klass < FOO_BAR)").len(), 1);
         assert_eq!(offenses("!foo&.even?").len(), 1);
+    }
+
+    #[test]
+    fn configured_tables_work_both_ways() {
+        let cop = InverseMethods {
+            methods: both_ways(
+                &METHODS,
+                &[(":blank?".to_owned(), Some(":present?".to_owned()))],
+            ),
+            ..InverseMethods::default()
+        };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(
+            found("!x.blank?\n"),
+            ["Use `present?` instead of inverting `blank?`."]
+        );
+        assert_eq!(
+            found("!x.present?\n"),
+            ["Use `blank?` instead of inverting `present?`."]
+        );
+        assert_eq!(
+            found("!x.any?\n"),
+            ["Use `none?` instead of inverting `any?`."]
+        );
+        crate::cops::testing::assert_correction(&cop, "!x.blank?\n", "x.present?\n");
+        // A string key never matches a method name; `false` drops a default.
+        let cop = InverseMethods {
+            methods: both_ways(
+                &METHODS,
+                &[
+                    ("blank?".to_owned(), Some("present?".to_owned())),
+                    (":any?".to_owned(), None),
+                ],
+            ),
+            ..InverseMethods::default()
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("!x.blank?\n"), 0);
+        assert_eq!(found("!x.any?\n"), 0);
+        assert_eq!(found("!x.even?\n"), 1);
     }
 }

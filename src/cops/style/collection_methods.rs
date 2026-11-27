@@ -7,7 +7,7 @@
 use crate::{
     cops::{
         Cop, NodeContext,
-        settings::{Kind, Setting, Values},
+        settings::{self, Kind, Setting, Values},
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -47,22 +47,8 @@ fn method_name(text: &str) -> &str {
 
 /// RuboCop's `MethodPreference#preferred_methods`: the user's table laid
 /// over the default one, without the methods that a user's entry prefers.
-pub(super) fn merged(user: &[(String, Option<String>)]) -> Vec<(String, Option<String>)> {
-    let mut merged: Vec<(String, Option<String>)> = DEFAULT
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), Some((*v).to_owned())))
-        .collect();
-    for (key, value) in user {
-        match merged.iter_mut().find(|(k, _)| k == key) {
-            Some(entry) => entry.1 = value.clone(),
-            None => merged.push((key.clone(), value.clone())),
-        }
-    }
-    merged
-}
-
 fn preferred_methods(user: &[(String, Option<String>)]) -> Vec<(String, Option<String>)> {
-    let merged = merged(user);
+    let merged = settings::lay_over(&DEFAULT, user);
     let overrides: Vec<Option<String>> = merged
         .iter()
         .map(|(_, v)| v.clone())
