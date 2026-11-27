@@ -744,7 +744,7 @@ impl Registry {
                 Box::new(style::TrailingCommaInHashLiteral),
                 Box::new(style::TopLevelMethodDefinition),
                 Box::new(style::MultilineMethodSignature::default()),
-                Box::new(style::FrozenStringLiteralComment),
+                Box::new(style::FrozenStringLiteralComment::default()),
                 Box::new(style::SignalException),
                 Box::new(style::ImplicitRuntimeError),
                 Box::new(style::RaiseArgs),

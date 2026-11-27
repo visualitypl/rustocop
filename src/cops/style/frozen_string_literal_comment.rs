@@ -1,23 +1,60 @@
-//! `Style/FrozenStringLiteralComment` — flags a file whose leading comments
-//! have no `# frozen_string_literal: true` (or `false`) magic comment.
+//! `Style/FrozenStringLiteralComment` — the `# frozen_string_literal:`
+//! magic comment among the comment lines before a file's first token.
 //!
 //! Ships **off by default**: Ruby 3.4's chilled strings move
-//! this to the runtime. Enable it in `rustocop.toml` to get RuboCop's default
-//! `always` style: a file needs the comment (set to `true` or `false`) among
-//! the comment lines before its first token. Files with no tokens at all are
-//! accepted. As in RuboCop, the magic comment may be written Emacs-style
-//! (`# -*- frozen_string_literal: true -*-`), is case-insensitive, and
-//! accepts `-` for `_`; a value other than `true`/`false` does not count.
-//! The offense is reported at the start of the file.
+//! this to the runtime. Enable it in `rustocop.toml` to get RuboCop's
+//! `EnforcedStyle`: `always` (the default) wants the comment, set to `true`
+//! or `false`; `always_true` wants it set to `true`; `never` wants none.
+//! Files with no tokens at all are accepted. As in RuboCop, the magic
+//! comment may be written Emacs-style (`# -*- frozen_string_literal: true
+//! -*-`), is case-insensitive, and accepts `-` for `_`. A missing comment is
+//! reported at the start of the file, a comment to change or remove where
+//! it is.
 
-use crate::{cops::Cop, offense::Offense, source::SourceFile};
+use crate::{
+    cops::{
+        Cop,
+        settings::{self, Setting, Values},
+    },
+    offense::{Correction, Offense},
+    source::SourceFile,
+};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    Always,
+    AlwaysTrue,
+    Never,
+}
 
 /// The `Style/FrozenStringLiteralComment` cop.
-pub struct FrozenStringLiteralComment;
+#[derive(Default)]
+pub struct FrozenStringLiteralComment {
+    style: Style,
+}
 
 impl Cop for FrozenStringLiteralComment {
     fn name(&self) -> &'static str {
         "Style/FrozenStringLiteralComment"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: settings::Kind::Choice(&["always", "always_true", "never"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let style = match values.choice("enforced_style") {
+            Some("always_true") => Style::AlwaysTrue,
+            Some("never") => Style::Never,
+            Some(_) => Style::Always,
+            None => self.style,
+        };
+        Some(Box::new(FrozenStringLiteralComment { style }))
     }
 
     fn unsafe_fixes(&self) -> bool {
@@ -32,27 +69,128 @@ impl Cop for FrozenStringLiteralComment {
         let Some(leading_lines) = leading_comment_lines(file) else {
             return;
         };
-        let has_comment = (1..=leading_lines).any(|line| {
-            let text = file.line_text(line);
-            let text = if line == 1 {
-                text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text)
-            } else {
-                text
-            };
-            is_frozen_string_literal_comment(text)
+        // The `frozen_string_literal` values of the leading comment lines.
+        let values: Vec<&[u8]> = (1..=leading_lines)
+            .filter_map(|line| {
+                let text = file.line_text(line);
+                let text = if line == 1 {
+                    text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text)
+                } else {
+                    text
+                };
+                frozen_string_literal_value(text)
+            })
+            .collect();
+        // `frozen_string_literal_comment_exists?`
+        let exists = values.iter().any(|value| {
+            value.eq_ignore_ascii_case(b"true") || value.eq_ignore_ascii_case(b"false")
         });
-        if !has_comment {
-            out.push(Offense {
-                correction: Some(insert_comment(file)),
-                cop: self.name(),
-                severity: self.severity(),
-                message: "Missing frozen string literal comment.".to_string(),
-                line: 1,
-                end_line: 1,
-                col: 1,
-            });
+        let missing = |message: &str| Offense {
+            correction: Some(insert_comment(file)),
+            cop: self.name(),
+            severity: self.severity(),
+            message: message.to_string(),
+            line: 1,
+            end_line: 1,
+            col: 1,
+        };
+        match self.style {
+            Style::Always if !exists => out.push(missing("Missing frozen string literal comment.")),
+            Style::Always => {}
+            Style::AlwaysTrue => match values.first() {
+                None => out.push(missing(
+                    "Missing magic comment `# frozen_string_literal: true`.",
+                )),
+                Some(value) if value.eq_ignore_ascii_case(b"true") => {}
+                Some(_) => {
+                    let Some(comment) = specified_comment(file) else {
+                        return;
+                    };
+                    // `enable_comment`: the comment's whole line becomes the
+                    // comment in its own format, set to `true`.
+                    let line = file.line_of(comment.start);
+                    let start = file.line_start(line);
+                    let text = &file.bytes[comment.clone()];
+                    let replacement = if emacs_tokens(text).is_some() {
+                        "# -*- frozen_string_literal: true -*-"
+                    } else {
+                        "# frozen_string_literal: true"
+                    };
+                    out.push(comment_offense(
+                        self,
+                        file,
+                        &comment,
+                        "Frozen string literal comment must be set to `true`.",
+                        Correction {
+                            range: start..start + file.line_text(line).len(),
+                            replacement: replacement.into(),
+                        },
+                    ));
+                }
+            },
+            Style::Never if exists => {
+                let Some(comment) = specified_comment(file) else {
+                    return;
+                };
+                // `range_with_surrounding_space(side: :right)`: spaces and
+                // tabs, then line breaks.
+                let bytes = &file.bytes;
+                let mut end = comment.end;
+                while matches!(bytes.get(end), Some(b' ' | b'\t')) {
+                    end += 1;
+                }
+                loop {
+                    if bytes.get(end) == Some(&b'\n') {
+                        end += 1;
+                    } else if bytes.get(end..end + 2) == Some(b"\r\n") {
+                        end += 2;
+                    } else {
+                        break;
+                    }
+                }
+                out.push(comment_offense(
+                    self,
+                    file,
+                    &comment,
+                    "Unnecessary frozen string literal comment.",
+                    Correction {
+                        range: comment.start..end,
+                        replacement: String::new(),
+                    },
+                ));
+            }
+            Style::Never => {}
         }
     }
+}
+
+/// An offense on a comment.
+fn comment_offense(
+    cop: &FrozenStringLiteralComment,
+    file: &SourceFile,
+    comment: &std::ops::Range<usize>,
+    message: &str,
+    correction: Correction,
+) -> Offense {
+    let (line, col) = file.line_col(comment.start);
+    Offense {
+        correction: Some(correction),
+        cop: cop.name(),
+        severity: cop.severity(),
+        message: message.to_string(),
+        line,
+        col,
+        end_line: file.line_of(comment.end.saturating_sub(1).max(comment.start)),
+    }
+}
+
+/// RuboCop's `frozen_string_literal_comment`: the first comment of the file
+/// that sets `frozen_string_literal` to any value.
+fn specified_comment(file: &SourceFile) -> Option<std::ops::Range<usize>> {
+    file.comments()
+        .iter()
+        .find(|comment| frozen_string_literal_value(&file.bytes[(*comment).clone()]).is_some())
+        .cloned()
 }
 
 /// How many lines precede the line of the first token that is not a
@@ -160,10 +298,11 @@ fn leading_comment_lines(file: &SourceFile) -> Option<u32> {
     }
 }
 
-/// Whether a line is a magic comment setting `frozen_string_literal` to
-/// `true` or `false` (RuboCop's `MagicComment#valid_literal_value?`).
-fn is_frozen_string_literal_comment(line: &[u8]) -> bool {
-    let value = if let Some(tokens) = emacs_tokens(line) {
+/// The value that a magic comment line gives `frozen_string_literal`
+/// (RuboCop's `MagicComment#frozen_string_literal`, before it reads `true`
+/// and `false`), if it sets it.
+fn frozen_string_literal_value(line: &[u8]) -> Option<&[u8]> {
+    if let Some(tokens) = emacs_tokens(line) {
         tokens
             .split(|&byte| byte == b';')
             .find_map(|token| emacs_value(trim(token)))
@@ -172,10 +311,7 @@ fn is_frozen_string_literal_comment(line: &[u8]) -> bool {
         None
     } else {
         simple_value(line)
-    };
-    value.is_some_and(|value| {
-        value.eq_ignore_ascii_case(b"true") || value.eq_ignore_ascii_case(b"false")
-    })
+    }
 }
 
 /// The text between the first `-*-` and the last `-*-` of an Emacs-style
@@ -283,7 +419,7 @@ mod tests {
     use crate::pipeline::{lint_str, lint_str_with};
 
     fn offenses(source: &str) -> Vec<(u32, u32)> {
-        lint_str_with(&[&FrozenStringLiteralComment], source)
+        lint_str_with(&[&FrozenStringLiteralComment::default()], source)
             .iter()
             .map(|o| (o.line, o.col))
             .collect()
@@ -299,7 +435,7 @@ mod tests {
 
     #[test]
     fn is_off_by_default() {
-        assert!(!FrozenStringLiteralComment.default_enabled());
+        assert!(!FrozenStringLiteralComment::default().default_enabled());
         assert!(
             lint_str("puts 1\n")
                 .iter()
@@ -309,14 +445,16 @@ mod tests {
 
     #[test]
     fn flags_missing_comment_with_message() {
-        let found = lint_str_with(&[&FrozenStringLiteralComment], "puts 1\n");
+        let found = lint_str_with(&[&FrozenStringLiteralComment::default()], "puts 1\n");
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (1, 1));
         assert_eq!(found[0].message, "Missing frozen string literal comment.");
         assert_eq!(found[0].cop, "Style/FrozenStringLiteralComment");
-        assert!(!FrozenStringLiteralComment.safe_fixes());
-        let requested =
-            crate::cops::testing::correction_offenses(&FrozenStringLiteralComment, "puts 1\n");
+        assert!(!FrozenStringLiteralComment::default().safe_fixes());
+        let requested = crate::cops::testing::correction_offenses(
+            &FrozenStringLiteralComment::default(),
+            "puts 1\n",
+        );
         assert_eq!(requested.len(), 1);
         assert!(requested[0].correction.is_some());
     }
@@ -428,10 +566,90 @@ mod tests {
     fn honors_directives() {
         assert!(
             lint_str_with(
-                &[&FrozenStringLiteralComment],
+                &[&FrozenStringLiteralComment::default()],
                 "# rubocop:disable Style/FrozenStringLiteralComment\nputs 1\n"
             )
             .is_empty()
+        );
+    }
+
+    fn styled(style: Style, source: &str) -> Vec<(u32, u32, String)> {
+        lint_str_with(&[&FrozenStringLiteralComment { style }], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect()
+    }
+
+    #[test]
+    fn always_true_wants_the_comment_set_to_true() {
+        let style = Style::AlwaysTrue;
+        assert!(styled(style, "# frozen_string_literal: true\nputs 1\n").is_empty());
+        assert!(styled(style, "# Frozen-String-Literal: TRUE\nputs 1\n").is_empty());
+        assert_eq!(
+            styled(style, "puts 1\n"),
+            [(
+                1,
+                1,
+                "Missing magic comment `# frozen_string_literal: true`.".into()
+            )]
+        );
+        let disabled = "Frozen string literal comment must be set to `true`.".to_string();
+        assert_eq!(
+            styled(
+                style,
+                "# encoding: utf-8\n# frozen_string_literal: false\nputs 1\n"
+            ),
+            [(2, 1, disabled.clone())]
+        );
+        assert_eq!(
+            styled(style, "# frozen_string_literal: maybe\nputs 1\n"),
+            [(1, 1, disabled)]
+        );
+        let cop = FrozenStringLiteralComment { style };
+        crate::cops::testing::assert_correction(
+            &cop,
+            "  # frozen_string_literal: false\nputs 1\n",
+            "# frozen_string_literal: true\nputs 1\n",
+        );
+        crate::cops::testing::assert_correction(
+            &cop,
+            "# -*- encoding: utf-8; frozen_string_literal: false -*-\nputs 1\n",
+            "# -*- frozen_string_literal: true -*-\nputs 1\n",
+        );
+        crate::cops::testing::assert_correction(
+            &cop,
+            "#!/usr/bin/env ruby\nputs 1\n",
+            "#!/usr/bin/env ruby\n# frozen_string_literal: true\nputs 1\n",
+        );
+    }
+
+    #[test]
+    fn never_removes_the_comment() {
+        let style = Style::Never;
+        assert!(styled(style, "puts 1\n").is_empty());
+        assert!(styled(style, "# frozen_string_literal: maybe\nputs 1\n").is_empty());
+        let unnecessary = "Unnecessary frozen string literal comment.".to_string();
+        assert_eq!(
+            styled(style, "# frozen_string_literal: false\nputs 1\n"),
+            [(1, 1, unnecessary.clone())]
+        );
+        assert_eq!(
+            styled(
+                style,
+                "#!/usr/bin/env ruby\n# frozen_string_literal: true\nputs 1\n"
+            ),
+            [(2, 1, unnecessary)]
+        );
+        let cop = FrozenStringLiteralComment { style };
+        crate::cops::testing::assert_correction(
+            &cop,
+            "# frozen_string_literal: true  \n\n\nputs 1\n",
+            "puts 1\n",
+        );
+        crate::cops::testing::assert_correction(
+            &cop,
+            "# a\n# frozen_string_literal: true\n# b\nputs 1\n",
+            "# a\n# b\nputs 1\n",
         );
     }
 }

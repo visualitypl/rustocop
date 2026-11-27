@@ -110,6 +110,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   hashes: `{ a: { b: 1 }}`). With `"no_space"`, `Layout/SpaceAfterComma`
   accepts a comma right before `}`, as in RuboCop.
 - `Style/Alias`: `"prefer_alias"` (the default) or `"prefer_alias_method"`.
+- `Style/FrozenStringLiteralComment`: `"always"` (the default), the comment
+  is set to `true` or `false`; `"always_true"`, it is set to `true`; or
+  `"never"`, there is none.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
 - `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`

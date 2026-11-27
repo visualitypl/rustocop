@@ -934,7 +934,7 @@ mod tests {
     fn opt_in_selection_uses_existing_precedence_without_production_stubs() {
         let registry = Registry::from_cops(vec![
             Box::new(crate::cops::style::ArrayCoercion),
-            Box::new(crate::cops::style::FrozenStringLiteralComment),
+            Box::new(crate::cops::style::FrozenStringLiteralComment::default()),
         ]);
         for name in ["Style/ArrayCoercion", "Style/FrozenStringLiteralComment"] {
             let config = ResolvedConfig::default();
