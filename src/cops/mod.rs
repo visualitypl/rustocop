@@ -292,9 +292,6 @@ pub struct Companions {
     /// Layout/ArgumentAlignment is enabled with `with_fixed_indentation`, for
     /// FirstArgumentIndentation, FirstHashElementIndentation and HashAlignment.
     pub argument_alignment_fixed: bool,
-    /// Layout/ParameterAlignment is enabled with `with_fixed_indentation`,
-    /// for FirstParameterIndentation.
-    pub parameter_alignment_fixed: bool,
 }
 
 /// One registered cop's per-file investigation facts. Absence from the universe
@@ -935,7 +932,7 @@ impl Registry {
                 Box::new(layout::ArgumentAlignment),
                 Box::new(layout::ArrayAlignment::default()),
                 Box::new(layout::HashAlignment),
-                Box::new(layout::ParameterAlignment),
+                Box::new(layout::ParameterAlignment::default()),
                 Box::new(layout::FirstParameterIndentation),
                 Box::new(layout::BeginEndAlignment),
                 Box::new(layout::DefEndAlignment),

@@ -1,14 +1,37 @@
-//! `Layout/ParameterAlignment` — fixed alignment with the first parameter.
+//! `Layout/ParameterAlignment`: the parameters of a multi-line method
+//! definition are aligned with the first parameter (`with_first_parameter`,
+//! the default) or indented one step from the start of the `def` line
+//! (`with_fixed_indentation`).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct ParameterAlignment;
+#[derive(Default)]
+pub struct ParameterAlignment {
+    fixed: bool,
+}
 impl Cop for ParameterAlignment {
     fn name(&self) -> &'static str {
         "Layout/ParameterAlignment"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["with_first_parameter", "with_fixed_indentation"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ParameterAlignment {
+            fixed: values
+                .choice("enforced_style")
+                .map_or(self.fixed, |style| style == "with_fixed_indentation"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -23,8 +46,8 @@ impl Cop for ParameterAlignment {
         let Some(items) = parameters(node).filter(|items| items.len() >= 2) else {
             return;
         };
-        let base = super::alignment::display_column(file, items[0].location().start_offset());
-        let reserved = cx.corrections_requested() && enclosing_shift(node, cx, file);
+        let base = self.base(node, &items, file);
+        let reserved = cx.corrections_requested() && self.enclosing_shift(node, cx, file);
         for item in misaligned(file, &items, base) {
             let loc = item.location();
             let Some(alignment) =
@@ -39,9 +62,13 @@ impl Cop for ParameterAlignment {
                     .flatten(),
                 cop: self.name(),
                 severity: self.severity(),
-                message:
+                message: if self.fixed {
+                    "Use one level of indentation for parameters following the first line of a \
+                     multi-line method definition."
+                } else {
                     "Align the parameters of a method definition if they span more than one line."
-                        .into(),
+                }
+                .into(),
                 line,
                 col,
                 end_line: file.last_line_of(loc),
@@ -79,28 +106,49 @@ fn misaligned<'a, 'pr>(
 /// Upstream defers a parameter inside an earlier offense of this cop
 /// (`within?`): a misaligned parameter of an enclosing definition, reached
 /// through `def -> ParametersNode -> parameter` ancestor edges.
-fn enclosing_shift(node: &Node<'_>, cx: &NodeContext<'_, '_>, file: &SourceFile) -> bool {
-    let mut child = node.location();
-    let mut parameter = None;
-    for parent in cx.ancestors() {
-        if parent.as_parameters_node().is_some() {
-            parameter = Some(child);
-        } else if let (Some(items), Some(param)) = (parameters(parent), parameter.take())
-            && items.len() >= 2
-        {
-            let base = super::alignment::display_column(file, items[0].location().start_offset());
-            if misaligned(file, &items, base).any(|item| {
-                let loc = item.location();
-                (loc.start_offset(), loc.end_offset()) == (param.start_offset(), param.end_offset())
-            }) {
-                return true;
+impl ParameterAlignment {
+    /// Upstream `base_column`: the first parameter's display column, or in the
+    /// fixed style the indentation of the `def` keyword's line plus one step.
+    fn base(&self, node: &Node<'_>, items: &[Node<'_>], file: &SourceFile) -> usize {
+        match node.as_def_node().filter(|_| self.fixed) {
+            Some(def) => {
+                super::element_indentation::line_indentation(
+                    file,
+                    file.line_of(def.def_keyword_loc().start_offset()),
+                ) + super::alignment::INDENT
             }
-        } else {
-            parameter = None;
+            None => super::alignment::display_column(file, items[0].location().start_offset()),
         }
-        child = parent.location();
     }
-    false
+    fn enclosing_shift(
+        &self,
+        node: &Node<'_>,
+        cx: &NodeContext<'_, '_>,
+        file: &SourceFile,
+    ) -> bool {
+        let mut child = node.location();
+        let mut parameter = None;
+        for parent in cx.ancestors() {
+            if parent.as_parameters_node().is_some() {
+                parameter = Some(child);
+            } else if let (Some(items), Some(param)) = (parameters(parent), parameter.take())
+                && items.len() >= 2
+            {
+                let base = self.base(parent, &items, file);
+                if misaligned(file, &items, base).any(|item| {
+                    let loc = item.location();
+                    (loc.start_offset(), loc.end_offset())
+                        == (param.start_offset(), param.end_offset())
+                }) {
+                    return true;
+                }
+            } else {
+                parameter = None;
+            }
+            child = parent.location();
+        }
+        false
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -116,14 +164,14 @@ mod tests {
     fn positions(source: &str) -> Vec<(u32, u32, u32)> {
         let found: Vec<_> = lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == ParameterAlignment.name())
+            .filter(|o| o.cop == ParameterAlignment::default().name())
             .collect();
         assert!(found.iter().all(|o| o.message == MSG), "{source}");
         found.iter().map(|o| (o.line, o.col, o.end_line)).collect()
     }
     fn check(before: &str, after: &str, expected: &[(u32, u32, u32)]) {
         assert_eq!(positions(before), expected, "{before}");
-        assert_correction(&ParameterAlignment, before, after);
+        assert_correction(&ParameterAlignment::default(), before, after);
         assert!(positions(after).is_empty(), "{after}");
     }
     #[test]
@@ -211,7 +259,7 @@ mod tests {
     #[test]
     fn nested_definitions_in_defaults_reserve_the_outer_shift() {
         let source = "def f(a,\n  b = def g(x,\n  y); end)\nend\n";
-        let found = correction_offenses(&ParameterAlignment, source);
+        let found = correction_offenses(&ParameterAlignment::default(), source);
         assert_eq!(
             found
                 .iter()
@@ -220,9 +268,35 @@ mod tests {
             [(2, 3, true), (3, 3, false)]
         );
         assert_correction(
-            &ParameterAlignment,
+            &ParameterAlignment::default(),
             source,
             "def f(a,\n      b = def g(x,\n      y); end)\nend\n",
+        );
+    }
+
+    #[test]
+    fn fixed_indentation_indents_from_the_def_line() {
+        let fixed = ParameterAlignment { fixed: true };
+        let found = |source: &str| -> Vec<(u32, u32)> {
+            crate::pipeline::lint_str_with(&[&fixed], source)
+                .into_iter()
+                .map(|o| {
+                    assert_eq!(
+                        o.message,
+                        "Use one level of indentation for parameters following the first line \
+                         of a multi-line method definition."
+                    );
+                    (o.line, o.col)
+                })
+                .collect()
+        };
+        assert_eq!(found("def foo(a,\n  b)\nend\n"), []);
+        assert_eq!(found("def foo(a,\n        b)\nend\n"), [(2, 9)]);
+        assert_eq!(found("private def foo(a,\n  b)\nend\n"), []);
+        assert_correction(
+            &fixed,
+            "def foo(a,\n        b)\nend\n",
+            "def foo(a,\n  b)\nend\n",
         );
     }
 }
