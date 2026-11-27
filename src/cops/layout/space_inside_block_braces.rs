@@ -1,7 +1,11 @@
 //! `Layout/SpaceInsideBlockBraces` — spaces in brace blocks and lambdas.
+//! `enforced_style` is `space` (the default) or `no_space`;
 //! `enforced_style_for_empty_braces` is RuboCop's
 //! `EnforcedStyleForEmptyBraces`: `no_space` (the default) reports any
-//! whitespace between empty braces, `space` reports `{}`.
+//! whitespace between empty braces, `space` reports `{}`; and
+//! `space_before_block_parameters` (true by default) wants `{ |x|`, false
+//! wants `{|x|`. The defaults take a short path; any other setting runs the
+//! port of RuboCop's `braces_with_contents_inside`.
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -11,6 +15,7 @@ use crate::{
     source::SourceFile,
 };
 use ruby_prism::Node;
+use std::ops::Range;
 
 use super::brace_spacing::is_ruby_whitespace;
 
@@ -18,24 +23,46 @@ use super::brace_spacing::is_ruby_whitespace;
 pub struct SpaceInsideBlockBraces {
     /// `enforced_style_for_empty_braces = "space"`.
     empty_space: bool,
+    /// `enforced_style = "no_space"`.
+    no_space: bool,
+    /// `space_before_block_parameters = false`.
+    no_space_before_parameters: bool,
 }
 impl Cop for SpaceInsideBlockBraces {
     fn name(&self) -> &'static str {
         "Layout/SpaceInsideBlockBraces"
     }
     fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["space", "no_space"]),
+        };
         const ENFORCED_STYLE_FOR_EMPTY_BRACES: Setting = Setting {
             name: "enforced_style_for_empty_braces",
             kind: Kind::Choice(&["no_space", "space"]),
         };
-        &[ENFORCED_STYLE_FOR_EMPTY_BRACES]
+        const SPACE_BEFORE_BLOCK_PARAMETERS: Setting = Setting {
+            name: "space_before_block_parameters",
+            kind: Kind::Flag,
+        };
+        &[
+            ENFORCED_STYLE,
+            ENFORCED_STYLE_FOR_EMPTY_BRACES,
+            SPACE_BEFORE_BLOCK_PARAMETERS,
+        ]
     }
     fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
-        let empty_space = match values.choice("enforced_style_for_empty_braces") {
-            Some(style) => style == "space",
-            None => self.empty_space,
-        };
-        Some(Box::new(SpaceInsideBlockBraces { empty_space }))
+        Some(Box::new(SpaceInsideBlockBraces {
+            empty_space: values
+                .choice("enforced_style_for_empty_braces")
+                .map_or(self.empty_space, |style| style == "space"),
+            no_space: values
+                .choice("enforced_style")
+                .map_or(self.no_space, |style| style == "no_space"),
+            no_space_before_parameters: values
+                .flag("space_before_block_parameters")
+                .map_or(self.no_space_before_parameters, |space| !space),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -98,6 +125,10 @@ impl Cop for SpaceInsideBlockBraces {
             );
             return;
         }
+        if self.no_space || self.no_space_before_parameters {
+            self.contents_inside(node, cx, file, left, right, single_line, out);
+            return;
+        }
         if !is_ruby_whitespace(inside[0]) {
             let pipe = inside[0] == b'|';
             let highlight = if pipe {
@@ -140,6 +171,159 @@ impl Cop for SpaceInsideBlockBraces {
     }
 }
 
+impl SpaceInsideBlockBraces {
+    /// `braces_with_contents_inside`, with `check_left_brace` and
+    /// `check_right_brace`: RuboCop's offense ranges, and its correction of
+    /// each (remove a blank range, `{}` and `{|` get a space, else insert
+    /// one before the range).
+    #[allow(clippy::too_many_arguments)]
+    fn contents_inside<'pr>(
+        &self,
+        node: &Node<'pr>,
+        cx: &NodeContext<'_, 'pr>,
+        file: &SourceFile,
+        left: usize,
+        right: usize,
+        single_line: bool,
+        out: &mut Vec<Offense>,
+    ) {
+        let bytes = &file.bytes;
+        let inner = &bytes[left + 1..right];
+        let mut offense = |range: Range<usize>, message: &str| {
+            if range.start >= range.end {
+                return;
+            }
+            let source = &bytes[range.clone()];
+            let (fix, replacement) = if source.iter().any(|b| is_ruby_whitespace(*b)) {
+                (range.clone(), "")
+            } else if source == b"{}" {
+                (range.clone(), "{ }")
+            } else if source == b"{|" {
+                (range.clone(), "{ |")
+            } else {
+                (range.start..range.start, " ")
+            };
+            super::brace_spacing::report(
+                self,
+                node,
+                cx,
+                file,
+                range,
+                fix,
+                replacement,
+                message,
+                out,
+            );
+        };
+        // A block's parameters open with `|` (a lambda's with `(`).
+        let pipe = node
+            .as_block_node()
+            .and_then(|b| b.parameters())
+            .and_then(|p| p.as_block_parameters_node())
+            .and_then(|p| p.opening_loc())
+            .filter(|l| l.as_slice() == b"|")
+            .map(|l| l.start_offset());
+        let space_before_parameters = !self.no_space_before_parameters;
+        if !is_ruby_whitespace(inner[0]) {
+            match pipe {
+                Some(pipe) if pipe == left + 1 && space_before_parameters => {
+                    offense(left..pipe + 1, "Space between { and | missing.");
+                }
+                Some(_) => {}
+                None if !self.no_space => offense(left + 1..left + 2, "Space missing inside {."),
+                None => {}
+            }
+        } else if let Some(pipe) = pipe {
+            if !space_before_parameters {
+                offense(left + 1..pipe, "Space between { and | detected.");
+            }
+        } else if self.no_space {
+            // `range_with_surrounding_space(side: :right)`: blanks, then
+            // line breaks.
+            let mut end = left + 1;
+            while end < right && matches!(bytes[end], b' ' | b'\t') {
+                end += 1;
+            }
+            let blanks_end = end;
+            while end < bytes.len() && bytes[end] == b'\n' {
+                end += 1;
+            }
+            let comment = file.comments().iter().any(|c| c.start == end);
+            if end == blanks_end && !comment {
+                offense(left + 1..end, "Space inside { detected.");
+            }
+        }
+        // `check_right_brace`.
+        let last_line = inner.rsplit(|b| *b == b'\n').next().unwrap_or(inner);
+        let ends_in_code = inner
+            .split(|b| *b == b'\n')
+            .any(|line| line.last().is_some_and(|b| !is_ruby_whitespace(*b)));
+        if single_line && ends_in_code {
+            if !self.no_space {
+                offense(right..right + 1, "Space missing inside }.");
+            }
+            return;
+        }
+        if !self.no_space {
+            return;
+        }
+        let col = |offset: usize| super::alignment::effective_column(file, offset) as i64;
+        // The parser's block starts at its call.
+        let start = match (node, cx.parent()) {
+            (Node::BlockNode { .. }, Some(call)) => call.location().start_offset(),
+            _ => node.location().start_offset(),
+        };
+        let column = col(start);
+        // `inner.split("\n").last.count(' ')`: Ruby's split drops trailing
+        // empty fields.
+        let last_space_count = inner
+            .split(|b| *b == b'\n')
+            .rev()
+            .find(|line| !line.is_empty())
+            .map_or(0, |line| line.iter().filter(|b| **b == b' ').count())
+            as i64;
+        let multiline = file.line_of(left) != file.line_of(right);
+        let line_indent = {
+            let line_start = file.line_start(file.line_of(left));
+            bytes[line_start..]
+                .iter()
+                .take_while(|b| is_ruby_whitespace(**b) && **b != b'\n')
+                .count() as i64
+        };
+        let aligned = column == col(right)
+            || column == last_space_count
+            || (super::alignment::starts_line(file, right) && col(right) == line_indent);
+        if multiline && aligned {
+            return;
+        }
+        // `space_inside_right_brace`: blanks, then line breaks, to the left.
+        let mut begin = right;
+        while begin > left + 1 && matches!(bytes[begin - 1], b' ' | b'\t') {
+            begin -= 1;
+        }
+        while begin > left + 1 && bytes[begin - 1] == b'\n' {
+            begin -= 1;
+        }
+        let mut begin = begin as i64;
+        let mut end = right as i64;
+        if bytes[begin as usize..right].contains(&b'\n') {
+            begin = end - (col(right) - column);
+        }
+        // `closing_bracket_on_own_line?`: the last line is blanks and `]`.
+        let own_line_bracket = last_line
+            .iter()
+            .skip_while(|b| is_ruby_whitespace(**b))
+            .eq(b"]".iter());
+        if own_line_bracket {
+            end -= 1;
+            begin = end - (last_space_count - column);
+        }
+        if begin >= 0 && begin < end {
+            offense(begin as usize..end as usize, "Space inside } detected.");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's `spec/rubocop/cop/layout/space_inside_block_braces_spec.rb`
@@ -159,7 +343,10 @@ mod tests {
     }
     #[test]
     fn empty_braces_take_a_space_in_the_space_style() {
-        let cop = SpaceInsideBlockBraces { empty_space: true };
+        let cop = SpaceInsideBlockBraces {
+            empty_space: true,
+            ..SpaceInsideBlockBraces::default()
+        };
         let found = |source: &str| {
             crate::pipeline::lint_str_with(&[&cop], source)
                 .into_iter()
@@ -409,5 +596,43 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source:?}");
         }
+    }
+
+    #[test]
+    fn no_space_style_and_block_parameter_spacing() {
+        let found = |cop: &SpaceInsideBlockBraces, source: &str| -> Vec<(u32, u32, String)> {
+            crate::pipeline::lint_str_with(&[cop], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect()
+        };
+        let no_space = SpaceInsideBlockBraces {
+            no_space: true,
+            ..SpaceInsideBlockBraces::default()
+        };
+        assert_eq!(found(&no_space, "a.each {x}\n"), []);
+        assert_eq!(
+            found(&no_space, "a.each { x }\n"),
+            [
+                (1, 9, "Space inside { detected.".to_owned()),
+                (1, 11, "Space inside } detected.".to_owned())
+            ]
+        );
+        assert_correction(&no_space, "a.each { x }\n", "a.each {x}\n");
+        // Parameters still take a space before them.
+        assert_eq!(
+            found(&no_space, "a.each {|x| x}\n"),
+            [(1, 8, "Space between { and | missing.".to_owned())]
+        );
+        let tight = SpaceInsideBlockBraces {
+            no_space_before_parameters: true,
+            ..SpaceInsideBlockBraces::default()
+        };
+        assert_eq!(found(&tight, "a.each {|x| x }\n"), []);
+        assert_eq!(
+            found(&tight, "a.each { |x| x }\n"),
+            [(1, 9, "Space between { and | detected.".to_owned())]
+        );
+        assert_correction(&tight, "a.each { |x| x }\n", "a.each {|x| x }\n");
     }
 }

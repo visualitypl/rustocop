@@ -119,6 +119,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Layout/MultilineOperationIndentation`: `"aligned"` (the default) or
   `"indented"`, for the right operand of a binary operator, `&&` or `||` on
   a new line.
+- `Layout/SpaceInsideBlockBraces`: `"space"` (the default) or `"no_space"`,
+  inside the braces of a block. Its `space_before_block_parameters` (`true`)
+  wants `{ |x|`; `false` wants `{|x|`.
 - `Layout/SpaceAroundEqualsInParameterDefault` and
   `Layout/SpaceBeforeBlockBraces`: `"space"` (the default) or `"no_space"`,
   around the `=` of a parameter's default value and before the `{` of a
