@@ -952,7 +952,7 @@ impl Registry {
                 Box::new(layout::TrailingWhitespace::default()),
                 Box::new(layout::TrailingEmptyLines),
                 Box::new(layout::EmptyLines),
-                Box::new(layout::EmptyLineBetweenDefs),
+                Box::new(layout::EmptyLineBetweenDefs::default()),
                 Box::new(layout::EmptyLinesAroundClassBody),
                 Box::new(layout::EmptyLinesAroundModuleBody),
                 Box::new(layout::EmptyLinesAroundMethodBody),

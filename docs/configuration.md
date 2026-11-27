@@ -237,6 +237,11 @@ The parameter of the same name in RuboCop, with RuboCop's default.
 - `Bundler/OrderedGems` and `Gemspec/OrderedDependencies`:
   `consider_punctuation` (`false`) sorts with `-` and `_` instead of
   ignoring them.
+- `Layout/EmptyLineBetweenDefs`: `empty_line_between_method_defs`,
+  `empty_line_between_class_defs` and `empty_line_between_module_defs`
+  (`true`) choose the definitions it separates, and
+  `allow_adjacent_one_line_defs` (`true`) accepts one-line definitions that
+  follow each other.
 - `Layout/FirstArrayElementLineBreak`, `Layout/FirstHashElementLineBreak`,
   `Layout/FirstMethodArgumentLineBreak`, `Layout/FirstMethodParameterLineBreak`,
   `Layout/MultilineArrayLineBreaks`, `Layout/MultilineHashKeyLineBreaks`,

@@ -1,17 +1,62 @@
-//! `Layout/EmptyLineBetweenDefs` — separate consecutive definitions.
+//! `Layout/EmptyLineBetweenDefs` — separate consecutive definitions. The
+//! `empty_line_between_method_defs`, `..._class_defs` and `..._module_defs`
+//! flags (all true by default) choose the kinds of definitions checked, and
+//! `allow_adjacent_one_line_defs` (true) accepts one-line definitions that
+//! follow each other. `DefLikeMacros` and `NumberOfEmptyLines` are fixed at
+//! none and 1.
 
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext, style::correction::line_value_boundary},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+        style::correction::line_value_boundary,
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct EmptyLineBetweenDefs;
+/// The flags, all inverted so that the defaults are `false`.
+#[derive(Default)]
+pub struct EmptyLineBetweenDefs {
+    skip_methods: bool,
+    skip_classes: bool,
+    skip_modules: bool,
+    check_adjacent_one_line_defs: bool,
+}
 impl Cop for EmptyLineBetweenDefs {
     fn name(&self) -> &'static str {
         "Layout/EmptyLineBetweenDefs"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const fn flag(name: &'static str) -> Setting {
+            Setting {
+                name,
+                kind: Kind::Flag,
+            }
+        }
+        const SETTINGS: &[Setting] = &[
+            flag("empty_line_between_method_defs"),
+            flag("empty_line_between_class_defs"),
+            flag("empty_line_between_module_defs"),
+            flag("allow_adjacent_one_line_defs"),
+        ];
+        SETTINGS
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let off = |name, own: bool| values.flag(name).map_or(own, |on| !on);
+        Some(Box::new(EmptyLineBetweenDefs {
+            skip_methods: off("empty_line_between_method_defs", self.skip_methods),
+            skip_classes: off("empty_line_between_class_defs", self.skip_classes),
+            skip_modules: off("empty_line_between_module_defs", self.skip_modules),
+            check_adjacent_one_line_defs: off(
+                "allow_adjacent_one_line_defs",
+                self.check_adjacent_one_line_defs,
+            ),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -46,8 +91,8 @@ impl Cop for EmptyLineBetweenDefs {
         let mut previous = None;
         for current in statements.body().iter() {
             if let Some(prev) = previous.as_ref()
-                && let Some(kind) = definition_kind(&current)
-                && definition_kind(prev).is_some()
+                && let Some(kind) = self.definition_kind(&current)
+                && self.definition_kind(prev).is_some()
             {
                 let first = file.definition_end_line(root, prev);
                 let last = file.line_of(current.location().start_offset());
@@ -65,7 +110,10 @@ impl Cop for EmptyLineBetweenDefs {
                 let one_line = |n: &Node<'_>| {
                     file.line_of(n.location().start_offset()) == file.last_line_of(n.location())
                 };
-                if count != 1 && !multiple_groups && !(one_line(prev) && one_line(&current)) {
+                if count != 1
+                    && !multiple_groups
+                    && !(!self.check_adjacent_one_line_defs && one_line(prev) && one_line(&current))
+                {
                     let (line, col) = file.line_col(current.location().start_offset());
                     out.push(Offense {
                         correction: cx
@@ -104,12 +152,15 @@ impl Cop for EmptyLineBetweenDefs {
     }
 }
 
-fn definition_kind(node: &Node<'_>) -> Option<&'static str> {
-    match node {
-        Node::DefNode { .. } => Some("method"),
-        Node::ClassNode { .. } => Some("class"),
-        Node::ModuleNode { .. } => Some("module"),
-        _ => None,
+impl EmptyLineBetweenDefs {
+    /// `candidate?`: a definition of a kind the flags check.
+    fn definition_kind(&self, node: &Node<'_>) -> Option<&'static str> {
+        match node {
+            Node::DefNode { .. } if !self.skip_methods => Some("method"),
+            Node::ClassNode { .. } if !self.skip_classes => Some("class"),
+            Node::ModuleNode { .. } if !self.skip_modules => Some("module"),
+            _ => None,
+        }
     }
 }
 
@@ -194,7 +245,7 @@ mod tests {
         );
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == EmptyLineBetweenDefs.name())
+            .filter(|o| o.cop == EmptyLineBetweenDefs::default().name())
             .collect()
     }
 
@@ -217,7 +268,7 @@ mod tests {
                 format!("Expected 1 empty line between {kind} definitions; found 0.")
             );
             assert!(found[0].correction.is_none());
-            assert_correction(&EmptyLineBetweenDefs, &before, &after);
+            assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
             assert!(offenses(&after).is_empty());
         }
     }
@@ -229,7 +280,7 @@ mod tests {
         let found = offenses(before);
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (6, 3));
-        assert_correction(&EmptyLineBetweenDefs, before, &after);
+        assert_correction(&EmptyLineBetweenDefs::default(), before, &after);
     }
 
     #[test]
@@ -240,8 +291,10 @@ mod tests {
                     let source = format!("begin\n  {header}\n  end\n{gap}  def b\n  end\nend\n")
                         .replace('\n', newline);
                     assert!(offenses(&source).is_empty(), "{source}");
-                    let found =
-                        crate::cops::testing::correction_offenses(&EmptyLineBetweenDefs, &source);
+                    let found = crate::cops::testing::correction_offenses(
+                        &EmptyLineBetweenDefs::default(),
+                        &source,
+                    );
                     assert!(found.is_empty(), "{source}");
                     let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
                     assert_eq!(applied.bytes, source.as_bytes());
@@ -259,7 +312,7 @@ mod tests {
             let found = offenses(&before);
             assert_eq!(found.len(), 1, "{before}");
             assert_eq!((found[0].line, found[0].col), (5, 5));
-            assert_correction(&EmptyLineBetweenDefs, &before, &after);
+            assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
         }
     }
 
@@ -280,7 +333,7 @@ mod tests {
             let found = offenses(&before);
             assert_eq!(found.len(), 1, "{before}");
             assert_eq!((found[0].line, found[0].col), (4, 3));
-            assert_correction(&EmptyLineBetweenDefs, &before, &after);
+            assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
         }
     }
 
@@ -303,7 +356,11 @@ mod tests {
                 found[0].message,
                 format!("Expected 1 empty line between method definitions; found {count}.")
             );
-            assert_correction(&EmptyLineBetweenDefs, &before, "def a\nend\n\ndef b; end\n");
+            assert_correction(
+                &EmptyLineBetweenDefs::default(),
+                &before,
+                "def a\nend\n\ndef b; end\n",
+            );
         }
     }
 
@@ -322,7 +379,7 @@ mod tests {
             let before = format!("{first}\n{second}\n");
             let after = format!("{first}\n\n{second}\n");
             assert_eq!(offenses(&before).len(), 1, "{before}");
-            assert_correction(&EmptyLineBetweenDefs, &before, &after);
+            assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
         }
     }
 
@@ -337,28 +394,28 @@ mod tests {
                 &format!("end # é{newline}"),
                 &format!("end # é{newline}{newline}"),
             );
-            let found = correction_offenses(&EmptyLineBetweenDefs, &before);
+            let found = correction_offenses(&EmptyLineBetweenDefs::default(), &before);
             assert_eq!((found[0].line, found[0].col), (5, 1));
             let c = found[0].correction.as_ref().unwrap();
             let start = before.find("# doc").unwrap();
             assert_eq!(c.range, start..start);
             assert_eq!(c.replacement, newline);
-            assert_correction(&EmptyLineBetweenDefs, &before, &after);
+            assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
             let before = format!(
                 "def a{newline}end{newline} \t{newline}{newline}\t{newline}# doc{newline}def b{newline}end"
             );
             let after =
                 format!("def a{newline}end{newline}\t{newline}# doc{newline}def b{newline}end");
-            let found = correction_offenses(&EmptyLineBetweenDefs, &before);
+            let found = correction_offenses(&EmptyLineBetweenDefs::default(), &before);
             let c = found[0].correction.as_ref().unwrap();
             assert_eq!(
                 &before.as_bytes()[c.range.clone()],
                 format!(" \t{newline}{newline}").as_bytes()
             );
-            assert_correction(&EmptyLineBetweenDefs, &before, &after);
+            assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
         }
         assert_correction(
-            &EmptyLineBetweenDefs,
+            &EmptyLineBetweenDefs::default(),
             "def a\nend;def b\nend\n",
             "def a\nend;\n\ndef b\nend\n",
         );
@@ -377,11 +434,11 @@ mod tests {
             ] {
                 let before = format!("def a\nend\n{gap}def b\nend\np :separator\n{tail}");
                 assert_eq!(offenses(&before).len(), 1);
-                assert_correction(&EmptyLineBetweenDefs, &before, &before);
+                assert_correction(&EmptyLineBetweenDefs::default(), &before, &before);
             }
             let before = format!("p __LINE__\ndef a\nend\n{gap}def b\nend\n");
             assert_correction(
-                &EmptyLineBetweenDefs,
+                &EmptyLineBetweenDefs::default(),
                 &before,
                 "p __LINE__\ndef a\nend\n\ndef b\nend\n",
             );
@@ -407,11 +464,11 @@ mod tests {
                     ),
                 ] {
                     assert_eq!(offenses(&before).len(), 1, "{before}");
-                    assert_correction(&EmptyLineBetweenDefs, &before, &after);
+                    assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
                 }
             }
             for target in [
-                EmptyLineBetweenDefs.name(),
+                EmptyLineBetweenDefs::default().name(),
                 "EmptyLineBetweenDefs",
                 "Layout",
                 "all",
@@ -420,8 +477,11 @@ mod tests {
                     let before = format!("# {prefix}:{action} {target}\ndef a\nend\ndef b\nend\n");
                     assert!(offenses(&before).is_empty());
                     assert!(
-                        crate::cops::testing::correction_offenses(&EmptyLineBetweenDefs, &before)
-                            .is_empty()
+                        crate::cops::testing::correction_offenses(
+                            &EmptyLineBetweenDefs::default(),
+                            &before
+                        )
+                        .is_empty()
                     );
                 }
             }
@@ -438,7 +498,7 @@ mod tests {
             "def a\nend \\\n\n\n\ndef b\nend\n",
         ] {
             assert_eq!(offenses(source).len(), 1, "{source}");
-            assert_correction(&EmptyLineBetweenDefs, source, source);
+            assert_correction(&EmptyLineBetweenDefs::default(), source, source);
         }
     }
 
@@ -468,7 +528,7 @@ mod tests {
                     before.clone()
                 };
                 assert_eq!(offenses(&before).len(), 1, "{before}");
-                assert_correction(&EmptyLineBetweenDefs, &before, &after);
+                assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
             }
         }
     }
@@ -480,7 +540,7 @@ mod tests {
             EmptyLinesAroundModuleBody,
         };
         let cops: [&dyn Cop; 5] = [
-            &EmptyLineBetweenDefs,
+            &EmptyLineBetweenDefs::default(),
             &EmptyLines,
             &EmptyLinesAroundClassBody,
             &EmptyLinesAroundMethodBody,
@@ -536,5 +596,26 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn flags_choose_the_definitions() {
+        let found = |cop: &EmptyLineBetweenDefs, source: &str| {
+            crate::pipeline::lint_str_with(&[cop], source).len()
+        };
+        let one_liners = "def a; end\ndef b; end\n";
+        assert_eq!(found(&EmptyLineBetweenDefs::default(), one_liners), 0);
+        let strict = EmptyLineBetweenDefs {
+            check_adjacent_one_line_defs: true,
+            ..EmptyLineBetweenDefs::default()
+        };
+        assert_eq!(found(&strict, one_liners), 1);
+        let classes = "class A\nend\nclass B\nend\n";
+        assert_eq!(found(&EmptyLineBetweenDefs::default(), classes), 1);
+        let no_classes = EmptyLineBetweenDefs {
+            skip_classes: true,
+            ..EmptyLineBetweenDefs::default()
+        };
+        assert_eq!(found(&no_classes, classes), 0);
     }
 }

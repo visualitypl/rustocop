@@ -2188,8 +2188,14 @@ mod tests {
         f.record_encoding(&result);
         let mut found = Vec::new();
         assert!(
-            run_cops_with_corrections(&[&EmptyLineBetweenDefs], &result, &f, &mut found, false)
-                .is_empty()
+            run_cops_with_corrections(
+                &[&EmptyLineBetweenDefs::default()],
+                &result,
+                &f,
+                &mut found,
+                false
+            )
+            .is_empty()
         );
         assert_eq!(found.len(), 3999);
         assert!(f.literal_ranges.get().is_none());
@@ -2199,8 +2205,14 @@ mod tests {
         let pointer = cache.protected.as_ptr();
         found.clear();
         assert!(
-            run_cops_with_corrections(&[&EmptyLineBetweenDefs], &result, &f, &mut found, true)
-                .is_empty()
+            run_cops_with_corrections(
+                &[&EmptyLineBetweenDefs::default()],
+                &result,
+                &f,
+                &mut found,
+                true
+            )
+            .is_empty()
         );
         assert_eq!(found.len(), 3999);
         assert!(found.iter().all(|o| o.correction.is_some()));
