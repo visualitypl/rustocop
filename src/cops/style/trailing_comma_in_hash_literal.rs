@@ -1,16 +1,32 @@
-//! `Style/TrailingCommaInHashLiteral` — fixed `no_comma` for braced hashes.
+//! `Style/TrailingCommaInHashLiteral`, for braced hashes, with
+//! `EnforcedStyleForMultiline` (`no_comma` by default).
 
+use super::trailing_comma::{Kind, List, Style};
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct TrailingCommaInHashLiteral;
+#[derive(Default)]
+pub struct TrailingCommaInHashLiteral {
+    pub(super) style: Style,
+}
 impl Cop for TrailingCommaInHashLiteral {
     fn name(&self) -> &'static str {
         "Style/TrailingCommaInHashLiteral"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        &[Style::SETTING]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(TrailingCommaInHashLiteral {
+            style: Style::read(values, self.style),
+        }))
     }
     /// Upstream's Style/MutableConstant lists this cop as
     /// autocorrect-incompatible and runs first.
@@ -36,18 +52,16 @@ impl Cop for TrailingCommaInHashLiteral {
         let Some(hash) = node.as_hash_node() else {
             return;
         };
-        let Some(last) = hash.elements().iter().last() else {
-            return;
+        let close = hash.closing_loc().start_offset();
+        let list = List {
+            kind: Kind::Hash,
+            items: hash.elements().iter().collect(),
+            node: node.location().start_offset()..node.location().end_offset(),
+            end: close,
+            search_end: close,
+            selector_line: None,
         };
-        super::trailing_comma::check_literal(
-            self,
-            last,
-            hash.closing_loc().start_offset(),
-            cx,
-            file,
-            out,
-            "a hash",
-        );
+        super::trailing_comma::check(self, self.style, &list, cx, file, out);
     }
 }
 
@@ -61,7 +75,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == TrailingCommaInHashLiteral.name())
+            .filter(|o| o.cop == TrailingCommaInHashLiteral::default().name())
             .collect()
     }
 
@@ -91,7 +105,7 @@ mod tests {
                 found[0].message,
                 "Avoid comma after the last item of a hash."
             );
-            assert_correction(&TrailingCommaInHashLiteral, before, after);
+            assert_correction(&TrailingCommaInHashLiteral::default(), before, after);
         }
     }
 
@@ -142,7 +156,7 @@ mod tests {
                 "{a: <<~X.chomp # comment,\n,\nX\n}\n",
             ),
         ] {
-            assert_correction(&TrailingCommaInHashLiteral, before, after);
+            assert_correction(&TrailingCommaInHashLiteral::default(), before, after);
         }
     }
 }

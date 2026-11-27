@@ -1,18 +1,36 @@
-//! `Style/TrailingCommaInArguments` — fixed `no_comma` argument lists.
+//! `Style/TrailingCommaInArguments`, for parenthesized and index argument
+//! lists, with `EnforcedStyleForMultiline` (`no_comma` by default).
 
 use ruby_prism::Node;
 
+use super::trailing_comma::{Kind, List, Style};
 use crate::{
-    cops::{Cop, NodeContext},
-    offense::{Correction, Offense},
+    cops::{
+        Cop, NodeContext,
+        settings::{Setting, Values},
+    },
+    offense::Offense,
     source::SourceFile,
 };
 
-pub struct TrailingCommaInArguments;
+#[derive(Default)]
+pub struct TrailingCommaInArguments {
+    pub(super) style: Style,
+}
 
 impl Cop for TrailingCommaInArguments {
     fn name(&self) -> &'static str {
         "Style/TrailingCommaInArguments"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        &[Style::SETTING]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(TrailingCommaInArguments {
+            style: Style::read(values, self.style),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -26,79 +44,64 @@ impl Cop for TrailingCommaInArguments {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let (last, close) = if let Some(call) = node.as_call_node() {
+        // The arguments (a block pass last, as in the parser gem's `send`),
+        // the closing delimiter and the selector's line.
+        let (arguments, block, close, selector) = if let Some(call) = node.as_call_node() {
             // Setter syntax includes its RHS as the last argument, outside the
             // invocation delimiters. Explicit `.[]=(...)` is an ordinary call.
             if call.equal_loc().is_some() {
                 return;
             }
             (
+                call.arguments(),
                 call.block()
-                    .filter(|block| block.as_block_argument_node().is_some())
-                    .or_else(|| call.arguments()?.arguments().iter().last()),
+                    .filter(|block| block.as_block_argument_node().is_some()),
                 call.closing_loc(),
+                call.message_loc(),
             )
         } else if let Some(index) = node.as_index_operator_write_node() {
             (
-                index.arguments().and_then(|a| a.arguments().iter().last()),
+                index.arguments(),
+                index.block().map(|b| b.as_node()),
                 Some(index.closing_loc()),
+                Some(index.opening_loc()),
             )
         } else if let Some(index) = node.as_index_and_write_node() {
             (
-                index.arguments().and_then(|a| a.arguments().iter().last()),
+                index.arguments(),
+                index.block().map(|b| b.as_node()),
                 Some(index.closing_loc()),
+                Some(index.opening_loc()),
             )
         } else if let Some(index) = node.as_index_or_write_node() {
             (
-                index.arguments().and_then(|a| a.arguments().iter().last()),
+                index.arguments(),
+                index.block().map(|b| b.as_node()),
                 Some(index.closing_loc()),
+                Some(index.opening_loc()),
             )
         } else {
             // super/yield, arrays/hashes, definitions and assignment targets
             // are not invocation lists checked by this rule at the pin.
             return;
         };
-        let (Some(last), Some(close)) = (last, close) else {
+        let Some(close) = close else {
             return;
         };
-        let start = last.location().end_offset();
-        let end = close.start_offset();
-        // A cheap local probe keeps the token cache lazy for ordinary calls.
-        // This is only a candidate: heredoc text can begin with whitespace and
-        // a comma too. Only a main-parse code token can own the separator.
-        let Some(margin) = file.bytes.get(start..end) else {
-            return;
+        let mut items: Vec<Node<'pr>> = arguments
+            .map(|a| a.arguments().iter().collect())
+            .unwrap_or_default();
+        items.extend(block);
+        let start = node.location().start_offset();
+        let list = List {
+            kind: Kind::Arguments,
+            items,
+            node: start..close.end_offset(),
+            end: close.start_offset(),
+            search_end: close.start_offset(),
+            selector_line: Some(file.line_of(selector.map_or(start, |s| s.start_offset()))),
         };
-        let Some(relative) = margin.iter().position(|&b| !super::is_ruby_whitespace(b)) else {
-            return;
-        };
-        if margin[relative] != b',' {
-            return;
-        }
-        let offset = start + relative;
-        let Some(root) = cx.ancestors().next_back() else {
-            return;
-        };
-        // Shared with Layout: one bounded main-AST collection, then binary
-        // searches, never per-call reparsing or scans through argument bodies.
-        let tokens = file.punctuation(root);
-        let first = tokens.partition_point(|token| token.offset < offset);
-        if tokens.get(first).is_none_or(|token| token.offset != offset) {
-            return;
-        }
-        let (line, col) = file.line_col(offset);
-        out.push(Offense {
-            cop: self.name(),
-            severity: self.severity(),
-            message: "Avoid comma after the last parameter of a method call.".into(),
-            line,
-            col,
-            end_line: line,
-            correction: cx.corrections_requested().then(|| Correction {
-                range: offset..offset + 1,
-                replacement: String::new(),
-            }),
-        });
+        super::trailing_comma::check(self, self.style, &list, cx, file, out);
     }
 }
 
@@ -125,7 +128,7 @@ mod tests {
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (1, 8));
             crate::cops::testing::assert_correction(
-                &TrailingCommaInArguments,
+                &TrailingCommaInArguments::default(),
                 &source,
                 &source.replace("key,", "key"),
             );
@@ -146,21 +149,21 @@ mod tests {
                     let before = format!("{prefix}{open}{args}{close}\n");
                     let mut after = before.clone();
                     after.remove(after.rfind(',').unwrap());
-                    assert_correction(&TrailingCommaInArguments, &before, &after);
+                    assert_correction(&TrailingCommaInArguments::default(), &before, &after);
                 }
             }
             let before = format!(
                 "some_method{open}\n              a,\n              b,\n              c: 0,\n              d: 1,{close}\n"
             );
             let after = before.replace("d: 1,", "d: 1");
-            assert_correction(&TrailingCommaInArguments, &before, &after);
+            assert_correction(&TrailingCommaInArguments::default(), &before, &after);
             let found = offenses(&before);
             assert_eq!((found[0].line, found[0].col), (5, 19));
             let before = format!(
                 "some_method{open}\n  <<-LOREM.delete(\"\\n\"),\n    Something with a , in it\n  LOREM\n{close}\n"
             );
             let after = before.replace("delete(\"\\n\"),", "delete(\"\\n\")");
-            assert_correction(&TrailingCommaInArguments, &before, &after);
+            assert_correction(&TrailingCommaInArguments::default(), &before, &after);
             assert_eq!(
                 (offenses(&before)[0].line, offenses(&before)[0].col),
                 (2, 24)
@@ -172,7 +175,11 @@ mod tests {
     fn pinned_corrections_inside_heredoc_interpolations_not_hash_separator() {
         let before = "some_method(\n  bar: <<-BAR,\n    #{other_method(a, b,)} foo, bar\n  BAR\n  baz: <<-BAZ\n    #{third_method(c, d,)} foo, bar\n  BAZ\n)\n";
         let after = before.replace("a, b,)", "a, b)").replace("c, d,)", "c, d)");
-        crate::cops::testing::assert_correction(&TrailingCommaInArguments, before, &after);
+        crate::cops::testing::assert_correction(
+            &TrailingCommaInArguments::default(),
+            before,
+            &after,
+        );
         let found = offenses(before);
         assert_eq!(
             found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
@@ -251,7 +258,11 @@ mod tests {
             );
             let mut after = before.to_owned();
             after.remove(offset);
-            crate::cops::testing::assert_correction(&TrailingCommaInArguments, before, &after);
+            crate::cops::testing::assert_correction(
+                &TrailingCommaInArguments::default(),
+                before,
+                &after,
+            );
         }
     }
 
@@ -290,7 +301,8 @@ mod tests {
         // forwarding; compare the Rust parser and explicit Ruby 3.4 Prism mode.
         // The host Ruby runtime need not execute this syntax.
         let before = "def f(*, **, &); g(*, **, &); end\ndef relay(...); g(...,); end\nxs.map { sink(it,) }; xs.map { sink(_1,) }\nx = 1; sink(x:,)\nsink(\"café#{x}\",)\n";
-        let found = crate::cops::testing::correction_offenses(&TrailingCommaInArguments, before);
+        let found =
+            crate::cops::testing::correction_offenses(&TrailingCommaInArguments::default(), before);
         assert_eq!(found.len(), 5);
         let applied = crate::corrections::apply(before.as_bytes(), &found).unwrap();
         let original = ruby_prism::parse(before.as_bytes());

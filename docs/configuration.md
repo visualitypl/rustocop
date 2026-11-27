@@ -157,6 +157,19 @@ and inside empty braces of `Layout/SpaceInsideBlockBraces` and
 `Layout/SpaceInsideHashLiteralBraces`: `"no_space"` (the default) or
 `"space"`.
 
+### `enforced_style_for_multiline`
+
+The `EnforcedStyleForMultiline` of `Style/TrailingCommaInArguments`,
+`Style/TrailingCommaInArrayLiteral` and `Style/TrailingCommaInHashLiteral`,
+for a comma after the last argument, element or pair:
+
+- `"no_comma"` (the default): never.
+- `"comma"`: when each item of a multi-line list is on its own line.
+- `"consistent_comma"`: in every multi-line list (but not after the
+  arguments of a call that end on the line of its method name).
+- `"diff_comma"`: in a multi-line list whose last item is followed by a line
+  break.
+
 ### `allow_multiple_return_values` and `allow_as_expression_separator`
 
 `true` or `false` (the default). `Style/RedundantReturn` accepts a `return`

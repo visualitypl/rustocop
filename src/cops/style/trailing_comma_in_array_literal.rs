@@ -1,17 +1,33 @@
-//! `Style/TrailingCommaInArrayLiteral` — fixed `no_comma` for bracketed arrays.
+//! `Style/TrailingCommaInArrayLiteral`, for bracketed arrays, with
+//! `EnforcedStyleForMultiline` (`no_comma` by default).
 
+use super::trailing_comma::{Kind, List, Style};
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct TrailingCommaInArrayLiteral;
+#[derive(Default)]
+pub struct TrailingCommaInArrayLiteral {
+    pub(super) style: Style,
+}
 
 impl Cop for TrailingCommaInArrayLiteral {
     fn name(&self) -> &'static str {
         "Style/TrailingCommaInArrayLiteral"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        &[Style::SETTING]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(TrailingCommaInArrayLiteral {
+            style: Style::read(values, self.style),
+        }))
     }
     /// Upstream's Style/MutableConstant lists this cop as
     /// autocorrect-incompatible and runs first.
@@ -43,19 +59,18 @@ impl Cop for TrailingCommaInArrayLiteral {
         {
             return;
         }
-        let (Some(last), Some(close)) = (array.elements().iter().last(), array.closing_loc())
-        else {
+        let Some(close) = array.closing_loc() else {
             return;
         };
-        super::trailing_comma::check_literal(
-            self,
-            last,
-            close.start_offset(),
-            cx,
-            file,
-            out,
-            "an array",
-        );
+        let list = List {
+            kind: Kind::Array,
+            items: array.elements().iter().collect(),
+            node: node.location().start_offset()..node.location().end_offset(),
+            end: close.start_offset(),
+            search_end: close.start_offset(),
+            selector_line: None,
+        };
+        super::trailing_comma::check(self, self.style, &list, cx, file, out);
     }
 }
 
@@ -70,7 +85,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == TrailingCommaInArrayLiteral.name())
+            .filter(|o| o.cop == TrailingCommaInArrayLiteral::default().name())
             .collect()
     }
 
@@ -106,7 +121,7 @@ mod tests {
                 found[0].message,
                 "Avoid comma after the last item of an array."
             );
-            assert_correction(&TrailingCommaInArrayLiteral, before, after);
+            assert_correction(&TrailingCommaInArrayLiteral::default(), before, after);
         }
     }
 
@@ -157,7 +172,7 @@ mod tests {
             ("[<<~X,]\n, #{[1,]}\nX\n", "[<<~X]\n, #{[1]}\nX\n"),
             ("[1 , # comment\n]\n", "[1  # comment\n]\n"),
         ] {
-            assert_correction(&TrailingCommaInArrayLiteral, before, after);
+            assert_correction(&TrailingCommaInArrayLiteral::default(), before, after);
         }
     }
 }
