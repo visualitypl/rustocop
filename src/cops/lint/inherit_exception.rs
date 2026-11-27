@@ -2,9 +2,9 @@
 //! (`class C < Exception`, `Class.new(Exception)`): a bare `rescue` only
 //! handles `StandardError` and its subclasses.
 //!
-//! Matches RuboCop's semantics with its default `EnforcedStyle:
-//! standard_error`, fixed in rustocop, and without its optional project
-//! index (indirect inheritance is not detected). A bare `Exception`
+//! Matches RuboCop's semantics without its optional project index (indirect
+//! inheritance is not detected). `enforced_style` names the class to inherit
+//! from instead: `standard_error` (the default) or `runtime_error`. A bare `Exception`
 //! superclass is accepted when an earlier statement of the same body defines
 //! a class or module named `Exception` (the superclass then resolves to that
 //! one); `::Exception` never is. `Class.new` takes the constant as its only
@@ -13,17 +13,39 @@
 use ruby_prism::{ClassNode, Node};
 
 use crate::{
-    cops::{Cop, NodeContext, ast::const_name},
+    cops::{
+        Cop, NodeContext,
+        ast::const_name,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
 /// The `Lint/InheritException` cop.
-pub struct InheritException;
+#[derive(Default)]
+pub struct InheritException {
+    /// `enforced_style = "runtime_error"`.
+    runtime_error: bool,
+}
 
 impl Cop for InheritException {
     fn name(&self) -> &'static str {
         "Lint/InheritException"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["standard_error", "runtime_error"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(InheritException {
+            runtime_error: values
+                .choice("enforced_style")
+                .map_or(self.runtime_error, |style| style == "runtime_error"),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -45,16 +67,21 @@ impl Cop for InheritException {
             return;
         };
         let (line, col) = file.reference_line_col(location.start_offset());
+        let prefer = if self.runtime_error {
+            "RuntimeError"
+        } else {
+            "StandardError"
+        };
         out.push(Offense {
             correction: cx
                 .corrections_requested()
                 .then(|| crate::offense::Correction {
                     range: location.start_offset()..location.end_offset(),
-                    replacement: "StandardError".into(),
+                    replacement: prefer.into(),
                 }),
             cop: self.name(),
             severity: self.severity(),
-            message: "Inherit from `StandardError` instead of `Exception`.".to_string(),
+            message: format!("Inherit from `{prefer}` instead of `Exception`."),
             line,
             end_line: file.last_line_of(location),
             col,
@@ -286,5 +313,22 @@ end
         ] {
             assert!(offenses(source).is_empty(), "should not flag {source:?}");
         }
+    }
+
+    #[test]
+    fn runtime_error_style_prefers_runtime_error() {
+        let cop = InheritException {
+            runtime_error: true,
+        };
+        let found = crate::cops::testing::correction_offenses(&cop, "class C < Exception; end\n");
+        assert_eq!(
+            found[0].message,
+            "Inherit from `RuntimeError` instead of `Exception`."
+        );
+        crate::cops::testing::assert_correction(
+            &cop,
+            "class C < Exception; end\nClass.new(::Exception)\n",
+            "class C < RuntimeError; end\nClass.new(RuntimeError)\n",
+        );
     }
 }

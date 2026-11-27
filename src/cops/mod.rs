@@ -599,7 +599,7 @@ impl Registry {
                 Box::new(lint::RescueException),
                 Box::new(lint::SuppressedException),
                 Box::new(lint::RaiseException),
-                Box::new(lint::InheritException),
+                Box::new(lint::InheritException::default()),
                 Box::new(lint::NestedMethodDefinition),
                 Box::new(lint::DeprecatedClassMethods),
                 Box::new(lint::OutOfRangeRegexpRef),

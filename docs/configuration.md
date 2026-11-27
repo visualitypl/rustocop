@@ -130,6 +130,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/FrozenStringLiteralComment`: `"always"` (the default), the comment
   is set to `true` or `false`; `"always_true"`, it is set to `true`; or
   `"never"`, there is none.
+- `Lint/InheritException`: `"standard_error"` (the default) or
+  `"runtime_error"`, the class to inherit from instead of `Exception`.
 - `Style/EmptyMethod`: `"compact"` (the default) puts an empty method on one
   line (`def foo; end`); `"expanded"` puts its `end` on the next line.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
