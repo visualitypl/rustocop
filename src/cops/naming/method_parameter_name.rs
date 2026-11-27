@@ -171,7 +171,7 @@ impl Cop for MethodParameterName {
 }
 
 /// The name of a named parameter; `None` for anonymous ones (`*`, `**`,
-/// `&`), `...`, `**nil` and destructuring (see [`destructured_problem`]).
+/// `&`), `...`, `**nil` and destructuring (see `MethodParameterName::destructured_problem`).
 pub(super) fn parameter_name<'pr>(parameter: &Node<'pr>) -> Option<&'pr [u8]> {
     let name = match parameter {
         Node::RequiredParameterNode { .. } => parameter.as_required_parameter_node()?.name(),
