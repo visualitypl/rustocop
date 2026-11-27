@@ -28,6 +28,9 @@ pub struct IndentationWidth {
     /// Layout/AccessModifierIndentation's `outdent` style, enabled or not: a
     /// leading access modifier is not checked.
     outdent_access_modifiers: bool,
+    /// Layout/DefEndAlignment's `def` style, enabled or not: a definition
+    /// after a modifier is its own base.
+    def_end_align_def: bool,
 }
 
 impl Cop for IndentationWidth {
@@ -44,6 +47,7 @@ impl Cop for IndentationWidth {
             end_align_with: companions.end_align_with,
             indented_internal_methods: companions.indented_internal_methods,
             outdent_access_modifiers: companions.outdent_access_modifiers,
+            def_end_align_def: companions.def_end_align_def,
         }))
     }
 
@@ -500,9 +504,11 @@ fn checks<'pr>(
             let mut base = n.def_keyword_loc().start_offset();
             // An adjacent modifier is a receiverless call with exactly one
             // argument, the definition (parentheses are allowed). Once found,
-            // start_of_line uses its outermost enclosing send as the base.
+            // start_of_line uses its outermost enclosing send as the base;
+            // DefEndAlignment's `def` style keeps the definition.
             let mut ancestors = cx.ancestors();
-            if let Some(args) = ancestors.next().and_then(Node::as_arguments_node)
+            if !cop.def_end_align_def
+                && let Some(args) = ancestors.next().and_then(Node::as_arguments_node)
                 && args.arguments().len() == 1
                 && let Some(call) = ancestors.next().and_then(Node::as_call_node)
                 && call.receiver().is_none()

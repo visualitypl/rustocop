@@ -1,20 +1,45 @@
 //! `Layout/DefEndAlignment` — align the `end` of a method definition with the
-//! start of its line (fixed `EnforcedStyleAlignWith: start_of_line`).
+//! start of its line (`enforced_style_align_with = "start_of_line"`, the
+//! default), or with `def` (`"def"`) also after a modifier such as
+//! `private`.
 
 use ruby_prism::{CallNode, Node};
 
 use super::alignment::{display_column, misaligned_end};
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
-pub struct DefEndAlignment;
+#[derive(Default)]
+pub struct DefEndAlignment {
+    /// `enforced_style_align_with = "def"`.
+    with_def: bool,
+}
 
 impl Cop for DefEndAlignment {
     fn name(&self) -> &'static str {
         "Layout/DefEndAlignment"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ALIGN_WITH: Setting = Setting {
+            name: "enforced_style_align_with",
+            kind: Kind::Choice(&["start_of_line", "def"]),
+        };
+        &[ALIGN_WITH]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(DefEndAlignment {
+            with_def: values
+                .choice("enforced_style_align_with")
+                .map_or(self.with_def, |style| style == "def"),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -50,8 +75,8 @@ impl Cop for DefEndAlignment {
             {
                 return;
             }
-            Some(outer) => outer.location().start_offset()..keyword.end_offset(),
-            None => keyword.start_offset()..keyword.end_offset(),
+            Some(outer) if !self.with_def => outer.location().start_offset()..keyword.end_offset(),
+            _ => keyword.start_offset()..keyword.end_offset(),
         };
         let Some(message) = misaligned_end(file, &anchor, end.start_offset()) else {
             return;
@@ -60,11 +85,16 @@ impl Cop for DefEndAlignment {
         // That is the reported anchor except for nested modifiers or a def
         // passed to an ordinary call, where the upstream edit would not
         // converge; those keep the finding without an edit.
-        let target = chain
-            .first()
-            .map(|call| call.location().start_offset())
-            .or_else(|| parent_send_start(node, cx))
-            .unwrap_or(node.location().start_offset());
+        // In the `def` style, with the definition itself.
+        let target = if self.with_def {
+            node.location().start_offset()
+        } else {
+            chain
+                .first()
+                .map(|call| call.location().start_offset())
+                .or_else(|| parent_send_start(node, cx))
+                .unwrap_or(node.location().start_offset())
+        };
         let (line, col) = file.line_col(end.start_offset());
         let correction = (cx.corrections_requested()
             && file.line_col(target).1 == file.line_col(anchor.start).1)
@@ -182,7 +212,7 @@ mod tests {
                 found[0].message,
                 "`end` at 2, 2 is not aligned with `def` at 1, 0."
             );
-            assert_correction(&DefEndAlignment, before, after);
+            assert_correction(&DefEndAlignment::default(), before, after);
         }
     }
 
@@ -217,7 +247,11 @@ mod tests {
                     "`end` at 2, 4 is not aligned with `foo def` at 1, 0.".into()
                 )]
             );
-            assert_correction(&DefEndAlignment, before, &before.replace("    end", "end"));
+            assert_correction(
+                &DefEndAlignment::default(),
+                before,
+                &before.replace("    end", "end"),
+            );
         }
         let before = "foo def a\n  a1\nend\n\nfoo def b\n      b1\n    end\n";
         assert_eq!(
@@ -229,7 +263,7 @@ mod tests {
             )]
         );
         assert_correction(
-            &DefEndAlignment,
+            &DefEndAlignment::default(),
             before,
             "foo def a\n  a1\nend\n\nfoo def b\n      b1\nend\n",
         );
@@ -244,7 +278,7 @@ mod tests {
             )]
         );
         assert_correction(
-            &DefEndAlignment,
+            &DefEndAlignment::default(),
             before,
             "foo def a\n  a1\nend\nfoo def b\n      b1\nend\n",
         );
@@ -288,5 +322,37 @@ mod tests {
                 found[0].message
             );
         }
+    }
+
+    #[test]
+    fn def_style_aligns_end_with_def() {
+        let cop = DefEndAlignment { with_def: true };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(
+            found("private def foo\n        end\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(
+                "private def foo
+end
+"
+            ),
+            ["`end` at 2, 0 is not aligned with `def` at 1, 8."]
+        );
+        crate::cops::testing::assert_correction(
+            &cop,
+            "private def foo
+end
+",
+            "private def foo
+        end
+",
+        );
     }
 }

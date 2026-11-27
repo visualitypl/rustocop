@@ -311,6 +311,9 @@ pub struct Companions {
     /// Layout/AccessModifierIndentation's `enforced_style` is `outdent`,
     /// enabled or not, for IndentationWidth.
     pub outdent_access_modifiers: bool,
+    /// Layout/DefEndAlignment's `enforced_style_align_with` is `def`,
+    /// enabled or not, for IndentationWidth.
+    pub def_end_align_def: bool,
     /// Style/TernaryParentheses is enabled and requires parentheses
     /// (`require_parentheses` or `require_parentheses_when_complex`):
     /// RedundantParentheses accepts them on a ternary.
@@ -970,8 +973,8 @@ impl Registry {
                 Box::new(layout::HashAlignment::default()),
                 Box::new(layout::ParameterAlignment::default()),
                 Box::new(layout::FirstParameterIndentation),
-                Box::new(layout::BeginEndAlignment),
-                Box::new(layout::DefEndAlignment),
+                Box::new(layout::BeginEndAlignment::default()),
+                Box::new(layout::DefEndAlignment::default()),
                 Box::new(layout::BlockAlignment),
                 Box::new(layout::ClosingParenthesisIndentation),
                 Box::new(layout::FirstArgumentIndentation::default()),

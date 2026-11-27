@@ -177,6 +177,12 @@ default), `"variable"` or `"start_of_line"`. As in RuboCop,
 `Style/ConditionalAssignment` follow it, even while `Layout/EndAlignment` is
 disabled.
 
+`Layout/BeginEndAlignment` and `Layout/DefEndAlignment` take the same key:
+`"start_of_line"` (the default) aligns the `end` with the start of the
+line, `"begin"` and `"def"` with the keyword, also after a modifier such as
+`private def`. As in RuboCop, `Layout/IndentationWidth` then indents the body
+of such a definition from `def`, enabled or not.
+
 ### `enforced_style_for_empty_brackets` and `enforced_style_for_empty_braces`
 
 The spacing inside empty brackets of `Layout/SpaceInsideArrayLiteralBrackets`

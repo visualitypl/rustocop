@@ -1,20 +1,44 @@
 //! `Layout/BeginEndAlignment` — align the `end` of `begin` with the start of
-//! the line holding `begin` (fixed `EnforcedStyleAlignWith: start_of_line`).
+//! the line holding `begin` (`enforced_style_align_with = "start_of_line"`,
+//! the default) or with `begin` itself (`"begin"`).
 
 use ruby_prism::Node;
 
 use super::alignment::{display_column, misaligned_end, start_line_range};
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
-pub struct BeginEndAlignment;
+#[derive(Default)]
+pub struct BeginEndAlignment {
+    /// `enforced_style_align_with = "begin"`.
+    with_begin: bool,
+}
 
 impl Cop for BeginEndAlignment {
     fn name(&self) -> &'static str {
         "Layout/BeginEndAlignment"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ALIGN_WITH: Setting = Setting {
+            name: "enforced_style_align_with",
+            kind: Kind::Choice(&["start_of_line", "begin"]),
+        };
+        &[ALIGN_WITH]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(BeginEndAlignment {
+            with_begin: values
+                .choice("enforced_style_align_with")
+                .map_or(self.with_begin, |style| style == "begin"),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -41,7 +65,11 @@ impl Cop for BeginEndAlignment {
         else {
             return;
         };
-        let anchor = start_line_range(file, keyword.start_offset());
+        let anchor = if self.with_begin {
+            keyword.start_offset()..keyword.end_offset()
+        } else {
+            start_line_range(file, keyword.start_offset())
+        };
         let Some(message) = misaligned_end(file, &anchor, end.start_offset()) else {
             return;
         };
@@ -113,7 +141,7 @@ mod tests {
             found[0].message,
             "`end` at 2, 2 is not aligned with `begin` at 1, 0."
         );
-        assert_correction(&BeginEndAlignment, before, "begin\nend\n");
+        assert_correction(&BeginEndAlignment::default(), before, "begin\nend\n");
         // misaligned "var << begin\n       end"
         let before = "var << begin\n       end\n";
         assert_eq!(
@@ -124,7 +152,7 @@ mod tests {
                 "`end` at 2, 7 is not aligned with `var << begin` at 1, 0.".into()
             )]
         );
-        assert_correction(&BeginEndAlignment, before, "var << begin\nend\n");
+        assert_correction(&BeginEndAlignment::default(), before, "var << begin\nend\n");
     }
 
     #[test]
@@ -140,7 +168,7 @@ mod tests {
                 "`end` at 2, 8 is not aligned with `puts 1; begin` at 1, 0.".into()
             )]
         );
-        assert_correction(&BeginEndAlignment, before, "puts 1; begin \nend");
+        assert_correction(&BeginEndAlignment::default(), before, "puts 1; begin \nend");
     }
 
     #[test]
@@ -189,7 +217,7 @@ mod tests {
                 (found[0].line, found[0].col, found[0].message.as_str()),
                 expected
             );
-            assert_correction(&BeginEndAlignment, before, after);
+            assert_correction(&BeginEndAlignment::default(), before, after);
             assert!(offenses(after).is_empty(), "{after}");
         }
     }
@@ -219,9 +247,49 @@ mod tests {
                     format!("begin\n  end # {prefix}:disable {target}\n"),
                 ] {
                     assert!(offenses(&source).is_empty(), "{source}");
-                    assert!(correction_offenses(&BeginEndAlignment, &source).is_empty());
+                    assert!(correction_offenses(&BeginEndAlignment::default(), &source).is_empty());
                 }
             }
         }
+    }
+
+    #[test]
+    fn begin_style_aligns_end_with_begin() {
+        let cop = BeginEndAlignment { with_begin: true };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(
+            found(
+                "x = begin
+      a
+    end
+"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(
+                "x = begin
+  a
+end
+"
+            ),
+            ["`end` at 3, 0 is not aligned with `begin` at 1, 4."]
+        );
+        assert_correction(
+            &cop,
+            "x = begin
+  a
+end
+",
+            "x = begin
+  a
+    end
+",
+        );
     }
 }

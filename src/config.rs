@@ -404,6 +404,10 @@ impl ResolvedConfig {
                 .get("Layout/IndentationConsistency")
                 .and_then(|values| values.choice("enforced_style"))
                 == Some("indented_internal_methods"),
+            def_end_align_def: settings
+                .get("Layout/DefEndAlignment")
+                .and_then(|values| values.choice("enforced_style_align_with"))
+                == Some("def"),
             outdent_access_modifiers: settings
                 .get("Layout/AccessModifierIndentation")
                 .and_then(|values| values.choice("enforced_style"))
