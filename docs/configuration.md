@@ -202,6 +202,17 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   `ignore_empty_methods` (`true`) and `ignore_not_implemented_methods`
   (`true`, a body that raises `NotImplementedError`).
 
+### `enforced_shorthand_syntax`
+
+The `EnforcedShorthandSyntax` of `Style/HashSyntax`: `"either"` (the default)
+accepts `{ a: }` and `{ a: a }`, `"always"` omits a value that repeats its key,
+`"never"` writes every value, `"consistent"` omits every value of a hash when
+all of them can be omitted and writes them all otherwise, and
+`"either_consistent"` only keeps a hash from mixing the two forms. As in
+RuboCop, a correction that omits a value wraps the arguments of a call
+without parentheses in them where the next line could otherwise continue the
+call, and no value is omitted in a hash that hash rockets are enforced for.
+
 ### `enforced_hash_rocket_style`, `enforced_colon_style` and `enforced_last_argument_hash_style`
 
 The alignment of `Layout/HashAlignment`, for pairs with `=>` and with a

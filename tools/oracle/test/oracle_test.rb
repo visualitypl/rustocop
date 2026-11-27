@@ -3074,9 +3074,10 @@ class ConfigMismatchTest < Minitest::Test
   end
 
   def test_missing_source_does_not_make_source_sensitive_settings_irrelevant
-    config = { 'Style/HashSyntax' => DEFAULTS['Style/HashSyntax'].merge('EnforcedShorthandSyntax' => 'always') }
-    assert_equal ['Style/HashSyntax EnforcedShorthandSyntax="always"'],
-                 mismatch('Style/HashSyntax', config, nil).first
+    config = { 'Naming/MethodParameterName' =>
+                 DEFAULTS['Naming/MethodParameterName'].merge('AllowNamesEndingInNumbers' => false) }
+    assert_equal ['Naming/MethodParameterName AllowNamesEndingInNumbers=false'],
+                 mismatch('Naming/MethodParameterName', config, nil).first
   end
 
   def test_default_configuration_matches
@@ -3186,22 +3187,17 @@ class ConfigMismatchTest < Minitest::Test
 
   def test_fallbacks_stand_in_for_missing_keys
     config = { "Style/HashSyntax" => DEFAULTS["Style/HashSyntax"].reject { |k, _| k == "EnforcedShorthandSyntax" } }
-    assert_equal ['Style/HashSyntax EnforcedShorthandSyntax="always"'],
-                 mismatch("Style/HashSyntax", config, "{ a: a }\n").first
+    reason, toml = mismatch("Style/HashSyntax", config, "{ a: a }\n")
+    assert_nil reason
+    assert_equal "always", toml.dig("Style/HashSyntax", "enforced_shorthand_syntax")
   end
 
-  def test_shorthand_syntax_only_counts_for_hashes_with_omitted_or_omittable_values
-    config = { "Style/HashSyntax" => DEFAULTS["Style/HashSyntax"] }
-    %w[always never consistent either_consistent].each do |style|
-      config["Style/HashSyntax"] = DEFAULTS["Style/HashSyntax"].merge("EnforcedShorthandSyntax" => style)
-      ["x = { :a => 0, :b => 2 }\n", "{ a: b, \"c\": c }\n", "f(a: a.b, c: c?)\n",
-       "x = {a: 1\n"].each do |source|
-        assert_nil mismatch("Style/HashSyntax", config, source).first, "#{style}: #{source}"
-      end
-      ["{ a: a }\n", "f(a:)\n", "f a:\n", "{ a:a, b: 1 }\n", "a = 1\nf(a: a)\n"].each do |source|
-        assert_equal ["Style/HashSyntax EnforcedShorthandSyntax=#{style.inspect}"],
-                     mismatch("Style/HashSyntax", config, source).first, "#{style}: #{source}"
-      end
+  def test_every_shorthand_syntax_is_written
+    %w[always never either consistent either_consistent].each do |style|
+      config = { "Style/HashSyntax" => DEFAULTS["Style/HashSyntax"].merge("EnforcedShorthandSyntax" => style) }
+      reason, toml = mismatch("Style/HashSyntax", config, "{ a: a }\n")
+      assert_nil reason, style
+      assert_equal style, toml.dig("Style/HashSyntax", "enforced_shorthand_syntax")
     end
   end
 

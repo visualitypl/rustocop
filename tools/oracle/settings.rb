@@ -109,40 +109,6 @@ module Oracle
     end
   end
 
-  # Source with a hash pair whose value is omitted (`{ a: }`) or could be
-  # (`{ a: a }`): the only pairs Style/HashSyntax's EnforcedShorthandSyntax
-  # styles disagree on (RuboCop's HashShorthandSyntax mixin). Parsed with
-  # Prism, which RuboCop's runtime gems include; a snippet with syntax errors
-  # is judged by what Prism recovers.
-  module HashShorthandCandidate
-    class << self
-      def match?(source)
-        require "prism"
-        candidate?(Prism.parse(source).value)
-      end
-
-      private
-
-      def candidate?(node)
-        return true if node.is_a?(Prism::AssocNode) && shorthand_pair?(node)
-
-        node.compact_child_nodes.any? { |child| candidate?(child) }
-      end
-
-      def shorthand_pair?(pair)
-        key = pair.key
-        value = pair.value
-        return false unless key.is_a?(Prism::SymbolNode) && key.opening_loc.nil?
-        return true if value.is_a?(Prism::ImplicitNode)
-
-        identifier = value.is_a?(Prism::LocalVariableReadNode) ||
-                     (value.is_a?(Prism::CallNode) && value.receiver.nil? &&
-                      value.arguments.nil? && value.block.nil? && value.opening_loc.nil?)
-        identifier && value.slice == key.unescaped
-      end
-    end
-  end
-
   # YodaExpression's specs use only * and +. Run every source that does not
   # invoke an operator from the symmetric difference; retain the one genuine
   # alternate-operator example as a counted config skip. Strings/comments do not
@@ -973,9 +939,6 @@ module Oracle
     },
     "Naming/MethodParameterName" => {
       "AllowNamesEndingInNumbers" => Relevant.new(true, /[[:alpha:]_]\d+\b/)
-    },
-    "Style/HashSyntax" => {
-      "EnforcedShorthandSyntax" => Relevant.new("either", HashShorthandCandidate)
     },
     'Style/AndOr' => { 'EnforcedStyle' => Relevant.new('conditionals', AndOrUnconditional) },
     'Style/CaseEquality' => {

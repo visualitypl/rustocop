@@ -405,7 +405,7 @@ mod tests {
              AllCops:\n  NewCops: enable\n  TargetRubyVersion: 4.0\n  Exclude:\n    - 'bin/**/*'\n    - ./tmp/*\n    - !ruby/regexp /_pb\\.rb$/\n\
              Style:\n  Enabled: false\n  Exclude: ['a.rb']\n\
              Style/StringLiterals:\n  Enabled: true\n  EnforcedStyle: single_quotes\n\
-             Style/HashSyntax:\n  EnforcedStyle: hash_rockets\n  EnforcedShorthandSyntax: always\n  AutoCorrect: contextual\n\
+             Style/HashSyntax:\n  EnforcedStyle: hash_rockets\n  UseHashRocketsWithSymbolValues: true\n  AutoCorrect: contextual\n\
              Layout/LineLength:\n  AutoCorrect: disabled\n  Max: 100\n  Exclude:\n    - \"spec/**/*\"\n  AllowedPatterns:\n    - !ruby/regexp /\\A +(it|describe) [\"']/i\n    - '^\\s*#'\n    - '(?<=a)b'\n\
              Metrics/MethodLength:\n  Max: 20\n  Enabled: pending\n\
              Rails/Output:\n  Enabled: false\n\
@@ -449,7 +449,7 @@ mod tests {
                 "AllCops: Exclude `/_pb\\.rb$/`",
                 "Layout/LineLength: AllowedPatterns `(?<=a)b`",
                 "Style: Exclude",
-                "Style/HashSyntax: EnforcedShorthandSyntax",
+                "Style/HashSyntax: UseHashRocketsWithSymbolValues",
                 "not rustocop cops or departments: Rails/Output",
             ]
         );
@@ -610,13 +610,13 @@ mod tests {
         let import = import_files(&[(
             ".rubocop.yml",
             "inherit_gem:\n  standard: config/base.yml\n\
-             Style/HashSyntax:\n  EnforcedShorthandSyntax: always\n",
+             Style/HashSyntax:\n  UseHashRocketsWithSymbolValues: true\n",
         )])
         .unwrap();
         assert_eq!(import.toml, "");
         assert_eq!(
             import.dropped,
-            ["inherit_gem", "Style/HashSyntax: EnforcedShorthandSyntax"]
+            ["inherit_gem", "Style/HashSyntax: UseHashRocketsWithSymbolValues"]
         );
         // RuboCop's own defaults are single quotes; rustocop's are double.
         assert_eq!(
