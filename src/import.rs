@@ -216,6 +216,9 @@ fn carry_over(
         (Kind::Count, Yaml::Integer(count)) if count > 0 => {
             let _ = writeln!(lines, "{name} = {count}");
         }
+        (Kind::Size, Yaml::Integer(size)) if size >= 0 => {
+            let _ = writeln!(lines, "{name} = {size}");
+        }
         (Kind::Choice(choices), Yaml::String(choice)) if choices.contains(&choice.as_str()) => {
             let _ = writeln!(lines, "{name} = \"{choice}\"");
         }
@@ -509,6 +512,33 @@ mod tests {
         assert_eq!(
             import.dropped,
             ["Style: Include", "Style/HashSyntax: Include"]
+        );
+    }
+
+    #[test]
+    fn a_size_of_zero_is_carried_over() {
+        let import = import_files(&[(
+            ".rubocop.yml",
+            "Style/WordArray:\n  MinSize: 0\nStyle/SymbolArray:\n  MinSize: -1\n",
+        )])
+        .unwrap();
+        assert!(
+            import
+                .toml
+                .contains("[cops.\"Style/WordArray\"]\nmin_size = 0\n"),
+            "{}",
+            import.toml
+        );
+        assert!(
+            import
+                .dropped
+                .contains(&"Style/SymbolArray: MinSize".to_owned())
+        );
+        let raw: RawConfig = toml::from_str(&import.toml).unwrap();
+        let config = ResolvedConfig::resolve(raw, None, &Registry::new()).unwrap();
+        assert_eq!(
+            config.settings["Style/WordArray"].count("min_size"),
+            Some(0)
         );
     }
 

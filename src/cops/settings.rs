@@ -27,6 +27,8 @@ pub struct Setting {
 pub enum Kind {
     /// A whole number of at least 1.
     Count,
+    /// A whole number, 0 or more, read as a [`Kind::Count`] value.
+    Size,
     /// One of these strings.
     Choice(&'static [&'static str]),
     /// One of these strings ([`Value::Choice`]), or a list of them
@@ -74,6 +76,11 @@ impl Setting {
                 _ => bail!("`{name}` for `{cop}` must be at least 1"),
             },
             (Kind::Count, _) => bail!("`{name}` for `{cop}` must be a whole number"),
+            (Kind::Size, toml::Value::Integer(size)) => match usize::try_from(*size) {
+                Ok(size) => Ok(Value::Count(size)),
+                _ => bail!("`{name}` for `{cop}` must be at least 0"),
+            },
+            (Kind::Size, _) => bail!("`{name}` for `{cop}` must be a whole number"),
             (Kind::Choice(choices), toml::Value::String(text)) => {
                 if let Some(choice) = choices.iter().find(|choice| *choice == text) {
                     return Ok(Value::Choice(choice));
@@ -210,6 +217,7 @@ mod tests {
     #[test]
     fn a_value_is_read_as_the_kind_of_its_setting() {
         assert_eq!(parse(Kind::Count, "7").unwrap().count("key"), Some(7));
+        assert_eq!(parse(Kind::Size, "0").unwrap().count("key"), Some(0));
         let choice = Kind::Choice(&["one", "two"]);
         assert_eq!(parse(choice, "'two'").unwrap().choice("key"), Some("two"));
         assert_eq!(parse(Kind::Flag, "true").unwrap().flag("key"), Some(true));
@@ -223,6 +231,7 @@ mod tests {
         for (kind, toml, message) in [
             (Kind::Count, "0", "`key` for `Dept/Cop` must be at least 1"),
             (Kind::Count, "-1", "`key` for `Dept/Cop` must be at least 1"),
+            (Kind::Size, "-1", "`key` for `Dept/Cop` must be at least 0"),
             (
                 Kind::Count,
                 "'7'",

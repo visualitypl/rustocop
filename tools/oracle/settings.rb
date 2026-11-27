@@ -334,19 +334,6 @@ module Oracle
     end
   end
 
-  # WordArray/SymbolArray MinSize only gates nonempty bracket arrays of static
-  # strings/symbols; delimiter preferences affect spelling, never detection.
-  module WordArrayMinimum
-    def self.equivalent?(value, source, element_type = :str)
-      return false unless value.is_a?(Integer) && value >= 0 && source
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      !ast || ast.each_node(:array).all? do |node|
-        next true unless node.square_brackets? && !node.values.empty? && node.values.all? { |value| value.type == element_type }
-        (node.values.size < value) == (node.values.size < 2)
-      end
-    end
-  end
-
   # PercentLiteralDelimiters specs override the default for all literal types.
   # Keep examples whose actual types retain the fixed delimiter policy, including
   # nested literals in interpolation; never let comment/string text select types.
@@ -1204,10 +1191,6 @@ module Oracle
           end
           if cop == 'Style/RescueModifier' && values['Exclude'].is_a?(Array)
             toml[section] = (toml[section] || {}).merge('exclude' => values['Exclude'])
-          end
-          if ['Style/WordArray', 'Style/SymbolArray'].include?(cop) &&
-             WordArrayMinimum.equivalent?(values['MinSize'], source, cop == 'Style/SymbolArray' ? :sym : :str)
-            values = values.merge('MinSize' => 2)
           end
           if cop == 'Style/FormatStringToken' &&
              FormatTokenThreshold.equivalent?(values['MaxUnannotatedPlaceholdersAllowed'], source)

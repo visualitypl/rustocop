@@ -13,6 +13,7 @@ fn main() {
         for setting in cop.settings().iter().filter(|_| settings) {
             let kind = match setting.kind {
                 Kind::Count => "count".to_owned(),
+                Kind::Size => "size".to_owned(),
                 Kind::Choice(choices) => format!("choice\t{}", choices.join(",")),
                 Kind::Choices(choices) => format!("choices\t{}", choices.join(",")),
                 Kind::Patterns => "patterns".to_owned(),

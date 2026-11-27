@@ -1664,21 +1664,23 @@ class SymbolProcSettingsTest < Minitest::Test
 end
 
 class SymbolArraySettingsTest < Minitest::Test
-  def test_symbol_threshold_is_source_relevant_and_delimiters_are_detection_inert
+  def test_symbol_settings_are_declared_and_delimiters_are_detection_inert
     cop = 'Style/SymbolArray'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     config = { cop => { 'MinSize' => 0, 'EnforcedStyle' => 'percent' }, 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()' } } }
-    ['[:one,:two]', '%i[foo\\ bar]', '[]', '[:one,*other]', '["one"]'].each do |source|
-      assert_nil Oracle.config_mismatch(cop, config, defaults, source).first
+    ['[:one,:two]', '%i[foo\\ bar]', '[]', '[:one,*other]', '["one"]', '[:one]'].each do |source|
+      mismatch, toml = Oracle.config_mismatch(cop, config, defaults, source)
+      assert_nil mismatch
+      assert_equal 0, toml.dig(cop, 'min_size')
     end
-    refute_nil Oracle.config_mismatch(cop, config, defaults, '[:one]').first
-    refute_nil Oracle.config_mismatch(cop, config.merge(cop => { 'MinSize' => 3 }), defaults, '[:one,:two]').first
-    refute_nil Oracle.config_mismatch(cop, config.merge(cop => { 'EnforcedStyle' => 'brackets' }), defaults, '[:one,:two]').first
+    mismatch, toml = Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('EnforcedStyle' => 'brackets')), defaults, '[:one,:two]')
+    assert_nil mismatch
+    assert_equal 'brackets', toml.dig(cop, 'enforced_style')
   end
 
   def test_all_assigned_examples_execute_with_only_real_fixed_setting_skips
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    { 'Style/SymbolArray' => [26, 7], 'Style/Sample' => [82, 0] }.each do |cop, (matches, skips)|
+    { 'Style/SymbolArray' => [33, 0], 'Style/Sample' => [82, 0] }.each do |cop, (matches, skips)|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
@@ -1719,22 +1721,24 @@ class WordArraySettingsTest < Minitest::Test
     assert_equal original, [Encoding.default_external, Encoding.default_internal]
   end
 
-  def test_minimum_is_source_relevant_but_styles_and_regexes_are_fixed
+  def test_minimum_and_style_are_declared_but_regexes_are_fixed
     cop = 'Style/WordArray'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     config = { cop => defaults.fetch(cop).merge('MinSize' => 0), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()' } } }
-    ["['one','two']", '%w[one\\ two]', '[]', '[1]'].each do |source|
-      assert_nil Oracle.config_mismatch(cop, config, defaults, source).first
+    ["['one','two']", '%w[one\\ two]', '[]', '[1]', "['one']"].each do |source|
+      mismatch, toml = Oracle.config_mismatch(cop, config, defaults, source)
+      assert_nil mismatch
+      assert_equal 0, toml.dig(cop, 'min_size')
     end
-    refute_nil Oracle.config_mismatch(cop, config, defaults, "['one']").first
-    refute_nil Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('MinSize' => 4)), defaults, "['one','two','three']").first
-    refute_nil Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('EnforcedStyle' => 'brackets')), defaults, "['one','two']").first
+    mismatch, toml = Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('EnforcedStyle' => 'brackets')), defaults, "['one','two']")
+    assert_nil mismatch
+    assert_equal 'brackets', toml.dig(cop, 'enforced_style')
     refute_nil Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('WordRegex' => /x/)), defaults, "['one','two']").first
   end
 
   def test_all_assigned_examples_including_encoding_around_and_large_matrix_execute
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    { 'Style/WordArray' => 34, 'Style/SlicingWithRange' => 23 }.each do |cop, count|
+    { 'Style/WordArray' => 51, 'Style/SlicingWithRange' => 23 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors

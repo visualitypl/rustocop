@@ -26,14 +26,16 @@ module FixedPolicy
   end.freeze
 
   # A setting that a cop declares in the Rust registry (`Cop::settings`):
-  # its key in rustocop.toml and its kind, which is `count`, `choice` (one
-  # of `choices`), `choices` (one or a list of them), `flag` or `patterns`.
+  # its key in rustocop.toml and its kind, which is `count`, `size`,
+  # `choice` (one of `choices`), `choices` (one or a list of them), `flag` or
+  # `patterns`.
   Declared = Struct.new(:key, :kind, :choices) do
     # `value`, from a RuboCop config, as the value of this setting in a
     # rustocop.toml; nil when the setting cannot say it.
     def toml_value(value)
       case kind
       when "count" then value if value.is_a?(Integer) && value.positive?
+      when "size" then value if value.is_a?(Integer) && !value.negative?
       when "choice" then value if choices.include?(value)
       when "choices"
         value if Array(value).any? && Array(value).all? { |entry| choices.include?(entry) }

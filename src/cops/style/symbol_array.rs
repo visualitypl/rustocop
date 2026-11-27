@@ -1,14 +1,48 @@
-//! `Style/SymbolArray` — fixed percent style, MinSize 2, Ruby >= 2.0.
+//! `Style/SymbolArray`, with `EnforcedStyle` `percent` (the default) or
+//! `brackets`, and `MinSize` (2).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{self, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{ArrayNode, Node};
-pub struct SymbolArray;
+pub struct SymbolArray {
+    brackets: bool,
+    min_size: usize,
+}
+impl Default for SymbolArray {
+    fn default() -> Self {
+        SymbolArray {
+            brackets: false,
+            min_size: 2,
+        }
+    }
+}
 impl Cop for SymbolArray {
     fn name(&self) -> &'static str {
         "Style/SymbolArray"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: settings::Kind::Choice(&["percent", "brackets"]),
+        };
+        const MIN_SIZE: Setting = Setting {
+            name: "min_size",
+            kind: settings::Kind::Size,
+        };
+        &[ENFORCED_STYLE, MIN_SIZE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SymbolArray {
+            brackets: values
+                .choice("enforced_style")
+                .map_or(self.brackets, |style| style == "brackets"),
+            min_size: values.count("min_size").unwrap_or(self.min_size),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -32,11 +66,12 @@ impl Cop for SymbolArray {
         };
         let percent = matches!(open.as_slice().get(..2), Some(b"%i" | b"%I"));
         if percent {
-            if !complex(&array, file) {
+            if !self.brackets && !complex(&array, file) {
                 return;
             }
         } else if open.as_slice() != b"["
-            || array.elements().len() < 2
+            || array.elements().is_empty()
+            || array.elements().len() < self.min_size
             || array
                 .elements()
                 .iter()
@@ -47,6 +82,7 @@ impl Cop for SymbolArray {
                 file,
                 array.location().start_offset()..array.location().end_offset(),
             )
+            || self.brackets
         {
             return;
         }
@@ -398,7 +434,7 @@ mod tests {
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
-            .filter(|o| o.cop == SymbolArray.name())
+            .filter(|o| o.cop == SymbolArray::default().name())
             .collect()
     }
     #[test]
@@ -413,7 +449,7 @@ mod tests {
             let s = "[:one,:two]\n".repeat(n);
             CLASSIFIED_BYTES.set(0);
             WORD_BUILDS.set(0);
-            let o = correction_offenses(&SymbolArray, &s);
+            let o = correction_offenses(&SymbolArray::default(), &s);
             assert_eq!(o.iter().filter(|o| o.correction.is_some()).count(), n);
             assert_eq!(WORD_BUILDS.get(), n);
             assert!(CLASSIFIED_BYTES.get() <= s.len());
@@ -442,9 +478,13 @@ mod tests {
         for nl in ["\n", "\r\n"] {
             let s = format!("[:\"one\\{nl}two\", :three]");
             assert_eq!(offenses(&s).len(), 1, "{s}");
-            assert_correction(&SymbolArray, &s, &format!("%i[onetwo{nl} three]"));
             assert_correction(
-                &SymbolArray,
+                &SymbolArray::default(),
+                &s,
+                &format!("%i[onetwo{nl} three]"),
+            );
+            assert_correction(
+                &SymbolArray::default(),
                 &format!("[:one, \\{nl} :two]"),
                 &format!("%i[one {nl} two]"),
             );
@@ -464,7 +504,7 @@ mod tests {
     fn raw_unicode_controls_require_interpreted_percent_syntax() {
         for c in ['\u{85}', '\u{9f}'] {
             assert_correction(
-                &SymbolArray,
+                &SymbolArray::default(),
                 &format!("[:\"{c}\",:two]"),
                 &format!("%I[\\u{{{:x}}} two]", c as u32),
             );
@@ -486,7 +526,7 @@ mod tests {
             let source = format!("[:\"{name}\",:two]");
             let expected = format!("%i[{word} two]");
             assert_eq!(offenses(&source).len(), 1, "{source}");
-            assert_correction(&SymbolArray, &source, &expected);
+            assert_correction(&SymbolArray::default(), &source, &expected);
             assert!(offenses(&expected).is_empty(), "{expected}");
         }
     }
@@ -499,7 +539,7 @@ mod tests {
             // An ASCII prefix must not steal the non-ASCII UTF-8 marker.
             (r#"[:"A\u4e2d\u6587", :two]"#, r"%I[A\u{4e2d}文 \u{74}wo]"),
         ] {
-            assert_correction(&SymbolArray, source, expected);
+            assert_correction(&SymbolArray::default(), source, expected);
             assert!(offenses(expected).is_empty());
         }
     }
@@ -571,5 +611,41 @@ mod tests {
         ] {
             assert_eq!(offenses(s).len(), usize::from(s.starts_with('%')), "{s}");
         }
+    }
+
+    #[test]
+    fn brackets_style_and_min_size() {
+        let found = |cop: &SymbolArray, source: &str| {
+            crate::pipeline::lint_str_with(&[cop], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect::<Vec<_>>()
+        };
+        let brackets = SymbolArray {
+            brackets: true,
+            min_size: 2,
+        };
+        assert_eq!(
+            found(&brackets, "%i[a b]\n"),
+            [(1, 1, "Use `[:a, :b]` for an array of symbols.".into())]
+        );
+        assert_eq!(
+            found(&brackets, "%i()\n"),
+            [(1, 1, "Use `[]` for an array of symbols.".into())]
+        );
+        assert!(found(&brackets, "[:a, :b, :c]\n").is_empty());
+        assert_correction(&brackets, "x = %i(a b)\n", "x = [:a, :b]\n");
+        let three = SymbolArray {
+            brackets: false,
+            min_size: 3,
+        };
+        assert!(found(&three, "[:a, :b]\n").is_empty());
+        assert_eq!(found(&three, "[:a, :b, :c]\n").len(), 1);
+        let zero = SymbolArray {
+            brackets: false,
+            min_size: 0,
+        };
+        assert_eq!(found(&zero, "[:a]\n").len(), 1);
+        assert!(found(&zero, "[]\n").is_empty());
     }
 }

@@ -68,6 +68,12 @@ The Metrics cops are off by default, so a `max` for one of them also switches
 it on, unless its table says `enabled = false`. Every other parameter of these
 cops is fixed at RuboCop's default.
 
+### `min_size`
+
+A whole number, 0 or more, the `MinSize` of `Style/SymbolArray` and
+`Style/WordArray` (2 by default): a bracketed array with fewer elements is
+not reported in their `percent` style.
+
 ### `enforced_style`
 
 The `EnforcedStyle` of the same cop in RuboCop.
@@ -127,6 +133,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/QuotedSymbols`: the same two values, or `"same_as_string_literals"`.
   Without a setting it has the style of `Style/StringLiterals`, and single
   quotes when that cop is disabled.
+- `Style/SymbolArray` and `Style/WordArray`: `"percent"` (the default),
+  `%i[]` and `%w[]`, or `"brackets"`, `[:a, :b]` and `['a', 'b']`.
+  `Style/WordArray`'s `WordRegex` is fixed at RuboCop's default.
 
 ### `enforced_style_align_with`
 

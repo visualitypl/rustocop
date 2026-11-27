@@ -1,14 +1,48 @@
-//! `Style/WordArray` — fixed percent style, MinSize 2.
+//! `Style/WordArray`, with `EnforcedStyle` `percent` (the default) or
+//! `brackets`, and `MinSize` (2). `WordRegex` is fixed at its default.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{self, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{ArrayNode, Node, StringNode};
-pub struct WordArray;
+pub struct WordArray {
+    brackets: bool,
+    min_size: usize,
+}
+impl Default for WordArray {
+    fn default() -> Self {
+        WordArray {
+            brackets: false,
+            min_size: 2,
+        }
+    }
+}
 impl Cop for WordArray {
     fn name(&self) -> &'static str {
         "Style/WordArray"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: settings::Kind::Choice(&["percent", "brackets"]),
+        };
+        const MIN_SIZE: Setting = Setting {
+            name: "min_size",
+            kind: settings::Kind::Size,
+        };
+        &[ENFORCED_STYLE, MIN_SIZE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(WordArray {
+            brackets: values
+                .choice("enforced_style")
+                .map_or(self.brackets, |style| style == "brackets"),
+            min_size: values.count("min_size").unwrap_or(self.min_size),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -50,16 +84,18 @@ impl Cop for WordArray {
         };
         let percent = open.as_slice().starts_with(b"%w") || open.as_slice().starts_with(b"%W");
         if percent {
-            if !array
-                .elements()
-                .iter()
-                .any(|s| complex(&s, file, false, open.as_slice().starts_with(b"%w")))
+            if !self.brackets
+                && !array
+                    .elements()
+                    .iter()
+                    .any(|s| complex(&s, file, false, open.as_slice().starts_with(b"%w")))
             {
                 return;
             }
         } else {
             if open.as_slice() != b"["
-                || array.elements().len() < 2
+                || array.elements().is_empty()
+                || array.elements().len() < self.min_size
                 || array.elements().iter().any(|n| {
                     n.as_string_node().is_none_or(|s| {
                         !reference_static(&s, file, false)
@@ -84,6 +120,7 @@ impl Cop for WordArray {
                 file,
                 array.location().start_offset()..array.location().end_offset(),
             ) || ambiguous_context(cx)
+                || self.brackets
             {
                 return;
             }
@@ -540,7 +577,7 @@ mod tests {
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
-            .filter(|o| o.cop == WordArray.name())
+            .filter(|o| o.cop == WordArray::default().name())
             .collect()
     }
     #[test]
@@ -632,7 +669,7 @@ mod tests {
                 "[\"one\n\", 'two']",
             ] {
                 let s = format!("{magic}{s}");
-                let found = crate::cops::testing::correction_offenses(&WordArray, &s);
+                let found = crate::cops::testing::correction_offenses(&WordArray::default(), &s);
                 let after = crate::corrections::apply(s.as_bytes(), &found)
                     .unwrap()
                     .bytes;
@@ -668,7 +705,7 @@ mod tests {
             WORD_BUILDS.set(0);
             assert_eq!(offenses(&s).len(), n);
             assert_eq!(WORD_BUILDS.get(), 0);
-            let found = crate::cops::testing::correction_offenses(&WordArray, &s);
+            let found = crate::cops::testing::correction_offenses(&WordArray::default(), &s);
             assert_eq!(found.len(), n);
             assert_eq!(WORD_BUILDS.get(), n);
             assert!(CLASSIFIED_BYTES.get() <= 8 * s.len());
@@ -699,7 +736,11 @@ mod tests {
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (1, 1));
             assert_eq!(found[0].message, "Use `%w` or `%W` for an array of words.");
-            assert_correction(&WordArray, &source, &format!("%w[one two]{call}"));
+            assert_correction(
+                &WordArray::default(),
+                &source,
+                &format!("%w[one two]{call}"),
+            );
         }
         for source in [
             "foo ['one','two'] { |x| p x }",
@@ -753,7 +794,7 @@ mod tests {
         // these newlines as separators and cannot close a valid literal.
         for s in ["%w\na\\ b\n", "%w\r\na\\ b\r\n"] {
             assert!(crate::parser::parse(s.as_bytes()).errors().count() > 0);
-            assert!(crate::cops::testing::correction_offenses(&WordArray, s).is_empty());
+            assert!(crate::cops::testing::correction_offenses(&WordArray::default(), s).is_empty());
         }
     }
     #[test]
@@ -767,7 +808,39 @@ mod tests {
         for nl in ["\n", "\r\n"] {
             let before = format!("[ 'one', \\{nl} 'two', \\{nl} 'three' ]");
             let after = format!("%w[ one {nl} two {nl} three ]");
-            assert_correction(&WordArray, &before, &after);
+            assert_correction(&WordArray::default(), &before, &after);
         }
+    }
+
+    #[test]
+    fn brackets_style_and_min_size() {
+        let found = |cop: &WordArray, source: &str| {
+            crate::pipeline::lint_str_with(&[cop], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect::<Vec<_>>()
+        };
+        let brackets = WordArray {
+            brackets: true,
+            min_size: 2,
+        };
+        assert_eq!(
+            found(&brackets, "%w[a b]\n"),
+            [(1, 1, "Use `['a', 'b']` for an array of words.".into())]
+        );
+        assert!(found(&brackets, "['a', 'b', 'c']\n").is_empty());
+        assert_correction(&brackets, "x = %w(a b)\n", "x = ['a', 'b']\n");
+        let three = WordArray {
+            brackets: false,
+            min_size: 3,
+        };
+        assert!(found(&three, "['a', 'b']\n").is_empty());
+        assert_eq!(found(&three, "['a', 'b', 'c']\n").len(), 1);
+        let zero = WordArray {
+            brackets: false,
+            min_size: 0,
+        };
+        assert_eq!(found(&zero, "['a']\n").len(), 1);
+        assert!(found(&zero, "[]\n").is_empty());
     }
 }
