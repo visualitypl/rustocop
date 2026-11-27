@@ -1617,7 +1617,7 @@ mod tests {
         f.record_data_start(&result);
         f.record_encoding(&result);
         let cops: &[&dyn Cop] = &[
-            &SpaceAfterComma,
+            &SpaceAfterComma::default(),
             &SpaceBeforeComma,
             &SpaceAfterSemicolon,
             &SpaceInsideParens,
@@ -1694,7 +1694,7 @@ mod tests {
         let mut found = Vec::new();
         assert!(
             run_cops_with_corrections(
-                &[&EmptyLines, &SpaceAfterComma],
+                &[&EmptyLines, &SpaceAfterComma::default()],
                 &result,
                 &f,
                 &mut found,
@@ -1722,7 +1722,7 @@ mod tests {
         found.clear();
         assert!(
             run_cops_with_corrections(
-                &[&EmptyLines, &SpaceAfterComma],
+                &[&EmptyLines, &SpaceAfterComma::default()],
                 &result,
                 &f,
                 &mut found,

@@ -364,6 +364,10 @@ impl ResolvedConfig {
                             .and_then(|v| v.choices(key))
                             .is_some_and(|styles| styles.contains(&"separator"))
                     }),
+            hash_braces_no_space: settings
+                .get("Layout/SpaceInsideHashLiteralBraces")
+                .and_then(|values| values.choice("enforced_style"))
+                == Some("no_space"),
         };
         for cop in registry.cops() {
             let base = configured

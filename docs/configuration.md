@@ -100,6 +100,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Layout/SpaceInsideArrayLiteralBrackets`: `"no_space"` (the default),
   `"space"` or `"compact"`. `Layout/FirstArrayElementLineBreak` and
   `Layout/LineLength` read `"compact"`, as in RuboCop.
+- `Layout/SpaceInsideHashLiteralBraces`: `"space"` (the default),
+  `"no_space"` or `"compact"` (spaces, except between the braces of nested
+  hashes: `{ a: { b: 1 }}`). With `"no_space"`, `Layout/SpaceAfterComma`
+  accepts a comma right before `}`, as in RuboCop.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
 - `Style/StringLiterals`: `"double_quotes"` (the default) or
@@ -123,8 +127,9 @@ disabled.
 ### `enforced_style_for_empty_brackets` and `enforced_style_for_empty_braces`
 
 The spacing inside empty brackets of `Layout/SpaceInsideArrayLiteralBrackets`
-and inside empty braces of `Layout/SpaceInsideBlockBraces`: `"no_space"` (the
-default) or `"space"`.
+and inside empty braces of `Layout/SpaceInsideBlockBraces` and
+`Layout/SpaceInsideHashLiteralBraces`: `"no_space"` (the default) or
+`"space"`.
 
 ### `allow_multiple_return_values` and `allow_as_expression_separator`
 

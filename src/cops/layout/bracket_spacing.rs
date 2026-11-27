@@ -6,8 +6,29 @@ use ruby_prism::{Location, Node};
 use crate::{
     cops::{Cop, NodeContext, style::correction::line_value_boundary},
     offense::{Correction, Offense},
-    source::SourceFile,
+    source::{Fact, SourceFile, tokens::Token},
 };
+
+/// `processed_source.sorted_tokens`: the indexes of the parser tokens, in a
+/// stable sort by start.
+static SORTED_TOKENS: Fact<Vec<usize>> = Fact::new();
+
+/// `processed_source.tokens_within(start...end)`: the sorted tokens from the
+/// first that starts at or after `start` to the first that ends at or after
+/// `end`.
+pub(super) fn tokens_within(file: &SourceFile, start: usize, end: usize) -> Vec<&Token> {
+    let all = file.parser_tokens();
+    let order = SORTED_TOKENS.get(file, || {
+        let mut order: Vec<usize> = (0..all.len()).collect();
+        order.sort_by_key(|&i| all[i].start);
+        order
+    });
+    let first = order.partition_point(|&i| all[i].start < start);
+    let last = order.partition_point(|&i| all[i].end < end);
+    order
+        .get(first..=last.min(order.len().saturating_sub(1)))
+        .map_or_else(Vec::new, |tokens| tokens.iter().map(|&i| &all[i]).collect())
+}
 
 pub(super) fn offsets(
     delimiters: (Option<Location<'_>>, Option<Location<'_>>),

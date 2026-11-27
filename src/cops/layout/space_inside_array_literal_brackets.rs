@@ -10,7 +10,7 @@ use crate::{
         settings::{Kind, Setting, Values},
     },
     offense::{Correction, Offense},
-    source::{Fact, SourceFile, tokens::Token},
+    source::{SourceFile, tokens::Token},
 };
 use ruby_prism::Node;
 
@@ -188,10 +188,6 @@ struct Brackets<'a, 'pr> {
 const USE: &str = "Use space inside array brackets.";
 const DO_NOT_USE: &str = "Do not use space inside array brackets.";
 
-/// `processed_source.sorted_tokens`: the indexes of the parser tokens, in a
-/// stable sort by start.
-static SORTED_TOKENS: Fact<Vec<usize>> = Fact::new();
-
 impl SpaceInsideArrayLiteralBrackets {
     /// RuboCop's `space_offenses` and `compact_offenses`, on the tokens
     /// within the node, with the corrector of `autocorrect`: one correction
@@ -203,20 +199,15 @@ impl SpaceInsideArrayLiteralBrackets {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let all = file.parser_tokens();
-        let order = SORTED_TOKENS.get(file, || {
-            let mut order: Vec<usize> = (0..all.len()).collect();
-            order.sort_by_key(|&i| all[i].start);
-            order
-        });
-        // `tokens_within(node)`.
         let location = brackets.node.location();
-        let first = order.partition_point(|&i| all[i].start < location.start_offset());
-        let last = order.partition_point(|&i| all[i].end < location.end_offset());
-        let Some(tokens) = order.get(first..=last.min(order.len().saturating_sub(1))) else {
+        let tokens: Vec<&Token> = super::bracket_spacing::tokens_within(
+            file,
+            location.start_offset(),
+            location.end_offset(),
+        );
+        if tokens.is_empty() {
             return;
-        };
-        let tokens: Vec<&Token> = tokens.iter().map(|&i| &all[i]).collect();
+        }
         let (Some(l), Some(r)) = (
             tokens.iter().position(|t| t.start == brackets.left),
             tokens.iter().position(|t| t.start == brackets.right),

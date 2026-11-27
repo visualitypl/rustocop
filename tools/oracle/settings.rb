@@ -1106,6 +1106,7 @@ module Oracle
     "Layout/EndAlignment" => {
       "enforced_style_align_with" => %w[Layout/ElseAlignment Layout/IndentationWidth Style/ConditionalAssignment]
     },
+    "Layout/SpaceInsideHashLiteralBraces" => { "enforced_style" => %w[Layout/SpaceAfterComma] },
     "Layout/SpaceInsideArrayLiteralBrackets" => {
       "enforced_style" => %w[Layout/FirstArrayElementLineBreak Layout/LineLength]
     },

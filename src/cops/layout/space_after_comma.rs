@@ -1,18 +1,30 @@
-//! `Layout/SpaceAfterComma` — pinned default separator spacing.
+//! `Layout/SpaceAfterComma` — pinned default separator spacing. As in
+//! RuboCop, a comma right before a `}` needs no space when
+//! `Layout/SpaceInsideHashLiteralBraces` has the `no_space` style.
 
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct SpaceAfterComma;
+#[derive(Default)]
+pub struct SpaceAfterComma {
+    /// `space_forbidden_before_rcurly?`.
+    no_space_before_rcurly: bool,
+}
 
 impl Cop for SpaceAfterComma {
     fn name(&self) -> &'static str {
         "Layout/SpaceAfterComma"
+    }
+
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SpaceAfterComma {
+            no_space_before_rcurly: companions.hash_braces_no_space,
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -35,6 +47,10 @@ impl Cop for SpaceAfterComma {
         }
         for token in file.punctuation(node) {
             if file.bytes[token.offset] != b',' || !token.missing_after {
+                continue;
+            }
+            // A `tRCURLY` (an interpolation's end is not missing a space).
+            if self.no_space_before_rcurly && file.bytes.get(token.offset + 1) == Some(&b'}') {
                 continue;
             }
             let (line, col) = file.line_col(token.offset);
@@ -89,7 +105,7 @@ mod tests {
             );
             assert_eq!(found[0].message, "Space missing after comma.");
             assert_eq!(found[0].severity, crate::offense::Severity::Convention);
-            assert_correction(&SpaceAfterComma, before, after);
+            assert_correction(&SpaceAfterComma::default(), before, after);
         }
     }
 
@@ -106,7 +122,7 @@ mod tests {
             ("f 1,2", "f 1, 2"),
             ("f(<<~H,2)\ntext,;\nH\n", "f(<<~H, 2)\ntext,;\nH\n"),
         ] {
-            assert_correction(&SpaceAfterComma, before, after);
+            assert_correction(&SpaceAfterComma::default(), before, after);
         }
     }
 
@@ -160,7 +176,7 @@ mod tests {
             ),
         ] {
             assert_eq!(offenses(before).len(), 1, "{before:?}");
-            assert_correction(&SpaceAfterComma, before, after);
+            assert_correction(&SpaceAfterComma::default(), before, after);
         }
     }
 
@@ -171,7 +187,7 @@ mod tests {
             let before = format!("f(\"{marker}\",2)\n{marker}f(1 ,2);g\n");
             let after = format!("f(\"{marker}\", 2)\n{marker}f(1 ,2);g\n");
             assert_eq!(offenses(&before).len(), 1);
-            assert_correction(&SpaceAfterComma, &before, &after);
+            assert_correction(&SpaceAfterComma::default(), &before, &after);
             for prefix in [
                 format!("'{marker}'\n"),
                 format!("/{marker}/\n"),
@@ -185,7 +201,7 @@ mod tests {
                 let before = format!("{prefix}f(1,2)\n{marker}f(1,2)\n");
                 let after = format!("{prefix}f(1, 2)\n{marker}f(1,2)\n");
                 assert_eq!(offenses(&before).len(), 1, "{before:?}");
-                assert_correction(&SpaceAfterComma, &before, &after);
+                assert_correction(&SpaceAfterComma::default(), &before, &after);
             }
         }
     }
@@ -198,7 +214,7 @@ mod tests {
         assert_eq!((found[0].line, found[0].col), (3, 9));
         assert_eq!(found[0].message, "Space missing after comma.");
         assert_correction(
-            &SpaceAfterComma,
+            &SpaceAfterComma::default(),
             before,
             "x = <<~OUT\n#{<<~IN}\n  #{f(1 , 2);g}\nIN\nOUT\n",
         );
@@ -214,7 +230,7 @@ mod tests {
             assert_eq!(found.len(), 1);
             assert_eq!((found[0].line, found[0].col), (1, 3));
             assert_eq!(found[0].message, "Space missing after comma.");
-            assert_correction(&SpaceAfterComma, before, after);
+            assert_correction(&SpaceAfterComma::default(), before, after);
         }
     }
 
@@ -242,7 +258,7 @@ mod tests {
             [(1, 6), (2, 4)]
         );
         assert_correction(
-            &SpaceAfterComma,
+            &SpaceAfterComma::default(),
             before,
             "\u{feff}f(\"é\", 2)\r\nf(1, 2)\r\n",
         );
@@ -253,5 +269,15 @@ mod tests {
         for source in ["each { |s, t,| }", "formats[0,]", "{ foo:bar, }", "a(1, 2)"] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn no_space_hash_braces_allow_a_comma_before_a_brace() {
+        let cop = SpaceAfterComma {
+            no_space_before_rcurly: true,
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("{foo:bar,}"), 0);
+        assert_eq!(found("{foo:bar,baz: 1}"), 1);
     }
 }

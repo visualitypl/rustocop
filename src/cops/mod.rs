@@ -302,6 +302,9 @@ pub struct Companions {
     /// Layout/HashAlignment is enabled and either style names `separator`,
     /// for ArgumentAlignment and FirstArgumentIndentation.
     pub hash_argument_with_separator: bool,
+    /// Layout/SpaceInsideHashLiteralBraces's `enforced_style` is `no_space`,
+    /// enabled or not, so SpaceAfterComma accepts `,}`.
+    pub hash_braces_no_space: bool,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.
@@ -931,13 +934,13 @@ impl Registry {
                 Box::new(layout::EmptyLinesAroundClassBody),
                 Box::new(layout::EmptyLinesAroundModuleBody),
                 Box::new(layout::EmptyLinesAroundMethodBody),
-                Box::new(layout::SpaceAfterComma),
+                Box::new(layout::SpaceAfterComma::default()),
                 Box::new(layout::SpaceAfterSemicolon),
                 Box::new(layout::SpaceBeforeComma),
                 Box::new(layout::SpaceAroundEqualsInParameterDefault),
                 Box::new(layout::SpaceAroundOperators),
                 Box::new(layout::SpaceInsideParens),
-                Box::new(layout::SpaceInsideHashLiteralBraces),
+                Box::new(layout::SpaceInsideHashLiteralBraces::default()),
                 Box::new(layout::SpaceInsideBlockBraces::default()),
                 Box::new(layout::SpaceInsideArrayLiteralBrackets::default()),
                 Box::new(layout::SpaceInsideReferenceBrackets),
