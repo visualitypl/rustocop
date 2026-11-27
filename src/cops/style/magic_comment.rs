@@ -269,6 +269,30 @@ pub(super) fn directives(text: &[u8]) -> impl Iterator<Item = Range<usize>> + '_
     DIRECTIVES.find_iter(text).map(|m| m.range())
 }
 
+static VALUE_PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("(?i-u:(?:{KEYS}): *)")).unwrap());
+
+/// `MagicCommentFormat::CommentRange#values`: the text after each
+/// `directive:` and its spaces up to a `;` or the end of the line (Ruby's
+/// `"\s"` in that pattern's string is a plain space).
+pub(super) fn values(text: &[u8]) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(prefix) = VALUE_PREFIX.find_at(text, at) {
+        let start = prefix.end();
+        let end = text[start..]
+            .iter()
+            .position(|b| matches!(b, b';' | b'\n'))
+            .map_or(text.len(), |i| start + i);
+        found.push(start..end);
+        at = end.max(start + usize::from(start == prefix.start()));
+        if at > text.len() {
+            break;
+        }
+    }
+    found
+}
+
 /// End of the first code-token line (upstream includes comments on that line).
 /// One forward scan of bytes and sorted Prism comments; never lex literal text.
 pub(super) fn leading_end(file: &SourceFile) -> usize {

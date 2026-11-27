@@ -749,7 +749,7 @@ impl Registry {
                 Box::new(style::DocumentationMethod),
                 Box::new(style::Encoding),
                 Box::new(style::InlineComment),
-                Box::new(style::MagicCommentFormat),
+                Box::new(style::MagicCommentFormat::default()),
                 Box::new(style::EndlessMethod),
                 Box::new(style::SingleLineMethods::default()),
                 Box::new(style::TrailingMethodEndStatement),

@@ -175,6 +175,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `else` or `elsif` to the `end`.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
+- `Style/MagicCommentFormat`: `"snake_case"` (the default) or
+  `"kebab_case"`, the separator in magic comment directives.
+  `directive_capitalization` is `"lowercase"` (the default) or `"uppercase"`;
+  `value_capitalization`, unset by default, checks the values too.
 - `Style/NumericPredicate`: `"predicate"` (the default, `x.zero?`) or
   `"comparison"` (`x == 0`).
 - `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`

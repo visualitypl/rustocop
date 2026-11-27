@@ -1329,6 +1329,10 @@ module Oracle
         next if rustocop_value.is_a?(FixedPolicy::Declared) && spec_value.nil? &&
                 defaults.key?(key) && defaults[key].nil?
         next if setting_matches?(section, spec_value, rustocop_value, source, toml)
+        # A value the declared setting cannot say still runs where the fixed
+        # matcher finds it equivalent to rustocop's default on the source.
+        next if rustocop_value.is_a?(FixedPolicy::Declared) && ours.key?(key) &&
+                setting_matches?(section, spec_value, ours[key], source, toml)
 
         mismatches << "#{section} #{key}=#{spec_value.inspect}"
       end
