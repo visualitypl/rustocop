@@ -987,7 +987,7 @@ impl Registry {
                 Box::new(layout::EmptyLinesAroundBlockBody),
                 Box::new(layout::EmptyLinesAroundExceptionHandlingKeywords),
                 Box::new(layout::EmptyLinesAroundArguments),
-                Box::new(layout::ExtraSpacing),
+                Box::new(layout::ExtraSpacing::default()),
                 Box::new(layout::SpaceBeforeFirstArg),
                 Box::new(layout::SpaceBeforeSemicolon),
                 Box::new(layout::FirstArrayElementLineBreak::default()),

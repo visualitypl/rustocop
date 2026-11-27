@@ -160,6 +160,10 @@ separators are aligned by its longest key, and `Layout/ArgumentAlignment` and
   annotation (`allow_rbs_inline_annotation`), a Steep `#$` or `#:`
   annotation (`allow_steep_annotation`), or a YARD `#-` block separator
   (`allow_yard_comment_block_separator`).
+- `Layout/ExtraSpacing` accepts extra spaces that align a token with the line
+  above or below with `allow_for_alignment` (`true` by default), and extra
+  spaces before a trailing comment with `allow_before_trailing_comments`
+  (`false` by default). Its `ForceEqualSignAlignment` stays `false`.
 
 ### `allowed_patterns`
 

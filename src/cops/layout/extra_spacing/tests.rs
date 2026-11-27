@@ -71,13 +71,17 @@ fn real_token_gaps_in_code_interpolation_and_heredoc_lines_are_reported() {
     ] {
         assert_eq!(findings(source), expected, "{source:?}");
     }
-    assert_correction(&ExtraSpacing, "x  = 1\r\ny = 2\r\n", "x = 1\r\ny = 2\r\n");
-    assert_correction(&ExtraSpacing, "x\t\t= 1\n", "x\t= 1\n");
+    assert_correction(
+        &ExtraSpacing::default(),
+        "x  = 1\r\ny = 2\r\n",
+        "x = 1\r\ny = 2\r\n",
+    );
+    assert_correction(&ExtraSpacing::default(), "x\t\t= 1\n", "x\t= 1\n");
     let latin1 = b"# encoding: iso-8859-1\nx = \"\xe9\"  # c\n".to_vec();
     let file = crate::source::SourceFile::new("t.rb".into(), latin1);
     let parsed = crate::parser::parse(&file.bytes);
     let mut out = Vec::new();
-    ExtraSpacing.check_parse(&parsed, &file, &mut out);
+    ExtraSpacing::default().check_parse(&parsed, &file, &mut out);
     assert_eq!(
         out.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
         [(2, 8)]
@@ -133,7 +137,7 @@ fn corrections_keep_one_blank_and_the_ast() {
         ("p  __LINE__\n", "p __LINE__\n"),
         ("foo(a,  :b)\n", "foo(a, :b)\n"),
     ] {
-        assert_correction(&ExtraSpacing, before, after);
+        assert_correction(&ExtraSpacing::default(), before, after);
         let (a, b) = (
             crate::parser::parse(before.as_bytes()),
             crate::parser::parse(after.as_bytes()),
@@ -153,7 +157,11 @@ fn upstream_pass_ordering_companions_do_not_withhold_the_edit() {
     // correction rounds; overlapping edits are resolved by
     // corrections::apply, so the default-on Style/SelfAssignment must not
     // disable these edits.
-    assert!(ExtraSpacing.autocorrect_incompatible_with().is_empty());
+    assert!(
+        ExtraSpacing::default()
+            .autocorrect_incompatible_with()
+            .is_empty()
+    );
     let registry = crate::cops::Registry::new();
     let other = registry
         .cops()
@@ -161,11 +169,37 @@ fn upstream_pass_ordering_companions_do_not_withhold_the_edit() {
         .find(|c| c.name() == "Style/SelfAssignment")
         .unwrap();
     let source = "x = 1\nx  = x + 1\nyy  = 2\n";
-    let found =
-        crate::pipeline::lint_str_with_corrections(&[&ExtraSpacing, other.as_ref()], source);
+    let found = crate::pipeline::lint_str_with_corrections(
+        &[&ExtraSpacing::default(), other.as_ref()],
+        source,
+    );
     let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
     assert_eq!(
         String::from_utf8(applied.bytes).unwrap(),
         "x = 1\nx += 1\nyy = 2\n"
     );
+}
+
+#[test]
+fn settings_change_what_is_allowed() {
+    let found = |cop: &ExtraSpacing, source: &str| -> Vec<(u32, u32)> {
+        crate::pipeline::lint_str_with(&[cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col))
+            .collect()
+    };
+    let aligned = "a   = 1\nbcd = 2\n";
+    assert_eq!(found(&ExtraSpacing::default(), aligned), []);
+    let strict = ExtraSpacing {
+        allow_for_alignment: false,
+        ..ExtraSpacing::default()
+    };
+    assert_eq!(found(&strict, aligned), [(1, 2)]);
+    let comment = "foo(1)  # one\n";
+    assert_eq!(found(&ExtraSpacing::default(), comment), [(1, 7)]);
+    let comments = ExtraSpacing {
+        allow_before_trailing_comments: true,
+        ..ExtraSpacing::default()
+    };
+    assert_eq!(found(&comments, comment), []);
 }

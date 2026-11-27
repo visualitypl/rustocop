@@ -1,18 +1,22 @@
 //! `Layout/ExtraSpacing` — more than one space between two tokens on a line.
 //!
-//! A port of RuboCop's cop (97f30c4, MIT) at the fixed defaults
-//! `AllowForAlignment: true`, `AllowBeforeTrailingComments: false` and
-//! `ForceEqualSignAlignment: false`. It walks consecutive pairs of RuboCop's
+//! A port of RuboCop's cop (97f30c4, MIT) with its `AllowForAlignment` (true
+//! by default) and `AllowBeforeTrailingComments` (false by default) settings;
+//! `ForceEqualSignAlignment` is fixed at false. It walks consecutive pairs of
+//! RuboCop's
 //! own token stream (Prism's lexer tokens in the pinned translator's
 //! projection, `SourceFile::parser_tokens`): a gap of two or more characters
 //! between tokens on the same line is reported, from the end of the first
-//! token to one character before the second, unless the second token is
+//! token to one character before the second, unless the second token's text
+//! starts with `#` and `allow_before_trailing_comments` is set, or
+//! `allow_for_alignment` is set and the second token is
 //!
 //! - a comment aligned with an adjacent comment (`aligned_comments`), or
 //! - aligned with something on the nearest relevant line
 //!   (`PrecedingFollowingAlignment`) and either an assignment/comparison
 //!   operator or a token whose spacing varies within its alignment group, or
-//! - inside a multi-line hash (or hash pattern) between a key and its value,
+//!
+//! or the gap is inside a multi-line hash (or hash pattern) between a key and its value,
 //!   which `Layout/HashAlignment` owns.
 //!
 //! The correction removes the reported range, leaving one blank. It is a
@@ -37,6 +41,7 @@ use super::preceding_following::Lines;
 use crate::{
     cops::{
         Cop,
+        settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -46,13 +51,50 @@ use crate::{
     },
 };
 
-pub struct ExtraSpacing;
+pub struct ExtraSpacing {
+    allow_for_alignment: bool,
+    allow_before_trailing_comments: bool,
+}
+
+impl Default for ExtraSpacing {
+    fn default() -> Self {
+        Self {
+            allow_for_alignment: true,
+            allow_before_trailing_comments: false,
+        }
+    }
+}
 
 const MESSAGE: &str = "Unnecessary spacing detected.";
 
 impl Cop for ExtraSpacing {
     fn name(&self) -> &'static str {
         "Layout/ExtraSpacing"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: [Setting; 2] = [
+            Setting {
+                name: "allow_for_alignment",
+                kind: Kind::Flag,
+            },
+            Setting {
+                name: "allow_before_trailing_comments",
+                kind: Kind::Flag,
+            },
+        ];
+        &SETTINGS
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ExtraSpacing {
+            allow_for_alignment: values
+                .flag("allow_for_alignment")
+                .unwrap_or(self.allow_for_alignment),
+            allow_before_trailing_comments: values
+                .flag("allow_before_trailing_comments")
+                .unwrap_or(self.allow_before_trailing_comments),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -78,11 +120,18 @@ impl Cop for ExtraSpacing {
         let mut investigation = Investigation::new(file, &root, tokens);
         for pair in tokens.windows(2) {
             let (first, second) = (&pair[0], &pair[1]);
-            if second.is_newline() || first.line != second.line {
+            if second.is_newline() {
+                continue;
+            }
+            // `check_other`: a token whose text starts with `#`.
+            if self.allow_before_trailing_comments && file.bytes.get(second.start) == Some(&b'#') {
+                continue;
+            }
+            if first.line != second.line {
                 continue;
             }
             let (start, end) = (first.end, second.start.saturating_sub(1));
-            if end <= start || investigation.aligned(first, second) {
+            if end <= start || (self.allow_for_alignment && investigation.aligned(first, second)) {
                 continue;
             }
             if investigation.ignored(start) {
