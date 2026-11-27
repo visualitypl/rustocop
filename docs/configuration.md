@@ -149,6 +149,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   (`class Foo::Bar` instead of a class or module whose body is one class or
   module). `enforced_style_for_classes` and `enforced_style_for_modules` take
   the same values and override it for one kind.
+- `Style/ClassMethodsDefinitions`: `"def_self"` (the default) reports
+  public methods inside `class << self`; `"self_class"` reports each
+  `def self.name`.
 - `Style/FrozenStringLiteralComment`: `"always"` (the default), the comment
   is set to `true` or `false`; `"always_true"`, it is set to `true`; or
   `"never"`, there is none.

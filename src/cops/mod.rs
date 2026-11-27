@@ -693,7 +693,7 @@ impl Registry {
                 Box::new(style::StaticClass),
                 Box::new(style::OpenStructUse),
                 Box::new(style::ClassMethods),
-                Box::new(style::ClassMethodsDefinitions),
+                Box::new(style::ClassMethodsDefinitions::default()),
                 Box::new(style::ModuleFunction),
                 Box::new(style::MixinUsage),
                 Box::new(style::MixinGrouping),

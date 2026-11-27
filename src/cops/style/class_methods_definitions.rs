@@ -1,21 +1,44 @@
-//! `Style/ClassMethodsDefinitions` — opt-in fixed `def_self` policy.
+//! `Style/ClassMethodsDefinitions` (opt-in): in the `def_self` style (the
+//! default), public methods inside `class << self`; in `self_class`, each
+//! `def self.name`.
 use super::class_methods::elements;
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct ClassMethodsDefinitions;
+#[derive(Default)]
+pub struct ClassMethodsDefinitions {
+    /// `EnforcedStyle: self_class`.
+    self_class: bool,
+}
 impl Cop for ClassMethodsDefinitions {
     fn name(&self) -> &'static str {
         "Style/ClassMethodsDefinitions"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["def_self", "self_class"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ClassMethodsDefinitions {
+            self_class: values
+                .choice("enforced_style")
+                .map_or(self.self_class, |style| style == "self_class"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
-        node.as_singleton_class_node().is_some()
+        node.as_singleton_class_node().is_some() || node.as_def_node().is_some()
     }
 
     fn check_node<'pr>(
@@ -25,6 +48,25 @@ impl Cop for ClassMethodsDefinitions {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
+        if let Some(def) = node.as_def_node() {
+            // `on_defs`: `def self.name` in the `self_class` style.
+            if self.self_class && def.receiver().is_some_and(|r| r.as_self_node().is_some()) {
+                let (line, col) = file.line_col(node.location().start_offset());
+                out.push(Offense {
+                    cop: self.name(),
+                    severity: self.severity(),
+                    line,
+                    col,
+                    end_line: file.last_line_of(node.location()),
+                    message: "Use `class << self` to define a class method.".into(),
+                    correction: None,
+                });
+            }
+            return;
+        }
+        if self.self_class {
+            return;
+        }
         let Some(singleton) = node.as_singleton_class_node() else {
             return;
         };
@@ -225,7 +267,7 @@ mod tests {
     use super::*;
     use crate::cops::testing::{assert_correction, correction_offenses};
     fn offenses(source: &str) -> Vec<Offense> {
-        correction_offenses(&ClassMethodsDefinitions, source)
+        correction_offenses(&ClassMethodsDefinitions::default(), source)
     }
     #[test]
     fn public_singleton_body_has_exact_offense() {
@@ -317,13 +359,33 @@ mod tests {
         ] {
             let before = format!("class A\n  class << self\n{body}  end\nend\n");
             assert_correction(
-                &ClassMethodsDefinitions,
+                &ClassMethodsDefinitions::default(),
                 &before,
                 &format!("class A\n{expected}end\n"),
             );
         }
         let before = "class A\n  def self.one\n  end\n\n  class << self\n    def two\n    end\n\n    def three\n    end\n  end\nend\n";
         let after = "class A\n  def self.one\n  end\n\n  def self.two\n  end\n\n  def self.three\n  end\nend\n";
-        assert_correction(&ClassMethodsDefinitions, before, after);
+        assert_correction(&ClassMethodsDefinitions::default(), before, after);
+    }
+
+    #[test]
+    fn self_class_style_flags_def_self() {
+        let cop = ClassMethodsDefinitions { self_class: true };
+        let found: Vec<_> = crate::pipeline::lint_str_with(
+            &[&cop],
+            "class A\n  def self.a\n  end\n\n  class << self\n    def b; end\n  end\nend\n",
+        )
+        .into_iter()
+        .map(|o| (o.line, o.col, o.message))
+        .collect();
+        assert_eq!(
+            found,
+            [(
+                2,
+                3,
+                "Use `class << self` to define a class method.".to_owned()
+            )]
+        );
     }
 }
