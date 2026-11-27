@@ -171,7 +171,7 @@ fn check_predicate(
         ),
         correction: cx
             .corrections_requested()
-            .then(|| crate::offense::Correction {
+            .then_some(crate::offense::Correction {
                 range: start..end,
                 replacement,
             }),

@@ -283,9 +283,9 @@ impl ClassAndModuleChildren {
         }
         let outer = Definition::new(node)?;
         let inner_definition = Definition::new(inner)?;
-        let mut name = const_name(&outer.identifier, file);
+        let mut name = const_name(&outer.identifier);
         name.push_str("::");
-        name.push_str(&const_name(&inner_definition.identifier, file));
+        name.push_str(&const_name(&inner_definition.identifier));
         let kind = if inner.as_class_node().is_some() {
             "class"
         } else {
@@ -359,7 +359,7 @@ impl<'pr> Definition<'pr> {
 
 /// `const_name`: the constant's segments joined by `::`, without a leading
 /// `::`; a dynamic namespace reads as empty.
-fn const_name(node: &Node<'_>, file: &SourceFile) -> String {
+fn const_name(node: &Node<'_>) -> String {
     if let Some(path) = node.as_constant_path_node() {
         let name = String::from_utf8_lossy(path.name_loc().as_slice()).into_owned();
         match path.parent() {
@@ -368,7 +368,7 @@ fn const_name(node: &Node<'_>, file: &SourceFile) -> String {
                 if parent.as_constant_read_node().is_some()
                     || parent.as_constant_path_node().is_some() =>
             {
-                format!("{}::{name}", const_name(&parent, file))
+                format!("{}::{name}", const_name(&parent))
             }
             Some(_) => format!("::{name}"),
         }

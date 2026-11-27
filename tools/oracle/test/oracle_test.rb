@@ -2052,7 +2052,9 @@ class NumericPredicateSettingsTest < Minitest::Test
       assert_equal enabled, toml.fetch('Style/BitwisePredicate').fetch('enabled')
     end
     config = { cop => defaults.fetch(cop).merge('EnforcedStyle' => 'comparison') }
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'number.zero?').first
+    reason, toml = Oracle.config_mismatch(cop, config, defaults, 'number.zero?')
+    assert_nil reason
+    assert_equal 'comparison', toml.fetch(cop).fetch('enforced_style')
     config = { cop => defaults.fetch(cop).merge('AllowedMethods' => ['where']) }
     refute_nil Oracle.config_mismatch(cop, config, defaults, 'where { number > 0 }').first
   end
@@ -2195,10 +2197,11 @@ class GlobalVariableSettingsTest < Minitest::Test
     refute_nil mismatch(cop, options, nil)
   end
 
-  def test_require_english_is_detection_inert_but_alternative_styles_still_skip
+  def test_require_english_and_the_styles_are_settings
     cop = 'Style/SpecialGlobalVars'
     assert_nil mismatch(cop, { 'RequireEnglish' => false }, 'puts $$')
-    refute_nil mismatch(cop, { 'EnforcedStyle' => 'use_perl_names' }, 'puts $$')
+    assert_nil mismatch(cop, { 'EnforcedStyle' => 'use_perl_names' }, 'puts $$')
+    refute_nil mismatch(cop, { 'EnforcedStyle' => 'use_cobol_names' }, 'puts $$')
   end
 end
 
@@ -3256,7 +3259,9 @@ class ConfigMismatchTest < Minitest::Test
     config[cop]['DirectiveCapitalization'] = 'foobar'
     assert_equal ["#{cop} DirectiveCapitalization=\"foobar\""], mismatch(cop, config, "puts 1\n").first
     config[cop]['DirectiveCapitalization'] = 'uppercase'
-    assert_equal ["#{cop} DirectiveCapitalization=\"uppercase\""], mismatch(cop, config, "# encoding: utf-8\nputs 1\n").first
+    reason, toml = mismatch(cop, config, "# encoding: utf-8\nputs 1\n")
+    assert_nil reason
+    assert_equal 'uppercase', toml.fetch(cop).fetch('directive_capitalization')
   end
 
   def test_other_cops_count_only_the_keys_given_enabled_included

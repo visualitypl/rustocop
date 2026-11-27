@@ -1,4 +1,4 @@
-//! fixed nested-style policy and unsafe-correction no-write contract.
+//! style settings and unsafe-correction no-write contract.
 use crate::support::cli::project_with_lib;
 use std::{
     fs,
@@ -270,11 +270,12 @@ fn safe_style_and_layout_edits_leave_namespace_and_its_offense_intact() {
 }
 
 #[test]
-fn rejects_style_overrides_instead_of_silently_accepting_them() {
+fn rejects_unknown_style_values_and_keys() {
     let dir = project_with_lib();
     for option in [
-        "enforced_style = 'compact'",
-        "enforced_style_for_classes = 'compact'",
+        "EnforcedStyle = 'compact'",
+        "enforced_style = 'sideways'",
+        "enforced_style_for_classes = 'sideways'",
         "max = 3",
     ] {
         fs::write(
@@ -290,6 +291,23 @@ fn rejects_style_overrides_instead_of_silently_accepting_them() {
             0,
         );
     }
+}
+
+#[test]
+fn the_compact_style_reports_a_nested_child() {
+    let dir = project_with_lib();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        format!("[cops.\"{COP}\"]\nenforced_style = 'compact'\n"),
+    )
+    .unwrap();
+    unchanged(
+        dir.path(),
+        b"# Namespace.\nmodule Foo\n  class Bar\n  end\nend\n",
+        &["--only", COP, "lib/a.rb"],
+        1,
+        1,
+    );
 }
 
 #[test]
