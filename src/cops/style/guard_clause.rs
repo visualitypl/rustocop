@@ -1,21 +1,34 @@
-//! `Style/GuardClause` — fixed defaults and conservative, atomic guard rewrites.
+//! `Style/GuardClause` — conservative, atomic guard rewrites. A method's
+//! final conditional is reported when it spans more than `min_body_length`
+//! lines (1), unless `allow_consecutive_conditionals` is set and the
+//! statement before it is a conditional too.
 
 use ruby_prism::{Location, Node, StatementsNode};
 
 use crate::{
-    cops::{Companions, Cop, NodeContext, variables},
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+        variables,
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
 pub struct GuardClause {
     max_line_length: Option<usize>,
+    /// `MinBodyLength`.
+    min_body_length: usize,
+    /// `AllowConsecutiveConditionals`.
+    allow_consecutive_conditionals: bool,
 }
 
 impl Default for GuardClause {
     fn default() -> Self {
         Self {
             max_line_length: Some(120),
+            min_body_length: 1,
+            allow_consecutive_conditionals: false,
         }
     }
 }
@@ -33,9 +46,34 @@ impl Cop for GuardClause {
         &["Style/MissingElse"]
     }
 
+    fn settings(&self) -> &'static [Setting] {
+        const MIN_BODY_LENGTH: Setting = Setting {
+            name: "min_body_length",
+            kind: Kind::Count,
+        };
+        const ALLOW_CONSECUTIVE: Setting = Setting {
+            name: "allow_consecutive_conditionals",
+            kind: Kind::Flag,
+        };
+        &[MIN_BODY_LENGTH, ALLOW_CONSECUTIVE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            min_body_length: values
+                .count("min_body_length")
+                .unwrap_or(self.min_body_length),
+            allow_consecutive_conditionals: values
+                .flag("allow_consecutive_conditionals")
+                .unwrap_or(self.allow_consecutive_conditionals),
+            ..*self
+        }))
+    }
+
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max_line_length: companions.line_length_limit,
+            ..*self
         }))
     }
 
@@ -104,7 +142,7 @@ impl Cop for GuardClause {
         }
         if let Some(def) = node.as_def_node() {
             if def.equal_loc().is_none() {
-                self.check_ending_body(def.body(), cx, file, out);
+                self.check_ending_body(def.body(), false, cx, file, out);
             }
         } else if let Some(call) = node.as_call_node()
             && matches!(
@@ -113,29 +151,35 @@ impl Cop for GuardClause {
             )
             && let Some(block) = call.block().and_then(|b| b.as_block_node())
         {
-            self.check_ending_body(block.body(), cx, file, out);
+            self.check_ending_body(block.body(), false, cx, file, out);
         }
     }
 }
 
 impl GuardClause {
+    /// `check_ending_body`. `sole_after_if`: when the body is a single
+    /// statement, whether the node before it in its parser parent is an `if`
+    /// (`consecutive_conditionals?`).
     fn check_ending_body(
         &self,
         body: Option<Node<'_>>,
+        sole_after_if: bool,
         cx: &NodeContext<'_, '_>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(tail) = body.and_then(ending_tail) else {
+        let Some((tail, previous)) = body.and_then(ending_tail) else {
             return;
         };
         let Some(conditional) = Conditional::of(&tail) else {
             return;
         };
+        let after_if = previous.map_or(sole_after_if, |p| is_if(&p));
         if conditional.other.is_none()
             && !conditional.accepted(file)
             && file.line_of(conditional.end.start_offset())
-                > file.line_of(conditional.keyword.start_offset()) + 1
+                > file.line_of(conditional.keyword.start_offset()) + self.min_body_length as u32
+            && !(self.allow_consecutive_conditionals && after_if)
         {
             self.report(
                 &conditional,
@@ -145,7 +189,13 @@ impl GuardClause {
                 file,
                 out,
             );
-            self.check_ending_body(conditional.body.map(|s| s.as_node()), cx, file, out);
+            self.check_ending_body(
+                conditional.body.map(|s| s.as_node()),
+                is_if(&conditional.condition),
+                cx,
+                file,
+                out,
+            );
         }
     }
 
@@ -339,22 +389,40 @@ fn heredoc_argument<'pr>(node: Node<'pr>) -> Option<Location<'pr>> {
     heredoc_argument(call.receiver()?)
 }
 
-fn ending_tail(body: Node<'_>) -> Option<Node<'_>> {
+/// The final statement of a body, and the statement before it in a list of
+/// several (`None` for a sole statement).
+fn ending_tail(body: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+    fn last_two(statements: StatementsNode<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+        let mut list = statements
+            .body()
+            .iter()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev();
+        let last = list.next()?;
+        Some((last, list.next()))
+    }
     let body = collapse(body);
     // Explicit begin/rescue/ensure do not create method tails upstream.
     if let Some(statements) = body.as_statements_node() {
-        statements.body().iter().last()
+        last_two(statements)
     } else if let Some(group) = body.as_parentheses_node() {
         group.body().map(collapse).and_then(|body| {
             if let Some(statements) = body.as_statements_node() {
-                statements.body().iter().last()
+                last_two(statements)
             } else {
-                Some(body)
+                // A group's sole statement follows nothing.
+                Some((body, None))
             }
         })
     } else {
-        Some(body)
+        Some((body, None))
     }
+}
+
+/// A parser `if`: `if`, `unless`, a ternary or a modifier form.
+fn is_if(node: &Node<'_>) -> bool {
+    node.as_if_node().is_some() || node.as_unless_node().is_some()
 }
 
 struct Conditional<'pr> {

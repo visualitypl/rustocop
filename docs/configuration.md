@@ -74,6 +74,20 @@ A whole number, 0 or more, the `MinSize` of `Style/SymbolArray` and
 `Style/WordArray` (2 by default): a bracketed array with fewer elements is
 not reported in their `percent` style.
 
+### Other thresholds
+
+Whole numbers of at least 1, the parameter of the same name in RuboCop.
+
+- `Style/GuardClause`: `min_body_length` (1), the lines that a method's
+  final conditional must span beyond its first to be reported. Its
+  `allow_consecutive_conditionals` (`false`) accepts such a conditional
+  right after another one.
+- `Style/HashLikeCase` and `Style/CaseLikeIf`: `min_branches_count` (3), the
+  branches a `case` or an `if` chain needs.
+- `Style/MultipleComparison`: `comparisons_threshold` (2), the comparisons
+  of one variable it needs. Its `allow_method_comparison` (`true`) leaves
+  out a comparison with a method call and does not compare a call.
+
 ### `enforced_style`
 
 The `EnforcedStyle` of the same cop in RuboCop.

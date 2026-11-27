@@ -1,4 +1,5 @@
-//! `Style/CaseLikeIf` — three or more branches comparing the same subject.
+//! `Style/CaseLikeIf` — `min_branches_count` (3) or more branches comparing
+//! the same subject.
 //! Detection only: changing comparison dispatch/evaluation count is unsafe.
 use crate::{
     cops::{Cop, NodeContext, ast},
@@ -12,10 +13,33 @@ thread_local! {
     static MATCH_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub struct CaseLikeIf;
+#[derive(Default)]
+pub struct CaseLikeIf {
+    /// `MinBranchesCount`; `None` is 3.
+    min_branches_count: Option<usize>,
+}
+impl CaseLikeIf {
+    fn min_branches(&self) -> usize {
+        self.min_branches_count.unwrap_or(3)
+    }
+}
 impl Cop for CaseLikeIf {
     fn name(&self) -> &'static str {
         "Style/CaseLikeIf"
+    }
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const MIN_BRANCHES_COUNT: crate::cops::settings::Setting = crate::cops::settings::Setting {
+            name: "min_branches_count",
+            kind: crate::cops::settings::Kind::Count,
+        };
+        &[MIN_BRANCHES_COUNT]
+    }
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            min_branches_count: values
+                .count("min_branches_count")
+                .or(self.min_branches_count),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -57,7 +81,7 @@ impl Cop for CaseLikeIf {
             keywords.push(branch.if_keyword_loc().unwrap().start_offset());
             next = branch.subsequent();
         }
-        if predicates.len() < 3 {
+        if predicates.len() < self.min_branches() {
             return;
         }
         let Some(target) = find_target(first.predicate()) else {
@@ -313,7 +337,7 @@ mod tests {
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
-            .filter(|o| o.cop == CaseLikeIf.name())
+            .filter(|o| o.cop == CaseLikeIf::default().name())
             .collect()
     }
     fn chain(a: &str, b: &str, c: &str) -> String {
@@ -467,7 +491,7 @@ mod tests {
         let wide = chain(&balanced(1000), "x == 2", "x == 3");
         for (source, count, steps) in [(siblings, 6000, 30000), (long, 1, 97), (wide, 1, 3002)] {
             MATCH_STEPS.with(|n| n.set(0));
-            let found = correction_offenses(&CaseLikeIf, &source);
+            let found = correction_offenses(&CaseLikeIf::default(), &source);
             assert_eq!(found.len(), count, "source bytes: {}", source.len());
             assert!(found.iter().all(|o| o.correction.is_some()));
             MATCH_STEPS.with(|n| assert_eq!(n.get(), steps));

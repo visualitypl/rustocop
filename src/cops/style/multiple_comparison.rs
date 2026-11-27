@@ -1,14 +1,47 @@
-//! `Style/MultipleComparison` — repeated equality comparisons in a disjunction.
+//! `Style/MultipleComparison` — repeated equality comparisons in a
+//! disjunction: at least `comparisons_threshold` (2) of them, where with
+//! `allow_method_comparison` (true) a method call is not compared and a
+//! comparison with one is left out.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct MultipleComparison;
+#[derive(Default)]
+pub struct MultipleComparison {
+    /// `ComparisonsThreshold`; `None` is 2.
+    comparisons_threshold: Option<usize>,
+    /// `AllowMethodComparison: false`.
+    no_method_comparison: bool,
+}
 impl Cop for MultipleComparison {
     fn name(&self) -> &'static str {
         "Style/MultipleComparison"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const THRESHOLD: Setting = Setting {
+            name: "comparisons_threshold",
+            kind: Kind::Count,
+        };
+        const ALLOW_METHOD: Setting = Setting {
+            name: "allow_method_comparison",
+            kind: Kind::Flag,
+        };
+        &[THRESHOLD, ALLOW_METHOD]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(MultipleComparison {
+            comparisons_threshold: values
+                .count("comparisons_threshold")
+                .or(self.comparisons_threshold),
+            no_method_comparison: values
+                .flag("allow_method_comparison")
+                .map_or(self.no_method_comparison, |allow| !allow),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -23,7 +56,12 @@ impl Cop for MultipleComparison {
         if node.as_or_node().is_none() || cx.parent().is_some_and(|p| p.as_or_node().is_some()) {
             return;
         }
-        let Some(group) = collect(node, file) else {
+        let Some(group) = collect(
+            node,
+            file,
+            self.comparisons_threshold.unwrap_or(2),
+            !self.no_method_comparison,
+        ) else {
             return;
         };
         let first = group.comparisons.first().unwrap().location();
@@ -51,7 +89,10 @@ fn is_send(node: &Node<'_>) -> bool {
     node.as_call_node()
         .is_some_and(|c| c.block().is_none_or(|b| b.as_block_node().is_none()))
 }
-fn comparison<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>)> {
+/// `simple_comparison`: the compared variable and value. Without
+/// `allow_method_comparison`, a method call on the left (or, when the left
+/// is no variable, on the right) makes it none.
+fn comparison<'pr>(node: &Node<'pr>, allow_method: bool) -> Option<(Node<'pr>, Node<'pr>)> {
     let c = node.as_call_node()?;
     if c.name().as_slice() != b"==" || c.is_safe_navigation() || !is_send(node) {
         return None;
@@ -62,15 +103,21 @@ fn comparison<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>)> {
         return None;
     }
     let rhs = args.into_iter().next()?;
-    if variable(&lhs) {
-        Some((lhs, rhs))
+    let (var, value) = if variable(&lhs) {
+        (lhs, rhs)
     } else if variable(&rhs) {
-        Some((rhs, lhs))
+        (rhs, lhs)
     } else {
-        None
-    }
+        return None;
+    };
+    (allow_method || var.as_call_node().is_none()).then_some((var, value))
 }
-fn collect<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<Group<'pr>> {
+fn collect<'pr>(
+    node: &Node<'pr>,
+    file: &SourceFile,
+    threshold: usize,
+    allow_method: bool,
+) -> Option<Group<'pr>> {
     let mut pending = vec![node.as_or_node()?.as_node()];
     let mut first = None;
     let mut fingerprint = None;
@@ -85,14 +132,14 @@ fn collect<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<Group<'pr>> {
             pending.push(or.left());
             continue;
         }
-        let (var, value) = comparison(&n)?;
+        let (var, value) = comparison(&n, allow_method)?;
         if var.as_local_variable_read_node().is_some()
             && value.as_local_variable_read_node().is_some()
         {
             omitted.push(n);
             continue;
         }
-        if is_send(&value) {
+        if allow_method && is_send(&value) {
             skipped.push(n);
             continue;
         }
@@ -111,7 +158,7 @@ fn collect<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<Group<'pr>> {
             comparisons.push(n);
         }
     }
-    if values.len() < 2 {
+    if values.len() < threshold {
         return None;
     }
     let start = comparisons.first()?.location().start_offset();
@@ -158,7 +205,7 @@ mod tests {
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
-            .filter(|o| o.cop == MultipleComparison.name())
+            .filter(|o| o.cop == MultipleComparison::default().name())
             .collect()
     }
     #[test]
@@ -226,7 +273,34 @@ mod tests {
             ),
             ("a = 1; a == -1 or a == 0", "a = 1; [-1, 0].include?(a)"),
         ] {
-            assert_correction(&MultipleComparison, s, after);
+            assert_correction(&MultipleComparison::default(), s, after);
         }
+    }
+
+    #[test]
+    fn threshold_and_method_comparison() {
+        let found = |cop: MultipleComparison, source: &str| {
+            crate::pipeline::lint_str_with(&[&cop], source).len()
+        };
+        let two = "a == 1 || a == 2\n";
+        let three = MultipleComparison {
+            comparisons_threshold: Some(3),
+            ..MultipleComparison::default()
+        };
+        assert_eq!(found(MultipleComparison::default(), two), 1);
+        assert_eq!(found(three, two), 0);
+        let methods = "a.b == 1 || a.b == 2\n";
+        let strict = || MultipleComparison {
+            no_method_comparison: true,
+            ..MultipleComparison::default()
+        };
+        assert_eq!(found(MultipleComparison::default(), methods), 1);
+        assert_eq!(found(strict(), methods), 0);
+        // A method call is a value to compare with.
+        assert_eq!(
+            found(MultipleComparison::default(), "a = 1\na == b.c || a == 2\n"),
+            0
+        );
+        assert_eq!(found(strict(), "a = 1\na == b.c || a == 2\n"), 1);
     }
 }

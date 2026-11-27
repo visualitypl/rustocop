@@ -1,14 +1,38 @@
-//! `Style/HashLikeCase`: fixed MinBranchesCount=3, detection only.
+//! `Style/HashLikeCase`: a `case` of at least `min_branches_count` (3)
+//! branches that maps literals to literals; detection only.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct HashLikeCase;
+#[derive(Default)]
+pub struct HashLikeCase {
+    /// `MinBranchesCount`; `None` is 3.
+    min_branches_count: Option<usize>,
+}
+impl HashLikeCase {
+    fn min_branches(&self) -> usize {
+        self.min_branches_count.unwrap_or(3)
+    }
+}
 impl Cop for HashLikeCase {
     fn name(&self) -> &'static str {
         "Style/HashLikeCase"
+    }
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const MIN_BRANCHES_COUNT: crate::cops::settings::Setting = crate::cops::settings::Setting {
+            name: "min_branches_count",
+            kind: crate::cops::settings::Kind::Count,
+        };
+        &[MIN_BRANCHES_COUNT]
+    }
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            min_branches_count: values
+                .count("min_branches_count")
+                .or(self.min_branches_count),
+        }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_case_node().is_some()
@@ -24,7 +48,7 @@ impl Cop for HashLikeCase {
         let Some(case) = node.as_case_node() else {
             return;
         };
-        if case.conditions().len() < 3
+        if case.conditions().len() < self.min_branches()
             || case
                 .else_clause()
                 .is_some_and(|e| e.statements().is_some_and(|s| !s.body().is_empty()))
