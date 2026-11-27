@@ -146,6 +146,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
   which names an anonymous `&` parameter and its forwards `&block`.
 - `Style/AndOr`: `"conditionals"` (the default), which reports `and` and `or`
   in conditions, or `"always"`.
+- `Style/CommandLiteral`: `"backticks"` (the default), `"percent_x"` or
+  `"mixed"` (backticks on one line, `%x` across lines). With the default
+  `allow_inner_backticks = false`, a command that contains a backtick takes
+  `%x` in every style but `percent_x`.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
 - `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`

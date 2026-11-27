@@ -1,15 +1,58 @@
-//! `Style/CommandLiteral` — backticks, except when the raw body contains backticks.
+//! `Style/CommandLiteral` — backticks (the default style), except when the
+//! raw body contains backticks and `allow_inner_backticks` is off; `%x`
+//! (`percent_x`); or backticks on one line and `%x` across lines (`mixed`).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct CommandLiteral;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    Backticks,
+    PercentX,
+    Mixed,
+}
+
+#[derive(Default)]
+pub struct CommandLiteral {
+    style: Style,
+    allow_inner_backticks: bool,
+}
 impl Cop for CommandLiteral {
     fn name(&self) -> &'static str {
         "Style/CommandLiteral"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: [Setting; 2] = [
+            Setting {
+                name: "enforced_style",
+                kind: Kind::Choice(&["backticks", "percent_x", "mixed"]),
+            },
+            Setting {
+                name: "allow_inner_backticks",
+                kind: Kind::Flag,
+            },
+        ];
+        &SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(CommandLiteral {
+            style: match values.choice("enforced_style") {
+                Some("percent_x") => Style::PercentX,
+                Some("mixed") => Style::Mixed,
+                Some(_) => Style::Backticks,
+                None => self.style,
+            },
+            allow_inner_backticks: values
+                .flag("allow_inner_backticks")
+                .unwrap_or(self.allow_inner_backticks),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -34,7 +77,19 @@ impl Cop for CommandLiteral {
         }
         let inner = file.command_body_has_backtick(opening.end_offset()..closing.start_offset());
         let backticks = open == b"`";
-        if backticks != inner {
+        let disallowed = !self.allow_inner_backticks && inner;
+        let single_line =
+            file.line_of(node.location().start_offset()) == file.last_line_of(node.location());
+        // `allowed_backtick_literal?` and `allowed_percent_x_literal?`.
+        let allowed = match (backticks, self.style) {
+            (true, Style::Backticks) => !disallowed,
+            (true, Style::Mixed) => single_line && !disallowed,
+            (true, Style::PercentX) => false,
+            (false, Style::Backticks) => disallowed,
+            (false, Style::Mixed) => !single_line || disallowed,
+            (false, Style::PercentX) => true,
+        };
+        if allowed {
             return;
         }
         let (line, col) = file.line_col(opening.start_offset());
@@ -54,11 +109,23 @@ impl Cop for CommandLiteral {
                 .corrections_requested()
                 .then(|| {
                     // Inner backticks are reported, never rewritten (upstream too).
+                    if inner {
+                        return None;
+                    }
+                    // `%x` with PercentLiteralDelimiters' default `()`.
+                    if backticks {
+                        return Correction::from_edits(
+                            &file.bytes,
+                            vec![
+                                (opening.start_offset()..opening.end_offset(), "%x(".into()),
+                                (closing.start_offset()..closing.end_offset(), ")".into()),
+                            ],
+                        );
+                    }
                     // Ordinary %x and backticks share interpolation/escape rules,
                     // including %x'...'. Preserve every interior byte. Newline and
                     // backslash delimiters need distinct lexical proofs; withhold.
-                    if inner
-                        || open.len() != 3
+                    if open.len() != 3
                         || !open.starts_with(b"%x")
                         || !open[2].is_ascii_punctuation()
                         || open[2] == b'\\'
@@ -149,7 +216,7 @@ mod tests {
                 (line, col, end_line)
             );
             assert_eq!(found[0].message, "Use backticks around command string.");
-            assert_correction(&CommandLiteral, before, after);
+            assert_correction(&CommandLiteral::default(), before, after);
         }
     }
     #[test]
@@ -162,7 +229,7 @@ mod tests {
             assert_eq!(found.len(), 1);
             assert_eq!((found[0].line, found[0].col), (1, 7));
             assert_eq!(found[0].message, "Use `%x` around command string.");
-            assert_correction(&CommandLiteral, source, source);
+            assert_correction(&CommandLiteral::default(), source, source);
         }
     }
     #[test]
@@ -177,20 +244,20 @@ mod tests {
         ] {
             assert_eq!(offenses(source).len(), count, "{source}");
         }
-        assert_correction(&CommandLiteral, r"%x(\u0060)", r"`\u0060`");
+        assert_correction(&CommandLiteral::default(), r"%x(\u0060)", r"`\u0060`");
     }
     #[test]
     fn empty_unicode_and_scalar_columns() {
         let found = offenses("p \"é\"; %x()\n");
         assert_eq!((found[0].line, found[0].col), (1, 8));
-        assert_correction(&CommandLiteral, "%x()", "``");
-        assert_correction(&CommandLiteral, "%x(café)", "`café`");
+        assert_correction(&CommandLiteral::default(), "%x()", "``");
+        assert_correction(&CommandLiteral::default(), "%x(café)", "`café`");
     }
     #[test]
     fn unusual_delimiters_remain_reported_but_unmodified() {
         for source in ["%x hello ", "%x\thello\t", "%x\nhello\n", "%x\\hello\\"] {
             assert_eq!(offenses(source).len(), 1, "{source}");
-            assert_correction(&CommandLiteral, source, source);
+            assert_correction(&CommandLiteral::default(), source, source);
         }
     }
     #[test]
