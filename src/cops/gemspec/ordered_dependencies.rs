@@ -1,7 +1,7 @@
 //! `Gemspec/OrderedDependencies`: dependency declarations of the same kind
 //! on adjacent lines of a supplied gemspec that are not in case-insensitive
 //! alphabetical order. Reuses the `OrderedGemNode` projection of
-//! `Bundler/OrderedGems` at the same fixed defaults.
+//! `Bundler/OrderedGems`, with the same `consider_punctuation`.
 use crate::{
     cops::{
         Cop,
@@ -11,7 +11,11 @@ use crate::{
     source::SourceFile,
 };
 
-pub struct OrderedDependencies;
+#[derive(Default)]
+pub struct OrderedDependencies {
+    /// `ConsiderPunctuation`: `-` and `_` count when sorting.
+    consider_punctuation: bool,
+}
 
 const METHODS: [&[u8]; 3] = [
     b"add_dependency",
@@ -22,6 +26,23 @@ const METHODS: [&[u8]; 3] = [
 impl Cop for OrderedDependencies {
     fn name(&self) -> &'static str {
         "Gemspec/OrderedDependencies"
+    }
+
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const CONSIDER_PUNCTUATION: crate::cops::settings::Setting =
+            crate::cops::settings::Setting {
+                name: "consider_punctuation",
+                kind: crate::cops::settings::Kind::Flag,
+            };
+        &[CONSIDER_PUNCTUATION]
+    }
+
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(OrderedDependencies {
+            consider_punctuation: values
+                .flag("consider_punctuation")
+                .unwrap_or(self.consider_punctuation),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -51,6 +72,7 @@ impl Cop for OrderedDependencies {
             self.severity(),
             file,
             &found,
+            self.consider_punctuation,
             same_method,
             |current, previous| {
                 format!(
@@ -84,7 +106,7 @@ mod tests {
             .iter()
             .map(|&(line, col, current, previous)| (line, col, message(current, previous)))
             .collect();
-        assert_offenses(&OrderedDependencies, path, source, &expected);
+        assert_offenses(&OrderedDependencies::default(), path, source, &expected);
     }
 
     fn expect(source: &str, expected: &[(u32, u32, &str, &str)]) {
@@ -223,7 +245,7 @@ mod tests {
 
     fn offenses(source: &str) -> Vec<Offense> {
         crate::pipeline::lint_path_with_corrections(
-            &[&OrderedDependencies],
+            &[&OrderedDependencies::default()],
             "example.gemspec",
             source,
         )

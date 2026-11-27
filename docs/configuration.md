@@ -188,6 +188,20 @@ of several values (`return 1, 2`) with `allow_multiple_return_values`;
 `Style/Semicolon` accepts a semicolon between two expressions on a line
 (`x = 1; y = 2`) with `allow_as_expression_separator`.
 
+### Other `true` or `false` settings
+
+The parameter of the same name in RuboCop, with RuboCop's default.
+
+- `Bundler/OrderedGems` and `Gemspec/OrderedDependencies`:
+  `consider_punctuation` (`false`) sorts with `-` and `_` instead of
+  ignoring them.
+- `Lint/AssignmentInCondition`: `allow_safe_assignment` (`true`) accepts an
+  assignment in its own parentheses, `if (line = gets)`; without it, that is
+  reported too and nothing is corrected.
+- `Lint/UnusedMethodArgument`: `allow_unused_keyword_arguments` (`false`),
+  `ignore_empty_methods` (`true`) and `ignore_not_implemented_methods`
+  (`true`, a body that raises `NotImplementedError`).
+
 ### `enforced_hash_rocket_style`, `enforced_colon_style` and `enforced_last_argument_hash_style`
 
 The alignment of `Layout/HashAlignment`, for pairs with `=>` and with a

@@ -102,14 +102,14 @@ pub(crate) fn pinned(node: &Node<'_>) -> bool {
     finder.0
 }
 
-/// `gem_canonical_name` at `ConsiderPunctuation: false`: `-` and `_`
+/// `gem_canonical_name`: without `ConsiderPunctuation`, `-` and `_`
 /// removed, then `downcase` (full Unicode case mapping without context, as
 /// Ruby's; bytes that are not UTF-8 are folded as ASCII).
-fn canonical(name: &[u8]) -> Vec<u8> {
+fn canonical(name: &[u8], punctuation: bool) -> Vec<u8> {
     let name: Vec<u8> = name
         .iter()
         .copied()
-        .filter(|b| *b != b'-' && *b != b'_')
+        .filter(|b| punctuation || (*b != b'-' && *b != b'_'))
         .collect();
     match std::str::from_utf8(&name) {
         Ok(text) => text
@@ -124,13 +124,14 @@ fn canonical(name: &[u8]) -> Vec<u8> {
 /// The pinned investigation: every consecutive pair on adjacent lines whose
 /// current name sorts before the previous one (and that `same_group`
 /// accepts) is reported at the current `send`. `message` receives the
-/// current and the previous name.
+/// current and the previous name. `punctuation` is `ConsiderPunctuation`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn investigate(
     cop: &'static str,
     severity: Severity,
     file: &SourceFile,
     declarations: &[Declaration],
+    punctuation: bool,
     same_group: impl Fn(&Declaration, &Declaration) -> bool,
     message: impl Fn(&str, &str) -> String,
     out: &mut Vec<Offense>,
@@ -138,7 +139,7 @@ pub(crate) fn investigate(
     for pair in declarations.windows(2) {
         let (previous, current) = (&pair[0], &pair[1]);
         if previous.last_line + 1 != current.first_line
-            || canonical(&current.name) >= canonical(&previous.name)
+            || canonical(&current.name, punctuation) >= canonical(&previous.name, punctuation)
             || !same_group(previous, current)
         {
             continue;
@@ -183,12 +184,16 @@ mod tests {
 
     #[test]
     fn canonical_names_drop_punctuation_and_fold_case() {
-        assert_eq!(canonical(b"Active-Admin_x"), b"activeadminx");
-        assert!(canonical(b"a") < canonical(b"Z"));
-        assert!(canonical(b"activeadmin") < canonical(b"active_admin_other_plugin"));
-        assert_eq!(canonical(b"paper_trail"), canonical(b"papertrail"));
+        assert_eq!(canonical(b"Active-Admin_x", false), b"activeadminx");
+        assert_eq!(canonical(b"Active-Admin_x", true), b"active-admin_x");
+        assert!(canonical(b"a", false) < canonical(b"Z", false));
+        assert!(canonical(b"activeadmin", false) < canonical(b"active_admin_other_plugin", false));
+        assert_eq!(
+            canonical(b"paper_trail", false),
+            canonical(b"papertrail", false)
+        );
         // Ruby's downcase has no final-sigma context; neither does this.
-        assert_eq!(canonical("ΑΣ".as_bytes()), "ασ".as_bytes());
-        assert_eq!(canonical(b"\xFFA"), b"\xFFa");
+        assert_eq!(canonical("ΑΣ".as_bytes(), false), "ασ".as_bytes());
+        assert_eq!(canonical(b"\xFFA", false), b"\xFFa");
     }
 }

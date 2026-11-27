@@ -1,7 +1,11 @@
-//! `Lint/UnusedMethodArgument` — fixed-default unused method parameters.
+//! `Lint/UnusedMethodArgument`: unused method parameters. Methods with an
+//! empty body or one that raises `NotImplementedError` are skipped unless
+//! `ignore_empty_methods` or `ignore_not_implemented_methods` is false, and
+//! `allow_unused_keyword_arguments` accepts unused keywords.
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
         variables::{Declaration, ParameterKind, ScopeAnalysis, ScopeKind},
         walk::{NodeVisitor, walk},
     },
@@ -12,10 +16,44 @@ use ruby_prism::Node;
 use std::collections::HashSet;
 
 /// Checks explicit method arguments using the shared pinned VariableForce view.
-pub struct UnusedMethodArgument;
+#[derive(Default)]
+pub struct UnusedMethodArgument {
+    allow_unused_keyword_arguments: bool,
+    /// `IgnoreEmptyMethods: false`.
+    check_empty_methods: bool,
+    /// `IgnoreNotImplementedMethods: false`.
+    check_not_implemented_methods: bool,
+}
 impl Cop for UnusedMethodArgument {
     fn name(&self) -> &'static str {
         "Lint/UnusedMethodArgument"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const fn flag(name: &'static str) -> Setting {
+            Setting {
+                name,
+                kind: Kind::Flag,
+            }
+        }
+        const SETTINGS: &[Setting] = &[
+            flag("allow_unused_keyword_arguments"),
+            flag("ignore_empty_methods"),
+            flag("ignore_not_implemented_methods"),
+        ];
+        SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(UnusedMethodArgument {
+            allow_unused_keyword_arguments: values
+                .flag("allow_unused_keyword_arguments")
+                .unwrap_or(self.allow_unused_keyword_arguments),
+            check_empty_methods: values
+                .flag("ignore_empty_methods")
+                .map_or(self.check_empty_methods, |ignore| !ignore),
+            check_not_implemented_methods: values
+                .flag("ignore_not_implemented_methods")
+                .map_or(self.check_not_implemented_methods, |ignore| !ignore),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -47,9 +85,16 @@ impl Cop for UnusedMethodArgument {
             if scope.kind != ScopeKind::Def {
                 continue;
             }
-            let Some(body) = scope.body() else { continue };
-            if not_implemented(body) {
-                continue;
+            // `ignored_method?`.
+            match scope.body() {
+                None if !self.check_empty_methods => continue,
+                Some(_)
+                    if !self.check_not_implemented_methods
+                        && scope.body().is_some_and(not_implemented) =>
+                {
+                    continue;
+                }
+                _ => {}
             }
             let def = scope.node.as_def_node().unwrap();
             let args: Vec<_> = scope
@@ -59,8 +104,15 @@ impl Cop for UnusedMethodArgument {
                 .collect();
             let all_unused = args.iter().all(|v| !v.is_referenced());
             for variable in args {
+                let keyword = matches!(
+                    variable.declaration,
+                    Declaration::Parameter(
+                        ParameterKind::RequiredKeyword | ParameterKind::OptionalKeyword
+                    )
+                );
                 if variable.should_be_unused()
                     || variable.is_referenced()
+                    || (keyword && self.allow_unused_keyword_arguments)
                     || (variable.declaration == Declaration::Parameter(ParameterKind::Block)
                         && yields.defs.contains(&scope.node.location().start_offset()))
                 {
@@ -68,12 +120,7 @@ impl Cop for UnusedMethodArgument {
                 }
                 let name = reference_name(variable.name, file);
                 let mut message = format!("Unused method argument - `{name}`.");
-                if !matches!(
-                    variable.declaration,
-                    Declaration::Parameter(
-                        ParameterKind::RequiredKeyword | ParameterKind::OptionalKeyword
-                    )
-                ) {
+                if !keyword {
                     message.push_str(&format!(" If it's necessary, use `_` or `_{name}` as an argument name to indicate that it won't be used. If it's unnecessary, remove it."));
                 }
                 if all_unused {
@@ -197,6 +244,7 @@ impl<'pr> NodeVisitor<'pr> for Yields<'pr> {
 mod tests {
     //! Ported from RuboCop's unused_method_argument_spec.rb.
     //! MIT License, Copyright (c) 2012-26 Bozhidar Batsov.
+    use super::UnusedMethodArgument;
     use crate::{offense::Offense, pipeline::lint_str};
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
@@ -264,5 +312,32 @@ mod tests {
         ] {
             assert_eq!(offenses(source).len(), 1, "{source}");
         }
+    }
+
+    #[test]
+    fn settings_choose_the_methods_and_arguments() {
+        let found = |cop: UnusedMethodArgument, source: &str| {
+            crate::pipeline::lint_str_with(&[&cop], source).len()
+        };
+        let source = "def f(a, b:); a; end\n";
+        assert_eq!(found(UnusedMethodArgument::default(), source), 1);
+        let keywords = UnusedMethodArgument {
+            allow_unused_keyword_arguments: true,
+            ..UnusedMethodArgument::default()
+        };
+        assert_eq!(found(keywords, source), 0);
+        let empty = UnusedMethodArgument {
+            check_empty_methods: true,
+            ..UnusedMethodArgument::default()
+        };
+        assert_eq!(found(UnusedMethodArgument::default(), "def f(a); end\n"), 0);
+        assert_eq!(found(empty, "def f(a); end\n"), 1);
+        let raising = UnusedMethodArgument {
+            check_not_implemented_methods: true,
+            ..UnusedMethodArgument::default()
+        };
+        let source = "def f(a); raise NotImplementedError; end\n";
+        assert_eq!(found(UnusedMethodArgument::default(), source), 0);
+        assert_eq!(found(raising, source), 1);
     }
 }

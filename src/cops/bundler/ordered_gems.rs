@@ -1,14 +1,36 @@
 //! `Bundler/OrderedGems`: `gem` declarations on adjacent lines of a supplied
-//! Gemfile that are not in case-insensitive alphabetical order. Fixed
-//! `TreatCommentsAsGroupSeparators: true` and `ConsiderPunctuation: false`.
+//! Gemfile that are not in case-insensitive alphabetical order, ignoring `-`
+//! and `_` unless `consider_punctuation` is set. Fixed
+//! `TreatCommentsAsGroupSeparators: true`.
 use super::ordered_gem_node::{declarations, investigate};
 use crate::{cops::Cop, offense::Offense, source::SourceFile};
 
-pub struct OrderedGems;
+#[derive(Default)]
+pub struct OrderedGems {
+    /// `ConsiderPunctuation`: `-` and `_` count when sorting.
+    consider_punctuation: bool,
+}
 
 impl Cop for OrderedGems {
     fn name(&self) -> &'static str {
         "Bundler/OrderedGems"
+    }
+
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const CONSIDER_PUNCTUATION: crate::cops::settings::Setting =
+            crate::cops::settings::Setting {
+                name: "consider_punctuation",
+                kind: crate::cops::settings::Kind::Flag,
+            };
+        &[CONSIDER_PUNCTUATION]
+    }
+
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(OrderedGems {
+            consider_punctuation: values
+                .flag("consider_punctuation")
+                .unwrap_or(self.consider_punctuation),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -31,6 +53,7 @@ impl Cop for OrderedGems {
             self.severity(),
             file,
             &found,
+            self.consider_punctuation,
             |_, _| true,
             |current, previous| {
                 format!(
@@ -63,7 +86,7 @@ mod tests {
             .iter()
             .map(|&(line, col, current, previous)| (line, col, message(current, previous)))
             .collect();
-        assert_offenses(&OrderedGems, "Gemfile", source, &expected);
+        assert_offenses(&OrderedGems::default(), "Gemfile", source, &expected);
     }
 
     #[test]
@@ -193,8 +216,8 @@ mod tests {
         // Escapes compare by value.
         expect("gem \"\\x62\"\ngem 'a'\n", &[(2, 1, "a", "b")]);
         // Only supplied Gemfiles.
-        assert!(lint(&OrderedGems, "foo.rb", "gem 'b'\ngem 'a'\n").is_empty());
-        assert!(lint(&OrderedGems, "a.gemspec", "gem 'b'\ngem 'a'\n").is_empty());
+        assert!(lint(&OrderedGems::default(), "foo.rb", "gem 'b'\ngem 'a'\n").is_empty());
+        assert!(lint(&OrderedGems::default(), "a.gemspec", "gem 'b'\ngem 'a'\n").is_empty());
     }
 
     #[test]
@@ -226,7 +249,7 @@ mod tests {
     }
 
     fn offenses(source: &str) -> Vec<Offense> {
-        crate::pipeline::lint_path_with_corrections(&[&OrderedGems], "Gemfile", source)
+        crate::pipeline::lint_path_with_corrections(&[&OrderedGems::default()], "Gemfile", source)
     }
 
     /// Apply every proposed edit once (single pass) and check both sides
@@ -272,5 +295,15 @@ mod tests {
             applied.bytes,
             b"if false\n  gem 'b'\n  gem 'c'\n  gem 'a'\nend\n"
         );
+    }
+
+    #[test]
+    fn punctuation_can_count() {
+        let source = "gem 'a_b'\ngem 'a-c'\n";
+        expect(source, &[]);
+        let cop = OrderedGems {
+            consider_punctuation: true,
+        };
+        assert_offenses(&cop, "Gemfile", source, &[(2, 1, message("a-c", "a_b"))]);
     }
 }

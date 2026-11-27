@@ -2,9 +2,10 @@
 //! `unless`, `while` or `until` (modifiers, `elsif` and ternaries included),
 //! where `==` was likely meant.
 //!
-//! Matches RuboCop's semantics with its default `AllowSafeAssignment: true`:
-//! an assignment wrapped in its own parentheses (`if (line = gets)`) is a
-//! deliberate "safe assignment" and is accepted. Also accepted, as in
+//! With `allow_safe_assignment` (RuboCop's default), an assignment wrapped
+//! in its own parentheses (`if (line = gets)`) is a deliberate "safe
+//! assignment" and is accepted, and the correction adds those parentheses;
+//! without it, such an assignment is reported too and nothing is corrected. Also accepted, as in
 //! RuboCop: assignments inside blocks, lambdas, `defined?` or the arguments
 //! of a non-setter call (`include?(x = y)`); shorthand assignments (`||=`,
 //! `+=`); statements of a multi-statement body (`(a = b; a.c?)`, a branch,
@@ -19,20 +20,43 @@
 use ruby_prism::{CallNode, InNode, Location, Node, ParenthesesNode, StatementsNode, Visit};
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
 /// The `Lint/AssignmentInCondition` cop.
-pub struct AssignmentInCondition;
+#[derive(Default)]
+pub struct AssignmentInCondition {
+    /// `AllowSafeAssignment: false`.
+    no_safe_assignment: bool,
+}
 
 const MESSAGE: &str = "Use `==` if you meant to do a comparison or wrap the expression in \
                        parentheses to indicate you meant to assign in a condition.";
+const MESSAGE_WITHOUT_SAFE_ASSIGNMENT: &str =
+    "Use `==` if you meant to do a comparison or move the assignment up out of the condition.";
 
 impl Cop for AssignmentInCondition {
     fn name(&self) -> &'static str {
         "Lint/AssignmentInCondition"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOW_SAFE_ASSIGNMENT: Setting = Setting {
+            name: "allow_safe_assignment",
+            kind: Kind::Flag,
+        };
+        &[ALLOW_SAFE_ASSIGNMENT]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(AssignmentInCondition {
+            no_safe_assignment: values
+                .flag("allow_safe_assignment")
+                .map_or(self.no_safe_assignment, |allow| !allow),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -87,7 +111,10 @@ impl Reporter<'_> {
     /// correction (AllowSafeAssignment).
     fn report(&mut self, operator: &Location<'_>, assignment: &Location<'_>) {
         let (line, col) = self.file.line_col(operator.start_offset());
-        let source = String::from_utf8(assignment.as_slice().to_vec()).ok();
+        let safe = !self.cop.no_safe_assignment;
+        let source = String::from_utf8(assignment.as_slice().to_vec())
+            .ok()
+            .filter(|_| safe);
         self.out.push(Offense {
             correction: source.map(|source| Correction {
                 range: assignment.start_offset()..assignment.end_offset(),
@@ -95,7 +122,12 @@ impl Reporter<'_> {
             }),
             cop: self.cop.name(),
             severity: self.cop.severity(),
-            message: MESSAGE.to_string(),
+            message: if safe {
+                MESSAGE
+            } else {
+                MESSAGE_WITHOUT_SAFE_ASSIGNMENT
+            }
+            .to_string(),
             line,
             end_line: line,
             col,
@@ -132,6 +164,10 @@ struct ConditionWalker<'r, 'a> {
 }
 
 impl ConditionWalker<'_, '_> {
+    fn safe_allowed(&self) -> bool {
+        !self.reporter.cop.no_safe_assignment
+    }
+
     /// A parenthesized group's statements (`begin` in RuboCop's AST): empty
     /// or a lone assignment is skipped (a safe assignment).
     fn visit_group<'pr>(&mut self, statements: Option<StatementsNode<'pr>>) {
@@ -142,7 +178,7 @@ impl ConditionWalker<'_, '_> {
         let mut iter = body.iter();
         match (iter.next(), iter.next()) {
             (None, _) => {}
-            (Some(only), None) if is_safe_assignment(&only) => {}
+            (Some(only), None) if self.safe_allowed() && is_safe_assignment(&only) => {}
             _ => self.visit_statements_node(&statements),
         }
     }
@@ -267,7 +303,7 @@ impl<'pr> Visit<'pr> for ConditionWalker<'_, '_> {
             None => {}
             Some(body) => match body.as_statements_node() {
                 Some(statements) => self.visit_group(Some(statements)),
-                None if is_safe_assignment(&body) => {}
+                None if self.safe_allowed() && is_safe_assignment(&body) => {}
                 None => self.visit(&body),
             },
         }
@@ -658,5 +694,41 @@ mod tests {
             "case x = 1\nwhen 1 then 2\nend\n",
             "x = 1\nif x\n  y = 2\nend\n",
         ]);
+    }
+
+    #[test]
+    fn safe_assignment_can_be_disallowed() {
+        let cop = AssignmentInCondition {
+            no_safe_assignment: true,
+        };
+        let found = crate::pipeline::lint_str_with(
+            &[&cop],
+            "if (a = b)
+  c
+end
+",
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].message, MESSAGE_WITHOUT_SAFE_ASSIGNMENT);
+        assert_eq!((found[0].line, found[0].col), (1, 7));
+        let found = crate::cops::testing::correction_offenses(
+            &cop,
+            "if a = b
+  c
+end
+",
+        );
+        assert!(found[0].correction.is_none());
+        // A discarded assignment stays accepted.
+        assert!(
+            crate::pipeline::lint_str_with(
+                &[&cop],
+                "if (a = b; a.c?)
+  c
+end
+"
+            )
+            .is_empty()
+        );
     }
 }
