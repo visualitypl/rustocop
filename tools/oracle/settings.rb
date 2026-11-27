@@ -1035,7 +1035,10 @@ module Oracle
     "Style/HashSyntax" => { "EnforcedShorthandSyntax" => "always" },
     # `ignore_hash_argument?` matches no case, like always_inspect.
     "Layout/HashAlignment" => { "EnforcedLastArgumentHashStyle" => "always_inspect" },
-    "Lint/DuplicateMethods" => { "DelegatingMethods" => ["delegate"] }
+    "Lint/DuplicateMethods" => { "DelegatingMethods" => ["delegate"] },
+    # The AllowedMethods mixin's `cop_config.fetch('AllowedMethods', [])`.
+    "Lint/SafeNavigationChain" => { "AllowedMethods" => [] },
+    "Naming/PredicatePrefix" => { "AllowedMethods" => [] }
   }.freeze
 
   # Keys that never change which offenses a cop reports.

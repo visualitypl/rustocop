@@ -466,7 +466,7 @@ impl Registry {
                 Box::new(lint::PercentSymbolArray),
                 Box::new(lint::RedundantDirGlobSort),
                 Box::new(lint::RedundantSafeNavigation),
-                Box::new(lint::SafeNavigationChain),
+                Box::new(lint::SafeNavigationChain::default()),
                 Box::new(lint::SafeNavigationConsistency),
                 Box::new(lint::SafeNavigationWithEmpty),
                 Box::new(lint::SendWithMixinArgument),

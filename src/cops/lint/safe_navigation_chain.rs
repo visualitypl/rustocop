@@ -1,15 +1,45 @@
-//! `Lint/SafeNavigationChain` — ordinary calls immediately after safe navigation.
+//! `Lint/SafeNavigationChain` — ordinary calls immediately after safe
+//! navigation. Methods that `nil` answers, `to_d` and `allowed_methods` are
+//! not ordinary.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct SafeNavigationChain;
+pub struct SafeNavigationChain {
+    allowed_methods: Vec<String>,
+}
+impl Default for SafeNavigationChain {
+    fn default() -> Self {
+        SafeNavigationChain {
+            allowed_methods: ["present?", "blank?", "presence", "try", "try!", "in?"]
+                .map(str::to_owned)
+                .to_vec(),
+        }
+    }
+}
 impl Cop for SafeNavigationChain {
     fn name(&self) -> &'static str {
         "Lint/SafeNavigationChain"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOWED_METHODS: Setting = Setting {
+            name: "allowed_methods",
+            kind: Kind::Strings,
+        };
+        &[ALLOWED_METHODS]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SafeNavigationChain {
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map_or_else(|| self.allowed_methods.clone(), <[String]>::to_vec),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -23,7 +53,7 @@ impl Cop for SafeNavigationChain {
     ) {
         let (receiver, dot, end) = if let Some(call) = node.as_call_node() {
             if call.is_safe_navigation()
-                || nil_method(call.name().as_slice())
+                || nil_method(call.name().as_slice(), &self.allowed_methods)
                 || matches!(call.name().as_slice(), b"+@" | b"-@")
             {
                 return;
@@ -33,7 +63,7 @@ impl Cop for SafeNavigationChain {
             };
             (receiver, call.call_operator_loc(), ast::source_end(node))
         } else {
-            let Some(parts) = assignment_send(node) else {
+            let Some(parts) = assignment_send(node, &self.allowed_methods) else {
                 return;
             };
             parts
@@ -130,11 +160,12 @@ fn correction(
 // in multiple-assignment targets. Neither has the enclosing AND/if as parent.
 fn assignment_send<'pr>(
     node: &Node<'pr>,
+    allowed: &[String],
 ) -> Option<(Node<'pr>, Option<ruby_prism::Location<'pr>>, usize)> {
     macro_rules! attribute {
         ($access:ident) => {{
             let n = node.$access()?;
-            if n.is_safe_navigation() || nil_method(n.read_name().as_slice()) {
+            if n.is_safe_navigation() || nil_method(n.read_name().as_slice(), allowed) {
                 return None;
             }
             Some((
@@ -166,7 +197,7 @@ fn assignment_send<'pr>(
         Node::IndexOperatorWriteNode { .. } => index!(as_index_operator_write_node),
         Node::CallTargetNode { .. } => {
             let n = node.as_call_target_node()?;
-            if n.is_safe_navigation() || nil_method(n.name().as_slice()) {
+            if n.is_safe_navigation() || nil_method(n.name().as_slice(), allowed) {
                 return None;
             }
             Some((
@@ -265,14 +296,12 @@ fn same_structure(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
         .source_buffer_scope_eq(&ast::fingerprint_for_conditional_scope(b, file), file)
 }
 
-// NilMethods = the pinned runtime's nil.methods, stdlib to_d and the fixed
-// six AllowedMethods. No receiver type inference or user method settings.
-fn nil_method(name: &[u8]) -> bool {
+// NilMethods = the pinned runtime's nil.methods, stdlib to_d and the
+// AllowedMethods. No receiver type inference.
+fn nil_method(name: &[u8], allowed: &[String]) -> bool {
     super::redundant_safe_navigation::nil_method(name)
-        || matches!(
-            name,
-            b"to_d" | b"present?" | b"blank?" | b"presence" | b"try" | b"try!" | b"in?"
-        )
+        || name == b"to_d"
+        || allowed.iter().any(|method| method.as_bytes() == name)
 }
 
 #[cfg(test)]
@@ -392,7 +421,10 @@ mod tests {
     #[test]
     fn many_siblings_and_typed_block_children_keep_exact_findings() {
         let source = "each { x&.foo.bar }\n".repeat(6000);
-        let found = crate::cops::testing::correction_offenses(&super::SafeNavigationChain, &source);
+        let found = crate::cops::testing::correction_offenses(
+            &super::SafeNavigationChain::default(),
+            &source,
+        );
         assert_eq!(found.len(), 6000);
         for (index, offense) in found.iter().enumerate() {
             assert_eq!(
@@ -416,7 +448,7 @@ mod tests {
         let text = String::from_utf8(out.stdout).unwrap();
         assert_eq!(text.lines().count(), 62);
         for name in text.lines() {
-            assert!(super::nil_method(name.as_bytes()), "{name}");
+            assert!(super::nil_method(name.as_bytes(), &[]), "{name}");
             assert!(offenses(&format!("x&.foo.{name}")).is_empty(), "{name}");
         }
     }
@@ -430,5 +462,17 @@ mod tests {
             "Do not chain ordinary method call after safe navigation operator."
         );
         assert!(found[0].correction.is_none());
+    }
+
+    #[test]
+    fn allowed_methods_are_configurable() {
+        let cop = super::SafeNavigationChain {
+            allowed_methods: vec!["foo".into()],
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("x&.bar.foo"), 0);
+        assert_eq!(found("x&.bar.present?"), 1);
+        assert_eq!(found("x&.bar.to_d"), 0);
+        assert_eq!(found("x&.bar.foo += 1"), 0);
     }
 }
