@@ -144,6 +144,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
   line (`def foo; end`); `"expanded"` puts its `end` on the next line.
 - `Naming/BlockForwarding`: `"anonymous"` (the default) or `"explicit"`,
   which names an anonymous `&` parameter and its forwards `&block`.
+- `Style/AndOr`: `"conditionals"` (the default), which reports `and` and `or`
+  in conditions, or `"always"`.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
 - `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`

@@ -640,7 +640,7 @@ impl Registry {
                 Box::new(style::IpAddresses),
                 Box::new(style::SingleArgumentDig::default()),
                 Box::new(style::DigChain),
-                Box::new(style::AndOr),
+                Box::new(style::AndOr::default()),
                 Box::new(style::DoubleNegation),
                 Box::new(style::CaseEquality),
                 Box::new(style::CombinableDefined),

@@ -1,14 +1,35 @@
-//! `Style/AndOr` — keyword operators in conditions only; unsafe correction.
+//! `Style/AndOr` — keyword operators in conditions (the default
+//! `conditionals` style) or anywhere (`always`); unsafe correction.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct AndOr;
+#[derive(Default)]
+pub struct AndOr {
+    always: bool,
+}
 impl Cop for AndOr {
     fn name(&self) -> &'static str {
         "Style/AndOr"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["conditionals", "always"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(AndOr {
+            always: values
+                .choice("enforced_style")
+                .map_or(self.always, |style| style == "always"),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -34,28 +55,29 @@ impl Cop for AndOr {
         };
         let start = node.location().start_offset();
         let end = node.location().end_offset();
-        let in_condition = cx
-            .ancestors()
-            .zip(cx.ancestors().skip(1))
-            .any(|(ancestor, parent)| {
-                // Prism models pattern guards as If/Unless, unlike RuboCop's
-                // if_guard/unless_guard. Those guards are not on_if callbacks.
-                if parent.as_in_node().is_some() {
-                    return false;
-                }
-                let predicate = if let Some(n) = ancestor.as_if_node() {
-                    Some(n.predicate())
-                } else if let Some(n) = ancestor.as_unless_node() {
-                    Some(n.predicate())
-                } else if let Some(n) = ancestor.as_while_node() {
-                    Some(n.predicate())
-                } else {
-                    ancestor.as_until_node().map(|n| n.predicate())
-                };
-                predicate.is_some_and(|n| {
-                    n.location().start_offset() <= start && end <= n.location().end_offset()
-                })
-            });
+        let in_condition = self.always
+            || cx
+                .ancestors()
+                .zip(cx.ancestors().skip(1))
+                .any(|(ancestor, parent)| {
+                    // Prism models pattern guards as If/Unless, unlike RuboCop's
+                    // if_guard/unless_guard. Those guards are not on_if callbacks.
+                    if parent.as_in_node().is_some() {
+                        return false;
+                    }
+                    let predicate = if let Some(n) = ancestor.as_if_node() {
+                        Some(n.predicate())
+                    } else if let Some(n) = ancestor.as_unless_node() {
+                        Some(n.predicate())
+                    } else if let Some(n) = ancestor.as_while_node() {
+                        Some(n.predicate())
+                    } else {
+                        ancestor.as_until_node().map(|n| n.predicate())
+                    };
+                    predicate.is_some_and(|n| {
+                        n.location().start_offset() <= start && end <= n.location().end_offset()
+                    })
+                });
         if !in_condition {
             return;
         }
@@ -232,7 +254,7 @@ mod tests {
             ("if foo { a and b }; end", 1, 12),
             ("(a and b) ? x : y", 1, 4),
         ] {
-            let found = correction_offenses(&AndOr, s);
+            let found = correction_offenses(&AndOr::default(), s);
             assert_eq!(found.len(), 1, "{s}");
             assert_eq!((found[0].line, found[0].col), (line, col), "{s}");
             assert!(found[0].correction.is_some());
@@ -248,7 +270,19 @@ mod tests {
             "case x; in y unless (a and b); end",
             "work if a && b",
         ] {
-            assert!(correction_offenses(&AndOr, s).is_empty(), "{s}");
+            assert!(correction_offenses(&AndOr::default(), s).is_empty(), "{s}");
         }
+    }
+
+    #[test]
+    fn always_style_reports_every_keyword_operator() {
+        let cop = super::AndOr { always: true };
+        let found = crate::pipeline::lint_str_with(&[&cop], "foo and bar\nx = a or b\n");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].message, "Use `&&` instead of `and`.");
+        assert_eq!(found[1].message, "Use `||` instead of `or`.");
+        assert!(
+            crate::pipeline::lint_str_with(&[&super::AndOr::default()], "foo and bar\n").is_empty()
+        );
     }
 }
