@@ -9,7 +9,7 @@ use crate::{
 fn found(source: &str) -> Vec<(u32, u32, String)> {
     lint_str(source)
         .into_iter()
-        .filter(|o| o.cop == Cop.name())
+        .filter(|o| o.cop == Cop::default().name())
         .map(|o| (o.line, o.col, o.message))
         .collect()
 }
@@ -21,7 +21,7 @@ fn offense(source: &str, expected: &[(u32, u32, &str)]) {
     assert_eq!(found(source), expected, "{source}");
 }
 fn correction(before: &str, after: &str) {
-    assert_eq!(corrected(&Cop, before), after, "{before}");
+    assert_eq!(corrected(&Cop::default(), before), after, "{before}");
 }
 fn none(source: &str) {
     assert_eq!(found(source), [], "{source}");
@@ -710,4 +710,63 @@ fn first_pairs_splats_and_bases() {
     // Braceless hashes and hash patterns are not hash literals.
     none("foo(a: 1,\n        b: 2)\n");
     none("case x\nin {\n      a: 1\n    }\nend\n");
+}
+
+fn styled(style: super::Style, source: &str) -> Vec<(u32, u32, String)> {
+    crate::pipeline::lint_str_with(&[&Cop { style }], source)
+        .into_iter()
+        .map(|o| (o.line, o.col, o.message))
+        .collect()
+}
+
+#[test]
+fn consistent_style_ignores_the_left_parenthesis() {
+    use super::Style::Consistent;
+    assert_eq!(styled(Consistent, "func({\n  a: 1\n})\n"), []);
+    assert_eq!(
+        styled(Consistent, "func({\n       a: 1\n     })\n"),
+        [
+            (
+                2,
+                8,
+                "Use 2 spaces for indentation in a hash, relative to the start of the line where \
+                 the left curly brace is."
+                    .into()
+            ),
+            (
+                3,
+                6,
+                "Indent the right brace the same as the start of the line where the left brace \
+                 is."
+                .into()
+            ),
+        ]
+    );
+    assert_eq!(
+        corrected(&Cop { style: Consistent }, "func({\n       a: 1\n     })\n"),
+        "func({\n  a: 1\n})\n"
+    );
+}
+
+#[test]
+fn align_braces_style_indents_from_the_brace() {
+    use super::Style::AlignBraces;
+    assert_eq!(styled(AlignBraces, "a = {\n      b: 1\n    }\n"), []);
+    assert_eq!(
+        styled(AlignBraces, "a = {\n  b: 1\n}\n"),
+        [
+            (
+                2,
+                3,
+                "Use 2 spaces for indentation in a hash, relative to the position of the opening \
+                 brace."
+                    .into()
+            ),
+            (
+                3,
+                1,
+                "Indent the right brace the same as the left brace.".into()
+            ),
+        ]
+    );
 }

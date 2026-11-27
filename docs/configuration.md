@@ -69,6 +69,12 @@ The `EnforcedStyle` of the same cop in RuboCop.
 
 - `Layout/CaseIndentation`: `"case"` (the default) or `"end"`, the keyword
   that `when` and `in` are as deep as.
+- `Layout/FirstArrayElementIndentation` and
+  `Layout/FirstHashElementIndentation`: `"special_inside_parentheses"` (the
+  default), `"consistent"`, or `"align_brackets"` and `"align_braces"`. The
+  first element is indented from the first position after a `(` on the line
+  of the opening bracket or brace, from the start of that line (`consistent`),
+  or from the bracket or brace itself.
 - `Layout/SpaceInsideArrayLiteralBrackets`: `"no_space"` (the default),
   `"space"` or `"compact"`. `Layout/FirstArrayElementLineBreak` and
   `Layout/LineLength` read `"compact"`, as in RuboCop.

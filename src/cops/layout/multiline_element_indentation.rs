@@ -1,5 +1,4 @@
-//! Port of RuboCop's `MultilineElementIndentation` mixin at the fixed
-//! `special_inside_parentheses` style, shared by
+//! Port of RuboCop's `MultilineElementIndentation` mixin, shared by
 //! `FirstArrayElementIndentation` and `FirstHashElementIndentation`.
 //!
 //! Upstream's `on_send` walks each argument of a parenthesized call with
@@ -16,9 +15,30 @@ use ruby_prism::Node;
 /// Where the expected column comes from (`indent_base_type`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Base {
+    LeftBrace,
     ParentHashKey,
     AfterLeftParenthesis,
     StartOfLine,
+}
+
+/// The `EnforcedStyle` of both cops. `AlignBraces` is the hash cop's
+/// `align_braces` and the array cop's `align_brackets`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Style {
+    #[default]
+    SpecialInsideParentheses,
+    Consistent,
+    AlignBraces,
+}
+
+impl Style {
+    pub(super) fn parse(name: &str) -> Self {
+        match name {
+            "consistent" => Self::Consistent,
+            "align_braces" | "align_brackets" => Self::AlignBraces,
+            _ => Self::SpecialInsideParentheses,
+        }
+    }
 }
 
 /// `indent_base`: the column a literal's first element is indented from (and
@@ -31,11 +51,17 @@ pub(super) fn indent_base(
     has_first: bool,
     ancestors: &[&Node<'_>],
     paren: Option<usize>,
+    style: Style,
 ) -> (usize, Base) {
+    if style == Style::AlignBraces {
+        return (column(file, left), Base::LeftBrace);
+    }
     if has_first && let Some(pair) = pair_anchor(file, ancestors) {
         return (pair, Base::ParentHashKey);
     }
-    if let Some(paren) = paren {
+    if style == Style::SpecialInsideParentheses
+        && let Some(paren) = paren
+    {
         return (column(file, paren) + 1, Base::AfterLeftParenthesis);
     }
     (

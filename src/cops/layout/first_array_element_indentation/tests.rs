@@ -9,7 +9,7 @@ use crate::{
 fn found(source: &str) -> Vec<(u32, u32, String)> {
     lint_str(source)
         .into_iter()
-        .filter(|o| o.cop == Cop.name())
+        .filter(|o| o.cop == Cop::default().name())
         .map(|o| (o.line, o.col, o.message))
         .collect()
 }
@@ -21,7 +21,7 @@ fn offense(source: &str, expected: &[(u32, u32, &str)]) {
     assert_eq!(found(source), expected, "{source}");
 }
 fn correction(before: &str, after: &str) {
-    assert_eq!(corrected(&Cop, before), after, "{before}");
+    assert_eq!(corrected(&Cop::default(), before), after, "{before}");
 }
 fn none(source: &str) {
     assert_eq!(found(source), [], "{source}");
@@ -575,4 +575,59 @@ fn pairs_empty_arrays_and_brackets() {
     offense("x = %w(\n    a b\n  )\n", &[(2, 5, LINE), (3, 3, RLINE)]);
     none("a = 1,\n      2\n");
     none("a, b = [\n  1, 2\n]\n");
+}
+
+fn styled(style: super::Style, source: &str) -> Vec<(u32, u32, String)> {
+    crate::pipeline::lint_str_with(&[&Cop { style }], source)
+        .into_iter()
+        .map(|o| (o.line, o.col, o.message))
+        .collect()
+}
+
+#[test]
+fn consistent_style_ignores_the_left_parenthesis() {
+    use super::Style::Consistent;
+    assert_eq!(styled(Consistent, "func([\n  1\n])\n"), []);
+    assert_eq!(
+        styled(Consistent, "func([\n       1\n     ])\n"),
+        [
+            (
+                2,
+                8,
+                "Use 2 spaces for indentation in an array, relative to the start of the line \
+                 where the left square bracket is."
+                    .into()
+            ),
+            (
+                3,
+                6,
+                "Indent the right bracket the same as the start of the line where the left \
+                 bracket is."
+                    .into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn align_brackets_style_indents_from_the_bracket() {
+    use super::Style::AlignBraces;
+    assert_eq!(styled(AlignBraces, "a = [\n      1\n    ]\n"), []);
+    assert_eq!(
+        styled(AlignBraces, "a = [\n  1\n]\n"),
+        [
+            (
+                2,
+                3,
+                "Use 2 spaces for indentation in an array, relative to the position of the \
+                 opening bracket."
+                    .into()
+            ),
+            (
+                3,
+                1,
+                "Indent the right bracket the same as the left bracket.".into()
+            ),
+        ]
+    );
 }

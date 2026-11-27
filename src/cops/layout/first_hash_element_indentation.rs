@@ -1,22 +1,44 @@
-//! `Layout/FirstHashElementIndentation` — fixed `special_inside_parentheses`
-//! with `HashAlignment`'s fixed `key` styles: the first pair of a multi-line
-//! braced hash that begins its line is indented two columns from the parent
-//! hash key, the first position after a `(` on the brace's line, or the start
-//! of that line; a `}` that begins its line is aligned with the same base.
+//! `Layout/FirstHashElementIndentation`, with `HashAlignment`'s fixed `key`
+//! styles: the first pair of a multi-line braced hash that begins its line is
+//! indented two columns from its base, and a `}` that begins its line is
+//! aligned with the base. In the default `special_inside_parentheses` style the
+//! base is the parent hash key, the first position after a `(` on the brace's
+//! line, or the start of that line; `consistent` skips the parenthesis and
+//! `align_braces` takes the brace.
 use super::{
     element_indentation::column,
-    multiline_element_indentation::{Base, indent_base, left_parenthesis},
+    multiline_element_indentation::{Base, Style, indent_base, left_parenthesis},
 };
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct FirstHashElementIndentation;
+#[derive(Default)]
+pub struct FirstHashElementIndentation {
+    style: Style,
+}
 impl Cop for FirstHashElementIndentation {
     fn name(&self) -> &'static str {
         "Layout/FirstHashElementIndentation"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["special_inside_parentheses", "consistent", "align_braces"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(FirstHashElementIndentation {
+            style: values
+                .choice("enforced_style")
+                .map_or(self.style, Style::parse),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -47,7 +69,7 @@ impl Cop for FirstHashElementIndentation {
             if file.line_of(loc.start_offset()) == file.line_of(left) {
                 return;
             }
-            let (base, kind) = indent_base(file, left, true, &ancestors, paren);
+            let (base, kind) = indent_base(file, left, true, &ancestors, paren, self.style);
             let delta =
                 (base + super::alignment::INDENT) as i64 - column(file, loc.start_offset()) as i64;
             if super::alignment::starts_line(file, loc.start_offset()) && delta != 0 {
@@ -75,6 +97,7 @@ impl Cop for FirstHashElementIndentation {
                     message: format!(
                         "Use 2 spaces for indentation in a hash, relative to {}.",
                         match kind {
+                            Base::LeftBrace => "the position of the opening brace",
                             Base::AfterLeftParenthesis =>
                                 "the first position after the preceding left parenthesis",
                             Base::ParentHashKey => "the parent hash key",
@@ -93,7 +116,8 @@ impl Cop for FirstHashElementIndentation {
         if !super::alignment::starts_line(file, right) {
             return;
         }
-        let (expected, kind) = indent_base(file, left, first.is_some(), &ancestors, paren);
+        let (expected, kind) =
+            indent_base(file, left, first.is_some(), &ancestors, paren, self.style);
         let delta = expected as i64 - column(file, right) as i64;
         if delta == 0 {
             return;
@@ -113,6 +137,7 @@ impl Cop for FirstHashElementIndentation {
             cop: self.name(),
             severity: self.severity(),
             message: match kind {
+                Base::LeftBrace => "Indent the right brace the same as the left brace.",
                 Base::AfterLeftParenthesis => {
                     "Indent the right brace the same as the first position after the \
                      preceding left parenthesis."
