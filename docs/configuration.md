@@ -175,6 +175,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `else` or `elsif` to the `end`.
 - `Style/HashSyntax`: `"ruby19"` (the default), `"hash_rockets"`,
   `"no_mixed_keys"` or `"ruby19_no_mixed_keys"`.
+- `Style/NumericPredicate`: `"predicate"` (the default, `x.zero?`) or
+  `"comparison"` (`x == 0`).
 - `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`
   names its error class, or `"implicit"`, a `rescue` of `StandardError`
   alone omits it.

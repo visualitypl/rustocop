@@ -1,26 +1,59 @@
-//! `Style/NumericPredicate` — prefer numeric predicates; unsafe correction.
+//! `Style/NumericPredicate`: numeric predicates (`x.zero?`, the default
+//! `predicate` style) or comparisons with 0 (`x == 0`, `comparison`); unsafe
+//! correction.
 use crate::{
-    cops::{Companions, Cop, NodeContext, ast},
+    cops::{
+        Companions, Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Offense, single_line},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-/// Default configured BitwisePredicate is enabled even under `--only`.
-pub struct NumericPredicate;
-struct ConfiguredNumericPredicate {
+#[derive(Clone, Copy)]
+pub struct NumericPredicate {
+    /// `EnforcedStyle: comparison`.
+    comparison: bool,
+    /// Style/BitwisePredicate is enabled (by default, also under `--only`).
     bitwise_enabled: bool,
 }
+
+impl Default for NumericPredicate {
+    fn default() -> Self {
+        NumericPredicate {
+            comparison: false,
+            bitwise_enabled: true,
+        }
+    }
+}
+
 impl Cop for NumericPredicate {
     fn name(&self) -> &'static str {
         "Style/NumericPredicate"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["predicate", "comparison"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(NumericPredicate {
+            comparison: values
+                .choice("enforced_style")
+                .map_or(self.comparison, |style| style == "comparison"),
+            ..*self
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
     }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
-        Some(Box::new(ConfiguredNumericPredicate {
+        Some(Box::new(NumericPredicate {
             bitwise_enabled: companions.bitwise_predicate,
+            ..*self
         }))
     }
     fn check_node<'pr>(
@@ -30,31 +63,119 @@ impl Cop for NumericPredicate {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        check(node, file, out, true, cx.corrections_requested());
+        if self.comparison {
+            check_predicate(node, cx, file, out, self.bitwise_enabled);
+        } else {
+            check(
+                node,
+                file,
+                out,
+                self.bitwise_enabled,
+                cx.corrections_requested(),
+            );
+        }
     }
 }
-impl Cop for ConfiguredNumericPredicate {
-    fn name(&self) -> &'static str {
-        "Style/NumericPredicate"
+
+/// Whether `node` is a `&` send, or one grouped in parentheses: RuboCop's
+/// `bitwise_predicate_candidate?` receiver. The fixed Ruby 3.4 target
+/// supports BitwisePredicate (introduced in 2.5).
+fn bitwise(node: Node<'_>) -> bool {
+    super::even_odd::single_group(node)
+        .and_then(|n| n.as_call_node())
+        .is_some_and(|n| {
+            n.name().as_slice() == b"&"
+                && !n.is_safe_navigation()
+                && n.receiver().is_some()
+                && n.block().is_none()
+                && ast::call_arguments(&n).len() == 1
+        })
+}
+
+/// The `comparison` style: `(send $(...) ${:zero? :positive? :negative?})`
+/// becomes a comparison with 0, in parentheses when the call is the receiver
+/// of another, or an operand of an operator other than `[]` and `[]=`.
+fn check_predicate(
+    node: &Node<'_>,
+    cx: &NodeContext<'_, '_>,
+    file: &SourceFile,
+    out: &mut Vec<Offense>,
+    bitwise_enabled: bool,
+) {
+    let Some(call) = node.as_call_node() else {
+        return;
+    };
+    let operator = match call.name().as_slice() {
+        b"zero?" => "==",
+        b"positive?" => ">",
+        b"negative?" => "<",
+        _ => return,
+    };
+    let Some(numeric) = call.receiver() else {
+        return;
+    };
+    if call.is_safe_navigation()
+        || call.arguments().is_some()
+        || call
+            .block()
+            .is_some_and(|b| b.as_block_argument_node().is_some())
+    {
+        return;
     }
-    fn unsafe_fixes(&self) -> bool {
-        true
+    if bitwise_enabled && operator != "<" && bitwise(call.receiver().unwrap()) {
+        return;
     }
-    fn check_node<'pr>(
-        &self,
-        node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
-        file: &SourceFile,
-        out: &mut Vec<Offense>,
-    ) {
-        check(
-            node,
-            file,
-            out,
-            self.bitwise_enabled,
-            cx.corrections_requested(),
-        );
-    }
+    let numeric = String::from_utf8_lossy(numeric.location().as_slice()).into_owned();
+    let start = node.location().start_offset();
+    let end = ast::source_end(node);
+    let literal_block = call.block().is_some_and(|b| b.as_block_node().is_some());
+    // `comparison_requires_parentheses?`: the parser parent is a call (not
+    // the block of a literal block) that has this call as its receiver, or
+    // an operator other than `[]`/`[]=`.
+    let mut ancestors = cx.ancestors();
+    let parenthesized = !literal_block
+        && match ancestors.next() {
+            Some(parent @ Node::CallNode { .. }) => parent
+                .as_call_node()
+                .and_then(|p| p.receiver())
+                .is_some_and(|r| {
+                    r.location().start_offset() == start
+                        && r.location().end_offset() == node.location().end_offset()
+                }),
+            Some(Node::ArgumentsNode { .. }) => ancestors
+                .next()
+                .and_then(|p| p.as_call_node())
+                .is_some_and(|p| {
+                    let name = p.name();
+                    let name = name.as_slice();
+                    ast::is_operator_method(name) && name != b"[]" && name != b"[]="
+                }),
+            _ => false,
+        };
+    let replacement = if parenthesized {
+        format!("({numeric} {operator} 0)")
+    } else {
+        format!("{numeric} {operator} 0")
+    };
+    let current = single_line(&file.bytes[start..end]);
+    let (line, col) = file.line_col(start);
+    out.push(Offense {
+        cop: "Style/NumericPredicate",
+        severity: crate::offense::Severity::Convention,
+        line,
+        col,
+        end_line: file.line_of(end.saturating_sub(1)),
+        message: format!(
+            "Use `{}` instead of `{current}`.",
+            single_line(replacement.as_bytes())
+        ),
+        correction: cx
+            .corrections_requested()
+            .then(|| crate::offense::Correction {
+                range: start..end,
+                replacement,
+            }),
+    });
 }
 
 fn check(
@@ -104,19 +225,10 @@ fn check(
     };
     // Upstream delegates only forward ==/> comparisons on one grouped or
     // ungrouped bitwise send. Inversions and < remain this cop's responsibility.
-    // The fixed Ruby 3.4 target supports BitwisePredicate (introduced in 2.5).
     if bitwise_enabled
         && matches!(op, b"==" | b">")
         && zero(argument)
-        && super::even_odd::single_group(call.receiver().unwrap())
-            .and_then(|n| n.as_call_node())
-            .is_some_and(|n| {
-                n.name().as_slice() == b"&"
-                    && !n.is_safe_navigation()
-                    && n.receiver().is_some()
-                    && n.block().is_none()
-                    && ast::call_arguments(&n).len() == 1
-            })
+        && bitwise(call.receiver().unwrap())
     {
         return;
     }
@@ -367,5 +479,35 @@ mod tests {
         ] {
             assert_eq!(offenses(s).len(), 1, "{s}");
         }
+    }
+
+    #[test]
+    fn comparison_style_flags_predicates() {
+        let cop = super::NumericPredicate {
+            comparison: true,
+            ..super::NumericPredicate::default()
+        };
+        let found = |source: &str| -> Vec<(u32, u32, String)> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect()
+        };
+        assert_eq!(
+            found("foo.positive?\n"),
+            [(1, 1, "Use `foo > 0` instead of `foo.positive?`.".to_owned())]
+        );
+        assert_eq!(found("foo == 0\n"), []);
+        assert_eq!(
+            found("!foo.zero?\n"),
+            [(1, 2, "Use `(foo == 0)` instead of `foo.zero?`.".to_owned())]
+        );
+        assert_eq!(
+            found("bar(foo.negative?)\n")[0].2,
+            "Use `foo < 0` instead of `foo.negative?`."
+        );
+        // BitwisePredicate's.
+        assert_eq!(found("(a & b).zero?\n"), []);
+        assert_eq!(found("(a & b).negative?\n").len(), 1);
     }
 }
