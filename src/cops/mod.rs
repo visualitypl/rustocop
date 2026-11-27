@@ -647,7 +647,7 @@ impl Registry {
                 Box::new(style::AccessorGrouping),
                 Box::new(style::Attr),
                 Box::new(style::BisectedAttrAccessor),
-                Box::new(style::TrivialAccessors),
+                Box::new(style::TrivialAccessors::default()),
                 Box::new(style::ArgumentsForwarding),
                 Box::new(style::ItAssignment),
                 Box::new(style::ItBlockParameter::default()),

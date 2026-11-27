@@ -1,14 +1,67 @@
-//! `Style/TrivialAccessors` — prefer the attribute family for exact-name accessors.
+//! `Style/TrivialAccessors` — prefer the attribute family for trivial
+//! accessors. `exact_name_match`, `allow_predicates`, `allow_dsl_writers`
+//! (all on by default) and `ignore_class_methods` are RuboCop's parameters;
+//! `AllowedMethods` is fixed at RuboCop's list.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::{DefNode, Node};
-pub struct TrivialAccessors;
+#[derive(Clone, Copy)]
+pub struct TrivialAccessors {
+    exact_name_match: bool,
+    allow_predicates: bool,
+    allow_dsl_writers: bool,
+    ignore_class_methods: bool,
+}
+impl Default for TrivialAccessors {
+    fn default() -> Self {
+        Self {
+            exact_name_match: true,
+            allow_predicates: true,
+            allow_dsl_writers: true,
+            ignore_class_methods: false,
+        }
+    }
+}
 impl Cop for TrivialAccessors {
     fn name(&self) -> &'static str {
         "Style/TrivialAccessors"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const fn flag(name: &'static str) -> Setting {
+            Setting {
+                name,
+                kind: Kind::Flag,
+            }
+        }
+        const SETTINGS: &[Setting] = &[
+            flag("exact_name_match"),
+            flag("allow_predicates"),
+            flag("allow_dsl_writers"),
+            flag("ignore_class_methods"),
+        ];
+        SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(TrivialAccessors {
+            exact_name_match: values
+                .flag("exact_name_match")
+                .unwrap_or(self.exact_name_match),
+            allow_predicates: values
+                .flag("allow_predicates")
+                .unwrap_or(self.allow_predicates),
+            allow_dsl_writers: values
+                .flag("allow_dsl_writers")
+                .unwrap_or(self.allow_dsl_writers),
+            ignore_class_methods: values
+                .flag("ignore_class_methods")
+                .unwrap_or(self.ignore_class_methods),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -27,18 +80,24 @@ impl Cop for TrivialAccessors {
         let Some(def) = node.as_def_node() else {
             return;
         };
-        let Some(kind) = kind(&def) else {
+        if self.ignore_class_methods && def.receiver().is_some() {
+            return;
+        }
+        let Some(accessor) = self.accessor(&def) else {
             return;
         };
         if exempt_scope(cx) {
             return;
         }
+        let kind = accessor.kind;
         let (line, col) = file.line_col(def.def_keyword_loc().start_offset());
         let in_call = cx
             .ancestors()
             .find(|n| n.as_arguments_node().is_none())
             .is_some_and(|n| n.as_call_node().is_some());
-        let correction = (cx.corrections_requested() && !in_call)
+        // `trivial_accessor_kind`: a DSL writer has no `attr_` form.
+        let correctable = accessor.names_match && !(kind == "writer" && accessor.dsl_writer);
+        let correction = (cx.corrections_requested() && !in_call && correctable)
             .then(|| replacement(node, &def, kind, file))
             .flatten();
         out.push(Offense {
@@ -53,63 +112,98 @@ impl Cop for TrivialAccessors {
     }
 }
 
-fn kind(def: &DefNode<'_>) -> Option<&'static str> {
-    let name = def.name().as_slice();
-    if matches!(
-        name,
-        b"initialize"
-            | b"to_ary"
-            | b"to_a"
-            | b"to_c"
-            | b"to_enum"
-            | b"to_h"
-            | b"to_hash"
-            | b"to_i"
-            | b"to_int"
-            | b"to_io"
-            | b"to_open"
-            | b"to_path"
-            | b"to_proc"
-            | b"to_r"
-            | b"to_regexp"
-            | b"to_str"
-            | b"to_s"
-            | b"to_sym"
-    ) {
-        return None;
+/// A trivial reader or writer: its kind, whether its name matches the
+/// instance variable (`names_match?`) and whether it is a writer without
+/// `=` (`dsl_writer?`).
+struct Accessor {
+    kind: &'static str,
+    names_match: bool,
+    dsl_writer: bool,
+}
+
+impl TrivialAccessors {
+    /// `trivial_reader?` or else `trivial_writer?`.
+    fn accessor(&self, def: &DefNode<'_>) -> Option<Accessor> {
+        let name = def.name().as_slice();
+        if matches!(
+            name,
+            b"initialize"
+                | b"to_ary"
+                | b"to_a"
+                | b"to_c"
+                | b"to_enum"
+                | b"to_h"
+                | b"to_hash"
+                | b"to_i"
+                | b"to_int"
+                | b"to_io"
+                | b"to_open"
+                | b"to_path"
+                | b"to_proc"
+                | b"to_r"
+                | b"to_regexp"
+                | b"to_str"
+                | b"to_s"
+                | b"to_sym"
+        ) {
+            return None;
+        }
+        let body = def.body()?.as_statements_node()?;
+        let mut statements = body.body().iter();
+        let only = statements.next()?;
+        if statements.next().is_some() {
+            return None;
+        }
+        // `node.method_name.to_s.sub(/[=?]$/, '') == ivar_name[1..]`.
+        let stem = name
+            .strip_suffix(b"=")
+            .or_else(|| name.strip_suffix(b"?"))
+            .unwrap_or(name);
+        if let Some(read) = only.as_instance_variable_read_node() {
+            let names_match = stem == &read.name().as_slice()[1..];
+            if def.parameters().is_some()
+                || (self.exact_name_match && !names_match)
+                || (self.allow_predicates && name.ends_with(b"?"))
+            {
+                return None;
+            }
+            return Some(Accessor {
+                kind: "reader",
+                names_match,
+                dsl_writer: false,
+            });
+        }
+        let write = only.as_instance_variable_write_node()?;
+        let parameters = def.parameters()?;
+        if parameters.requireds().len() != 1
+            || !parameters.optionals().is_empty()
+            || parameters.rest().is_some()
+            || !parameters.posts().is_empty()
+            || !parameters.keywords().is_empty()
+            || parameters.keyword_rest().is_some()
+            || parameters.block().is_some()
+        {
+            return None;
+        }
+        parameters
+            .requireds()
+            .iter()
+            .next()?
+            .as_required_parameter_node()?;
+        write.value().as_local_variable_read_node()?;
+        let names_match = stem == &write.name().as_slice()[1..];
+        // `!assignment_method?`.
+        let comparison = matches!(name, b"==" | b"===" | b"!=" | b"<=" | b">=");
+        let dsl_writer = comparison || !name.ends_with(b"=");
+        if (self.exact_name_match && !names_match) || (self.allow_dsl_writers && dsl_writer) {
+            return None;
+        }
+        Some(Accessor {
+            kind: "writer",
+            names_match,
+            dsl_writer,
+        })
     }
-    let body = def.body()?.as_statements_node()?;
-    let mut statements = body.body().iter();
-    let only = statements.next()?;
-    if statements.next().is_some() {
-        return None;
-    }
-    if let Some(read) = only.as_instance_variable_read_node() {
-        return (def.parameters().is_none()
-            && name.strip_suffix(b"=").unwrap_or(name) == &read.name().as_slice()[1..])
-            .then_some("reader");
-    }
-    let write = only.as_instance_variable_write_node()?;
-    let parameters = def.parameters()?;
-    if parameters.requireds().len() != 1
-        || !parameters.optionals().is_empty()
-        || parameters.rest().is_some()
-        || !parameters.posts().is_empty()
-        || !parameters.keywords().is_empty()
-        || parameters.keyword_rest().is_some()
-        || parameters.block().is_some()
-    {
-        return None;
-    }
-    let parameter = parameters
-        .requireds()
-        .iter()
-        .next()?
-        .as_required_parameter_node()?;
-    let value = write.value().as_local_variable_read_node()?;
-    (name.strip_suffix(b"=") == Some(&write.name().as_slice()[1..])
-        && value.name().as_slice() == parameter.name().as_slice())
-    .then_some("writer")
 }
 
 fn exempt_scope(cx: &NodeContext<'_, '_>) -> bool {
@@ -275,7 +369,7 @@ mod tests {
             ("def foo = @foo", "reader"),
         ] {
             crate::cops::testing::assert_correction(
-                &super::TrivialAccessors,
+                &super::TrivialAccessors::default(),
                 &format!("class Foo\n  {method}\nend\n"),
                 &format!("class Foo\n  attr_{family} :foo\nend\n"),
             );
@@ -287,7 +381,7 @@ mod tests {
             ("def self.foo=(val)\n    @foo = val\n  end", "writer"),
         ] {
             crate::cops::testing::assert_correction(
-                &super::TrivialAccessors,
+                &super::TrivialAccessors::default(),
                 &format!("class Foo\n  {method}\nend\n"),
                 &format!("class Foo\n  class << self\n    attr_{family} :foo\n  end\nend\n"),
             );
@@ -296,7 +390,7 @@ mod tests {
     #[test]
     fn visibility_singletons_and_existing_attributes_stay_in_order() {
         crate::cops::testing::assert_correction(
-            &super::TrivialAccessors,
+            &super::TrivialAccessors::default(),
             "class Foo\n  private\n  def foo; @foo; end\n  attr_writer :foo\n  public\n  def self.bar; @bar; end\n  class << self\n    protected\n    def baz; @baz; end\n  end\nend\n",
             "class Foo\n  private\n  attr_reader :foo\n  attr_writer :foo\n  public\n  class << self\n    attr_reader :bar\n  end\n  class << self\n    protected\n    attr_reader :baz\n  end\nend\n",
         );
@@ -326,5 +420,48 @@ mod tests {
         ] {
             assert_eq!(offenses(source).len(), 1, "{source}");
         }
+    }
+
+    #[test]
+    fn settings_widen_and_narrow_what_is_reported() {
+        let found = |cop: &super::TrivialAccessors, method: &str| {
+            let source = format!("class Foo\n  {method}\nend\n");
+            crate::cops::testing::correction_offenses(cop, &source)
+                .into_iter()
+                .map(|o| (o.message, o.correction.is_some()))
+                .collect::<Vec<_>>()
+        };
+        let default = super::TrivialAccessors::default();
+        assert!(found(&default, "def bar; @foo; end").is_empty());
+        assert!(found(&default, "def foo?; @foo; end").is_empty());
+        assert!(found(&default, "def foo(v); @foo = v; end").is_empty());
+        let loose = super::TrivialAccessors {
+            exact_name_match: false,
+            allow_predicates: false,
+            allow_dsl_writers: false,
+            ignore_class_methods: false,
+        };
+        let reader = "Use `attr_reader` to define trivial reader methods.".to_string();
+        let writer = "Use `attr_writer` to define trivial writer methods.".to_string();
+        // Reported, but without an `attr_` form to correct to.
+        assert_eq!(
+            found(&loose, "def bar; @foo; end"),
+            [(reader.clone(), false)]
+        );
+        assert_eq!(
+            found(&loose, "def foo?; @foo; end"),
+            [(reader.clone(), false)]
+        );
+        assert_eq!(
+            found(&loose, "def foo(v); @foo = v; end"),
+            [(writer, false)]
+        );
+        assert_eq!(found(&loose, "def foo; @foo; end"), [(reader, true)]);
+        let instance_only = super::TrivialAccessors {
+            ignore_class_methods: true,
+            ..default
+        };
+        assert!(found(&instance_only, "def self.foo; @foo; end").is_empty());
+        assert_eq!(found(&instance_only, "def foo; @foo; end").len(), 1);
     }
 }

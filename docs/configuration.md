@@ -255,6 +255,16 @@ separators are aligned by its longest key, and `Layout/ArgumentAlignment` and
 - `Layout/TrailingWhitespace` accepts trailing blanks inside heredoc bodies
   with `allow_in_heredoc` (`false` by default).
 
+### The accessors of `Style/TrivialAccessors`
+
+`true` or `false`, the parameters of the same name in RuboCop:
+`exact_name_match` (on by default) reports only an accessor named after its
+instance variable, `allow_predicates` (on) accepts a reader ending in `?`,
+`allow_dsl_writers` (on) accepts a writer whose name does not end in `=`, and
+`ignore_class_methods` (off) accepts singleton methods. An accessor that one
+of these lets through is reported without a correction when it has no
+`attr_` form.
+
 ### `allowed_patterns`
 
 The `AllowedPatterns` of `Layout/LineLength`: a list of regular expressions,
