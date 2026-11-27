@@ -1,15 +1,53 @@
 //! `Style/BlockDelimiters`: fixed `line_count_based`, with atomic token fixes.
 //! Uncertain binding/loop/rescue edits remain reported without corrections.
+//! The blocks of `allowed_methods` (`lambda`, `proc` and `it` by default; a
+//! `->` literal is `lambda`, a `super` call is `super`) and of methods that
+//! `allowed_patterns` match are left alone.
 
+use std::ops::Range;
+
+use regex::bytes::Regex;
 use ruby_prism::{BlockNode, Node};
 
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct BlockDelimiters;
+pub struct BlockDelimiters {
+    allowed_methods: Vec<String>,
+    allowed_patterns: Vec<Regex>,
+}
+
+impl Default for BlockDelimiters {
+    fn default() -> Self {
+        BlockDelimiters {
+            allowed_methods: vec!["lambda".into(), "proc".into(), "it".into()],
+            allowed_patterns: Vec::new(),
+        }
+    }
+}
+
+impl BlockDelimiters {
+    /// `allowed_method?(method_name) || matches_allowed_pattern?(method_name)`.
+    fn allowed(&self, name: &[u8]) -> bool {
+        self.allowed_methods.iter().any(|m| m.as_bytes() == name)
+            || self.allowed_patterns.iter().any(|p| p.is_match(name))
+    }
+}
+
+/// A block's delimiters and body, of a call's literal block or a `->`
+/// lambda.
+struct Delimited<'pr> {
+    opening: Range<usize>,
+    closing: Range<usize>,
+    braces: bool,
+    body: Option<Node<'pr>>,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -19,6 +57,29 @@ thread_local! {
 impl Cop for BlockDelimiters {
     fn name(&self) -> &'static str {
         "Style/BlockDelimiters"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOWED_METHODS: Setting = Setting {
+            name: "allowed_methods",
+            kind: Kind::Strings,
+        };
+        const ALLOWED_PATTERNS: Setting = Setting {
+            name: "allowed_patterns",
+            kind: Kind::Patterns,
+        };
+        &[ALLOWED_METHODS, ALLOWED_PATTERNS]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(BlockDelimiters {
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map_or_else(|| self.allowed_methods.clone(), <[String]>::to_vec),
+            allowed_patterns: values
+                .patterns("allowed_patterns")
+                .map_or_else(|| self.allowed_patterns.clone(), <[Regex]>::to_vec),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -32,14 +93,14 @@ impl Cop for BlockDelimiters {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(block) = offending_block(node, cx.parent(), file) else {
+        let Some(block) = self.offending_block(node, cx.parent(), file) else {
             return;
         };
-        if ignored_by_ancestors(node, cx.ancestors(), file) {
+        if self.ignored_by_ancestors(node, cx.ancestors(), file) {
             return;
         }
-        let multiline = block.opening_loc().as_slice() == b"{";
-        let (line, col) = file.line_col(block.opening_loc().start_offset());
+        let multiline = block.braces;
+        let (line, col) = file.line_col(block.opening.start);
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
@@ -63,12 +124,11 @@ impl Cop for BlockDelimiters {
 /// RuboCop's `autocorrect`.
 fn correction(
     node: &Node<'_>,
-    block: &BlockNode<'_>,
+    block: &Delimited<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
 ) -> Option<Correction> {
-    let opening = block.opening_loc();
-    let closing = block.closing_loc();
+    let (opening, closing) = (block.opening.clone(), block.closing.clone());
     let edit = |range: std::ops::Range<usize>, replacement: &str| Correction {
         range,
         replacement: replacement.to_owned(),
@@ -78,7 +138,7 @@ fn correction(
             .get(at)
             .is_some_and(|b| b.is_ascii_whitespace() || *b == b'\x0b')
     };
-    if opening.as_slice() != b"{" {
+    if !block.braces {
         // `correction_would_break_code?`: command arguments would take the braces.
         if node
             .as_call_node()
@@ -89,12 +149,9 @@ fn correction(
         {
             return None;
         }
-        let mut edits = vec![
-            edit(opening.start_offset()..opening.end_offset(), "{"),
-            edit(closing.start_offset()..closing.end_offset(), "}"),
-        ];
-        if !space(opening.start_offset() + 2) {
-            let at = opening.end_offset();
+        let mut edits = vec![edit(opening.clone(), "{"), edit(closing, "}")];
+        if !space(opening.start + 2) {
+            let at = opening.end;
             edits.push(edit(at..at, " "));
         }
         return super::correction::combine(file, edits);
@@ -118,7 +175,7 @@ fn correction(
         }
         child = parent;
     }
-    let (b, e) = (opening.start_offset(), closing.start_offset());
+    let (b, e) = (opening.start, closing.start);
     let mut edits = Vec::new();
     if b == 0 || !space(b - 1) {
         edits.push(edit(b..b, " "));
@@ -177,35 +234,41 @@ fn correction(
 /// block starts a new candidate, since ignoring it ignores its whole subtree.
 /// This is one ancestor pass, bounded by the pipeline's AST-depth budget;
 /// there are no descendant walks or source scans per block.
-fn ignored_by_ancestors<'a, 'pr: 'a>(
-    node: &Node<'pr>,
-    ancestors: impl Iterator<Item = &'a Node<'pr>>,
-    file: &SourceFile,
-) -> bool {
-    let mut reachable_block = true;
-    let mut child = node;
-    let mut ancestors = ancestors.peekable();
-    while let Some(parent) = ancestors.next() {
-        if offending_block(parent, ancestors.peek().copied(), file).is_some() {
-            return true;
-        }
-        if reachable_block && child.as_arguments_node().is_some() && binding_sensitive(parent) {
-            return true;
-        }
-        reachable_block = match parent {
-            Node::CallNode { .. } => literal_block(parent).is_some() || reachable_block,
-            Node::SuperNode { .. } | Node::ForwardingSuperNode { .. } => {
-                literal_block(parent).is_some()
+impl BlockDelimiters {
+    fn ignored_by_ancestors<'a, 'pr: 'a>(
+        &self,
+        node: &Node<'pr>,
+        ancestors: impl Iterator<Item = &'a Node<'pr>>,
+        file: &SourceFile,
+    ) -> bool {
+        let mut reachable_block = true;
+        let mut child = node;
+        let mut ancestors = ancestors.peekable();
+        while let Some(parent) = ancestors.next() {
+            if self
+                .offending_block(parent, ancestors.peek().copied(), file)
+                .is_some()
+            {
+                return true;
             }
-            Node::BlockNode { .. } | Node::LambdaNode { .. } => true,
-            Node::ArgumentsNode { .. } | Node::KeywordHashNode { .. } | Node::AssocNode { .. } => {
-                reachable_block
+            if reachable_block && child.as_arguments_node().is_some() && binding_sensitive(parent) {
+                return true;
             }
-            _ => false,
-        };
-        child = parent;
+            reachable_block = match parent {
+                Node::CallNode { .. } => literal_block(parent).is_some() || reachable_block,
+                Node::SuperNode { .. } | Node::ForwardingSuperNode { .. } => {
+                    literal_block(parent).is_some()
+                }
+                Node::BlockNode { .. } | Node::LambdaNode { .. } => true,
+                Node::ArgumentsNode { .. }
+                | Node::KeywordHashNode { .. }
+                | Node::AssocNode { .. } => reachable_block,
+                _ => false,
+            };
+            child = parent;
+        }
+        false
     }
-    false
 }
 
 fn binding_sensitive(node: &Node<'_>) -> bool {
@@ -243,42 +306,68 @@ fn binding_sensitive(node: &Node<'_>) -> bool {
     }
 }
 
-/// RuboCop counts from the opening delimiter, excluding a multiline receiver.
-fn offending_block<'pr>(
-    node: &Node<'pr>,
-    parent: Option<&Node<'pr>>,
-    file: &SourceFile,
-) -> Option<BlockNode<'pr>> {
-    let block = literal_block(node)?;
-    if node
-        .as_call_node()
-        .is_some_and(|call| matches!(call.name().as_slice(), b"lambda" | b"proc" | b"it"))
-    {
-        return None;
+impl BlockDelimiters {
+    /// RuboCop counts from the opening delimiter, excluding a multiline receiver.
+    fn offending_block<'pr>(
+        &self,
+        node: &Node<'pr>,
+        parent: Option<&Node<'pr>>,
+        file: &SourceFile,
+    ) -> Option<Delimited<'pr>> {
+        // The block's delimiters, body and `method_name`.
+        let (block, name): (Delimited<'pr>, &[u8]) = if let Some(lambda) = node.as_lambda_node() {
+            let (opening, closing) = (lambda.opening_loc(), lambda.closing_loc());
+            (
+                Delimited {
+                    braces: opening.as_slice() == b"{",
+                    opening: opening.start_offset()..opening.end_offset(),
+                    closing: closing.start_offset()..closing.end_offset(),
+                    body: lambda.body(),
+                },
+                b"lambda",
+            )
+        } else {
+            let block = literal_block(node)?;
+            let name = match node {
+                Node::CallNode { .. } => node.as_call_node()?.name().as_slice(),
+                _ => b"super",
+            };
+            let (opening, closing) = (block.opening_loc(), block.closing_loc());
+            (
+                Delimited {
+                    braces: opening.as_slice() == b"{",
+                    opening: opening.start_offset()..opening.end_offset(),
+                    closing: closing.start_offset()..closing.end_offset(),
+                    body: block.body(),
+                },
+                name,
+            )
+        };
+        if self.allowed(name) {
+            return None;
+        }
+        if parent.and_then(Node::as_for_node).is_some_and(|for_node| {
+            for_node.collection().location().start_offset() == node.location().start_offset()
+        }) {
+            return None;
+        }
+        let multiline = file.line_of(block.opening.start) != file.line_of(block.closing.end - 1);
+        if multiline != block.braces {
+            return None;
+        }
+        if !block.braces && requires_do_end(block.body.as_ref()) {
+            return None;
+        }
+        Some(block)
     }
-    if parent.and_then(Node::as_for_node).is_some_and(|for_node| {
-        for_node.collection().location().start_offset() == node.location().start_offset()
-    }) {
-        return None;
-    }
-    let multiline = file.line_of(block.opening_loc().start_offset())
-        != file.line_of(block.closing_loc().end_offset() - 1);
-    let braces = block.opening_loc().as_slice() == b"{";
-    if multiline != braces {
-        return None;
-    }
-    if !braces && requires_do_end(&block) {
-        return None;
-    }
-    Some(block)
 }
 
 /// Match upstream's modifier-rescue shape heuristic. Prism has a distinct
 /// RescueModifierNode, but also represents `expr; rescue; fallback` as an
 /// implicit Begin with the same RuboCop rescue shape. Keep its detection
 /// (without attempting an unsafe delimiter-only correction).
-fn requires_do_end(block: &BlockNode<'_>) -> bool {
-    let Some(body) = block.body().and_then(|body| body.as_begin_node()) else {
+fn requires_do_end(body: Option<&Node<'_>>) -> bool {
+    let Some(body) = body.and_then(|body| body.as_begin_node()) else {
         return false;
     };
     if body.begin_keyword_loc().is_some() {
@@ -349,7 +438,10 @@ mod tests {
     }
 
     fn corrected(source: &str) -> String {
-        let found = crate::pipeline::lint_str_with_corrections(&[&super::BlockDelimiters], source);
+        let found = crate::pipeline::lint_str_with_corrections(
+            &[&super::BlockDelimiters::default()],
+            source,
+        );
         assert!(!found.is_empty(), "expected offense: {source}");
         String::from_utf8(
             crate::corrections::apply(source.as_bytes(), &found)
@@ -609,8 +701,9 @@ mod tests {
                 file: &SourceFile,
                 _out: &mut Vec<Offense>,
             ) {
-                if super::offending_block(node, cx.parent(), file).is_some() {
-                    super::ignored_by_ancestors(
+                let cop = super::BlockDelimiters::default();
+                if cop.offending_block(node, cx.parent(), file).is_some() {
+                    cop.ignored_by_ancestors(
                         node,
                         cx.ancestors().inspect(|_| {
                             self.0.fetch_add(1, Ordering::Relaxed);
@@ -654,5 +747,42 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn allowed_methods_and_patterns_and_lambda_literals() {
+        let found = |cop: &super::BlockDelimiters, source: &str| {
+            crate::pipeline::lint_str_with(&[cop], source).len()
+        };
+        let none = super::BlockDelimiters {
+            allowed_methods: Vec::new(),
+            allowed_patterns: Vec::new(),
+        };
+        // `lambda`, `proc`, `it` and `->` are allowed by default.
+        for source in [
+            "lambda do |x| x end\n",
+            "it do x end\n",
+            "-> do x end\n",
+            "f = -> {\n  x\n}\n",
+        ] {
+            assert_eq!(
+                found(&super::BlockDelimiters::default(), source),
+                0,
+                "{source}"
+            );
+            assert_eq!(found(&none, source), 1, "{source}");
+        }
+        crate::cops::testing::assert_correction(
+            &none,
+            "f = -> {\n  x\n}\n",
+            "f = -> do\n  x\nend\n",
+        );
+        crate::cops::testing::assert_correction(&none, "-> do x end\n", "-> { x }\n");
+        let pattern = super::BlockDelimiters {
+            allowed_methods: Vec::new(),
+            allowed_patterns: vec![regex::bytes::Regex::new("^ma").unwrap()],
+        };
+        assert_eq!(found(&pattern, "map do |x| x end\n"), 0);
+        assert_eq!(found(&pattern, "each do |x| x end\n"), 1);
     }
 }

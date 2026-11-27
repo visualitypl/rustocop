@@ -712,7 +712,7 @@ impl Registry {
                 Box::new(style::CommentAnnotation),
                 Box::new(style::CommentedKeyword),
                 Box::new(style::Copyright),
-                Box::new(style::BlockDelimiters),
+                Box::new(style::BlockDelimiters::default()),
                 Box::new(style::MultilineBlockChain),
                 Box::new(style::SingleLineDoEndBlock),
                 Box::new(style::SingleLineBlockParams),

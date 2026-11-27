@@ -236,12 +236,15 @@ fn upstream_incompatible_companions_take_precedence_only_when_they_edit() {
     use crate::cops::style::{BlockDelimiters, SymbolProc};
     // Style/BlockDelimiters turns the multi-line braces into `do ... end`:
     // the blank before `{` waits for the next pass, as upstream's Team.
-    assert!(!brace_edit(&BlockDelimiters, "a.map{ |x|\n  x\n}\n"));
+    assert!(!brace_edit(
+        &BlockDelimiters::default(),
+        "a.map{ |x|\n  x\n}\n"
+    ));
     // A merely active companion, or one whose edit a directive disables,
     // defers nothing.
-    assert!(brace_edit(&BlockDelimiters, "a.map{ |x| x }\n"));
+    assert!(brace_edit(&BlockDelimiters::default(), "a.map{ |x| x }\n"));
     assert!(brace_edit(
-        &BlockDelimiters,
+        &BlockDelimiters::default(),
         "# rubocop:disable Style/BlockDelimiters\na.map{ |x|\n  x\n}\n"
     ));
     // SymbolProc's edits are unsafe: a safe pass (this seam) does not apply

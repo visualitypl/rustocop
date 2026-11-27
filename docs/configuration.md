@@ -398,6 +398,10 @@ A list of strings, the same parameter of the cop in RuboCop.
 - `Lint/AmbiguousBlockAssociation`: `allowed_methods` and `allowed_patterns`
   (both empty): an inner call with one of these names, or whose source one of
   the regular expressions matches (`change`, `data.map`), is left alone.
+- `Style/BlockDelimiters`: `allowed_methods` (`["lambda", "proc", "it"]`)
+  and `allowed_patterns` (none): the blocks of these methods are left alone.
+  A `->` literal is `lambda` and a `super` call is `super`, as in RuboCop, so
+  without `"lambda"` in the list a multi-line `-> { }` is reported too.
 - `Naming/MethodParameterName`: `allowed_names` (`as at by cc db id if in io
   ip of on os pp to`) and `forbidden_names` (none), with `min_name_length`
   (3, a whole number) and `allow_names_ending_in_numbers` (`true`).
