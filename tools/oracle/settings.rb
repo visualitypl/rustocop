@@ -606,8 +606,8 @@ module Oracle
     end
   end
 
-  # Collection specs narrow the alias map globally, and Compact changes an
-  # allowlist. Compare only actual pinned matcher candidates, not source text.
+  # CollectionCompact specs change an allowlist. Compare only actual pinned
+  # matcher candidates, not source text.
   module CollectionSettings
     def self.equivalent?(cop, options, fixed, source)
       return false unless source
@@ -616,16 +616,7 @@ module Oracle
                                         parser_engine: :parser_prism).ast
       return true unless ast
 
-      if cop == 'Style/CollectionMethods'
-        matcher = RuboCop::Cop::Style::CollectionMethods.new
-        ast.each_node(:send, :csend).all? do |node|
-          next true unless node.parent&.any_block_type? && node.parent.send_node.equal?(node) ||
-                           matcher.send(:implicit_block?, node)
-
-          options.fetch('PreferredMethods', {})[node.method_name.to_s] ==
-            fixed.fetch('PreferredMethods', {})[node.method_name.to_s]
-        end
-      else
+      begin
         klass = RuboCop::Cop::Style::CollectionCompact
         matchers = [options, fixed].map do |settings|
           klass.new(RuboCop::Config.new(cop => settings))
@@ -889,6 +880,7 @@ module Oracle
   # the examples that leave the setting at rustocop's default.
   READ_BY_OTHER_COPS = {
     "Layout/LineLength" => { "max" => :all },
+    "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
     "Style/PercentLiteralDelimiters" => { "preferred_delimiters" => %w[Style/RegexpLiteral] },
     "Layout/ArgumentAlignment" => {
       "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]
@@ -1075,11 +1067,10 @@ module Oracle
               values = values.merge(fixed.slice('Methods'))
             end
           end
-          if ['Style/CollectionMethods', 'Style/CollectionCompact'].include?(cop)
+          if cop == 'Style/CollectionCompact'
             fixed = defaults.fetch(cop, {})
             if CollectionSettings.equivalent?(cop, fixed.merge(values), fixed, source)
-              key = cop == 'Style/CollectionMethods' ? 'PreferredMethods' : 'AllowedReceivers'
-              values = values.merge(fixed.slice(key))
+              values = values.merge(fixed.slice('AllowedReceivers'))
             end
           end
           # AllowedAcronyms is read only by definition matching, never by the
@@ -1214,13 +1205,6 @@ module Oracle
             if map.fetch('%x', map.fetch('default', '()')) == fixed.fetch('%x', fixed.fetch('default', '()'))
               values = values.merge('PreferredDelimiters' => fixed)
             end
-          end
-          # MapIntoArray reads only the replacement for map, falling back to
-          # map. Unrelated collection aliases cannot affect this cop's examples.
-          if cop == 'Style/MapIntoArray' && section == 'Style/CollectionMethods' &&
-             values['PreferredMethods'].is_a?(Hash) &&
-             values['PreferredMethods'].fetch('map', 'map') == 'map'
-            values = values.reject { |key, _| key == 'PreferredMethods' }
           end
           # A cop that takes its quotes from Style/StringLiterals writes
           # single quotes when that cop is disabled.

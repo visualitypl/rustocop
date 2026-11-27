@@ -413,6 +413,29 @@ A list of strings, the same parameter of the cop in RuboCop.
   ip of on os pp to`) and `forbidden_names` (none), with `min_name_length`
   (3, a whole number) and `allow_names_ending_in_numbers` (`true`).
 
+### Tables of methods
+
+A table from strings to strings, or to `false` for RuboCop's `nil` (no
+entry), laid over the cop's default table as a `.rubocop.yml` is: an entry
+replaces the default one of the same key, and the rest stay. A symbol keeps
+its colon, as RuboCop tells `:any?` from `"any?"`; `--import-rubocop-config`
+writes the entries as `.rubocop.yml` spells them.
+
+```toml
+[cops."Style/CollectionMethods"]
+enabled = true
+preferred_methods = { "reduce" = "inject" }
+```
+
+- `Style/CollectionMethods`: `preferred_methods` (`collect` → `map`,
+  `collect!` → `map!`, `collect_concat` → `flat_map`, `inject` → `reduce`,
+  `detect` → `find`, `find_all` → `select`, `member?` → `include?`). As in
+  RuboCop, a method that an entry prefers is no longer replaced itself
+  (`"reduce" = "inject"` keeps `inject`). Its `methods_accepting_symbol`
+  (`["inject", "reduce"]`) are checked with a final symbol argument, too.
+  `Style/MapIntoArray` writes the `map` entry, enabled or not, instead of
+  `map`.
+
 ### `allowed_patterns`
 
 `Naming/HeredocDelimiterNaming`'s `forbidden_delimiters` is a list of regular

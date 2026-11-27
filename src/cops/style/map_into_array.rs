@@ -10,10 +10,29 @@ use crate::{
 };
 use ruby_prism::Node;
 use std::{collections::HashMap, ops::Range};
-pub struct MapIntoArray;
+pub struct MapIntoArray {
+    /// `new_method_name`: Style/CollectionMethods' preferred method for
+    /// `map`, enabled or not, or `map`.
+    method: String,
+}
+impl Default for MapIntoArray {
+    fn default() -> Self {
+        MapIntoArray {
+            method: "map".into(),
+        }
+    }
+}
 impl Cop for MapIntoArray {
     fn name(&self) -> &'static str {
         "Style/MapIntoArray"
+    }
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(MapIntoArray {
+            method: companions
+                .collection_map_method
+                .clone()
+                .unwrap_or_else(|| "map".into()),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -116,6 +135,7 @@ impl Cop for MapIntoArray {
         let correction = (cx.corrections_requested() && !return_value_used(node, cx))
             .then(|| {
                 correction(
+                    &self.method,
                     &each,
                     &push,
                     argument,
@@ -131,7 +151,10 @@ impl Cop for MapIntoArray {
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
-            message: "Use `map` instead of `each` to map elements into an array.".into(),
+            message: format!(
+                "Use `{}` instead of `each` to map elements into an array.",
+                self.method
+            ),
             line,
             col,
             end_line: file.last_line_of(each.location()),
@@ -190,6 +213,7 @@ fn return_value_used(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
 /// assigned, a trailing read of the variable removed.
 #[allow(clippy::too_many_arguments)]
 fn correction(
+    method: &str,
     each: &ruby_prism::CallNode<'_>,
     push: &ruby_prism::CallNode<'_>,
     argument: &Node<'_>,
@@ -203,7 +227,7 @@ fn correction(
     let bytes = &file.bytes;
     let span = |l: &ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
     let start = each.location().start_offset();
-    let mut edits = vec![(span(&each.message_loc()?), "map".to_owned())];
+    let mut edits = vec![(span(&each.message_loc()?), method.to_owned())];
     match assignment {
         Some(asgn) => {
             let end = space_right_blank(bytes, space_right(bytes, asgn.end));

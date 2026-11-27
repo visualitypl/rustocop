@@ -2461,29 +2461,23 @@ class SpecEvaluationTest < Minitest::Test
     assert_equal 'foobar', expectation('keeps keywords').source
   end
 
-  def test_map_into_array_reads_only_the_map_replacement_entry
+  def test_map_into_array_writes_collection_methods_preferred_methods
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     cop = 'Style/MapIntoArray'
     source = 'dest=[]; src.each { |e| dest << e }'
-    [{}, {'reject' => 'filter'}, {'map' => 'map', 'collect' => 'foo'}].each do |methods|
+    [{}, {'reject' => 'filter'}, {'map' => 'collect'}].each do |methods|
       config = {cop => defaults.fetch(cop), 'Style/CollectionMethods' => {'PreferredMethods' => methods}}
       assert_nil Oracle.config_mismatch(cop, config, defaults, source).first
     end
-    config = {cop => defaults.fetch(cop), 'Style/CollectionMethods' => {'PreferredMethods' => {'map' => 'collect'}}}
-    refute_nil Oracle.config_mismatch(cop, config, defaults, source).first
   end
 
-  def test_collection_settings_compare_only_actual_eligible_calls
+  def test_collection_settings_write_methods_and_compare_compact_calls
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     cop = 'Style/CollectionMethods'
     config = {cop => defaults.fetch(cop).merge('PreferredMethods' => {'collect' => 'map', 'inject' => 'reduce'})}
-    ['x.collect { it }', 'x.inject(:+)', '# x.detect { it }', 'x.detect', '"x.detect { it }"'].each do |source|
+    ['x.collect { it }', 'x.detect { it }', nil].each do |source|
       assert_nil Oracle.config_mismatch(cop, config, defaults, source).first, source
     end
-    ['x.detect { it }', 'x&.detect(&:foo)', 'detect { _1 }'].each do |source|
-      refute_nil Oracle.config_mismatch(cop, config, defaults, source).first, source
-    end
-    refute_nil Oracle.config_mismatch(cop, config, defaults, nil).first
     cop = 'Style/CollectionCompact'
     config = {cop => defaults.fetch(cop).merge('AllowedReceivers' => ['params'])}
     assert_nil Oracle.config_mismatch(cop, config, defaults, 'foo.reject { |e| e.nil? }').first

@@ -1229,7 +1229,7 @@ mod tests {
     #[test]
     fn map_destination_index_is_lazy_shared_bounded_and_source_local() {
         use crate::cops::{Cop, run_cops, style::MapIntoArray};
-        let cops: [&dyn Cop; 1] = [&MapIntoArray];
+        let cops: [&dyn Cop; 1] = [&MapIntoArray::default()];
         for s in [
             "src.each {}",
             "src.each { |x| x << 1 }",

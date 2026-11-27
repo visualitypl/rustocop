@@ -28,7 +28,7 @@ module FixedPolicy
   # A setting that a cop declares in the Rust registry (`Cop::settings`):
   # its key in rustocop.toml and its kind, which is `count`, `size`,
   # `choice` (one of `choices`), `choices` (one or a list of them), `flag`,
-  # `strings`, `delimiters` or `patterns`.
+  # `strings`, `delimiters`, `table` or `patterns`.
   Declared = Struct.new(:key, :kind, :choices) do
     # `value`, from a RuboCop config, as the value of this setting in a
     # rustocop.toml; nil when the setting cannot say it.
@@ -52,6 +52,12 @@ module FixedPolicy
         types = choices - ["default"]
         value.key?("default") ? types.to_h { |type| [type, value[type] || value["default"]] } : value
       when "strings" then value if value.is_a?(Array) && value.all?(String)
+      # A symbol keeps its colon; `nil` is `false`.
+      when "table"
+        name = ->(v) { v.is_a?(Symbol) ? ":#{v}" : v }
+        return unless value.is_a?(Hash) && value.all? { |k, v| [String, Symbol].include?(k.class) && [String, Symbol, NilClass].include?(v.class) }
+
+        value.to_h { |k, v| [name.(k), v.nil? ? false : name.(v)] }
       when "patterns"
         patterns = Array(value).map { |pattern| rust_regex(pattern) }
         patterns unless patterns.include?(nil)

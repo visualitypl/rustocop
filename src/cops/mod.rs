@@ -250,7 +250,7 @@ pub trait Cop: Send + Sync {
 /// What the configuration says about the cops that other cops follow,
 /// independent of CLI selection: a cop's `enabled`, else its department's,
 /// else its default (Layout/SingleLineBlockChain reads only its own).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Companions {
     /// Layout/LineLength's `max`, `None` when that cop is disabled.
     pub line_length_limit: Option<usize>,
@@ -324,6 +324,9 @@ pub struct Companions {
     /// Style/PercentLiteralDelimiters' `preferred_delimiters`, enabled or
     /// not, for RegexpLiteral.
     pub percent_delimiters: style::PercentDelimiters,
+    /// Style/CollectionMethods' `preferred_methods` entry for `map`,
+    /// enabled or not, for MapIntoArray.
+    pub collection_map_method: Option<String>,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.
@@ -820,7 +823,7 @@ impl Registry {
                 Box::new(style::RedundantRegexpCharacterClass),
                 Box::new(style::RedundantRegexpConstructor),
                 Box::new(style::RedundantRegexpEscape),
-                Box::new(style::MapIntoArray),
+                Box::new(style::MapIntoArray::default()),
                 Box::new(style::HashExcept),
                 Box::new(style::HashSlice),
                 Box::new(style::RedundantDoubleSplatHashBraces),
@@ -829,7 +832,7 @@ impl Registry {
                 Box::new(style::HashTransformValues),
                 Box::new(style::PreferredHashMethods),
                 Box::new(style::CollectionCompact),
-                Box::new(style::CollectionMethods),
+                Box::new(style::CollectionMethods::default()),
                 Box::new(style::ObjectThen),
                 Box::new(style::ComparableClamp),
                 Box::new(style::BitwisePredicate),

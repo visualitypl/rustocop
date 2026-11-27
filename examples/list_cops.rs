@@ -20,6 +20,7 @@ fn main() {
                 Kind::Flag => "flag".to_owned(),
                 Kind::Delimiters(keys) => format!("delimiters\t{}", keys.join(",")),
                 Kind::Strings => "strings".to_owned(),
+                Kind::Table => "table".to_owned(),
             };
             println!("{}\t{}\t{kind}", cop.name(), setting.name);
         }

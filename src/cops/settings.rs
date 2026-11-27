@@ -43,6 +43,10 @@ pub enum Kind {
     Delimiters(&'static [&'static str]),
     /// A list of strings.
     Strings,
+    /// A table from strings to strings or `false` (RuboCop's `nil`), laid
+    /// over the cop's default table as a `.rubocop.yml` is. A symbol keeps
+    /// its colon (`":any?"`), as RuboCop tells it from a string.
+    Table,
 }
 
 /// `max`, RuboCop's `Max`.
@@ -64,6 +68,7 @@ pub enum Value {
     /// The keys as the setting declares them, with their two characters.
     Delimiters(Vec<(&'static str, [char; 2])>),
     Strings(Vec<String>),
+    Table(Vec<(String, Option<String>)>),
 }
 
 impl Setting {
@@ -179,6 +184,16 @@ impl Setting {
                 .collect::<Result<_>>()
                 .map(Value::Strings),
             (Kind::Strings, _) => bail!("`{name}` for `{cop}` must be a list of strings"),
+            (Kind::Table, toml::Value::Table(table)) => table
+                .iter()
+                .map(|(key, value)| match value {
+                    toml::Value::String(text) => Ok((key.clone(), Some(text.clone()))),
+                    toml::Value::Boolean(false) => Ok((key.clone(), None)),
+                    _ => bail!("`{name}.\"{key}\"` for `{cop}` must be a string or false"),
+                })
+                .collect::<Result<_>>()
+                .map(Value::Table),
+            (Kind::Table, _) => bail!("`{name}` for `{cop}` must be a table of strings"),
         }
     }
 }
@@ -239,6 +254,14 @@ impl Values {
     pub fn strings(&self, name: &str) -> Option<&[String]> {
         match self.0.get(name)? {
             Value::Strings(strings) => Some(strings),
+            _ => None,
+        }
+    }
+
+    /// The value of the [`Kind::Table`] setting `name`, in the order given.
+    pub fn table(&self, name: &str) -> Option<&[(String, Option<String>)]> {
+        match self.0.get(name)? {
+            Value::Table(entries) => Some(entries),
             _ => None,
         }
     }

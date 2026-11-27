@@ -258,6 +258,26 @@ fn carry_over(
                 .collect();
             let _ = writeln!(lines, "{name} = {{ {} }}", pairs.join(", "));
         }
+        (Kind::Table, Yaml::Hash(table))
+            if table.iter().all(|(key, value)| {
+                key.as_str().is_some() && (value.as_str().is_some() || value.is_null())
+            }) =>
+        {
+            let pairs: Vec<_> = table
+                .iter()
+                .filter_map(|(key, value)| {
+                    let value = value.as_str().map_or_else(
+                        || "false".to_owned(),
+                        |v| toml::Value::String(v.into()).to_string(),
+                    );
+                    Some(format!(
+                        "{} = {value}",
+                        toml::Value::String(key.as_str()?.into())
+                    ))
+                })
+                .collect();
+            let _ = writeln!(lines, "{name} = {{ {} }}", pairs.join(", "));
+        }
         (Kind::Flag, Yaml::Boolean(flag)) => {
             let _ = writeln!(lines, "{name} = {flag}");
         }

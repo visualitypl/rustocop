@@ -348,7 +348,16 @@ impl ResolvedConfig {
                     .and_then(|values| values.choice("enforced_style"))
                     == Some("with_fixed_indentation")
         };
+        // `for_cop('Style/CollectionMethods').dig('PreferredMethods', 'map')`:
+        // RuboCop's default table has no `map` entry.
+        let collection_map_method = settings
+            .get("Style/CollectionMethods")
+            .and_then(|values| values.table("preferred_methods"))
+            .and_then(|table| table.iter().rev().find(|(key, _)| key == "map"))
+            .and_then(|(_, value)| value.as_deref())
+            .map(|value| value.strip_prefix(':').unwrap_or(value).to_owned());
         let companions = crate::cops::Companions {
+            collection_map_method,
             line_length_limit: enabled("Layout/LineLength").then(|| {
                 settings
                     .get("Layout/LineLength")
