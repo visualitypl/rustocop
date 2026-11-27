@@ -676,7 +676,7 @@ impl Registry {
                 Box::new(style::AutoResourceCleanup),
                 Box::new(style::GlobalStdStream),
                 Box::new(style::GlobalVars),
-                Box::new(style::SpecialGlobalVars),
+                Box::new(style::SpecialGlobalVars::default()),
                 Box::new(style::PerlBackrefs),
                 Box::new(style::StderrPuts),
                 Box::new(style::PredicateWithKind),

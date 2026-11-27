@@ -1,14 +1,75 @@
-//! `Style/SpecialGlobalVars` — fixed English-name policy; unsafe correction.
+//! `Style/SpecialGlobalVars`: special globals by their English names
+//! (`use_english_names`, the default), their Perl names (`use_perl_names`),
+//! or the Perl names except the three built-in English ones
+//! (`use_builtin_english_names`); unsafe correction, which also adds
+//! `require 'English'` with `require_english` (the default) in the first
+//! style.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct SpecialGlobalVars;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    English,
+    Perl,
+    Builtin,
+}
+
+#[derive(Clone, Copy)]
+pub struct SpecialGlobalVars {
+    style: Style,
+    require_english: bool,
+}
+
+impl Default for SpecialGlobalVars {
+    fn default() -> Self {
+        SpecialGlobalVars {
+            style: Style::English,
+            require_english: true,
+        }
+    }
+}
+
 impl Cop for SpecialGlobalVars {
     fn name(&self) -> &'static str {
         "Style/SpecialGlobalVars"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: &[Setting] = &[
+            Setting {
+                name: "enforced_style",
+                kind: Kind::Choice(&[
+                    "use_english_names",
+                    "use_perl_names",
+                    "use_builtin_english_names",
+                ]),
+            },
+            Setting {
+                name: "require_english",
+                kind: Kind::Flag,
+            },
+        ];
+        SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SpecialGlobalVars {
+            style: match values.choice("enforced_style") {
+                Some("use_perl_names") => Style::Perl,
+                Some("use_builtin_english_names") => Style::Builtin,
+                Some(_) => Style::English,
+                None => self.style,
+            },
+            require_english: values
+                .flag("require_english")
+                .unwrap_or(self.require_english),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -27,51 +88,47 @@ impl Cop for SpecialGlobalVars {
         let Some(read) = node.as_global_variable_read_node() else {
             return;
         };
-        let name = read.name().as_slice();
-        let (preferred, suffix) = match name {
-            b"$:" => ("$LOAD_PATH", ""),
-            b"$\"" => ("$LOADED_FEATURES", ""),
-            b"$0" => ("$PROGRAM_NAME", ""),
-            b"$*" => (
-                "$ARGV",
-                " from the stdlib 'English' module (don't forget to require it) or `ARGV`",
-            ),
-            _ => {
-                let preferred = match name {
-                    b"$!" => "$ERROR_INFO",
-                    b"$@" => "$ERROR_POSITION",
-                    b"$;" => "$FIELD_SEPARATOR` or `$FS",
-                    b"$," => "$OUTPUT_FIELD_SEPARATOR` or `$OFS",
-                    b"$/" => "$INPUT_RECORD_SEPARATOR` or `$RS",
-                    b"$\\" => "$OUTPUT_RECORD_SEPARATOR` or `$ORS",
-                    b"$." => "$INPUT_LINE_NUMBER` or `$NR",
-                    b"$_" => "$LAST_READ_LINE",
-                    b"$>" => "$DEFAULT_OUTPUT",
-                    b"$<" => "$DEFAULT_INPUT",
-                    b"$$" => "$PROCESS_ID` or `$PID",
-                    b"$?" => "$CHILD_STATUS",
-                    b"$~" => "$LAST_MATCH_INFO",
-                    b"$=" => "$IGNORECASE",
-                    _ => return,
-                };
-                (
-                    preferred,
-                    " from the stdlib 'English' module (don't forget to require it)",
+        let global = String::from_utf8_lossy(read.name().as_slice()).into_owned();
+        let Some(preferred) = preferred_names(self.style, &global) else {
+            return;
+        };
+        if preferred.contains(&global.as_str()) {
+            return;
+        }
+        let message = if self.style == Style::English {
+            // `format_english_message`.
+            let (regular, english): (Vec<&str>, Vec<&str>) = preferred
+                .iter()
+                .partition(|name| !name.starts_with('$') || !from_english(name));
+            let list = |items: &[&str]| items.join("` or `");
+            if regular.is_empty() {
+                format!(
+                    "Prefer `{}` from the stdlib 'English' module (don't forget to require it) \
+                     over `{global}`.",
+                    list(&english)
+                )
+            } else if english.is_empty() {
+                format!("Prefer `{}` over `{global}`.", list(&regular))
+            } else {
+                format!(
+                    "Prefer `{}` from the stdlib 'English' module (don't forget to require it) \
+                     or `{}` over `{global}`.",
+                    list(&english),
+                    list(&regular)
                 )
             }
+        } else {
+            format!("Prefer `{}` over `{global}`.", preferred[0])
         };
         let correction = cx
             .corrections_requested()
-            .then(|| correction(node, cx, preferred, file))
+            .then(|| self.correction(node, cx, preferred[0], file))
             .flatten();
         let (line, col) = file.line_col(node.location().start_offset());
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
-            message: format!(
-                "Prefer `{preferred}`{suffix} over `{}`.",
-                String::from_utf8_lossy(name)
-            ),
+            message,
             line,
             col,
             end_line: line,
@@ -80,29 +137,55 @@ impl Cop for SpecialGlobalVars {
     }
 }
 
-/// The English name a global becomes, if it has one.
-fn english(name: &[u8]) -> Option<&'static str> {
-    Some(match name {
-        b"$:" => "$LOAD_PATH",
-        b"$\"" => "$LOADED_FEATURES",
-        b"$0" => "$PROGRAM_NAME",
-        b"$*" => "$ARGV",
-        b"$!" => "$ERROR_INFO",
-        b"$@" => "$ERROR_POSITION",
-        b"$;" => "$FIELD_SEPARATOR",
-        b"$," => "$OUTPUT_FIELD_SEPARATOR",
-        b"$/" => "$INPUT_RECORD_SEPARATOR",
-        b"$\\" => "$OUTPUT_RECORD_SEPARATOR",
-        b"$." => "$INPUT_LINE_NUMBER",
-        b"$_" => "$LAST_READ_LINE",
-        b"$>" => "$DEFAULT_OUTPUT",
-        b"$<" => "$DEFAULT_INPUT",
-        b"$$" => "$PROCESS_ID",
-        b"$?" => "$CHILD_STATUS",
-        b"$~" => "$LAST_MATCH_INFO",
-        b"$=" => "$IGNORECASE",
-        _ => return None,
-    })
+/// Each Perl global and its English names (RuboCop's `ENGLISH_VARS`).
+const ENGLISH_VARS: &[(&str, &[&str])] = &[
+    ("$:", &["$LOAD_PATH"]),
+    ("$\"", &["$LOADED_FEATURES"]),
+    ("$0", &["$PROGRAM_NAME"]),
+    ("$!", &["$ERROR_INFO"]),
+    ("$@", &["$ERROR_POSITION"]),
+    ("$;", &["$FIELD_SEPARATOR", "$FS"]),
+    ("$,", &["$OUTPUT_FIELD_SEPARATOR", "$OFS"]),
+    ("$/", &["$INPUT_RECORD_SEPARATOR", "$RS"]),
+    ("$\\", &["$OUTPUT_RECORD_SEPARATOR", "$ORS"]),
+    ("$.", &["$INPUT_LINE_NUMBER", "$NR"]),
+    ("$_", &["$LAST_READ_LINE"]),
+    ("$>", &["$DEFAULT_OUTPUT"]),
+    ("$<", &["$DEFAULT_INPUT"]),
+    ("$$", &["$PROCESS_ID", "$PID"]),
+    ("$?", &["$CHILD_STATUS"]),
+    ("$~", &["$LAST_MATCH_INFO"]),
+    ("$=", &["$IGNORECASE"]),
+    ("$*", &["$ARGV", "ARGV"]),
+];
+
+/// `preferred_names(global)` for a style: the names to use instead, or
+/// `None` for a global the style says nothing about.
+fn preferred_names(style: Style, global: &str) -> Option<Vec<&'static str>> {
+    let perl = ENGLISH_VARS.iter().find(|(perl, _)| *perl == global);
+    let english = ENGLISH_VARS
+        .iter()
+        .find_map(|(perl, names)| names.iter().find(|n| **n == global).map(|n| (*perl, *n)));
+    match style {
+        Style::English => perl
+            .map(|(_, names)| names.to_vec())
+            .or_else(|| english.map(|(_, name)| vec![name])),
+        Style::Perl | Style::Builtin => {
+            // The three names that are not English library ones stay (and
+            // replace their Perl names) in the builtin style.
+            if style == Style::Builtin {
+                if let Some((_, name)) = english.filter(|(_, name)| !from_english(name)) {
+                    return Some(vec![name]);
+                }
+                if let Some((_, names)) = perl.filter(|(_, names)| !from_english(names[0])) {
+                    return Some(vec![names[0]]);
+                }
+            }
+            english
+                .map(|(perl, _)| vec![perl])
+                .or_else(|| perl.map(|(perl, _)| vec![*perl]))
+        }
+    }
 }
 
 /// `RequireEnglish`: the names that come from the English library.
@@ -110,70 +193,86 @@ fn from_english(name: &str) -> bool {
     !matches!(name, "$LOAD_PATH" | "$LOADED_FEATURES" | "$PROGRAM_NAME")
 }
 
+/// Whether the English style's offense for `global` requires the library.
+fn adds_require(global: &str) -> bool {
+    preferred_names(Style::English, global)
+        .is_some_and(|names| !names.contains(&global) && from_english(names[0]))
+}
+
 /// Upstream's `autocorrect`: the global (or the one-statement parentheses or
 /// interpolation around it) becomes its English name, and the file's first
 /// such offense also adds `require 'English'` before the first top-level
 /// statement, unless one comes first, removing later top-level ones.
-fn correction(
-    node: &Node<'_>,
-    cx: &NodeContext<'_, '_>,
-    preferred: &str,
-    file: &SourceFile,
-) -> Option<Correction> {
-    let name = preferred.split("` or `").next()?;
-    let mut target = node.location().start_offset()..node.location().end_offset();
-    let mut begin = false;
-    let mut parent = None;
-    for ancestor in cx.ancestors() {
-        match ancestor {
-            Node::StatementsNode { .. } if ancestor.as_statements_node()?.body().len() == 1 => {}
-            Node::EmbeddedVariableNode { .. } => {}
-            Node::ParenthesesNode { .. } | Node::EmbeddedStatementsNode { .. }
-                if parent.is_none() =>
-            {
-                let single = match ancestor {
-                    Node::ParenthesesNode { .. } => {
-                        ancestor.as_parentheses_node()?.body().is_some_and(|b| {
-                            b.as_statements_node().is_none_or(|s| s.body().len() == 1)
-                        })
+impl SpecialGlobalVars {
+    fn correction(
+        &self,
+        node: &Node<'_>,
+        cx: &NodeContext<'_, '_>,
+        name: &str,
+        file: &SourceFile,
+    ) -> Option<Correction> {
+        let mut target = node.location().start_offset()..node.location().end_offset();
+        let mut begin = false;
+        let mut parent = None;
+        for ancestor in cx.ancestors() {
+            match ancestor {
+                Node::StatementsNode { .. } if ancestor.as_statements_node()?.body().len() == 1 => {
+                }
+                Node::EmbeddedVariableNode { .. } => {}
+                Node::ParenthesesNode { .. } | Node::EmbeddedStatementsNode { .. }
+                    if parent.is_none() =>
+                {
+                    let single = match ancestor {
+                        Node::ParenthesesNode { .. } => {
+                            ancestor.as_parentheses_node()?.body().is_some_and(|b| {
+                                b.as_statements_node().is_none_or(|s| s.body().len() == 1)
+                            })
+                        }
+                        _ => ancestor
+                            .as_embedded_statements_node()?
+                            .statements()
+                            .is_some_and(|s| s.body().len() == 1),
+                    };
+                    if !single {
+                        parent = Some(ancestor);
+                        break;
                     }
-                    _ => ancestor
-                        .as_embedded_statements_node()?
-                        .statements()
-                        .is_some_and(|s| s.body().len() == 1),
-                };
-                if !single {
+                    target = ancestor.location().start_offset()..ancestor.location().end_offset();
+                    begin = true;
+                }
+                _ => {
                     parent = Some(ancestor);
                     break;
                 }
-                target = ancestor.location().start_offset()..ancestor.location().end_offset();
-                begin = true;
-            }
-            _ => {
-                parent = Some(ancestor);
-                break;
             }
         }
+        let interpolated = parent.is_some_and(|p| {
+            matches!(
+                p,
+                Node::InterpolatedStringNode { .. }
+                    | Node::InterpolatedXStringNode { .. }
+                    | Node::InterpolatedRegularExpressionNode { .. }
+                    | Node::InterpolatedMatchLastLineNode { .. }
+            )
+        });
+        // `replacement`: in an interpolation, the English style keeps or adds
+        // the braces; the others write `#$x`.
+        let replacement = match (interpolated, begin) {
+            (false, _) => name.to_owned(),
+            (true, _) if self.style != Style::English => format!("#{name}"),
+            (true, true) => format!("#{{{name}}}"),
+            (true, false) => format!("{{{name}}}"),
+        };
+        let mut edits = vec![(target, replacement)];
+        if self.style == Style::English
+            && self.require_english
+            && from_english(name)
+            && first_english_offense(node, cx, file)
+        {
+            edits.extend(require_english(node, cx, file)?);
+        }
+        Correction::from_edits(&file.bytes, edits)
     }
-    let interpolated = parent.is_some_and(|p| {
-        matches!(
-            p,
-            Node::InterpolatedStringNode { .. }
-                | Node::InterpolatedXStringNode { .. }
-                | Node::InterpolatedRegularExpressionNode { .. }
-                | Node::InterpolatedMatchLastLineNode { .. }
-        )
-    });
-    let replacement = match (interpolated, begin) {
-        (false, _) => name.to_owned(),
-        (true, true) => format!("#{{{name}}}"),
-        (true, false) => format!("{{{name}}}"),
-    };
-    let mut edits = vec![(target, replacement)];
-    if from_english(name) && first_english_offense(node, cx, file) {
-        edits.extend(require_english(node, cx, file)?);
-    }
-    Correction::from_edits(&file.bytes, edits)
 }
 
 /// Whether no enabled offense before this one adds the require (upstream's
@@ -189,7 +288,7 @@ fn first_english_offense(node: &Node<'_>, cx: &NodeContext<'_, '_>, file: &Sourc
         fn enter(&mut self, node: Node<'pr>) {
             if let Some(read) = node.as_global_variable_read_node()
                 && node.location().start_offset() < self.before
-                && english(read.name().as_slice()).is_some_and(from_english)
+                && adds_require(&String::from_utf8_lossy(read.name().as_slice()))
             {
                 let line = self.file.line_of(node.location().start_offset());
                 self.found |=
@@ -311,7 +410,7 @@ mod tests {
             let first = preferred.split("` or `").next().unwrap();
             let require = if english { "require 'English'\n" } else { "" };
             assert_eq!(
-                crate::cops::testing::fix_until_stable(&SpecialGlobalVars, &source),
+                crate::cops::testing::fix_until_stable(&SpecialGlobalVars::default(), &source),
                 format!("# header\n{require}puts {first}\n"),
                 "{source}"
             );
@@ -349,5 +448,47 @@ mod tests {
         let found = offenses("alias $custom $/");
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (1, 15));
+    }
+
+    fn styled(style: Style, source: &str) -> Vec<(u32, u32, String)> {
+        let cop = SpecialGlobalVars {
+            style,
+            ..SpecialGlobalVars::default()
+        };
+        crate::pipeline::lint_str_with(&[&cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect()
+    }
+
+    #[test]
+    fn perl_and_builtin_styles() {
+        assert_eq!(
+            styled(Style::Perl, "puts $LOAD_PATH\nputs $:\n"),
+            [(1, 6, "Prefer `$:` over `$LOAD_PATH`.".to_owned())]
+        );
+        assert_eq!(
+            styled(Style::Perl, "puts $PID\n"),
+            [(1, 6, "Prefer `$$` over `$PID`.".to_owned())]
+        );
+        assert_eq!(styled(Style::Builtin, "puts $LOAD_PATH\nputs $$\n"), []);
+        assert_eq!(
+            styled(Style::Builtin, "puts $:\nputs $PID\n"),
+            [
+                (1, 6, "Prefer `$LOAD_PATH` over `$:`.".to_owned()),
+                (2, 6, "Prefer `$$` over `$PID`.".to_owned())
+            ]
+        );
+        let cop = SpecialGlobalVars {
+            style: Style::Perl,
+            ..SpecialGlobalVars::default()
+        };
+        crate::cops::testing::assert_correction(&cop, "\"#{$LOAD_PATH}\"\n", "\"#$:\"\n");
+        // Without require_english, the English style adds no require.
+        let cop = SpecialGlobalVars {
+            require_english: false,
+            ..SpecialGlobalVars::default()
+        };
+        crate::cops::testing::assert_correction(&cop, "puts $!\n", "puts $ERROR_INFO\n");
     }
 }

@@ -180,6 +180,11 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/RescueStandardError`: `"explicit"` (the default), a `rescue`
   names its error class, or `"implicit"`, a `rescue` of `StandardError`
   alone omits it.
+- `Style/SpecialGlobalVars`: `"use_english_names"` (the default,
+  `$LOAD_PATH`, `$ERROR_INFO`), `"use_perl_names"` (`$:`, `$!`) or
+  `"use_builtin_english_names"` (Perl names, except `$LOAD_PATH`,
+  `$LOADED_FEATURES` and `$PROGRAM_NAME`). With `require_english` (`true`, the
+  default), the correction to English names also adds `require 'English'`.
 - `Style/StringLiterals`: `"double_quotes"` (the default) or
   `"single_quotes"`. `Style/EmptyLiteral`, `Style/EmptyHeredoc` and
   `Style/RedundantRegexpArgument` write a string in the quotes of this style,
