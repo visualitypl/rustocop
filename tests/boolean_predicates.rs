@@ -76,7 +76,7 @@ fn every_pinned_detection_call_has_exact_positions_and_messages() {
             c.spec_line
         );
     }
-    assert_eq!(counts, [38, 25, 39]);
+    assert_eq!(counts, [26, 25, 39]);
 }
 #[test]
 fn default_selectors_enabling_excludes_and_directives_use_real_cli() {

@@ -130,7 +130,7 @@ impl Cop for SymbolProc {
                 return;
             };
         // `allowed_method_name?` and `allow_if_method_has_argument?`.
-        if self.allowed_methods.iter().any(|m| *m == dispatch)
+        if self.allowed_methods.contains(&dispatch)
             || self
                 .allowed_patterns
                 .iter()

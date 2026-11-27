@@ -40,23 +40,22 @@ class OrdinaryLintPolicyTest < Minitest::Test
 end
 
 class AccessorNamingSettingsTest < Minitest::Test
-  def test_source_irrelevant_prefix_and_macro_lists_do_not_exclude_applicable_cases
+  def test_prefix_and_macro_lists_are_written_as_settings
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     cop = 'Naming/PredicatePrefix'
-    config = {cop => defaults.fetch(cop).merge('NamePrefix' => %w[is_ has_], 'ForbiddenPrefixes' => %w[is_ has_])}
-    ['def is_attr; end', 'def is_2d?; end', 'def is_hello=; end', 'def other; end'].each do |source|
-      assert_nil Oracle.config_mismatch(cop, config, defaults, source).first, source
-    end
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'def have_attr; end').first
-    config = {cop => defaults.fetch(cop).merge('MethodDefinitionMacros' => %w[define_method def_node_matcher])}
-    assert_nil Oracle.config_mismatch(cop, config, defaults, 'define_method(:is_hello) {}').first
-    assert_nil Oracle.config_mismatch(cop, config, defaults, 'self.def_node_matcher(:is_hello)').first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'def_node_matcher(:is_hello)').first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'define_singleton_method(:is_hello) {}').first
-    config = {cop => defaults.fetch(cop).merge('ForbiddenPrefixes' => [])}
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'def is_attr; end').first
-    config = {cop => defaults.fetch(cop).merge('UseSorbetSigs' => true)}
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'def is_attr; end').first
+    config = {cop => defaults.fetch(cop).merge('NamePrefix' => %w[is_ has_], 'ForbiddenPrefixes' => [],
+                                               'MethodDefinitionMacros' => %w[def_node_matcher],
+                                               'UseSorbetSigs' => true)}
+    reason, toml = Oracle.config_mismatch(cop, config, defaults, 'def is_attr; end')
+    assert_nil reason
+    assert_equal %w[is_ has_], toml.dig(cop, 'name_prefix')
+    # An empty list replaces the default one.
+    assert_equal [], toml.dig(cop, 'forbidden_prefixes')
+    assert_equal %w[def_node_matcher], toml.dig(cop, 'method_definition_macros')
+    assert_equal true, toml.dig(cop, 'use_sorbet_sigs')
+    # The AllowedMethods mixin reads a missing list as empty.
+    config = {cop => defaults.fetch(cop).reject { |key, _| key == 'AllowedMethods' }}
+    assert_equal [], Oracle.config_mismatch(cop, config, defaults, 'def is_a?; end').last.dig(cop, 'allowed_methods')
   end
 end
 
@@ -870,21 +869,19 @@ class EmptyElseFixtureTest < Minitest::Test
     assert_empty recorder.errors
     assert_empty recorder.skipped
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
-    assert_equal 20, matching.size
-    assert_equal 104, skipped.size
-    assert skipped.none?(&:skip)
-    reasons = skipped.map do |e|
-      Oracle.config_mismatch(cop, e.config, defaults, e.source).first.first.split(' ').first(2).join(' ')
+    applicable, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+    assert_equal 124, applicable.size
+    assert_empty skipped
+    # The Rust fixture holds the examples at the default styles.
+    matching = applicable.select do |e|
+      [%w[Style/EmptyElse EnforcedStyle], %w[Style/MissingElse EnforcedStyle]].all? do |section, key|
+        [nil, defaults.dig(section, key)].include?(e.config.dig(section, key))
+      end && !e.config.dig(cop, 'AllowComments')
     end
-    assert_equal({'Style/EmptyElse EnforcedStyle="empty"' => 30,
-                  'Style/EmptyElse EnforcedStyle="nil"' => 41,
-                  'Style/MissingElse EnforcedStyle="if"' => 7,
-                  'Style/MissingElse EnforcedStyle="case"' => 7,
-                  'Style/EmptyElse AllowComments=true' => 19}, reasons.tally)
+    assert_equal 20, matching.size
     matching.select { |e| e.config.dig('Style/MissingElse', 'Enabled') == true }.each do |e|
       _, toml = Oracle.config_mismatch(cop, e.config, defaults, e.source)
-      assert_equal({'enabled' => true}, toml['Style/MissingElse'])
+      assert_equal true, toml.dig('Style/MissingElse', 'enabled')
     end
     assert_equal 7, matching.count { |e| corrections[e.object_id] }
     expected = matching.map do |e|
@@ -1054,22 +1051,26 @@ class MissingElseMultilineFixtureTest < Minitest::Test
       corrections[Oracle.recorder.expectations.last.object_id] = source
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [['MissingElse', 'missing_else', 13, 0, 74],
-     ['MultilineIfModifier', 'multiline_if_modifier', 17, 13, 0]].each do |name, filename, calls, edits, skips|
+    # The Rust fixture of MissingElse holds the examples at the default
+    # styles with UnlessElse enabled.
+    default_styles = lambda do |e|
+      [%w[Style/EmptyElse EnforcedStyle], %w[Style/MissingElse EnforcedStyle]].all? do |section, key|
+        [nil, defaults.dig(section, key)].include?(e.config.dig(section, key))
+      end && e.config.dig('Style/UnlessElse', 'Enabled') != false
+    end
+    [['MissingElse', 'missing_else', 87, 13, 0, default_styles],
+     ['MultilineIfModifier', 'multiline_if_modifier', 17, 17, 13, ->(_) { true }]].each do |name, filename, calls, pinned, edits, filter|
       cop = "Style/#{name}"
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
-      assert_equal calls, matching.size
+      applicable, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      assert_equal calls, applicable.size
+      assert_empty skipped
+      matching = applicable.select(&filter)
+      assert_equal pinned, matching.size
       assert_equal edits, matching.count { |e| corrections[e.object_id] }
-      assert_equal skips, skipped.size
-      skipped.each do |e|
-        refute e.skip
-        reasons = Oracle.config_mismatch(cop, e.config, defaults, e.source).first
-        assert reasons.all? { |r| r.start_with?('Style/UnlessElse Enabled=false', 'Style/EmptyElse EnforcedStyle=', 'Style/MissingElse EnforcedStyle=') }, reasons.inspect
-      end
       expected = matching.map do |e|
         offenses = e.offenses.sort_by { |o| [o.line, o.col] }
         {'spec_line' => e.spec_line, 'source' => e.source,
@@ -1491,12 +1492,16 @@ class BooleanPredicateFixtureTest < Minitest::Test
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     expected = []
-    {'Style/AndOr' => [38, 44, 22], 'Style/CaseEquality' => [25, 2, 8], 'Style/CombinableDefined' => [39, 0, 22]}.each do |cop, (calls, skips, fixes)|
+    # AndOr's fixture holds the examples at the default style.
+    {'Style/AndOr' => [82, 0, 26, 10], 'Style/CaseEquality' => [25, 2, 25, 8],
+     'Style/CombinableDefined' => [39, 0, 39, 22]}.each do |cop, (applicable_count, skips, calls, fixes)|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      applicable, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      assert_equal applicable_count, applicable.size
+      matching = applicable.select { |e| [nil, defaults.dig(cop, 'EnforcedStyle')].include?(e.config.dig(cop, 'EnforcedStyle')) }
       assert_equal calls, matching.size
       assert_equal skips, skipped.size
       assert_equal fixes, matching.count { |e| corrections[e.object_id] }
@@ -1517,12 +1522,9 @@ class BooleanPredicateFixtureTest < Minitest::Test
       Oracle.config_mismatch(cop, {cop => defaults.fetch(cop).merge(options)}, defaults, source).first
     end
     cop = 'Style/AndOr'
-    options = {'EnforcedStyle' => 'always'}
-    assert_nil mismatch.call(cop, options, 'work if a and b')
-    assert_nil mismatch.call(cop, options, 'x = a && b')
-    refute_nil mismatch.call(cop, options, 'x = a and b')
-    refute_nil mismatch.call(cop, options, 'if a; b and c; end')
-    refute_nil mismatch.call(cop, options, 'case x; in y if (a or b); end')
+    reason, toml = Oracle.config_mismatch(cop, {cop => defaults.fetch(cop).merge('EnforcedStyle' => 'always')}, defaults, 'x = a and b')
+    assert_nil reason
+    assert_equal 'always', toml.dig(cop, 'enforced_style')
     cop = 'Style/CaseEquality'
     assert_nil mismatch.call(cop, {'AllowOnConstant' => true}, 'REGEXP_CONSTANT === x')
     assert_nil mismatch.call(cop, {'AllowOnConstant' => true}, 'foo === x')
@@ -1610,9 +1612,9 @@ class ExactRegexpMatchShimTest < Minitest::Test
 end
 
 class SymbolProcSettingsTest < Minitest::Test
-  def test_all_assigned_examples_are_evaluated_with_only_fixed_option_and_version_skips
+  def test_all_assigned_examples_are_evaluated_with_only_active_support_and_version_skips
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    {'Style/SymbolProc' => [66, 21], 'Style/TallyMethod' => [30, 2]}.each do |cop, (matches, skips)|
+    {'Style/SymbolProc' => [77, 9], 'Style/TallyMethod' => [30, 2]}.each do |cop, (matches, skips)|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
@@ -1623,43 +1625,24 @@ class SymbolProcSettingsTest < Minitest::Test
     end
   end
 
-  def test_absent_or_custom_allowlists_only_skip_source_relevant_differences
+  def test_allowlists_and_options_are_written_as_settings
     cop = 'Style/SymbolProc'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     fixed = defaults.fetch(cop)
-    [nil, [], ['unrelated']].each do |allowed|
-      config = {cop => fixed.merge('AllowedMethods' => allowed)}
-      ['->(x) { x.foo }', 'proc { _1.foo }', 'xs.map { it.foo }'].each do |source|
-        assert_nil Oracle.config_mismatch(cop, config, defaults, source).first
-      end
-      refute_nil Oracle.config_mismatch(cop, config, defaults, 'define_method(:x) { |x| x.foo }').first
+    [[[], []], [['unrelated'], ['unrelated']]].each do |allowed, written|
+      reason, toml = Oracle.config_mismatch(cop, {cop => fixed.merge('AllowedMethods' => allowed)}, defaults, 'xs.map { |x| x.foo }')
+      assert_nil reason
+      assert_equal written, toml.dig(cop, 'allowed_methods')
     end
-    ['AllowedMethods', 'AllowedPatterns'].each do |key|
-      config = {cop => fixed.merge(key => ['respond_'])}
-      source = 'respond_to { |format| format.xml }'
-      if key == 'AllowedPatterns'
-        refute_nil Oracle.config_mismatch(cop, config, defaults, source).first
-      else
-        assert_nil Oracle.config_mismatch(cop, config, defaults, source).first
-      end
-    end
+    options = {'AllowedPatterns' => ['respond_'], 'AllowMethodsWithArguments' => true, 'AllowComments' => true}
+    reason, toml = Oracle.config_mismatch(cop, {cop => fixed.merge(options)}, defaults, 'respond_to { |f| f.xml }')
+    assert_nil reason
+    assert_equal({'allowed_methods' => ['define_method'], 'allowed_patterns' => ['respond_'],
+                  'allow_methods_with_arguments' => true, 'allow_comments' => true}, toml[cop])
     config = {'AllCops' => {'ActiveSupportExtensionsEnabled' => false}}
     assert_nil Oracle.config_mismatch(cop, config, defaults, '-> { it.foo }').first
     config['AllCops']['ActiveSupportExtensionsEnabled'] = true
     refute_nil Oracle.config_mismatch(cop, config, defaults, '-> { it.foo }').first
-  end
-
-  def test_argument_and_comment_options_only_skip_affected_sources
-    cop = 'Style/SymbolProc'
-    defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    fixed = defaults.fetch(cop)
-    config = {cop => fixed.merge('AllowMethodsWithArguments' => true)}
-    assert_nil Oracle.config_mismatch(cop, config, defaults, 'xs.map { |x| x.foo }').first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'xs.map(arg) { |x| x.foo }').first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'super(arg) { |x| x.foo }').first
-    config = {cop => fixed.merge('AllowComments' => true)}
-    assert_nil Oracle.config_mismatch(cop, config, defaults, "# outside\nxs.map do |x|\n x.foo\nend # outside").first
-    refute_nil Oracle.config_mismatch(cop, config, defaults, "xs.map do |x| # inside\n x.foo\nend").first
   end
 end
 
@@ -1827,7 +1810,7 @@ class CommandDelimiterSettingsTest < Minitest::Test
     assert_empty recorder.errors
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     matching = recorder.expectations.reject { |e| e.skip || Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
-    assert_equal 10, matching.uniq { |e| Oracle.case_id(cop, e, {}) }.size
+    assert_equal 19, matching.uniq { |e| Oracle.case_id(cop, e, {}) }.size
   end
 end
 
@@ -2080,7 +2063,7 @@ class MethodDefinitionSettingsTest < Minitest::Test
     RuboCop::ConfigLoader.default_configuration.to_h
   end
 
-  def test_single_line_enable_dependency_is_representable_but_alternative_styles_are_not
+  def test_single_line_enable_dependency_and_empty_option_are_representable_but_alternative_styles_are_not
     cop = 'Style/SingleLineMethods'
     [true, false].each do |enabled|
       config = { cop => defaults.fetch(cop), 'Style/EndlessMethod' => { 'Enabled' => enabled } }
@@ -2091,7 +2074,9 @@ class MethodDefinitionSettingsTest < Minitest::Test
     config = { cop => defaults.fetch(cop), 'Style/EndlessMethod' => { 'Enabled' => true, 'EnforcedStyle' => 'allow_always' } }
     refute_nil Oracle.config_mismatch(cop, config, defaults, 'def f; body; end').first
     config = { cop => defaults.fetch(cop).merge('AllowIfMethodIsEmpty' => false) }
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'def f; end').first
+    reason, toml = Oracle.config_mismatch(cop, config, defaults, 'def f; end')
+    assert_nil reason
+    assert_equal false, toml.dig(cop, 'allow_if_method_is_empty')
   end
 
   def test_multiline_signature_reads_representable_line_length_disable_and_max
@@ -2103,7 +2088,7 @@ class MethodDefinitionSettingsTest < Minitest::Test
   end
 
   def test_all_applicable_method_definition_examples_including_correction_only_sources_are_recorded
-    { 'Style/SingleLineMethods' => 56, 'Style/TopLevelMethodDefinition' => 14, 'Style/MultilineMethodSignature' => 25 }.each do |cop, count|
+    { 'Style/SingleLineMethods' => 58, 'Style/TopLevelMethodDefinition' => 14, 'Style/MultilineMethodSignature' => 25 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
@@ -3198,12 +3183,12 @@ class ConfigMismatchTest < Minitest::Test
     end
   end
 
-  def test_allow_names_ending_in_numbers_only_counts_for_such_names
+  def test_allow_names_ending_in_numbers_is_written_as_a_setting
     config = { "Naming/MethodParameterName" =>
                  DEFAULTS["Naming/MethodParameterName"].merge("AllowNamesEndingInNumbers" => false) }
-    assert_nil mismatch("Naming/MethodParameterName", config, "def foo(bar); end\n").first
-    assert_equal ["Naming/MethodParameterName AllowNamesEndingInNumbers=false"],
-                 mismatch("Naming/MethodParameterName", config, "def foo(bar1); end\n").first
+    reason, toml = mismatch("Naming/MethodParameterName", config, "def foo(bar1); end\n")
+    assert_nil reason
+    assert_equal false, toml.dig("Naming/MethodParameterName", "allow_names_ending_in_numbers")
   end
 
   def test_if_unless_modifier_passes_disabled_line_length_dependency_to_toml

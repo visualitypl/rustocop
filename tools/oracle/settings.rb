@@ -77,38 +77,6 @@ module Oracle
     end
   end
 
-  # Only project list differences that cannot affect an actual definition or
-  # bare static-symbol macro call. Sorbet gating is deliberately not projected.
-  module PredicatePrefixSettings
-    KEYS = %w[NamePrefix ForbiddenPrefixes AllowedMethods MethodDefinitionMacros].freeze
-    def self.equivalent?(wanted, fixed, source)
-      return false unless source && KEYS.all? { |key| wanted[key].is_a?(Array) }
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      !ast || ast.each_node(:def, :defs, :send).all? do |node|
-        if node.type?(:def, :defs)
-          suggestion(node.method_name.to_s, wanted) == suggestion(node.method_name.to_s, fixed)
-        elsif node.receiver.nil? && node.first_argument&.sym_type?
-          name = node.first_argument.value.to_s
-          results = [wanted, fixed].map do |options|
-            options['MethodDefinitionMacros'].include?(node.method_name.to_s) ? suggestion(name, options) : []
-          end
-          results[0] == results[1]
-        else
-          true
-        end
-      end
-    end
-    def self.suggestion(name, options)
-      return [] if name.end_with?('=') || options['AllowedMethods'].include?(name)
-      options['NamePrefix'].filter_map do |prefix|
-        next unless name.start_with?(prefix) && name.match?(/^#{Regexp.escape(prefix)}[^0-9]/)
-        expected = options['ForbiddenPrefixes'].include?(prefix) ? name.delete_prefix(prefix) : name.dup
-        expected += '?' unless name.end_with?('?')
-        expected unless name == expected
-      end
-    end
-  end
-
   # YodaExpression's specs use only * and +. Run every source that does not
   # invoke an operator from the symmetric difference; retain the one genuine
   # alternate-operator example as a counted config skip. Strings/comments do not
@@ -520,28 +488,6 @@ module Oracle
     end
   end
 
-  # These SymbolProc boolean overrides are irrelevant without arguments or
-  # comments in a block's opening-line...closing-line interval. Use the same
-  # Prism-backed AST/comment boundaries as the pinned spec, not source text.
-  module SymbolProcArgumentBlocks
-    def self.match?(source)
-      ast = RuboCop::ProcessedSource.new(source, 3.4, nil, parser_engine: :parser_prism).ast
-      !ast || ast.each_node.any? { |n| n.any_block_type? && n.send_node.arguments.any? }
-    end
-  end
-  module SymbolProcCommentBlocks
-    def self.match?(source)
-      processed = RuboCop::ProcessedSource.new(source, 3.4, nil, parser_engine: :parser_prism)
-      return true unless processed.ast
-
-      processed.ast.each_node.any? do |node|
-        node.any_block_type? && processed.comments.any? do |comment|
-          (node.first_line...node.loc.end.line).cover?(comment.loc.line)
-        end
-      end
-    end
-  end
-
   # The comment specs customize whole keyword/character lists. Keep examples
   # whose actual comment tokens have identical annotation captures or ASCII
   # eligibility under both lists. Literal/data lookalikes cannot affect these.
@@ -904,19 +850,6 @@ module Oracle
     end
   end
 
-  module AndOrUnconditional
-    def self.match?(source)
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      ast && ast.each_node(:and, :or).any? do |node|
-        !node.logical_operator? && node.each_ancestor.none? do |ancestor|
-          ancestor.type?(:if, :while, :until, :while_post, :until_post) &&
-            ancestor.condition.source_range.begin_pos <= node.source_range.begin_pos &&
-            ancestor.condition.source_range.end_pos >= node.source_range.end_pos
-        end
-      end
-    end
-  end
-
   SETTINGS = FixedPolicy::OPTIONS.reject { |_, options| options.empty? }.merge({
     "Style/EmptyClassDefinition" => { "EnforcedStyle" => AnyOf.new(%w[class_keyword class_definition]) },
     # rustocop's default, which a cop that is not in READ_BY_OTHER_COPS has
@@ -937,10 +870,6 @@ module Oracle
     "Naming/AsciiIdentifiers" => {
       "AsciiConstants" => Relevant.new(true, NonAsciiConstantToken)
     },
-    "Naming/MethodParameterName" => {
-      "AllowNamesEndingInNumbers" => Relevant.new(true, /[[:alpha:]_]\d+\b/)
-    },
-    'Style/AndOr' => { 'EnforcedStyle' => Relevant.new('conditionals', AndOrUnconditional) },
     'Style/CaseEquality' => {
       'AllowOnConstant' => Relevant.new(false, CaseEqualityAllowance.new(:constant)),
       'AllowOnSelfClass' => Relevant.new(false, CaseEqualityAllowance.new(:self_class))
@@ -975,14 +904,6 @@ module Oracle
     },
     'Style/CommentAnnotation' => {
       'Keywords' => CommentList.new(%w[TODO FIXME OPTIMIZE HACK REVIEW NOTE], :keywords)
-    },
-    # SymbolProc's AllCops-only configs omit the cop allowlist. Retain those
-    # examples unless the actual block dispatch's allowance would change.
-    'Style/SymbolProc' => {
-      'AllowedMethods' => BlockMethodList.new(['define_method'], false),
-      'AllowedPatterns' => BlockMethodList.new([], true),
-      'AllowMethodsWithArguments' => Relevant.new(false, SymbolProcArgumentBlocks),
-      'AllowComments' => Relevant.new(false, SymbolProcCommentBlocks)
     },
     'Style/BlockDelimiters' => {
       'AllowedMethods' => BlockMethodList.new(%w[lambda proc it], false),
@@ -1262,12 +1183,6 @@ module Oracle
               values = values.merge(fixed.slice(*PredicateMethodSettings::KEYS))
             end
             values = values.merge('Mode' => 'conservative') if values['Mode'] == :conservative
-          end
-          if cop == 'Naming/PredicatePrefix'
-            fixed = defaults.fetch(cop)
-            if PredicatePrefixSettings.equivalent?(values, fixed, source)
-              values = values.merge(fixed.slice(*PredicatePrefixSettings::KEYS))
-            end
           end
           if cop == 'Naming/BlockParameterName'
             fixed = defaults.fetch(cop, {})
