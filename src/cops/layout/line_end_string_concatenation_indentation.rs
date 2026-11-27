@@ -1,8 +1,9 @@
 //! `Layout/LineEndStringConcatenationIndentation` — the parts of a string
 //! concatenated with backslashes line up.
 //!
-//! A port of RuboCop's `on_dstr` (97f30c4, MIT) at the fixed
-//! `EnforcedStyle: aligned` and indentation width 2. A parser `dstr` that
+//! A port of RuboCop's `on_dstr` (97f30c4, MIT) with `enforced_style`
+//! `aligned` (the default) or `indented`, which indents every concatenation
+//! as the cases below that are always indented, at indentation width 2. A parser `dstr` that
 //! spans lines, whose children are all `str`/`dstr` and each on one line, is
 //! an implicit concatenation of adjacent string literals: an
 //! `InterpolatedStringNode` without an opening (a delimited or heredoc
@@ -39,12 +40,18 @@ use ruby_prism::Node;
 
 use super::alignment::effective_column;
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct LineEndStringConcatenationIndentation;
+#[derive(Default)]
+pub struct LineEndStringConcatenationIndentation {
+    indented: bool,
+}
 
 const MSG_ALIGN: &str = "Align parts of a string concatenated with backslash.";
 const MSG_INDENT: &str = "Indent the first part of a string concatenated with backslash.";
@@ -60,6 +67,22 @@ struct Part {
 impl Cop for LineEndStringConcatenationIndentation {
     fn name(&self) -> &'static str {
         "Layout/LineEndStringConcatenationIndentation"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["aligned", "indented"]),
+        };
+        &[STYLE]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(LineEndStringConcatenationIndentation {
+            indented: values
+                .choice("enforced_style")
+                .map_or(self.indented, |style| style == "indented"),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -108,8 +131,15 @@ impl Cop for LineEndStringConcatenationIndentation {
             return;
         }
         let mut found = Vec::new();
-        if always_indented(cx) {
-            let indented = base_column(file, parts[0].range.start) + WIDTH;
+        if self.indented || always_indented(cx) {
+            // `base_column`: a pair's column for a pair's value.
+            let base = match cx.parent() {
+                Some(pair @ Node::AssocNode { .. }) => {
+                    effective_column(file, pair.location().start_offset()) as i64
+                }
+                _ => base_column(file, parts[0].range.start),
+            };
+            let indented = base + WIDTH;
             let delta = indented - parts[1].column;
             if delta != 0 {
                 found.push((MSG_INDENT, &parts[1..2], delta));

@@ -1033,7 +1033,7 @@ impl Registry {
                 Box::new(layout::RedundantLineBreak::default()),
                 Box::new(layout::LineContinuationLeadingSpace),
                 Box::new(layout::LineContinuationSpacing),
-                Box::new(layout::LineEndStringConcatenationIndentation),
+                Box::new(layout::LineEndStringConcatenationIndentation::default()),
                 Box::new(layout::SpaceAfterColon),
                 Box::new(layout::SpaceAfterMethodName),
                 Box::new(layout::SpaceAfterNot),

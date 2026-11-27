@@ -116,6 +116,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `Layout/IndentationWidth` checks the member after `private` or `protected`
   one step deeper than the modifier, in classes, modules and blocks, as in
   RuboCop.
+- `Layout/LineEndStringConcatenationIndentation`: `"aligned"` (the default)
+  or `"indented"`, for the parts of a string concatenated with backslashes:
+  aligned with the first part, or indented one step from its line (or from
+  the pair it is the value of).
 - `Layout/MultilineMethodCallIndentation`: `"aligned"` (the default),
   `"indented"` or `"indented_relative_to_receiver"`, for a method call that
   continues a chain on a new line.

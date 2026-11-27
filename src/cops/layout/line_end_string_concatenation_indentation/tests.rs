@@ -26,7 +26,7 @@ fn findings(source: &str) -> Vec<(u32, u32, &'static str)> {
         0,
         "{source:?}"
     );
-    lint_str_with(&[&LineEndStringConcatenationIndentation], source)
+    lint_str_with(&[&LineEndStringConcatenationIndentation::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -215,17 +215,22 @@ fn pinned_examples_match_the_fixed_replay() {
         if expected.is_empty() {
             assert!(corrected.is_empty());
             assert!(
-                correction_offenses(&LineEndStringConcatenationIndentation, &source).is_empty()
+                correction_offenses(&LineEndStringConcatenationIndentation::default(), &source)
+                    .is_empty()
             );
         } else {
-            assert_correction(&LineEndStringConcatenationIndentation, &source, &corrected);
+            assert_correction(
+                &LineEndStringConcatenationIndentation::default(),
+                &source,
+                &corrected,
+            );
         }
     }
 }
 
 #[test]
 fn metadata() {
-    let cop = LineEndStringConcatenationIndentation;
+    let cop = LineEndStringConcatenationIndentation::default();
     assert!(cop.default_enabled());
     assert!(cop.department_selection_enables());
     assert!(cop.safe_fixes());
@@ -285,7 +290,11 @@ fn implicit_return_and_statement_contexts_are_indented() {
             [(expected.0, expected.1, I)],
             "{source:?}"
         );
-        assert_correction(&LineEndStringConcatenationIndentation, source, after);
+        assert_correction(
+            &LineEndStringConcatenationIndentation::default(),
+            source,
+            after,
+        );
     }
     assert_eq!(
         findings("def f\n  'a' \\\n  'b' \\\n       'c'\nend\n"),
@@ -357,7 +366,11 @@ fn other_contexts_are_aligned() {
             [(expected.0, expected.1, A)],
             "{source:?}"
         );
-        assert_correction(&LineEndStringConcatenationIndentation, source, after);
+        assert_correction(
+            &LineEndStringConcatenationIndentation::default(),
+            source,
+            after,
+        );
     }
 }
 
@@ -403,4 +416,29 @@ fn values_and_tokens_are_unchanged() {
         };
         assert_eq!(strings(&source), strings(&corrected), "{source:?}");
     }
+}
+
+#[test]
+fn indented_style_indents_every_concatenation() {
+    let cop = LineEndStringConcatenationIndentation { indented: true };
+    let found = |source: &str| -> Vec<(u32, u32, String)> {
+        lint_str_with(&[&cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect()
+    };
+    let source = "x = 'a' \\\n  'b'\n";
+    assert_eq!(found(source), []);
+    let source = "x = 'a' \\\n    'b'\n";
+    assert_eq!(
+        found(source),
+        [(
+            2,
+            5,
+            "Indent the first part of a string concatenated with backslash.".to_owned()
+        )]
+    );
+    assert_correction(&cop, source, "x = 'a' \\\n  'b'\n");
+    // A pair's value is indented from the pair.
+    assert_eq!(found("foo(key: 'a' \\\n      'b')\n"), []);
 }
