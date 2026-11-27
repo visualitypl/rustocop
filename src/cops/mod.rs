@@ -286,6 +286,15 @@ pub struct Companions {
     /// Layout/SpaceInsideArrayLiteralBrackets is enabled with the `compact`
     /// style, for FirstArrayElementLineBreak and LineLength.
     pub compact_array_brackets: bool,
+    /// Layout/ArrayAlignment is enabled with `with_fixed_indentation`, for
+    /// FirstArrayElementIndentation.
+    pub array_alignment_fixed: bool,
+    /// Layout/ArgumentAlignment is enabled with `with_fixed_indentation`, for
+    /// FirstArgumentIndentation, FirstHashElementIndentation and HashAlignment.
+    pub argument_alignment_fixed: bool,
+    /// Layout/ParameterAlignment is enabled with `with_fixed_indentation`,
+    /// for FirstParameterIndentation.
+    pub parameter_alignment_fixed: bool,
 }
 
 /// One registered cop's per-file investigation facts. Absence from the universe
@@ -924,7 +933,7 @@ impl Registry {
                 Box::new(layout::AccessModifierIndentation),
                 Box::new(layout::AssignmentIndentation),
                 Box::new(layout::ArgumentAlignment),
-                Box::new(layout::ArrayAlignment),
+                Box::new(layout::ArrayAlignment::default()),
                 Box::new(layout::HashAlignment),
                 Box::new(layout::ParameterAlignment),
                 Box::new(layout::FirstParameterIndentation),

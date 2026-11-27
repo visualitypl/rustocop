@@ -578,10 +578,16 @@ fn pairs_empty_arrays_and_brackets() {
 }
 
 fn styled(style: super::Style, source: &str) -> Vec<(u32, u32, String)> {
-    crate::pipeline::lint_str_with(&[&Cop { style }], source)
-        .into_iter()
-        .map(|o| (o.line, o.col, o.message))
-        .collect()
+    crate::pipeline::lint_str_with(
+        &[&Cop {
+            style,
+            ..Cop::default()
+        }],
+        source,
+    )
+    .into_iter()
+    .map(|o| (o.line, o.col, o.message))
+    .collect()
 }
 
 #[test]
@@ -629,5 +635,47 @@ fn align_brackets_style_indents_from_the_bracket() {
                 "Indent the right bracket the same as the left bracket.".into()
             ),
         ]
+    );
+}
+
+#[test]
+fn array_alignment_with_fixed_indentation_leaves_most_arrays_alone() {
+    use super::Style::{Consistent, SpecialInsideParentheses};
+    let cop = |style| Cop {
+        style,
+        array_alignment_fixed: true,
+    };
+    let found = |style, source: &str| crate::pipeline::lint_str_with(&[&cop(style)], source).len();
+    assert_eq!(
+        found(
+            SpecialInsideParentheses,
+            "a = [
+      1
+    ]
+"
+        ),
+        0
+    );
+    assert_eq!(
+        found(
+            Consistent,
+            "a = [
+      1
+    ]
+"
+        ),
+        2
+    );
+    // Two elements under a parent hash key are ArrayAlignment's.
+    assert_eq!(
+        found(
+            Consistent,
+            "a(b: [
+         1, 2
+       ],
+  c: 3)
+"
+        ),
+        0
     );
 }

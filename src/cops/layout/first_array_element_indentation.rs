@@ -11,16 +11,18 @@ use super::{
 };
 use crate::{
     cops::{
-        Cop, NodeContext,
+        Companions, Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct FirstArrayElementIndentation {
     style: Style,
+    /// Layout/ArrayAlignment indents elements to a fixed column.
+    array_alignment_fixed: bool,
 }
 impl Cop for FirstArrayElementIndentation {
     fn name(&self) -> &'static str {
@@ -38,6 +40,13 @@ impl Cop for FirstArrayElementIndentation {
             style: values
                 .choice("enforced_style")
                 .map_or(self.style, Style::parse),
+            ..*self
+        }))
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(FirstArrayElementIndentation {
+            array_alignment_fixed: companions.array_alignment_fixed,
+            ..*self
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -64,6 +73,17 @@ impl Cop for FirstArrayElementIndentation {
         let ancestors: Vec<&Node<'pr>> = cx.ancestors().collect();
         let paren = left_parenthesis(file, node, left, &ancestors);
         let first = array.elements().iter().next();
+        // `autocorrect_incompatible_with_other_cops?`: ArrayAlignment's fixed
+        // indentation leaves only `consistent` arrays whose elements it does
+        // not align, or that start their line, to this cop.
+        if self.array_alignment_fixed
+            && (self.style != Style::Consistent
+                || (array.elements().len() >= 2
+                    && indent_base(file, left, true, &ancestors, paren, self.style).1
+                        != Base::StartOfLine))
+        {
+            return;
+        }
         let root = || cx.ancestors().next_back().unwrap_or(node);
         if let Some(first) = &first {
             let loc = first.location();

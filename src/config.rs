@@ -303,6 +303,14 @@ impl ResolvedConfig {
             configured.insert(name.clone(), cop);
         }
 
+        // Upstream's `for_enabled_cop(cop)['EnforcedStyle']`.
+        let fixed_indentation = |cop: &str| {
+            enabled(cop)
+                && settings
+                    .get(cop)
+                    .and_then(|values| values.choice("enforced_style"))
+                    == Some("with_fixed_indentation")
+        };
         let companions = crate::cops::Companions {
             line_length_limit: enabled("Layout/LineLength").then(|| {
                 settings
@@ -333,6 +341,9 @@ impl ResolvedConfig {
                     .get("Layout/SpaceInsideArrayLiteralBrackets")
                     .and_then(|values| values.choice("enforced_style"))
                     == Some("compact"),
+            array_alignment_fixed: fixed_indentation("Layout/ArrayAlignment"),
+            argument_alignment_fixed: fixed_indentation("Layout/ArgumentAlignment"),
+            parameter_alignment_fixed: fixed_indentation("Layout/ParameterAlignment"),
         };
         for cop in registry.cops() {
             let base = configured
