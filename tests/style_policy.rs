@@ -3642,7 +3642,7 @@ fn ns05_source_comments_encoding_bom_crlf_line_and_data_envelopes() {
 #[test]
 fn ns05_each_of_the_five_pinned_incompatible_peers_withholds_only_edits() {
     use rustocop::cops::Cop;
-    let peers = rustocop::cops::naming::BlockForwarding.autocorrect_incompatible_with();
+    let peers = rustocop::cops::naming::BlockForwarding::default().autocorrect_incompatible_with();
     assert_eq!(
         peers,
         [

@@ -2265,7 +2265,7 @@ mod tests {
         let f = file(source.as_bytes());
         let parsed = crate::parser::parse(&f.bytes);
         f.record_comments(&parsed);
-        let cops: &[&dyn crate::cops::Cop] = &[&BlockForwarding, &ArgumentsForwarding];
+        let cops: &[&dyn crate::cops::Cop] = &[&BlockForwarding::default(), &ArgumentsForwarding];
         let mut found = Vec::new();
         assert!(run_cops_with_corrections(cops, &parsed, &f, &mut found, false).is_empty());
         assert!(found.len() >= 6000);

@@ -129,13 +129,17 @@ mod pinned_naming_tests {
                 // reflective code. These two pinned examples retain findings.
                 if [47, 109].contains(&call["spec_line"].as_u64().unwrap()) {
                     crate::cops::testing::assert_correction(
-                        &super::BlockForwarding,
+                        &super::BlockForwarding::default(),
                         before,
                         before,
                     );
                     counts.1 += 1;
                 } else {
-                    crate::cops::testing::assert_correction(&super::BlockForwarding, before, after);
+                    crate::cops::testing::assert_correction(
+                        &super::BlockForwarding::default(),
+                        before,
+                        after,
+                    );
                     counts.0 += 1;
                 }
             }

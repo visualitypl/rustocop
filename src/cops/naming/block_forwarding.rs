@@ -1,7 +1,10 @@
-//! `Naming/BlockForwarding` — fixed anonymous block forwarding (Ruby >=3.1).
+//! `Naming/BlockForwarding` (Ruby >=3.1): anonymous block forwarding (the
+//! default `anonymous` style), or `explicit`, which names an anonymous `&`
+//! parameter and its forwards `&block`.
 use crate::{
     cops::{
         Cop, NodeContext,
+        settings::{Kind, Setting, Values},
         variables::{ScopeAnalysis, scope_owns_child},
         walk::{NodeVisitor, walk},
     },
@@ -10,7 +13,10 @@ use crate::{
 };
 use ruby_prism::Node;
 use std::collections::{HashMap, HashSet};
-pub struct BlockForwarding;
+#[derive(Default)]
+pub struct BlockForwarding {
+    explicit: bool,
+}
 type Span = (usize, usize);
 fn span(node: &Node<'_>) -> Span {
     (node.location().start_offset(), node.location().end_offset())
@@ -18,6 +24,20 @@ fn span(node: &Node<'_>) -> Span {
 impl Cop for BlockForwarding {
     fn name(&self) -> &'static str {
         "Naming/BlockForwarding"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ENFORCED_STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["anonymous", "explicit"]),
+        };
+        &[ENFORCED_STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(BlockForwarding {
+            explicit: values
+                .choice("enforced_style")
+                .map_or(self.explicit, |style| style == "explicit"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -61,6 +81,12 @@ impl Cop for BlockForwarding {
             let Some(parameter) = parameters.block() else {
                 continue;
             };
+            if self.explicit {
+                if parameter.name().is_none() {
+                    self.explicit_offenses(def, &parameter, &index, &mut reported, cx, file, out);
+                }
+                continue;
+            }
             if parameter.name().is_none() {
                 continue;
             }
@@ -128,6 +154,50 @@ impl Cop for BlockForwarding {
                     out[first].correction = rewrite(def, &proven, file);
                 }
             }
+        }
+    }
+}
+
+impl BlockForwarding {
+    /// The `explicit` style: an anonymous `&` parameter and every anonymous
+    /// `&` pass in the method, each corrected to `&block` unless the body
+    /// has a local variable `block`.
+    #[allow(clippy::too_many_arguments)]
+    fn explicit_offenses(
+        &self,
+        def: &ruby_prism::DefNode<'_>,
+        parameter: &ruby_prism::BlockParameterNode<'_>,
+        index: &Index<'_>,
+        reported: &mut HashSet<Span>,
+        cx: &NodeContext<'_, '_>,
+        file: &SourceFile,
+        out: &mut Vec<Offense>,
+    ) {
+        let ranges = &index.methods[&def.location().start_offset()];
+        let source = parameter.location().as_slice();
+        let forwards = index.matching_forwards(source, ranges.subtree);
+        let correct = cx.corrections_requested() && !index.uses_local(b"block", ranges.body);
+        for (start, end) in forwards
+            .iter()
+            .map(|f| f.span)
+            .chain(std::iter::once(span(&parameter.as_node())))
+        {
+            if !reported.insert((start, end)) {
+                continue;
+            }
+            let (line, col) = file.line_col(start);
+            out.push(Offense {
+                cop: self.name(),
+                severity: self.severity(),
+                message: "Use explicit block forwarding.".into(),
+                line,
+                col,
+                end_line: file.line_of(end.saturating_sub(1)),
+                correction: correct.then(|| Correction {
+                    range: start..end,
+                    replacement: "&block".into(),
+                }),
+            });
         }
     }
 }
@@ -470,7 +540,7 @@ mod tests {
     #[test]
     fn fixed_version_gate_is_real_and_not_bypassed_by_selection() {
         use crate::cops::policy::{DEFAULT_RUBY_VERSION, RubyVersion};
-        let versions = BlockForwarding.ruby_versions();
+        let versions = BlockForwarding::default().ruby_versions();
         assert!(!versions.supports(RubyVersion(3, 0)));
         assert!(versions.supports(RubyVersion(3, 1)));
         assert!(versions.supports(DEFAULT_RUBY_VERSION));
@@ -482,7 +552,7 @@ mod tests {
             let before = format!(
                 "def {receiver}foo(&callback)\n  {receiver}bar(&callback)\n  {receiver}baz(qux, &callback)\nend\n"
             );
-            let found = lint_str_with(&[&BlockForwarding], &before);
+            let found = lint_str_with(&[&BlockForwarding::default()], &before);
             let shift = if receiver.is_empty() { 0 } else { 5 };
             assert_eq!(
                 found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
@@ -493,8 +563,13 @@ mod tests {
                     .iter()
                     .all(|o| o.message == "Use anonymous block forwarding.")
             );
-            assert_correction(&BlockForwarding, &before, &before.replace("&callback", "&"));
-            let edits = crate::cops::testing::correction_offenses(&BlockForwarding, &before);
+            assert_correction(
+                &BlockForwarding::default(),
+                &before,
+                &before.replace("&callback", "&"),
+            );
+            let edits =
+                crate::cops::testing::correction_offenses(&BlockForwarding::default(), &before);
             assert_eq!(edits.iter().filter(|o| o.correction.is_some()).count(), 1);
         }
     }
@@ -515,7 +590,7 @@ mod tests {
                 "def foo(arg, &)\n  bar(&)\n  baz(qux, &)\nend\n",
             ),
         ] {
-            assert_correction(&BlockForwarding, before, after);
+            assert_correction(&BlockForwarding::default(), before, after);
         }
     }
     #[test]
@@ -533,7 +608,7 @@ mod tests {
             let before = format!("def foo(&callback); {body}; end\n");
             let mut after = before.replace("&callback", "&");
             after = after.replace("super &", "super(&)");
-            assert_correction(&BlockForwarding, &before, &after);
+            assert_correction(&BlockForwarding::default(), &before, &after);
         }
         for (before, after) in [
             (
@@ -557,7 +632,7 @@ mod tests {
                 "def outer(&)\n def inner(&); consume(<<~TXT); end\n#{bar(&)}\nTXT\nend\n",
             ),
         ] {
-            assert_correction(&BlockForwarding, before, after);
+            assert_correction(&BlockForwarding::default(), before, after);
         }
     }
     #[test]
@@ -580,7 +655,7 @@ mod tests {
             "def foo(& callback); callback; end",
             "def foo(other, &callback); bar(&other).each(&callback); end\n",
         ] {
-            let found = correction_offenses(&BlockForwarding, source);
+            let found = correction_offenses(&BlockForwarding::default(), source);
             assert!(!found.is_empty(), "{source}");
             assert!(
                 found.iter().all(|o| o.correction.is_none()),
@@ -629,7 +704,7 @@ mod tests {
                 vec![(1, 9), (1, 47)],
             ),
         ] {
-            let mut found = lint_str_with(&[&BlockForwarding], source);
+            let mut found = lint_str_with(&[&BlockForwarding::default()], source);
             found.sort_by_key(|o| (o.line, o.col));
             assert_eq!(
                 found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
@@ -651,7 +726,7 @@ mod tests {
         assert_eq!(rows.len(), 47);
         for row in rows {
             let source = row["source"].as_str().unwrap();
-            let mut found = lint_str_with(&[&BlockForwarding], source);
+            let mut found = lint_str_with(&[&BlockForwarding::default()], source);
             found.sort_by_key(|o| (o.line, o.col));
             let positions: Vec<(u32, u32)> = crate::fixture::value(&row["positions"]);
             assert_eq!(
@@ -715,9 +790,33 @@ mod tests {
             "def foo(&block); block = proc {} unless block_given?; bar(&block); end",
         ] {
             assert!(
-                lint_str_with(&[&BlockForwarding], source).is_empty(),
+                lint_str_with(&[&BlockForwarding::default()], source).is_empty(),
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn explicit_style_names_anonymous_forwarding() {
+        let cop = BlockForwarding { explicit: true };
+        let source = "def foo(&)\n  bar(&)\n  baz { qux(&) }\nend\n";
+        let found = lint_str_with(&[&cop], source);
+        assert_eq!(found.len(), 3);
+        assert!(
+            found
+                .iter()
+                .all(|o| o.message == "Use explicit block forwarding.")
+        );
+        assert_correction(
+            &cop,
+            source,
+            "def foo(&block)\n  bar(&block)\n  baz { qux(&block) }\nend\n",
+        );
+        // Named parameters are what the style wants.
+        assert!(lint_str_with(&[&cop], "def foo(&block)\n  bar(&block)\nend\n").is_empty());
+        // A local `block` keeps the offenses but not the correction.
+        let shadowed = "def foo(&)\n  block = 1\n  bar(&)\nend\n";
+        assert_eq!(lint_str_with(&[&cop], shadowed).len(), 2);
+        assert_correction(&cop, shadowed, shadowed);
     }
 }

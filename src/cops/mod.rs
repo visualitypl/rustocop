@@ -935,7 +935,7 @@ impl Registry {
                 Box::new(naming::AccessorMethodName),
                 Box::new(naming::PredicatePrefix::default()),
                 Box::new(naming::BinaryOperatorParameterName),
-                Box::new(naming::BlockForwarding),
+                Box::new(naming::BlockForwarding::default()),
                 Box::new(naming::InclusiveLanguage),
                 Box::new(naming::FileName),
                 Box::new(naming::HeredocDelimiterCase),
