@@ -24,6 +24,7 @@ pub(crate) fn first_element<'a, 'pr>(
     file: &SourceFile,
     start_line: u32,
     elements: &'a [Node<'pr>],
+    ignore_last: bool,
 ) -> Option<&'a Node<'pr>> {
     // `min_by(&:first_line)` keeps the first of equally early elements.
     let first = elements
@@ -32,9 +33,17 @@ pub(crate) fn first_element<'a, 'pr>(
     if file.line_of(first.location().start_offset()) != start_line {
         return None;
     }
+    // `last_line`: the elements' first lines with `ignore_last`
+    // (`AllowMultilineFinalElement`).
     let last_line = elements
         .iter()
-        .map(|element| file.last_line_of(element.location()))
+        .map(|element| {
+            if ignore_last {
+                file.line_of(element.location().start_offset())
+            } else {
+                file.last_line_of(element.location())
+            }
+        })
         .max()?;
     (last_line != start_line).then_some(first)
 }

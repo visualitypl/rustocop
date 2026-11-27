@@ -14,7 +14,7 @@ const COP: &str = "Layout/FirstHashElementLineBreak";
 
 /// `(line, col)` of each finding, checking message, severity and end line.
 fn positions(source: &str) -> Vec<(u32, u32)> {
-    let mut found: Vec<_> = lint_str_with(&[&FirstHashElementLineBreak], source)
+    let mut found: Vec<_> = lint_str_with(&[&FirstHashElementLineBreak::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -30,19 +30,19 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 
 /// Apply this cop's corrections once, as one `--fix` pass would.
 fn fixed(source: &str) -> String {
-    let offenses = correction_offenses(&FirstHashElementLineBreak, source);
+    let offenses = correction_offenses(&FirstHashElementLineBreak::default(), source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
 
 #[test]
 fn metadata_is_fixed_and_opt_in() {
-    assert_eq!(FirstHashElementLineBreak.name(), COP);
-    assert!(!FirstHashElementLineBreak.default_enabled());
-    assert!(!FirstHashElementLineBreak.department_selection_enables());
-    assert!(FirstHashElementLineBreak.safe_fixes());
+    assert_eq!(FirstHashElementLineBreak::default().name(), COP);
+    assert!(!FirstHashElementLineBreak::default().default_enabled());
+    assert!(!FirstHashElementLineBreak::default().department_selection_enables());
+    assert!(FirstHashElementLineBreak::default().safe_fixes());
     assert!(
-        FirstHashElementLineBreak
+        FirstHashElementLineBreak::default()
             .autocorrect_incompatible_with()
             .is_empty()
     );
@@ -140,9 +140,15 @@ fn corrections_insert_one_line_break_and_keep_every_other_byte() {
 
 #[test]
 fn findings_only_without_requested_corrections() {
-    let offenses = lint_str_with(&[&FirstHashElementLineBreak], "x = { a: 1,\n  b: 2 }\n");
+    let offenses = lint_str_with(
+        &[&FirstHashElementLineBreak::default()],
+        "x = { a: 1,\n  b: 2 }\n",
+    );
     assert_eq!(offenses.len(), 1);
     assert!(offenses[0].correction.is_none());
-    let offenses = lint_str_with(&[&FirstHashElementLineBreak], "{ a: foo(\n  1\n) }\n");
+    let offenses = lint_str_with(
+        &[&FirstHashElementLineBreak::default()],
+        "{ a: foo(\n  1\n) }\n",
+    );
     assert_eq!((offenses[0].line, offenses[0].end_line), (1, 3));
 }

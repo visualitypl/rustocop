@@ -19,23 +19,24 @@ const COP: &str = "Layout/MultilineMethodParameterLineBreaks";
 /// `(line, col)` of each finding, checking message, severity and that no
 /// edit is offered without a correction request.
 fn positions(source: &str) -> Vec<(u32, u32)> {
-    let mut found: Vec<_> = lint_str_with(&[&MultilineMethodParameterLineBreaks], source)
-        .into_iter()
-        .filter(|o| o.cop == COP)
-        .map(|o| {
-            assert_eq!(o.message, MSG);
-            assert_eq!(o.severity, crate::offense::Severity::Convention);
-            assert!(o.correction.is_none());
-            (o.line, o.col)
-        })
-        .collect();
+    let mut found: Vec<_> =
+        lint_str_with(&[&MultilineMethodParameterLineBreaks::default()], source)
+            .into_iter()
+            .filter(|o| o.cop == COP)
+            .map(|o| {
+                assert_eq!(o.message, MSG);
+                assert_eq!(o.severity, crate::offense::Severity::Convention);
+                assert!(o.correction.is_none());
+                (o.line, o.col)
+            })
+            .collect();
     found.sort();
     found
 }
 
 /// Apply this cop's corrections once, as one `--fix` pass would.
 fn fixed(source: &str) -> String {
-    let offenses = correction_offenses(&MultilineMethodParameterLineBreaks, source);
+    let offenses = correction_offenses(&MultilineMethodParameterLineBreaks::default(), source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
@@ -119,23 +120,28 @@ fn pinned_examples_replay_the_fixed_results() {
         assert_eq!(positions(source), expected, "spec line {line}");
         if expected.is_empty() {
             assert!(
-                correction_offenses(&MultilineMethodParameterLineBreaks, source).is_empty(),
+                correction_offenses(&MultilineMethodParameterLineBreaks::default(), source)
+                    .is_empty(),
                 "spec line {line}"
             );
         } else {
-            assert_correction(&MultilineMethodParameterLineBreaks, source, after);
+            assert_correction(
+                &MultilineMethodParameterLineBreaks::default(),
+                source,
+                after,
+            );
         }
     }
 }
 
 #[test]
 fn metadata_is_fixed_and_opt_in() {
-    assert_eq!(MultilineMethodParameterLineBreaks.name(), COP);
-    assert!(!MultilineMethodParameterLineBreaks.default_enabled());
-    assert!(!MultilineMethodParameterLineBreaks.department_selection_enables());
-    assert!(MultilineMethodParameterLineBreaks.safe_fixes());
+    assert_eq!(MultilineMethodParameterLineBreaks::default().name(), COP);
+    assert!(!MultilineMethodParameterLineBreaks::default().default_enabled());
+    assert!(!MultilineMethodParameterLineBreaks::default().department_selection_enables());
+    assert!(MultilineMethodParameterLineBreaks::default().safe_fixes());
     assert!(
-        MultilineMethodParameterLineBreaks
+        MultilineMethodParameterLineBreaks::default()
             .autocorrect_incompatible_with()
             .is_empty()
     );

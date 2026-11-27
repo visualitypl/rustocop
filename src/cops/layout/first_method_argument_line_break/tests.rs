@@ -26,7 +26,7 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 
 /// `(line, col, end line)` of each finding.
 fn findings(source: &str) -> Vec<(u32, u32, u32)> {
-    let mut found: Vec<_> = lint_str_with(&[&FirstMethodArgumentLineBreak], source)
+    let mut found: Vec<_> = lint_str_with(&[&FirstMethodArgumentLineBreak::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -42,7 +42,7 @@ fn findings(source: &str) -> Vec<(u32, u32, u32)> {
 
 /// Apply this cop's corrections once, as one `--fix` pass would.
 fn fixed(source: &str) -> String {
-    let offenses = correction_offenses(&FirstMethodArgumentLineBreak, source);
+    let offenses = correction_offenses(&FirstMethodArgumentLineBreak::default(), source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
@@ -117,11 +117,11 @@ fn pinned_examples_replay_the_fixed_results() {
         assert_eq!(positions(source), expected, "spec line {line}");
         if expected.is_empty() {
             assert!(
-                correction_offenses(&FirstMethodArgumentLineBreak, source).is_empty(),
+                correction_offenses(&FirstMethodArgumentLineBreak::default(), source).is_empty(),
                 "spec line {line}"
             );
         } else {
-            assert_correction(&FirstMethodArgumentLineBreak, source, after);
+            assert_correction(&FirstMethodArgumentLineBreak::default(), source, after);
         }
     }
     // Upstream's ranges: the flattened first pair, not the whole hash.
@@ -134,12 +134,12 @@ fn pinned_examples_replay_the_fixed_results() {
 
 #[test]
 fn metadata_is_fixed_and_opt_in() {
-    assert_eq!(FirstMethodArgumentLineBreak.name(), COP);
-    assert!(!FirstMethodArgumentLineBreak.default_enabled());
-    assert!(!FirstMethodArgumentLineBreak.department_selection_enables());
-    assert!(FirstMethodArgumentLineBreak.safe_fixes());
+    assert_eq!(FirstMethodArgumentLineBreak::default().name(), COP);
+    assert!(!FirstMethodArgumentLineBreak::default().default_enabled());
+    assert!(!FirstMethodArgumentLineBreak::default().department_selection_enables());
+    assert!(FirstMethodArgumentLineBreak::default().safe_fixes());
     assert_eq!(
-        FirstMethodArgumentLineBreak.autocorrect_incompatible_with(),
+        FirstMethodArgumentLineBreak::default().autocorrect_incompatible_with(),
         ["Style/MethodCallWithArgsParentheses"]
     );
     assert!(
@@ -250,7 +250,10 @@ fn corrections_insert_one_line_break_and_keep_every_other_byte() {
 
 #[test]
 fn findings_only_without_requested_corrections() {
-    let offenses = lint_str_with(&[&FirstMethodArgumentLineBreak], "foo(1,\n  2)\n");
+    let offenses = lint_str_with(
+        &[&FirstMethodArgumentLineBreak::default()],
+        "foo(1,\n  2)\n",
+    );
     assert_eq!(offenses.len(), 1);
     assert!(offenses[0].correction.is_none());
 }

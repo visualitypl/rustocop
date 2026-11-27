@@ -17,7 +17,7 @@ const COP: &str = "Layout/FirstMethodParameterLineBreak";
 
 /// `(line, col)` of each finding, checking message and severity.
 fn positions(source: &str) -> Vec<(u32, u32)> {
-    let mut found: Vec<_> = lint_str_with(&[&FirstMethodParameterLineBreak], source)
+    let mut found: Vec<_> = lint_str_with(&[&FirstMethodParameterLineBreak::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -33,7 +33,7 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 
 /// Apply this cop's corrections once, as one `--fix` pass would.
 fn fixed(source: &str) -> String {
-    let offenses = correction_offenses(&FirstMethodParameterLineBreak, source);
+    let offenses = correction_offenses(&FirstMethodParameterLineBreak::default(), source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
@@ -104,26 +104,26 @@ fn pinned_examples_replay_the_fixed_results() {
         assert_eq!(positions(source), expected, "spec line {line}");
         if expected.is_empty() {
             assert!(
-                correction_offenses(&FirstMethodParameterLineBreak, source).is_empty(),
+                correction_offenses(&FirstMethodParameterLineBreak::default(), source).is_empty(),
                 "spec line {line}"
             );
         } else {
-            assert_correction(&FirstMethodParameterLineBreak, source, after);
+            assert_correction(&FirstMethodParameterLineBreak::default(), source, after);
         }
     }
 }
 
 #[test]
 fn metadata_is_fixed_and_opt_in() {
-    assert_eq!(FirstMethodParameterLineBreak.name(), COP);
-    assert!(!FirstMethodParameterLineBreak.default_enabled());
-    assert!(!FirstMethodParameterLineBreak.department_selection_enables());
-    assert!(FirstMethodParameterLineBreak.safe_fixes());
+    assert_eq!(FirstMethodParameterLineBreak::default().name(), COP);
+    assert!(!FirstMethodParameterLineBreak::default().default_enabled());
+    assert!(!FirstMethodParameterLineBreak::default().department_selection_enables());
+    assert!(FirstMethodParameterLineBreak::default().safe_fixes());
     // Upstream's pass-ordering incompatibility with the default-on
     // Style/MethodDefParentheses is not declared (it would withhold every
     // edit in the default selection); the two never edit the same list.
     assert!(
-        FirstMethodParameterLineBreak
+        FirstMethodParameterLineBreak::default()
             .autocorrect_incompatible_with()
             .is_empty()
     );
@@ -213,7 +213,10 @@ fn corrections_insert_one_line_break_and_keep_every_other_byte() {
 
 #[test]
 fn findings_only_without_requested_corrections() {
-    let offenses = lint_str_with(&[&FirstMethodParameterLineBreak], "def f(a,\n  b); end\n");
+    let offenses = lint_str_with(
+        &[&FirstMethodParameterLineBreak::default()],
+        "def f(a,\n  b); end\n",
+    );
     assert_eq!(offenses.len(), 1);
     assert!(offenses[0].correction.is_none());
 }

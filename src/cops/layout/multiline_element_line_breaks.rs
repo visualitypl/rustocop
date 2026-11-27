@@ -24,10 +24,12 @@ use crate::{
 
 /// Report every child of a multi-line collection that starts on a line an
 /// earlier child already occupies. `children` are in source order.
+/// `ignore_last` is `AllowMultilineFinalElement`.
 pub(crate) fn check_line_breaks(
     cop: &dyn Cop,
     message: &str,
     children: &[Node<'_>],
+    ignore_last: bool,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
     out: &mut Vec<Offense>,
@@ -35,8 +37,14 @@ pub(crate) fn check_line_breaks(
     let (Some(first), Some(last)) = (children.first(), children.last()) else {
         return;
     };
-    // `all_on_same_line?`: `nodes.first.first_line == nodes.last.last_line`.
-    if file.line_of(first.location().start_offset()) == file.last_line_of(last.location()) {
+    // `all_on_same_line?`: `nodes.first.first_line == nodes.last.last_line`,
+    // or the first line of both with `ignore_last`.
+    let last_line = if ignore_last {
+        file.line_of(last.location().start_offset())
+    } else {
+        file.last_line_of(last.location())
+    };
+    if file.line_of(first.location().start_offset()) == last_line {
         return;
     }
     let mut last_seen_line = None;

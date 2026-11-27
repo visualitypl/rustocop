@@ -19,7 +19,7 @@ const COP: &str = "Layout/MultilineMethodArgumentLineBreaks";
 /// `(line, col)` of each finding, checking message, severity and that no
 /// edit is offered without a correction request.
 fn positions(source: &str) -> Vec<(u32, u32)> {
-    let mut found: Vec<_> = lint_str_with(&[&MultilineMethodArgumentLineBreaks], source)
+    let mut found: Vec<_> = lint_str_with(&[&MultilineMethodArgumentLineBreaks::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -35,7 +35,7 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 
 /// Apply this cop's corrections once, as one `--fix` pass would.
 fn fixed(source: &str) -> String {
-    let offenses = correction_offenses(&MultilineMethodArgumentLineBreaks, source);
+    let offenses = correction_offenses(&MultilineMethodArgumentLineBreaks::default(), source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
@@ -150,23 +150,24 @@ fn pinned_examples_replay_the_fixed_results() {
         assert_eq!(positions(source), expected, "spec line {line}");
         if expected.is_empty() {
             assert!(
-                correction_offenses(&MultilineMethodArgumentLineBreaks, source).is_empty(),
+                correction_offenses(&MultilineMethodArgumentLineBreaks::default(), source)
+                    .is_empty(),
                 "spec line {line}"
             );
         } else {
-            assert_correction(&MultilineMethodArgumentLineBreaks, source, after);
+            assert_correction(&MultilineMethodArgumentLineBreaks::default(), source, after);
         }
     }
 }
 
 #[test]
 fn metadata_is_fixed_and_opt_in() {
-    assert_eq!(MultilineMethodArgumentLineBreaks.name(), COP);
-    assert!(!MultilineMethodArgumentLineBreaks.default_enabled());
-    assert!(!MultilineMethodArgumentLineBreaks.department_selection_enables());
-    assert!(MultilineMethodArgumentLineBreaks.safe_fixes());
+    assert_eq!(MultilineMethodArgumentLineBreaks::default().name(), COP);
+    assert!(!MultilineMethodArgumentLineBreaks::default().default_enabled());
+    assert!(!MultilineMethodArgumentLineBreaks::default().department_selection_enables());
+    assert!(MultilineMethodArgumentLineBreaks::default().safe_fixes());
     assert!(
-        MultilineMethodArgumentLineBreaks
+        MultilineMethodArgumentLineBreaks::default()
             .autocorrect_incompatible_with()
             .is_empty()
     );

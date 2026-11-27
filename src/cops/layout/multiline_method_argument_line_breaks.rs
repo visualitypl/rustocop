@@ -26,13 +26,31 @@ use crate::{
     source::SourceFile,
 };
 
-pub struct MultilineMethodArgumentLineBreaks;
+#[derive(Default)]
+pub struct MultilineMethodArgumentLineBreaks {
+    /// `AllowMultilineFinalElement`.
+    allow_multiline_final_element: bool,
+}
 
 const MSG: &str = "Each argument in a multi-line method call must start on a separate line.";
 
 impl Cop for MultilineMethodArgumentLineBreaks {
     fn name(&self) -> &'static str {
         "Layout/MultilineMethodArgumentLineBreaks"
+    }
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const ALLOW: crate::cops::settings::Setting = crate::cops::settings::Setting {
+            name: "allow_multiline_final_element",
+            kind: crate::cops::settings::Kind::Flag,
+        };
+        &[ALLOW]
+    }
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            allow_multiline_final_element: values
+                .flag("allow_multiline_final_element")
+                .unwrap_or(self.allow_multiline_final_element),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -68,7 +86,15 @@ impl Cop for MultilineMethodArgumentLineBreaks {
             return;
         };
         let children = flattened_arguments(arguments, block);
-        check_line_breaks(self, MSG, &children, cx, file, out);
+        check_line_breaks(
+            self,
+            MSG,
+            &children,
+            self.allow_multiline_final_element,
+            cx,
+            file,
+            out,
+        );
     }
 }
 

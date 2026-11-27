@@ -18,7 +18,7 @@ const COP: &str = "Layout/MultilineArrayLineBreaks";
 /// `(line, col)` of each finding, checking message, severity and that no
 /// edit is offered without a correction request.
 fn positions(source: &str) -> Vec<(u32, u32)> {
-    let mut found: Vec<_> = lint_str_with(&[&MultilineArrayLineBreaks], source)
+    let mut found: Vec<_> = lint_str_with(&[&MultilineArrayLineBreaks::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -34,7 +34,7 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 
 /// Apply this cop's corrections once, as one `--fix` pass would.
 fn fixed(source: &str) -> String {
-    let offenses = correction_offenses(&MultilineArrayLineBreaks, source);
+    let offenses = correction_offenses(&MultilineArrayLineBreaks::default(), source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
@@ -76,23 +76,23 @@ fn pinned_examples_replay_the_fixed_results() {
         assert_eq!(positions(source), expected, "spec line {line}");
         if expected.is_empty() {
             assert!(
-                correction_offenses(&MultilineArrayLineBreaks, source).is_empty(),
+                correction_offenses(&MultilineArrayLineBreaks::default(), source).is_empty(),
                 "spec line {line}"
             );
         } else {
-            assert_correction(&MultilineArrayLineBreaks, source, after);
+            assert_correction(&MultilineArrayLineBreaks::default(), source, after);
         }
     }
 }
 
 #[test]
 fn metadata_is_fixed_and_opt_in() {
-    assert_eq!(MultilineArrayLineBreaks.name(), COP);
-    assert!(!MultilineArrayLineBreaks.default_enabled());
-    assert!(!MultilineArrayLineBreaks.department_selection_enables());
-    assert!(MultilineArrayLineBreaks.safe_fixes());
+    assert_eq!(MultilineArrayLineBreaks::default().name(), COP);
+    assert!(!MultilineArrayLineBreaks::default().default_enabled());
+    assert!(!MultilineArrayLineBreaks::default().department_selection_enables());
+    assert!(MultilineArrayLineBreaks::default().safe_fixes());
     assert!(
-        MultilineArrayLineBreaks
+        MultilineArrayLineBreaks::default()
             .autocorrect_incompatible_with()
             .is_empty()
     );
@@ -223,7 +223,10 @@ fn corrections_insert_one_line_break_and_keep_every_other_byte() {
 
 #[test]
 fn findings_carry_the_item_extent() {
-    let offenses = lint_str_with(&[&MultilineArrayLineBreaks], "[1,\n  2, foo(\n  3\n)]\n");
+    let offenses = lint_str_with(
+        &[&MultilineArrayLineBreaks::default()],
+        "[1,\n  2, foo(\n  3\n)]\n",
+    );
     assert_eq!(offenses.len(), 1);
     assert_eq!((offenses[0].line, offenses[0].col), (2, 6));
     assert_eq!(offenses[0].end_line, 4);

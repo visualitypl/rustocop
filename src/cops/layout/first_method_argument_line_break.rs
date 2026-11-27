@@ -25,7 +25,11 @@ use crate::{
     source::SourceFile,
 };
 
-pub struct FirstMethodArgumentLineBreak;
+#[derive(Default)]
+pub struct FirstMethodArgumentLineBreak {
+    /// `AllowMultilineFinalElement`.
+    allow_multiline_final_element: bool,
+}
 
 const MSG: &str =
     "Add a line break before the first argument of a multi-line method argument list.";
@@ -33,6 +37,20 @@ const MSG: &str =
 impl Cop for FirstMethodArgumentLineBreak {
     fn name(&self) -> &'static str {
         "Layout/FirstMethodArgumentLineBreak"
+    }
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const ALLOW: crate::cops::settings::Setting = crate::cops::settings::Setting {
+            name: "allow_multiline_final_element",
+            kind: crate::cops::settings::Kind::Flag,
+        };
+        &[ALLOW]
+    }
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            allow_multiline_final_element: values
+                .flag("allow_multiline_final_element")
+                .unwrap_or(self.allow_multiline_final_element),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -71,7 +89,12 @@ impl Cop for FirstMethodArgumentLineBreak {
         if !method_uses_parens(file, start, first.location().start_offset()) {
             return;
         }
-        if let Some(first) = first_element(file, file.line_of(start), &elements) {
+        if let Some(first) = first_element(
+            file,
+            file.line_of(start),
+            &elements,
+            self.allow_multiline_final_element,
+        ) {
             report(self, MSG, first, cx, file, out);
         }
     }

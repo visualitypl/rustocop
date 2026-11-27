@@ -23,6 +23,8 @@ use crate::{
 
 #[derive(Default)]
 pub struct FirstArrayElementLineBreak {
+    /// `AllowMultilineFinalElement`.
+    allow_multiline_final_element: bool,
     /// `compact_array_brackets_enforced?`.
     compact_brackets: bool,
 }
@@ -32,6 +34,21 @@ const MSG: &str = "Add a line break before the first element of a multi-line arr
 impl Cop for FirstArrayElementLineBreak {
     fn name(&self) -> &'static str {
         "Layout/FirstArrayElementLineBreak"
+    }
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const ALLOW: crate::cops::settings::Setting = crate::cops::settings::Setting {
+            name: "allow_multiline_final_element",
+            kind: crate::cops::settings::Kind::Flag,
+        };
+        &[ALLOW]
+    }
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            allow_multiline_final_element: values
+                .flag("allow_multiline_final_element")
+                .unwrap_or(self.allow_multiline_final_element),
+            ..*self
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -51,6 +68,7 @@ impl Cop for FirstArrayElementLineBreak {
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(FirstArrayElementLineBreak {
             compact_brackets: companions.compact_array_brackets,
+            ..*self
         }))
     }
 
@@ -78,7 +96,12 @@ impl Cop for FirstArrayElementLineBreak {
         {
             return;
         }
-        if let Some(first) = first_element(file, file.line_of(start), &elements) {
+        if let Some(first) = first_element(
+            file,
+            file.line_of(start),
+            &elements,
+            self.allow_multiline_final_element,
+        ) {
             report(self, MSG, first, cx, file, out);
         }
     }

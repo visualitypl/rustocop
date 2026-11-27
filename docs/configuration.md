@@ -230,6 +230,13 @@ The parameter of the same name in RuboCop, with RuboCop's default.
 - `Bundler/OrderedGems` and `Gemspec/OrderedDependencies`:
   `consider_punctuation` (`false`) sorts with `-` and `_` instead of
   ignoring them.
+- `Layout/FirstArrayElementLineBreak`, `Layout/FirstHashElementLineBreak`,
+  `Layout/FirstMethodArgumentLineBreak`, `Layout/FirstMethodParameterLineBreak`,
+  `Layout/MultilineArrayLineBreaks`, `Layout/MultilineHashKeyLineBreaks`,
+  `Layout/MultilineMethodArgumentLineBreaks` and
+  `Layout/MultilineMethodParameterLineBreaks`: `allow_multiline_final_element`
+  (`false`) accepts a last element that starts on the line of the others and
+  spans several lines.
 - `Lint/AssignmentInCondition`: `allow_safe_assignment` (`true`) accepts an
   assignment in its own parentheses, `if (line = gets)`; without it, that is
   reported too and nothing is corrected.

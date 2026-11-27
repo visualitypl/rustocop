@@ -19,7 +19,7 @@ const COP: &str = "Layout/MultilineHashKeyLineBreaks";
 /// `(line, col)` of each finding, checking message, severity and that no
 /// edit is offered without a correction request.
 fn positions(source: &str) -> Vec<(u32, u32)> {
-    let mut found: Vec<_> = lint_str_with(&[&MultilineHashKeyLineBreaks], source)
+    let mut found: Vec<_> = lint_str_with(&[&MultilineHashKeyLineBreaks::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -35,7 +35,7 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 
 /// Apply this cop's corrections once, as one `--fix` pass would.
 fn fixed(source: &str) -> String {
-    let offenses = correction_offenses(&MultilineHashKeyLineBreaks, source);
+    let offenses = correction_offenses(&MultilineHashKeyLineBreaks::default(), source);
     let applied = crate::corrections::apply(source.as_bytes(), &offenses).unwrap();
     String::from_utf8(applied.bytes).unwrap()
 }
@@ -100,23 +100,23 @@ fn pinned_examples_replay_the_fixed_results() {
         assert_eq!(positions(source), expected, "spec line {line}");
         if expected.is_empty() {
             assert!(
-                correction_offenses(&MultilineHashKeyLineBreaks, source).is_empty(),
+                correction_offenses(&MultilineHashKeyLineBreaks::default(), source).is_empty(),
                 "spec line {line}"
             );
         } else {
-            assert_correction(&MultilineHashKeyLineBreaks, source, after);
+            assert_correction(&MultilineHashKeyLineBreaks::default(), source, after);
         }
     }
 }
 
 #[test]
 fn metadata_is_fixed_and_opt_in() {
-    assert_eq!(MultilineHashKeyLineBreaks.name(), COP);
-    assert!(!MultilineHashKeyLineBreaks.default_enabled());
-    assert!(!MultilineHashKeyLineBreaks.department_selection_enables());
-    assert!(MultilineHashKeyLineBreaks.safe_fixes());
+    assert_eq!(MultilineHashKeyLineBreaks::default().name(), COP);
+    assert!(!MultilineHashKeyLineBreaks::default().default_enabled());
+    assert!(!MultilineHashKeyLineBreaks::default().department_selection_enables());
+    assert!(MultilineHashKeyLineBreaks::default().safe_fixes());
     assert!(
-        MultilineHashKeyLineBreaks
+        MultilineHashKeyLineBreaks::default()
             .autocorrect_incompatible_with()
             .is_empty()
     );
