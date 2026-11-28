@@ -224,10 +224,9 @@ fn supplied_paths_selectors_config_and_directives_cannot_bypass_gates() {
         );
         assert_eq!(found, expected, "{flags:?}: {config}");
     }
-    // Fixed TreatCommentsAsGroupSeparators, and RuboCop's spelling of a
-    // setting: rejected.
+    // RuboCop's spelling of a setting: rejected.
     for key in [
-        "treat_comments_as_group_separators=false",
+        "TreatCommentsAsGroupSeparators=false",
         "ConsiderPunctuation=true",
         "Include=['**/*']",
         "max=1",
