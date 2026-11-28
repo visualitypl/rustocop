@@ -1,18 +1,52 @@
-//! `Style/EndlessMethod`: fixed `allow_single_line`, with conservative expansion.
+//! `Style/EndlessMethod`, with conservative expansion. `enforced_style` is
+//! `allow_single_line` (the default: a multi-line endless definition is
+//! reported), `allow_always` (none is) or `disallow` (every one is).
+//! RuboCop's `require_single_line` and `require_always`, which turn ordinary
+//! definitions into endless ones, are not offered.
 
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct EndlessMethod;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    AllowSingleLine,
+    AllowAlways,
+    Disallow,
+}
+
+#[derive(Default)]
+pub struct EndlessMethod {
+    style: Style,
+}
 
 impl Cop for EndlessMethod {
     fn name(&self) -> &'static str {
         "Style/EndlessMethod"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["allow_single_line", "allow_always", "disallow"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let style = match values.choice("enforced_style") {
+            Some("allow_always") => Style::AllowAlways,
+            Some("disallow") => Style::Disallow,
+            Some(_) => Style::AllowSingleLine,
+            None => self.style,
+        };
+        Some(Box::new(EndlessMethod { style }))
     }
     /// Upstream's Style/AccessModifierDeclarations lists this cop as
     /// autocorrect-incompatible and runs first.
@@ -45,9 +79,12 @@ impl Cop for EndlessMethod {
         }
         let (line, col) = file.line_col(def.location().start_offset());
         let end_line = file.last_line_of(def.location());
-        if line == end_line {
-            return;
-        }
+        let message = match self.style {
+            Style::AllowAlways => return,
+            Style::AllowSingleLine if line == end_line => return,
+            Style::AllowSingleLine => "Avoid endless method definitions with multiple lines.",
+            Style::Disallow => "Avoid endless method definitions.",
+        };
         if let Some(body) = def.body() {
             let root = cx.ancestors().next_back().unwrap_or(node);
             if file.contains_heredoc(root, &body) {
@@ -57,7 +94,7 @@ impl Cop for EndlessMethod {
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
-            message: "Avoid endless method definitions with multiple lines.".into(),
+            message: message.into(),
             line,
             col,
             end_line,
@@ -198,10 +235,10 @@ mod tests {
                 " ".repeat(padding),
                 " ".repeat(padding)
             );
-            assert_correction(&super::EndlessMethod, &before, &after);
+            assert_correction(&super::EndlessMethod::default(), &before, &after);
         }
         assert_correction(
-            &super::EndlessMethod,
+            &super::EndlessMethod::default(),
             "def my_method() = begin\n  foo && bar\nend\n",
             "def my_method\n  begin\n  foo && bar\nend\nend\n",
         );
@@ -227,7 +264,7 @@ mod tests {
                         "class C\n  {visibility}def {signature}\n    [\n    1]\n  end\nend\n"
                     )
                     .replace('\n', newline);
-                    assert_correction(&super::EndlessMethod, &before, &after);
+                    assert_correction(&super::EndlessMethod::default(), &before, &after);
                 }
             }
         }
@@ -253,12 +290,13 @@ mod tests {
             let after = format!(
                 "\u{feff}# encoding: UTF-8\ndef f\n  {body}\nend # tail\n__END__\nraw\x00data\n"
             );
-            assert_correction(&super::EndlessMethod, &before, &after);
+            assert_correction(&super::EndlessMethod::default(), &before, &after);
         }
     }
 
     fn assert_withheld(source: &str, count: usize) {
-        let found = crate::cops::testing::correction_offenses(&super::EndlessMethod, source);
+        let found =
+            crate::cops::testing::correction_offenses(&super::EndlessMethod::default(), source);
         assert_eq!(
             ruby_prism::parse(source.as_bytes()).errors().count(),
             0,
@@ -288,7 +326,7 @@ mod tests {
             assert_withheld(source, 1);
         }
         crate::cops::testing::assert_correction(
-            &super::EndlessMethod,
+            &super::EndlessMethod::default(),
             "p __LINE__\ndef f = [\n  1]\n",
             "p __LINE__\ndef f\n  [\n  1]\nend\n",
         );
@@ -302,7 +340,11 @@ mod tests {
                 "def f\n  [\n  1]\nend # rubocop:disable Layout\n",
             ),
         ] {
-            crate::cops::testing::assert_correction(&super::EndlessMethod, before, after);
+            crate::cops::testing::assert_correction(
+                &super::EndlessMethod::default(),
+                before,
+                after,
+            );
         }
     }
 
@@ -311,12 +353,13 @@ mod tests {
         assert_withheld("value = def f = [\n  1]\n", 1);
         assert_withheld("consume(def f = [\n  1])\n", 1);
         let source = "def outer = def inner = [\n  1]\n";
-        let found = crate::cops::testing::correction_offenses(&super::EndlessMethod, source);
+        let found =
+            crate::cops::testing::correction_offenses(&super::EndlessMethod::default(), source);
         assert_eq!(found.len(), 2);
         assert!(found[0].correction.is_some());
         assert!(found[1].correction.is_none());
         crate::cops::testing::assert_correction(
-            &super::EndlessMethod,
+            &super::EndlessMethod::default(),
             source,
             "def outer\n  def inner = [\n  1]\nend\n",
         );
@@ -467,8 +510,8 @@ mod tests {
         let registry = Registry::new();
         let config = ResolvedConfig::default();
         let only = ["Style/EndlessMethod".to_string()];
-        assert!(super::EndlessMethod.safe_fixes());
-        assert!(super::EndlessMethod.default_enabled());
+        assert!(super::EndlessMethod::default().safe_fixes());
+        assert!(super::EndlessMethod::default().default_enabled());
         for (version, count) in [
             (RubyVersion(2, 7), 0),
             (RubyVersion(3, 0), 1),
@@ -498,5 +541,31 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn styles_choose_the_endless_definitions_reported() {
+        use super::{EndlessMethod, Style};
+        let found = |style, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&EndlessMethod { style }], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        let one = "def a = 1\n";
+        let multi = "def a = foo(\n  1\n)\n";
+        assert_eq!(found(Style::AllowSingleLine, one), Vec::<String>::new());
+        assert_eq!(found(Style::AllowAlways, multi), Vec::<String>::new());
+        assert_eq!(
+            found(Style::Disallow, one),
+            ["Avoid endless method definitions."]
+        );
+        crate::cops::testing::assert_correction(
+            &EndlessMethod {
+                style: Style::Disallow,
+            },
+            one,
+            "def a\n  1\nend\n",
+        );
     }
 }

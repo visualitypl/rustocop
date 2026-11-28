@@ -364,7 +364,12 @@ impl ResolvedConfig {
                     .and_then(|v| v.count("max"))
                     .unwrap_or(120)
             }),
-            endless_method: enabled("Style/EndlessMethod"),
+            // `disallow_endless_method_style?`.
+            endless_method: enabled("Style/EndlessMethod")
+                && settings
+                    .get("Style/EndlessMethod")
+                    .and_then(|values| values.choice("enforced_style"))
+                    != Some("disallow"),
             fetch_env_var: enabled("Style/FetchEnvVar"),
             bitwise_predicate: enabled("Style/BitwisePredicate"),
             guard_clause: enabled("Style/GuardClause"),

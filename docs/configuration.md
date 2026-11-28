@@ -230,6 +230,11 @@ The `EnforcedStyle` of the same cop in RuboCop.
   condition of a ternary. While it is enabled with one of the last two,
   `Style/RedundantParentheses` accepts parentheses on a ternary, as in
   RuboCop.
+- `Style/EndlessMethod`: `"allow_single_line"` (the default) reports an
+  endless method over several lines, `"allow_always"` none and `"disallow"`
+  every one. RuboCop's `"require_single_line"` and `"require_always"` are not
+  offered. As in RuboCop, `Style/SingleLineMethods` does not correct to an
+  endless method in the `"disallow"` style.
 
 ### `enforced_style_align_with`
 

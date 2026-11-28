@@ -254,7 +254,8 @@ pub trait Cop: Send + Sync {
 pub struct Companions {
     /// Layout/LineLength's `max`, `None` when that cop is disabled.
     pub line_length_limit: Option<usize>,
-    /// Style/EndlessMethod: SingleLineMethods may correct to endless methods.
+    /// Style/EndlessMethod is enabled and does not disallow endless methods:
+    /// SingleLineMethods may correct to them.
     pub endless_method: bool,
     /// Style/FetchEnvVar: HashLookupMethod leaves `ENV` lookups to it.
     pub fetch_env_var: bool,
@@ -756,7 +757,7 @@ impl Registry {
                 Box::new(style::Encoding),
                 Box::new(style::InlineComment),
                 Box::new(style::MagicCommentFormat::default()),
-                Box::new(style::EndlessMethod),
+                Box::new(style::EndlessMethod::default()),
                 Box::new(style::SingleLineMethods::default()),
                 Box::new(style::TrailingMethodEndStatement),
                 Box::new(style::TrailingBodyOnClass),

@@ -2144,7 +2144,7 @@ class MethodDefinitionSettingsTest < Minitest::Test
       assert_nil reason
       assert_equal enabled, toml.fetch('Style/EndlessMethod').fetch('enabled')
     end
-    config = { cop => defaults.fetch(cop), 'Style/EndlessMethod' => { 'Enabled' => true, 'EnforcedStyle' => 'allow_always' } }
+    config = { cop => defaults.fetch(cop), 'Style/EndlessMethod' => { 'Enabled' => true, 'EnforcedStyle' => 'require_single_line' } }
     refute_nil Oracle.config_mismatch(cop, config, defaults, 'def f; body; end').first
     config = { cop => defaults.fetch(cop).merge('AllowIfMethodIsEmpty' => false) }
     reason, toml = Oracle.config_mismatch(cop, config, defaults, 'def f; end')
@@ -2161,7 +2161,7 @@ class MethodDefinitionSettingsTest < Minitest::Test
   end
 
   def test_all_applicable_method_definition_examples_including_correction_only_sources_are_recorded
-    { 'Style/SingleLineMethods' => 58, 'Style/TopLevelMethodDefinition' => 14, 'Style/MultilineMethodSignature' => 25 }.each do |cop, count|
+    { 'Style/SingleLineMethods' => 103, 'Style/TopLevelMethodDefinition' => 14, 'Style/MultilineMethodSignature' => 25 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors

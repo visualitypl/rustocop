@@ -722,6 +722,7 @@ module Oracle
   # A cop that reads the setting in RuboCop and is not named here runs only
   # the examples that leave the setting at rustocop's default.
   READ_BY_OTHER_COPS = {
+    "Style/EndlessMethod" => { "enforced_style" => %w[Style/SingleLineMethods] },
     "Layout/LineLength" => { "max" => :all },
     "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
     "Style/CommentAnnotation" => { "keywords" => %w[Style/Documentation Style/DocumentationMethod] },
