@@ -1,17 +1,36 @@
-//! `Style/ClassCheck` — fixed preference for `is_a?`.
+//! `Style/ClassCheck` — `is_a?` (the default) or `kind_of?`, by
+//! `enforced_style`.
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct ClassCheck;
+#[derive(Default)]
+pub struct ClassCheck {
+    kind_of: bool,
+}
 impl Cop for ClassCheck {
     fn name(&self) -> &'static str {
         "Style/ClassCheck"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["is_a?", "kind_of?"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ClassCheck {
+            kind_of: values
+                .choice("enforced_style")
+                .map_or(self.kind_of, |style| style == "kind_of?"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -30,7 +49,12 @@ impl Cop for ClassCheck {
         let Some(call) = node.as_call_node() else {
             return;
         };
-        if call.name().as_slice() != b"kind_of?" {
+        let (current, prefer) = if self.kind_of {
+            ("is_a?", "kind_of?")
+        } else {
+            ("kind_of?", "is_a?")
+        };
+        if call.name().as_slice() != current.as_bytes() {
             return;
         }
         let Some(selector) = call.message_loc() else {
@@ -43,7 +67,7 @@ impl Cop for ClassCheck {
                 .custom)
             .then(|| Correction {
                 range: selector.start_offset()..selector.end_offset(),
-                replacement: "is_a?".into(),
+                replacement: prefer.into(),
             });
         out.push(Offense {
             cop: self.name(),
@@ -51,7 +75,7 @@ impl Cop for ClassCheck {
             line,
             col,
             end_line: line,
-            message: "Prefer `Object#is_a?` over `Object#kind_of?`.".into(),
+            message: format!("Prefer `Object#{prefer}` over `Object#{current}`."),
             correction,
         });
     }
@@ -203,7 +227,7 @@ mod tests {
         ] {
             let found: Vec<_> = lint_str(before)
                 .into_iter()
-                .filter(|o| o.cop == ClassCheck.name())
+                .filter(|o| o.cop == ClassCheck::default().name())
                 .collect();
             assert_eq!(found.len(), 1, "{before}");
             assert_eq!(
@@ -214,7 +238,7 @@ mod tests {
                 found[0].message,
                 "Prefer `Object#is_a?` over `Object#kind_of?`."
             );
-            assert_correction(&ClassCheck, before, after);
+            assert_correction(&ClassCheck::default(), before, after);
         }
     }
     #[test]
@@ -228,7 +252,7 @@ mod tests {
             "'x.kind_of?(String)' # kind_of?\n",
         ] {
             assert!(
-                correction_offenses(&ClassCheck, source).is_empty(),
+                correction_offenses(&ClassCheck::default(), source).is_empty(),
                 "{source}"
             );
         }
@@ -258,7 +282,7 @@ mod tests {
             "using R",
         ] {
             let source = format!("{prefix}\nx.kind_of?(String)\n");
-            let found = correction_offenses(&ClassCheck, &source);
+            let found = correction_offenses(&ClassCheck::default(), &source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none(), "{source}");
         }
@@ -274,13 +298,17 @@ mod tests {
             "public_send(:module_function, name)",
         ] {
             let source = format!("module M; {visibility}; end\nx.kind_of?(String)");
-            let found = correction_offenses(&ClassCheck, &source);
+            let found = correction_offenses(&ClassCheck::default(), &source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none(), "{source}");
         }
         for visibility in ["module_function", "module_function :other"] {
             let before = format!("module M; {visibility}; end\nx.kind_of?(String)");
-            assert_correction(&ClassCheck, &before, &before.replace("kind_of?", "is_a?"));
+            assert_correction(
+                &ClassCheck::default(),
+                &before,
+                &before.replace("kind_of?", "is_a?"),
+            );
         }
     }
     #[test]
@@ -342,7 +370,7 @@ mod tests {
                     format!("obj.public_send(:{lookup}, {selector})"),
                 ] {
                     let source = format!("binder = {acquisition}; x.kind_of?(String)");
-                    let found = correction_offenses(&ClassCheck, &source);
+                    let found = correction_offenses(&ClassCheck::default(), &source);
                     assert_eq!(found.len(), 1, "{source}");
                     assert!(found[0].correction.is_none(), "{source}");
                     assert_eq!(
@@ -371,7 +399,7 @@ mod tests {
             "obj.method(selector).call(:is_a?) { |_| false }",
         ] {
             let source = format!("{binding}; obj.kind_of?(Object)");
-            let found = correction_offenses(&ClassCheck, &source);
+            let found = correction_offenses(&ClassCheck::default(), &source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none(), "{source}");
         }
@@ -400,14 +428,30 @@ mod tests {
                 ] {
                     let before = format!("m = {acquisition}; x.kind_of?(String)");
                     let after = format!("m = {acquisition}; x.is_a?(String)");
-                    assert_correction(&ClassCheck, &before, &after);
+                    assert_correction(&ClassCheck::default(), &before, &after);
                 }
             }
         }
         assert_correction(
-            &ClassCheck,
+            &ClassCheck::default(),
             "obj.method(:is_a?).call(Object); obj.kind_of?(Object)",
             "obj.method(:is_a?).call(Object); obj.is_a?(Object)",
+        );
+    }
+
+    #[test]
+    fn kind_of_style() {
+        let cop = super::ClassCheck { kind_of: true };
+        let found: Vec<_> = crate::pipeline::lint_str_with(&[&cop], "a.is_a?(B)\na.kind_of?(B)\n")
+            .into_iter()
+            .map(|o| (o.line, o.message))
+            .collect();
+        assert_eq!(
+            found,
+            [(
+                1,
+                "Prefer `Object#kind_of?` over `Object#is_a?`.".to_owned()
+            )]
         );
     }
 }

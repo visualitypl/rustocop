@@ -688,7 +688,7 @@ impl Registry {
                 Box::new(style::StderrPuts),
                 Box::new(style::PredicateWithKind),
                 Box::new(style::ClassAndModuleChildren::default()),
-                Box::new(style::ClassCheck),
+                Box::new(style::ClassCheck::default()),
                 Box::new(style::ClassVars),
                 Box::new(style::ColonMethodCall),
                 Box::new(style::ColonMethodDefinition),

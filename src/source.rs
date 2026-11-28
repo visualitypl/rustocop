@@ -1884,8 +1884,14 @@ mod tests {
         for corrections in [false, true, true] {
             found.clear();
             assert!(
-                run_cops_with_corrections(&[&ClassCheck], &result, &file, &mut found, corrections)
-                    .is_empty()
+                run_cops_with_corrections(
+                    &[&ClassCheck::default()],
+                    &result,
+                    &file,
+                    &mut found,
+                    corrections
+                )
+                .is_empty()
             );
             assert_eq!(found.len(), 3000);
             assert_eq!(
@@ -1934,7 +1940,7 @@ mod tests {
                 let mut found = Vec::new();
                 assert!(
                     run_cops_with_corrections(
-                        &[&ClassCheck],
+                        &[&ClassCheck::default()],
                         &result,
                         &file,
                         &mut found,
