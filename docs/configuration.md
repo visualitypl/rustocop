@@ -358,6 +358,11 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   several lines.
 - `Style/SoleNestedConditional`: `allow_modifier` (`false`) accepts a nested
   conditional when either level is a modifier `if` or `unless`.
+- `Style/StringLiterals`: `consistent_quotes_in_multiline` (`false`) checks
+  a concatenation (`'a' \⏎ 'b'`) or a literal over several lines as a whole,
+  and not the strings in it: "Inconsistent quote style." when its parts open
+  with different quotes, or the style's message when they all have the other
+  quotes and could change. Neither is corrected.
 - `Style/TernaryParentheses`: `allow_safe_assignment` (`true`) accepts
   `(a = b) ? c : d`; without it, such a condition is reported in every style
   and not corrected.

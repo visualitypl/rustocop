@@ -3119,7 +3119,8 @@ class ConfigMismatchTest < Minitest::Test
 
   def test_a_declared_setting_goes_to_the_toml_of_the_example
     defaults = Oracle.deep_dup(DEFAULTS["Style/StringLiterals"])
-    assert_equal [nil, { "Style/StringLiterals" => { "enforced_style" => "single_quotes" } }],
+    assert_equal [nil, { "Style/StringLiterals" => { "enforced_style" => "single_quotes",
+                                                     "consistent_quotes_in_multiline" => false } }],
                  mismatch("Style/StringLiterals", { "Style/StringLiterals" => defaults })
     # A value that the setting does not take is a mismatch.
     backticks = defaults.merge("EnforcedStyle" => "backticks")
