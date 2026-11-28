@@ -1,21 +1,39 @@
-//! `Style/RegexpLiteral` — slashes unless static regexp text contains a slash.
-//! A correction to `%r` takes the `%r` delimiters of
+//! `Style/RegexpLiteral` — `enforced_style` `slashes` (the default: slashes
+//! unless static regexp text contains a slash), `percent_r` or `mixed`
+//! (slashes on one line, `%r` over several); `allow_inner_slashes` lets
+//! slashes hold a slash. A correction to `%r` takes the `%r` delimiters of
 //! `Style/PercentLiteralDelimiters`.
 use crate::{
-    cops::{Companions, Cop, NodeContext, ast},
+    cops::{
+        Companions, Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{Location, Node};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    Slashes,
+    PercentR,
+    Mixed,
+}
+
+#[derive(Clone, Copy)]
 pub struct RegexpLiteral {
     /// The `%r` delimiters of Style/PercentLiteralDelimiters.
     delimiters: (u8, u8),
+    style: Style,
+    allow_inner_slashes: bool,
 }
 impl Default for RegexpLiteral {
     fn default() -> Self {
         Self {
             delimiters: super::PercentDelimiters::default().pair(b"%r"),
+            style: Style::default(),
+            allow_inner_slashes: false,
         }
     }
 }
@@ -23,9 +41,36 @@ impl Cop for RegexpLiteral {
     fn name(&self) -> &'static str {
         "Style/RegexpLiteral"
     }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["slashes", "percent_r", "mixed"]),
+        };
+        const INNER: Setting = Setting {
+            name: "allow_inner_slashes",
+            kind: Kind::Flag,
+        };
+        &[STYLE, INNER]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let style = match values.choice("enforced_style") {
+            Some("percent_r") => Style::PercentR,
+            Some("mixed") => Style::Mixed,
+            Some(_) => Style::Slashes,
+            None => self.style,
+        };
+        Some(Box::new(RegexpLiteral {
+            style,
+            allow_inner_slashes: values
+                .flag("allow_inner_slashes")
+                .unwrap_or(self.allow_inner_slashes),
+            ..*self
+        }))
+    }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(RegexpLiteral {
             delimiters: companions.percent_delimiters.pair(b"%r"),
+            ..*self
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -48,11 +93,26 @@ impl Cop for RegexpLiteral {
             })
         };
         let has_slash = body().any(|b| b == b'/');
+        // `contains_disallowed_slash?`.
+        let disallowed = !self.allow_inner_slashes && has_slash;
+        let single_line =
+            file.line_of(node.location().start_offset()) == file.last_line_of(node.location());
         if slashes {
-            if !has_slash || !balanced(body(), self.delimiters) {
+            // `percent_r_delimiters_conflict?` and `allowed_slash_literal?`.
+            if !balanced(body(), self.delimiters)
+                || (matches!(self.style, Style::Slashes)
+                    || (self.style == Style::Mixed && single_line))
+                    && !disallowed
+            {
                 return;
             }
-        } else if has_slash || allowed_argument(node, cx, &regexp) {
+        } else if (self.style == Style::Slashes && disallowed)
+            || self.style == Style::PercentR
+            || (self.style == Style::Mixed && !single_line)
+            || disallowed
+            || allowed_argument(node, cx, &regexp)
+        {
+            // `allowed_percent_r_literal?`.
             return;
         }
         let (line, col) = file.line_col(regexp.opening.start_offset());
@@ -458,5 +518,45 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn percent_r_mixed_and_inner_slashes() {
+        let cop = |style, allow_inner_slashes| RegexpLiteral {
+            style,
+            allow_inner_slashes,
+            ..RegexpLiteral::default()
+        };
+        let found = |cop: RegexpLiteral, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(
+            found(cop(Style::PercentR, false), "x = /a/\n"),
+            ["Use `%r` around regular expression."]
+        );
+        assert_eq!(
+            found(cop(Style::PercentR, false), "x = %r{a}\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(cop(Style::Mixed, false), "x = /a/\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(cop(Style::Mixed, false), "x = /a\nb/x\n"),
+            ["Use `%r` around regular expression."]
+        );
+        assert_eq!(
+            found(cop(Style::Slashes, true), "x = /a\\/b/\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(cop(Style::Slashes, true), "x = %r{a/b}\n"),
+            ["Use `//` around regular expression."]
+        );
+        assert_correction(&cop(Style::Slashes, true), "x = %r{a/b}\n", "x = /a\\/b/\n");
     }
 }

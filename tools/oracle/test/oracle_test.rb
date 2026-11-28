@@ -1906,10 +1906,11 @@ class RegexpDelimiterSettingsTest < Minitest::Test
     assert_empty recorder.errors
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     matching, skipped = recorder.expectations.partition do |e|
-      !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first
+      !e.skip && FixtureFilter.default_settings?(cop, e, defaults)
     end
+    # The other styles and AllowInnerSlashes run under their settings.
     assert_equal 38, skipped.size
-    assert skipped.all? { |e| !e.skip && Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+    assert skipped.none?(&:skip)
     matching = matching.uniq { |e| Oracle.case_id(cop, e, {}) }
     assert_equal 39, matching.size
     assert_equal 24, matching.count { |e| corrections[e.object_id] }

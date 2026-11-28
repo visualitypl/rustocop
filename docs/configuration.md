@@ -242,6 +242,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   known to be immutable.
 - `Style/NumberedParameters`: `"allow_single_line"` (the default) or
   `"disallow"`.
+- `Style/RegexpLiteral`: `"slashes"` (the default), `"percent_r"` or `"mixed"`
+  (slashes on one line, `%r` over several); `allow_inner_slashes` (`false`)
+  lets slashes hold an escaped slash.
 
 ### `enforced_style_align_with`
 
