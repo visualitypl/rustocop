@@ -237,6 +237,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   endless method in the `"disallow"` style.
 - `Style/Lambda`: `"line_count_dependent"` (the default: `->` on one line,
   `lambda` over several), `"lambda"` or `"literal"` (`->`) for all lambdas.
+- `Style/MutableConstant`: `"literals"` (the default) reports a mutable
+  literal assigned to a constant; `"strict"` reports any value that is not
+  known to be immutable.
 
 ### `enforced_style_align_with`
 

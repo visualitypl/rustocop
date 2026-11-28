@@ -1,15 +1,37 @@
-//! `Style/MutableConstant`: fixed literals policy, Recursive=false; unsafe correction.
+//! `Style/MutableConstant`: `enforced_style` `literals` (the default: a
+//! mutable literal) or `strict` (any value that is not known to be
+//! immutable); Recursive=false; unsafe correction.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct MutableConstant;
+#[derive(Default)]
+pub struct MutableConstant {
+    strict: bool,
+}
 impl Cop for MutableConstant {
     fn name(&self) -> &'static str {
         "Style/MutableConstant"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["literals", "strict"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(MutableConstant {
+            strict: values
+                .choice("enforced_style")
+                .map_or(self.strict, |style| style == "strict"),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -32,23 +54,26 @@ impl Cop for MutableConstant {
             }
             _ => return,
         };
-        if !matches!(
-            value,
-            Node::ArrayNode { .. }
-                | Node::HashNode { .. }
-                | Node::StringNode { .. }
-                | Node::InterpolatedStringNode { .. }
-                | Node::XStringNode { .. }
-                | Node::InterpolatedXStringNode { .. }
-        ) {
-            return;
-        }
         let loc = value.location();
-        let magic = file.mutable_constant_magic();
-        let last_line = file.line_of(loc.end_offset().saturating_sub(1));
-        if magic.shareable_at(last_line) || (magic.frozen_strings && uninterpolated_string(&value))
-        {
-            return;
+        if self.strict {
+            if !strict_check(&value, file) {
+                return;
+            }
+        } else {
+            if !matches!(
+                value,
+                Node::ArrayNode { .. }
+                    | Node::HashNode { .. }
+                    | Node::StringNode { .. }
+                    | Node::InterpolatedStringNode { .. }
+                    | Node::XStringNode { .. }
+                    | Node::InterpolatedXStringNode { .. }
+            ) {
+                return;
+            }
+            if frozen_or_shareable(&value, file) {
+                return;
+            }
         }
         let correction = cx
             .corrections_requested()
@@ -67,8 +92,213 @@ impl Cop for MutableConstant {
     }
 }
 
+/// `frozen_string_literal?` or `shareable_constant_value?`.
+fn frozen_or_shareable(value: &Node<'_>, file: &SourceFile) -> bool {
+    let loc = value.location();
+    let magic = file.mutable_constant_magic();
+    let last_line = file.line_of(loc.end_offset().saturating_sub(1));
+    magic.shareable_at(last_line) || (magic.frozen_strings && uninterpolated_string(value))
+}
+
+/// `strict_check`: whether the value may be mutable, as RuboCop's strict
+/// style judges it.
+fn strict_check(value: &Node<'_>, file: &SourceFile) -> bool {
+    !(assignment(value)
+        || immutable_literal(value)
+        || produces_immutable_object(value)
+        || frozen_or_shareable(value, file)
+        || parenthesized_immutable_value(value, file))
+}
+
+/// rubocop-ast's `assignment?`: variable, constant, multiple and shorthand
+/// assignments (`op_asgn`, `or_asgn`, `and_asgn`, attribute ones included).
+fn assignment(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::LocalVariableWriteNode { .. }
+            | Node::InstanceVariableWriteNode { .. }
+            | Node::ClassVariableWriteNode { .. }
+            | Node::GlobalVariableWriteNode { .. }
+            | Node::ConstantWriteNode { .. }
+            | Node::ConstantPathWriteNode { .. }
+            | Node::MultiWriteNode { .. }
+            | Node::LocalVariableOperatorWriteNode { .. }
+            | Node::InstanceVariableOperatorWriteNode { .. }
+            | Node::ClassVariableOperatorWriteNode { .. }
+            | Node::GlobalVariableOperatorWriteNode { .. }
+            | Node::ConstantOperatorWriteNode { .. }
+            | Node::ConstantPathOperatorWriteNode { .. }
+            | Node::CallOperatorWriteNode { .. }
+            | Node::IndexOperatorWriteNode { .. }
+            | Node::LocalVariableOrWriteNode { .. }
+            | Node::InstanceVariableOrWriteNode { .. }
+            | Node::ClassVariableOrWriteNode { .. }
+            | Node::GlobalVariableOrWriteNode { .. }
+            | Node::ConstantOrWriteNode { .. }
+            | Node::ConstantPathOrWriteNode { .. }
+            | Node::CallOrWriteNode { .. }
+            | Node::IndexOrWriteNode { .. }
+            | Node::LocalVariableAndWriteNode { .. }
+            | Node::InstanceVariableAndWriteNode { .. }
+            | Node::ClassVariableAndWriteNode { .. }
+            | Node::GlobalVariableAndWriteNode { .. }
+            | Node::ConstantAndWriteNode { .. }
+            | Node::ConstantPathAndWriteNode { .. }
+            | Node::CallAndWriteNode { .. }
+            | Node::IndexAndWriteNode { .. }
+    )
+}
+
+/// `immutable_literal?`: numbers, `true`, `false`, `nil` and symbols, and the
+/// regexps and ranges that Ruby 3 freezes.
+fn immutable_literal(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::IntegerNode { .. }
+            | Node::FloatNode { .. }
+            | Node::RationalNode { .. }
+            | Node::ImaginaryNode { .. }
+            | Node::SourceLineNode { .. }
+            | Node::TrueNode { .. }
+            | Node::FalseNode { .. }
+            | Node::NilNode { .. }
+            | Node::SymbolNode { .. }
+            | Node::InterpolatedSymbolNode { .. }
+            | Node::RegularExpressionNode { .. }
+            | Node::InterpolatedRegularExpressionNode { .. }
+            | Node::RangeNode { .. }
+    )
+}
+
+/// A parser `send`: a call with neither safe navigation nor a literal block.
+fn plain_send<'pr>(node: &Node<'pr>) -> Option<ruby_prism::CallNode<'pr>> {
+    node.as_call_node().filter(|call| {
+        !call.is_safe_navigation() && !call.block().is_some_and(|b| b.as_block_node().is_some())
+    })
+}
+
+/// The arguments of a call as the parser counts them (a block pass is one).
+fn arguments<'pr>(call: &ruby_prism::CallNode<'pr>) -> Vec<Node<'pr>> {
+    let mut list: Vec<_> = call
+        .arguments()
+        .map_or_else(Vec::new, |a| a.arguments().iter().collect());
+    list.extend(
+        call.block()
+            .filter(|b| b.as_block_argument_node().is_some()),
+    );
+    list
+}
+
+/// `(const {nil? cbase} :NAME)`.
+fn top_constant(node: Option<Node<'_>>, name: &[u8]) -> bool {
+    match node {
+        Some(Node::ConstantReadNode { .. }) => {
+            node.unwrap()
+                .as_constant_read_node()
+                .unwrap()
+                .name()
+                .as_slice()
+                == name
+        }
+        Some(Node::ConstantPathNode { .. }) => {
+            let path = node.unwrap().as_constant_path_node().unwrap();
+            path.parent().is_none() && path.name().is_some_and(|n| n.as_slice() == name)
+        }
+        _ => false,
+    }
+}
+
+/// `operation_produces_immutable_object?`.
+fn produces_immutable_object(node: &Node<'_>) -> bool {
+    // `__ENCODING__` is a constant path in the parser's AST.
+    if matches!(
+        node,
+        Node::ConstantReadNode { .. }
+            | Node::ConstantPathNode { .. }
+            | Node::SourceEncodingNode { .. }
+    ) {
+        return true;
+    }
+    if let Some(or) = node.as_or_node() {
+        return env_lookup(&or.left());
+    }
+    let Some(call) = node.as_call_node().filter(|c| !c.is_safe_navigation()) else {
+        return false;
+    };
+    let name = call.name();
+    let name = name.as_slice();
+    // `(block (send ...) ...)` for these.
+    let block_ok = matches!(name, b"new" | b"define" | b"count" | b"length" | b"size");
+    if call.block().is_some_and(|b| b.as_block_node().is_some()) && !block_ok {
+        return false;
+    }
+    let receiver = call.receiver();
+    let args = arguments(&call);
+    let number = |n: &Node<'_>| matches!(n, Node::IntegerNode { .. } | Node::FloatNode { .. });
+    let literal_block = call.block().is_some_and(|b| b.as_block_node().is_some());
+    match name {
+        b"new" => top_constant(receiver, b"Struct"),
+        b"define" => top_constant(receiver, b"Data"),
+        b"count" | b"length" | b"size" => true,
+        _ if literal_block => false,
+        b"freeze" => args.is_empty(),
+        b"+" | b"-" | b"*" | b"**" | b"/" | b"%" if args.len() == 1 => {
+            receiver.as_ref().is_some_and(number) || number(&args[0])
+        }
+        b"<<" if args.len() == 1 => receiver.as_ref().is_some_and(number),
+        b"==" | b"===" | b"!=" | b"<=" | b">=" | b"<" | b">" => args.len() == 1,
+        b"[]" => env_lookup(node),
+        _ => false,
+    }
+}
+
+/// `(send (const {nil? cbase} :ENV) :[] _)`.
+fn env_lookup(node: &Node<'_>) -> bool {
+    plain_send(node).is_some_and(|call| {
+        call.name().as_slice() == b"[]"
+            && top_constant(call.receiver(), b"ENV")
+            && arguments(&call).len() == 1
+    })
+}
+
+/// `parenthesized_immutable_value?`: `(value)` around one value that is not
+/// an assignment and that the strict style accepts.
+fn parenthesized_immutable_value(node: &Node<'_>, file: &SourceFile) -> bool {
+    let Some(body) = node.as_parentheses_node().and_then(|p| p.body()) else {
+        return false;
+    };
+    let inner = match body.as_statements_node() {
+        Some(statements) if statements.body().len() == 1 => statements.body().iter().next(),
+        Some(_) => None,
+        None => Some(body),
+    };
+    inner.is_some_and(|inner| !assignment(&inner) && !strict_check(&inner, file))
+}
+
+/// `requires_parentheses?`: a range, `and`/`or`, a call without a dot or with
+/// unparenthesized arguments, or a ternary.
+fn requires_parentheses(node: &Node<'_>) -> bool {
+    match node {
+        Node::RangeNode { .. } | Node::AndNode { .. } | Node::OrNode { .. } => true,
+        Node::IfNode { .. } => node.as_if_node().unwrap().if_keyword_loc().is_none(),
+        Node::CallNode { .. } => {
+            plain_send(node).is_some_and(|call| {
+                call.call_operator_loc().is_none()
+                    || (!arguments(&call).is_empty() && call.opening_loc().is_none())
+            }) || node.as_call_node().is_some_and(|call| {
+                call.is_safe_navigation()
+                    && !call.block().is_some_and(|b| b.as_block_node().is_some())
+                    && !arguments(&call).is_empty()
+                    && call.opening_loc().is_none()
+            })
+        }
+        _ => false,
+    }
+}
+
 /// Upstream's `autocorrect`: append `.freeze`, bracketing an unbracketed
-/// array; an array of one splat becomes `(value).to_a.freeze`.
+/// array or parenthesizing what needs it; an array of one splat becomes
+/// `(value).to_a.freeze`.
 fn correction(value: &Node<'_>, file: &SourceFile) -> Option<Correction> {
     let loc = value.location();
     let range = loc.start_offset()..loc.end_offset();
@@ -104,6 +334,15 @@ fn correction(value: &Node<'_>, file: &SourceFile) -> Option<Correction> {
                 ],
             );
         }
+    }
+    if requires_parentheses(value) {
+        return Correction::from_edits(
+            &file.bytes,
+            vec![
+                (range.start..range.start, "(".into()),
+                (end..end, ").freeze".into()),
+            ],
+        );
     }
     Some(Correction {
         range: end..end,
@@ -424,9 +663,42 @@ mod tests {
     }
     #[test]
     fn only_outer_literal_and_inner_chained_constant() {
-        assert!(!MutableConstant.safe_fixes());
+        assert!(!MutableConstant::default().safe_fixes());
         assert_at("CONST = [{ a: [], b: 'foo' }]\n", &[(1, 9)]);
         assert_at("FOO = BAR = 'baz'\n", &[(1, 13)]);
         assert_at("CONST += []\nCONST &&= {}\nx = []\n@x = []\n", &[]);
+    }
+
+    #[test]
+    fn strict_style_reports_any_value_not_known_to_be_immutable() {
+        let cop = MutableConstant { strict: true };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        for source in [
+            "A = Foo.new\n",
+            "A = foo\n",
+            "A = [1].first\n",
+            "A = (1; 2)\n",
+        ] {
+            assert_eq!(found(source), 1, "{source}");
+        }
+        for source in [
+            "A = 1\n",
+            "A = :a\n",
+            "A = 1..2\n",
+            "A = B\n",
+            "A = Struct.new(:a)\n",
+            "A = foo.freeze\n",
+            "A = 1 + x\n",
+            "A = x == y\n",
+            "A = ENV['X']\n",
+            "A = ENV['X'] || 'y'\n",
+            "A = list.size\n",
+            "A = (1)\n",
+            "A = b = []\n",
+        ] {
+            assert_eq!(found(source), 0, "{source}");
+        }
+        crate::cops::testing::assert_correction(&cop, "A = foo\n", "A = (foo).freeze\n");
+        crate::cops::testing::assert_correction(&cop, "A = Foo.new\n", "A = Foo.new.freeze\n");
     }
 }

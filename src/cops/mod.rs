@@ -706,7 +706,7 @@ impl Registry {
                 Box::new(style::MixinGrouping),
                 Box::new(style::ModuleMemberExistenceCheck),
                 Box::new(style::ConstantVisibility),
-                Box::new(style::MutableConstant),
+                Box::new(style::MutableConstant::default()),
                 Box::new(style::DataInheritance),
                 Box::new(style::StructInheritance),
                 Box::new(style::RedundantStructKeywordInit),
