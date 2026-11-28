@@ -330,9 +330,9 @@ module Oracle
     end
   end
 
-  # The comment specs customize whole keyword/character lists. Keep examples
-  # whose actual comment tokens have identical annotation captures or ASCII
-  # eligibility under both lists. Literal/data lookalikes cannot affect these.
+  # The AsciiComments specs customize whole character lists. Keep examples
+  # whose actual comment tokens have identical ASCII eligibility under both
+  # lists. Literal/data lookalikes cannot affect these.
   CommentList = Struct.new(:fixed, :kind) do
     def matches?(spec, source)
       return true if spec == fixed
@@ -341,17 +341,8 @@ module Oracle
       require 'prism'
       Prism.parse(source).comments.all? do |comment|
         text = comment.location.slice
-        if kind == :keywords
-          signature = lambda do |list|
-            words = Regexp.union(Array(list).sort_by { |word| -word.length })
-            match = text.match(/^(# ?)(\b#{words}\b)(\s*:)?(\s+)?(\S+)?/i)
-            match && match.captures
-          end
-          signature.call(spec) == signature.call(fixed)
-        else
-          permitted = ->(list) { (text.chars.reject(&:ascii_only?) - Array(list)).empty? }
-          permitted.call(spec) == permitted.call(fixed)
-        end
+        permitted = ->(list) { (text.chars.reject(&:ascii_only?) - Array(list)).empty? }
+        permitted.call(spec) == permitted.call(fixed)
       end
     end
   end
@@ -702,9 +693,6 @@ module Oracle
     'Style/AsciiComments' => {
       'AllowedChars' => CommentList.new(['©'], :characters)
     },
-    'Style/CommentAnnotation' => {
-      'Keywords' => CommentList.new(%w[TODO FIXME OPTIMIZE HACK REVIEW NOTE], :keywords)
-    },
     'Style/BlockDelimiters' => {
       'BracesRequiredMethods' => BlockMethodList.new([], false)
     },
@@ -766,6 +754,7 @@ module Oracle
   READ_BY_OTHER_COPS = {
     "Layout/LineLength" => { "max" => :all },
     "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
+    "Style/CommentAnnotation" => { "keywords" => %w[Style/Documentation Style/DocumentationMethod] },
     "Style/PercentLiteralDelimiters" => { "preferred_delimiters" => %w[Style/RegexpLiteral] },
     "Layout/ArgumentAlignment" => {
       "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]

@@ -392,6 +392,10 @@ impl ResolvedConfig {
                 .get("Layout/EndAlignment")
                 .and_then(|values| values.choice("enforced_style_align_with"))
                 .map_or_else(Default::default, crate::cops::layout::EndAlignWith::parse),
+            annotation_keywords: settings
+                .get("Style/CommentAnnotation")
+                .and_then(|values| values.strings("keywords"))
+                .map(std::sync::Arc::from),
             compact_array_brackets: enabled("Layout/SpaceInsideArrayLiteralBrackets")
                 && settings
                     .get("Layout/SpaceInsideArrayLiteralBrackets")

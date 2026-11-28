@@ -2324,18 +2324,13 @@ class CommentSettingsTest < Minitest::Test
     Oracle.config_mismatch(cop, config, defaults, source).first
   end
 
-  def test_keyword_lists_only_skip_relevant_comment_annotations
+  def test_keywords_and_colon_are_declared
     cop = 'Style/CommentAnnotation'
-    options = { 'Keywords' => %w[TODO FIXME OPTIMIZE HACK REVIEW] }
-    assert_nil mismatch(cop, options, '# TODO make better')
-    refute_nil mismatch(cop, options, '# NOTE make better')
-    assert_nil mismatch(cop, options, '"# NOTE text"')
-    assert_nil mismatch(cop, options, "__END__\n# NOTE text\n")
-    refute_nil mismatch(cop, options, nil)
-    refute_nil mismatch(cop, { 'Keywords' => ['ISSUE'] }, '# ISSUE wrong order')
-    refute_nil mismatch(cop, { 'Keywords' => ['TODO LATER'] }, '# TODO LATER text')
-    assert_nil mismatch(cop, { 'Keywords' => ['TODO', 'DO SOMETHING'] }, '# TODO text')
-    refute_nil mismatch(cop, { 'RequireColon' => false }, '# TODO: text')
+    [{ 'Keywords' => %w[TODO FIXME OPTIMIZE HACK REVIEW] }, { 'Keywords' => ['TODO LATER'] },
+     { 'RequireColon' => false }].each do |options|
+      assert_nil mismatch(cop, options, '# NOTE make better'), options.inspect
+      assert_nil mismatch(cop, options, nil), options.inspect
+    end
   end
 
   def test_allowed_char_lists_only_skip_changed_comment_eligibility

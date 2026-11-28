@@ -4,8 +4,9 @@ use std::sync::LazyLock;
 use regex::bytes::Regex;
 use ruby_prism::Node;
 
+use super::comment_annotation::Annotations;
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{Companions, Cop, NodeContext, ast},
     offense::Offense,
     source::SourceFile,
 };
@@ -60,11 +61,21 @@ fn non_documentation(text: &[u8]) -> bool {
         })
 }
 
-pub struct Documentation;
+#[derive(Clone, Default)]
+pub struct Documentation {
+    /// Style/CommentAnnotation's keywords: annotations do not document.
+    annotations: Annotations,
+}
 
 impl Cop for Documentation {
     fn name(&self) -> &'static str {
         "Style/Documentation"
+    }
+
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Documentation {
+            annotations: Annotations::new(companions.annotation_keywords.as_deref()),
+        }))
     }
 
     fn check_node<'pr>(
@@ -85,9 +96,11 @@ impl Cop for Documentation {
         if body
             .as_ref()
             .is_some_and(|body| namespace(body) || mixins_only(body))
-            || documentation_comment(node, cx, file)
-            || nodoc(node, file, false)
-            || cx.ancestors().any(|ancestor| nodoc(ancestor, file, true))
+            || documentation_comment(node, cx, file, &self.annotations)
+            || nodoc(node, file, false, &self.annotations)
+            || cx
+                .ancestors()
+                .any(|ancestor| nodoc(ancestor, file, true, &self.annotations))
         {
             return;
         }
@@ -152,7 +165,7 @@ struct Comment {
 }
 
 impl DocumentationComments {
-    pub(crate) fn build(file: &SourceFile) -> Self {
+    pub(crate) fn build(file: &SourceFile, annotations: &Annotations) -> Self {
         let comments = file.comments();
         let mut entries: Vec<Comment> = Vec::with_capacity(comments.len());
         let mut headers = comments
@@ -178,7 +191,7 @@ impl DocumentationComments {
                 file.bytes.get(range.end) == Some(&b'\n'),
             );
             let documenting = text.starts_with(b"#")
-                && !super::comment_annotation::annotation_comment(text)
+                && !super::comment_annotation::annotation_comment(text, annotations)
                 && !non_documentation(text);
             let documenting_group = standalone
                 && (documenting
@@ -240,6 +253,7 @@ pub(super) fn documentation_comment(
     node: &Node<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
+    annotations: &Annotations,
 ) -> bool {
     let start = node.location().start_offset();
     // Parser's :begin grouping nodes do not consume leading comments. Only
@@ -261,7 +275,7 @@ pub(super) fn documentation_comment(
             break;
         }
     }
-    let entries = &file.documentation_comments().entries;
+    let entries = &file.documentation_comments(annotations).entries;
     let end = entries.partition_point(|comment| comment.start < start);
     // Parser associates earlier comments across blank lines, but the last
     // comment must start immediately before the definition's first line.
@@ -273,9 +287,9 @@ pub(super) fn documentation_comment(
     })
 }
 
-fn nodoc(node: &Node<'_>, file: &SourceFile, require_all: bool) -> bool {
+fn nodoc(node: &Node<'_>, file: &SourceFile, require_all: bool, annotations: &Annotations) -> bool {
     let start = node.location().start_offset();
-    let comments = &file.documentation_comments().entries;
+    let comments = &file.documentation_comments(annotations).entries;
     let first = comments.partition_point(|comment| comment.start < start);
     comments.get(first).is_some_and(|comment| {
         comment.line == file.line_of(start)
@@ -580,13 +594,17 @@ fn mixins_only(node: &Node<'_>) -> bool {
     }
 }
 
-/// Fixed documentation/annotation/nodoc facts, classified once per comment.
+/// Documentation/annotation/nodoc facts, classified once per comment. One
+/// run has one configuration, so the annotations of the first caller hold.
 pub(crate) static DOCUMENTATION_COMMENTS: crate::source::Fact<DocumentationComments> =
     crate::source::Fact::new();
 
 impl crate::source::SourceFile {
-    pub(crate) fn documentation_comments(&self) -> &DocumentationComments {
-        DOCUMENTATION_COMMENTS.get(self, || DocumentationComments::build(self))
+    pub(crate) fn documentation_comments(
+        &self,
+        annotations: &Annotations,
+    ) -> &DocumentationComments {
+        DOCUMENTATION_COMMENTS.get(self, || DocumentationComments::build(self, annotations))
     }
 }
 
@@ -598,7 +616,7 @@ mod tests {
     use crate::pipeline::lint_str_with;
 
     fn offenses(source: &str) -> Vec<Offense> {
-        lint_str_with(&[&Documentation], source)
+        lint_str_with(&[&Documentation::default()], source)
     }
 
     fn assert_offense(source: &str, line: u32, col: u32, identifier: &str) {
@@ -1252,7 +1270,7 @@ mod tests {
         assert_eq!(parsed.errors().count(), 0);
         file.record_comments(&parsed);
         file.record_encoding(&parsed);
-        let index = file.documentation_comments();
+        let index = file.documentation_comments(&Annotations::default());
         assert_eq!(index.entries.len(), 4002);
         let pointer = index.entries.as_ptr();
         assert!(index.entries[0].nodoc_all);
@@ -1264,7 +1282,7 @@ mod tests {
             found.clear();
             assert!(
                 run_cops_with_corrections(
-                    &[&Documentation],
+                    &[&Documentation::default()],
                     &parsed,
                     &file,
                     &mut found,
@@ -1274,7 +1292,12 @@ mod tests {
             );
             assert_eq!(found.len(), 2000);
             assert!(found.iter().all(|o| o.correction.is_none()));
-            assert_eq!(file.documentation_comments().entries.as_ptr(), pointer);
+            assert_eq!(
+                file.documentation_comments(&Annotations::default())
+                    .entries
+                    .as_ptr(),
+                pointer
+            );
         }
     }
 

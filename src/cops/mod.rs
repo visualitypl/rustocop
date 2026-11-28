@@ -289,6 +289,9 @@ pub struct Companions {
     /// Layout/SpaceInsideArrayLiteralBrackets is enabled with the `compact`
     /// style, for FirstArrayElementLineBreak and LineLength.
     pub compact_array_brackets: bool,
+    /// Style/CommentAnnotation's `keywords`, enabled or not, for the
+    /// documentation cops; `None` is RuboCop's six.
+    pub annotation_keywords: Option<std::sync::Arc<[String]>>,
     /// Layout/ArrayAlignment is enabled with `with_fixed_indentation`, for
     /// FirstArrayElementIndentation.
     pub array_alignment_fixed: bool,
@@ -712,7 +715,7 @@ impl Registry {
                 Box::new(style::Send),
                 Box::new(style::SendWithLiteralMethodName),
                 Box::new(style::BlockComments),
-                Box::new(style::CommentAnnotation),
+                Box::new(style::CommentAnnotation::default()),
                 Box::new(style::CommentedKeyword),
                 Box::new(style::Copyright),
                 Box::new(style::BlockDelimiters::default()),
@@ -748,8 +751,8 @@ impl Registry {
                 Box::new(style::DirectiveScope),
                 Box::new(style::DisableCopsWithinSourceCodeDirective),
                 Box::new(style::DocumentDynamicEvalDefinition),
-                Box::new(style::Documentation),
-                Box::new(style::DocumentationMethod),
+                Box::new(style::Documentation::default()),
+                Box::new(style::DocumentationMethod::default()),
                 Box::new(style::Encoding),
                 Box::new(style::InlineComment),
                 Box::new(style::MagicCommentFormat::default()),

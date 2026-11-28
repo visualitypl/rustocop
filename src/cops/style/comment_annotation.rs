@@ -1,11 +1,16 @@
-//! `Style/CommentAnnotation` — six fixed annotation keywords, with a colon.
+//! `Style/CommentAnnotation` — annotation keywords (`keywords`, RuboCop's six
+//! by default), upper case and followed by a colon (or, without
+//! `require_colon`, by no colon) and a note.
 use std::sync::LazyLock;
 
 use regex::bytes::Regex;
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -23,26 +28,98 @@ static ANNOTATION: LazyLock<Regex> = LazyLock::new(|| {
     .expect("fixed annotation pattern")
 });
 
-/// Classification shared with documentation checks, at the same fixed keywords.
-pub(super) fn annotation_comment(text: &[u8]) -> bool {
-    ANNOTATION.captures(text).is_some_and(|parts| {
-        let keyword = parts.get(2).expect("keyword capture").as_bytes();
-        let colon = parts.get(3).is_some();
-        let space = parts.get(4).is_some();
-        (colon || space)
-            && !(keyword[0].is_ascii_uppercase()
-                && keyword[1..].iter().all(u8::is_ascii_lowercase)
-                && !colon
-                && space
-                && parts.get(5).is_some())
+/// `AnnotationComment#regex` for `keywords`: the longest first, without
+/// case; `None` for no keywords, which never match.
+pub(crate) fn annotation_regex(keywords: &[String]) -> Option<Regex> {
+    if keywords.is_empty() {
+        return None;
+    }
+    let mut keywords: Vec<&String> = keywords.iter().collect();
+    keywords.sort_by_key(|keyword| std::cmp::Reverse(keyword.chars().count()));
+    let union: Vec<String> = keywords.iter().map(|k| regex::escape(k)).collect();
+    Regex::new(&format!(
+        r"(?im)^(# ?)(\b(?:{})\b)([ \t\r\n\x0b\x0c]*:)?([ \t\r\n\x0b\x0c]+)?(?-u:([^ \t\r\n\x0b\x0c]+))?",
+        union.join("|")
+    ))
+    .ok()
+}
+
+/// The annotation pattern of Style/CommentAnnotation's `keywords`, shared
+/// with the documentation cops: RuboCop's six keywords, or configured ones
+/// (`Some(None)` for an empty list).
+#[derive(Clone, Default)]
+pub(crate) struct Annotations(Option<Option<Regex>>);
+
+impl Annotations {
+    pub(crate) fn new(keywords: Option<&[String]>) -> Self {
+        Self(keywords.map(annotation_regex))
+    }
+
+    fn regex(&self) -> Option<&Regex> {
+        match &self.0 {
+            None => Some(&ANNOTATION),
+            Some(regex) => regex.as_ref(),
+        }
+    }
+}
+
+/// Ruby's `keyword == keyword.capitalize`.
+fn capitalized(keyword: &str) -> bool {
+    let mut chars = keyword.chars();
+    chars.next().is_some_and(|first| {
+        first
+            .to_uppercase()
+            .chain(chars.flat_map(char::to_lowercase))
+            .eq(keyword.chars())
     })
 }
 
-pub struct CommentAnnotation;
+/// Classification shared with documentation checks.
+pub(super) fn annotation_comment(text: &[u8], annotations: &Annotations) -> bool {
+    let Some(regex) = annotations.regex() else {
+        return false;
+    };
+    regex.captures(text).is_some_and(|parts| {
+        let keyword = String::from_utf8_lossy(parts.get(2).expect("keyword capture").as_bytes());
+        let colon = parts.get(3).is_some();
+        let space = parts.get(4).is_some();
+        (colon || space) && !(capitalized(&keyword) && !colon && space && parts.get(5).is_some())
+    })
+}
+
+#[derive(Clone, Default)]
+pub struct CommentAnnotation {
+    annotations: Annotations,
+    /// `RequireColon: false`.
+    no_colon: bool,
+}
 
 impl Cop for CommentAnnotation {
     fn name(&self) -> &'static str {
         "Style/CommentAnnotation"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const KEYWORDS: Setting = Setting {
+            name: "keywords",
+            kind: Kind::Strings,
+        };
+        const REQUIRE_COLON: Setting = Setting {
+            name: "require_colon",
+            kind: Kind::Flag,
+        };
+        &[KEYWORDS, REQUIRE_COLON]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(CommentAnnotation {
+            annotations: values
+                .strings("keywords")
+                .map_or_else(|| self.annotations.clone(), |k| Annotations::new(Some(k))),
+            no_colon: values
+                .flag("require_colon")
+                .map_or(self.no_colon, |require| !require),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -84,11 +161,12 @@ impl Cop for CommentAnnotation {
             } else {
                 text
             };
-            let Some(parts) = ANNOTATION.captures(text) else {
+            let Some(parts) = self.annotations.regex().and_then(|r| r.captures(text)) else {
                 continue;
             };
             let keyword = parts.get(2).expect("keyword capture");
-            let keyword = std::str::from_utf8(keyword.as_bytes()).expect("ASCII keyword");
+            let keyword = String::from_utf8_lossy(keyword.as_bytes());
+            let keyword = &*keyword;
             let colon = parts.get(3);
             let space = parts.get(4);
             let note = parts.get(5);
@@ -96,15 +174,16 @@ impl Cop for CommentAnnotation {
                 continue;
             }
             // Capitalized words without a colon are ordinary sentences.
-            if colon.is_none()
-                && note.is_some()
-                && keyword[1..].bytes().all(|b| b.is_ascii_lowercase())
-                && keyword.as_bytes()[0].is_ascii_uppercase()
-            {
+            if colon.is_none() && note.is_some() && capitalized(keyword) {
                 continue;
             }
-            let upper = keyword.to_ascii_uppercase();
-            if keyword == upper && colon.is_some() && space.is_some() && note.is_some() {
+            // `correct?(colon: requires_colon?)`.
+            let upper = keyword.to_uppercase();
+            if keyword == upper
+                && colon.is_some() != self.no_colon
+                && space.is_some()
+                && note.is_some()
+            {
                 continue;
             }
             // AnnotationComment#bounds is relative to the comment token,
@@ -114,7 +193,11 @@ impl Cop for CommentAnnotation {
             let start = comment.start + parts.get(1).unwrap().len();
             let end =
                 start + space.or(colon).unwrap_or(keyword_match).end() - keyword_match.start();
-            let message = if note.is_some() {
+            let message = if note.is_some() && self.no_colon {
+                format!(
+                    "Annotation keywords like `{keyword}` should be all upper case, followed by a space, then a note describing the problem."
+                )
+            } else if note.is_some() {
                 format!(
                     "Annotation keywords like `{keyword}` should be all upper case, followed by a colon, and a space, then a note describing the problem."
                 )
@@ -130,7 +213,11 @@ impl Cop for CommentAnnotation {
                     && !contains_magic_comment_key(text))
                 .then(|| Correction {
                     range: start..end,
-                    replacement: format!("{upper}: "),
+                    replacement: if self.no_colon {
+                        format!("{upper} ")
+                    } else {
+                        format!("{upper}: ")
+                    },
                 }),
                 cop: self.name(),
                 severity: self.severity(),
@@ -184,14 +271,18 @@ mod tests {
                     "Annotation keywords like `{keyword}` should be all upper case, followed by a colon, and a space, then a note describing the problem."
                 )
             );
-            assert_correction(&CommentAnnotation, &before, &format!("  # {good}\n"));
+            assert_correction(
+                &CommentAnnotation::default(),
+                &before,
+                &format!("  # {good}\n"),
+            );
         }
     }
 
     #[test]
     fn missing_notes_remain_uncorrected() {
         for source in ["# HACK:\n", "# HACK \n", "# HACK:  \n"] {
-            let found = correction_offenses(&CommentAnnotation, source);
+            let found = correction_offenses(&CommentAnnotation::default(), source);
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (1, 3));
             assert_eq!(
@@ -229,7 +320,7 @@ mod tests {
     #[test]
     fn only_first_standalone_comment_but_every_inline_comment() {
         assert_correction(
-            &CommentAnnotation,
+            &CommentAnnotation::default(),
             "# TODO line 1\n# TODO line 2\n# TODO line 3\n",
             "# TODO: line 1\n# TODO line 2\n# TODO line 3\n",
         );
@@ -240,7 +331,7 @@ mod tests {
             [(2, 9), (3, 9)]
         );
         assert_correction(
-            &CommentAnnotation,
+            &CommentAnnotation::default(),
             source,
             "items = [\n  '', # TODO: Item 1\n  '', # TODO: Item 2\n]\n",
         );
@@ -259,12 +350,12 @@ mod tests {
             "# todo Frozen-String-Literal: true\n",
             "=begin\n# TODO something\n=end\n",
         ] {
-            let found = correction_offenses(&CommentAnnotation, source);
+            let found = correction_offenses(&CommentAnnotation::default(), source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none(), "{source}");
         }
         crate::cops::testing::assert_correction(
-            &CommentAnnotation,
+            &CommentAnnotation::default(),
             "# TODO # rubocop:disable Lint/Debugger\n",
             "# TODO: # rubocop:disable Lint/Debugger\n",
         );
@@ -276,7 +367,7 @@ mod tests {
             ("=begin\n# TODO something\n=end\n", 1),
             ("# heading\n=begin\n# TODO more\n=end\n", 2),
         ] {
-            let found = correction_offenses(&CommentAnnotation, source);
+            let found = correction_offenses(&CommentAnnotation::default(), source);
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (line, 3));
             assert_eq!(
@@ -296,7 +387,7 @@ mod tests {
             }
         }
         for source in ["# HACK \r\n", "# HACK:\r\n"] {
-            let found = correction_offenses(&CommentAnnotation, source);
+            let found = correction_offenses(&CommentAnnotation::default(), source);
             assert_eq!(found.len(), 1, "{source:?}");
             assert_eq!((found[0].line, found[0].col), (1, 3));
             assert_eq!(
@@ -306,7 +397,7 @@ mod tests {
             assert!(found[0].correction.is_none());
         }
         assert_correction(
-            &CommentAnnotation,
+            &CommentAnnotation::default(),
             "# todo improve\r\n",
             "# TODO: improve\r\n",
         );
@@ -318,13 +409,13 @@ mod tests {
         // not one full-source scan for every AST node or individual edit.
         let source = "x = 1 # todo improve\n=begin\ntext\n=end\n\n".repeat(2000);
         let plain = crate::pipeline::lint_str_with(
-            &[&CommentAnnotation, &super::super::BlockComments],
+            &[&CommentAnnotation::default(), &super::super::BlockComments],
             &source,
         );
         assert_eq!(plain.len(), 4000);
         assert!(plain.iter().all(|o| o.correction.is_none()));
         let found = crate::pipeline::lint_str_with_corrections(
-            &[&CommentAnnotation, &super::super::BlockComments],
+            &[&CommentAnnotation::default(), &super::super::BlockComments],
             &source,
         );
         assert_eq!(found.len(), 4000);
@@ -335,10 +426,48 @@ mod tests {
     fn all_six_keywords_and_no_space_margin_work() {
         for keyword in ["TODO", "FIXME", "OPTIMIZE", "HACK", "REVIEW", "NOTE"] {
             assert_correction(
-                &CommentAnnotation,
+                &CommentAnnotation::default(),
                 &format!("#{keyword} something\n"),
                 &format!("#{keyword}: something\n"),
             );
         }
+    }
+
+    #[test]
+    fn keywords_and_the_space_style() {
+        let cop = |keywords: &[&str], no_colon| CommentAnnotation {
+            annotations: Annotations::new(Some(
+                &keywords.iter().map(|k| k.to_string()).collect::<Vec<_>>(),
+            )),
+            no_colon,
+        };
+        let found = |cop: &CommentAnnotation, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        let custom = cop(&["PERF"], false);
+        assert_eq!(
+            found(&custom, "# perf make faster\n"),
+            [
+                "Annotation keywords like `perf` should be all upper case, followed by a colon, and a space, then a note describing the problem."
+            ]
+        );
+        assert_eq!(found(&custom, "# TODO make better\n"), Vec::<String>::new());
+        let space = cop(&["TODO"], true);
+        assert_eq!(found(&space, "# TODO make better\n"), Vec::<String>::new());
+        assert_eq!(
+            found(&space, "# TODO: make better\n"),
+            [
+                "Annotation keywords like `TODO` should be all upper case, followed by a space, then a note describing the problem."
+            ]
+        );
+        assert_correction(&space, "# TODO: make better\n", "# TODO make better\n");
+        // No keywords: nothing is an annotation.
+        assert_eq!(
+            found(&cop(&[], false), "# todo make better\n"),
+            Vec::<String>::new()
+        );
     }
 }

@@ -426,6 +426,11 @@ A list of strings, the same parameter of the cop in RuboCop.
 - `Naming/MethodParameterName`: `allowed_names` (`as at by cc db id if in io
   ip of on os pp to`) and `forbidden_names` (none), with `min_name_length`
   (3, a whole number) and `allow_names_ending_in_numbers` (`true`).
+- `Style/CommentAnnotation`: `keywords` (`TODO FIXME OPTIMIZE HACK REVIEW
+  NOTE`), the annotation keywords, which `Style/Documentation` and
+  `Style/DocumentationMethod` also do not count as documentation, as in
+  RuboCop. `require_colon = false` wants `# TODO note` instead of
+  `# TODO: note`.
 
 ### Tables of methods
 

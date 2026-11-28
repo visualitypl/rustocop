@@ -11,10 +11,22 @@ use crate::{
 };
 use ruby_prism::{CallNode, Node};
 
-pub struct DocumentationMethod;
+#[derive(Clone, Default)]
+pub struct DocumentationMethod {
+    /// Style/CommentAnnotation's keywords: annotations do not document.
+    annotations: super::comment_annotation::Annotations,
+}
 impl Cop for DocumentationMethod {
     fn name(&self) -> &'static str {
         "Style/DocumentationMethod"
+    }
+
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(DocumentationMethod {
+            annotations: super::comment_annotation::Annotations::new(
+                companions.annotation_keywords.as_deref(),
+            ),
+        }))
     }
 
     fn check_node<'pr>(
@@ -51,7 +63,7 @@ impl Cop for DocumentationMethod {
                 .lock()
                 .unwrap()
                 .non_public(node, cx)
-            || super::documentation::documentation_comment(node, cx, file)
+            || super::documentation::documentation_comment(node, cx, file, &self.annotations)
         {
             return;
         }
@@ -382,7 +394,7 @@ mod tests {
     use crate::pipeline::lint_str_with;
 
     fn offenses(source: &str) -> Vec<Offense> {
-        lint_str_with(&[&DocumentationMethod], source)
+        lint_str_with(&[&DocumentationMethod::default()], source)
             .into_iter()
             .filter(|o| o.cop == "Style/DocumentationMethod")
             .collect()
@@ -615,7 +627,7 @@ mod tests {
             let mut found = Vec::new();
             assert!(
                 run_cops_with_corrections(
-                    &[&DocumentationMethod],
+                    &[&DocumentationMethod::default()],
                     &parsed,
                     &file,
                     &mut found,
@@ -800,7 +812,7 @@ mod tests {
             let mut found = Vec::new();
             assert!(
                 run_cops_with_corrections(
-                    &[&DocumentationMethod],
+                    &[&DocumentationMethod::default()],
                     &parsed,
                     &file,
                     &mut found,
