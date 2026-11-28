@@ -663,7 +663,7 @@ impl Registry {
                 Box::new(style::InPatternThen),
                 Box::new(style::MultilineInPatternThen),
                 Box::new(style::AccessModifierDeclarations),
-                Box::new(style::AccessorGrouping),
+                Box::new(style::AccessorGrouping::default()),
                 Box::new(style::Attr),
                 Box::new(style::BisectedAttrAccessor),
                 Box::new(style::TrivialAccessors::default()),

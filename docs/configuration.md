@@ -254,6 +254,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/UnlessLogicalOperators`: `"forbid_mixed_logical_operators"` (the
   default) or `"forbid_logical_operators"`, which reports any `&&`, `||`,
   `and` or `or` that is the condition of an `unless`.
+- `Style/AccessorGrouping`: `"grouped"` (the default) or `"separated"`, one
+  attribute per `attr_reader` (and the other accessor methods).
 - `Style/ClassCheck`: `"is_a?"` (the default) or `"kind_of?"`.
 - `Style/PreferredHashMethods`: `"short"` (the default: `key?`, `value?`) or
   `"verbose"` (`has_key?`, `has_value?`).
