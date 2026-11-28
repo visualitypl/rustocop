@@ -65,8 +65,10 @@ A whole number of at least 1, the `Max` of the same cop in RuboCop.
 `BlockLength`, `BlockNesting`, `ClassLength`, `CyclomaticComplexity`,
 `MethodLength`, `ModuleLength`, `ParameterLists` and `PerceivedComplexity`.
 The Metrics cops are off by default, so a `max` for one of them also switches
-it on, unless its table says `enabled = false`. Every other parameter of these
-cops is fixed at RuboCop's default.
+it on, unless its table says `enabled = false`. `Metrics/ParameterLists` also
+takes `max_optional_parameters` (3, 0 or more) and `count_keyword_args`
+(`true`; `false` leaves named keywords out of the count). Every other
+parameter of these cops is fixed at RuboCop's default.
 
 ### `min_size`
 
@@ -342,7 +344,8 @@ The parameter of the same name in RuboCop, with RuboCop's default.
 - `Naming/PredicateMethod`: `allow_bang_methods` (`false`) leaves methods
   whose names end with `!` alone, and `mode` is `"conservative"` (the
   default), where a return value of an unknown method or `super` keeps the
-  cop quiet, or `"aggressive"`.
+  cop quiet, or `"aggressive"`. Its `allowed_methods` (`["call"]`) and
+  `allowed_patterns` name methods it leaves alone.
 - `Style/AccessModifierDeclarations`: `allow_modifiers_on_symbols`,
   `allow_modifiers_on_attrs` and `allow_modifiers_on_alias_method` (`true`)
   accept `private :a`, `private attr_reader :a` and `private alias_method

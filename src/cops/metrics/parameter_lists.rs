@@ -1,5 +1,6 @@
-//! `Metrics/ParameterLists` — at most `max` parameters, five by default, and
-//! a fixed limit of three optional ones.
+//! `Metrics/ParameterLists` — at most `max` parameters, five by default
+//! (named keywords count unless `count_keyword_args` is false), and at most
+//! `max_optional_parameters` optional ones, three by default.
 use crate::{
     cops::{
         Cop, NodeContext, ast,
@@ -16,11 +17,19 @@ const MAX: usize = 5;
 pub struct ParameterLists {
     /// The value of `Max`.
     max: usize,
+    /// `MaxOptionalParameters`.
+    max_optional: usize,
+    /// `CountKeywordArgs`.
+    count_keywords: bool,
 }
 
 impl Default for ParameterLists {
     fn default() -> Self {
-        ParameterLists { max: MAX }
+        ParameterLists {
+            max: MAX,
+            max_optional: 3,
+            count_keywords: true,
+        }
     }
 }
 impl Cop for ParameterLists {
@@ -29,12 +38,27 @@ impl Cop for ParameterLists {
     }
 
     fn settings(&self) -> &'static [Setting] {
-        &[settings::MAX]
+        const MAX_OPTIONAL: Setting = Setting {
+            name: "max_optional_parameters",
+            kind: settings::Kind::Size,
+        };
+        const COUNT_KEYWORDS: Setting = Setting {
+            name: "count_keyword_args",
+            kind: settings::Kind::Flag,
+        };
+        &[settings::MAX, MAX_OPTIONAL, COUNT_KEYWORDS]
     }
 
     fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
-        let max = values.count("max").unwrap_or(self.max);
-        Some(Box::new(ParameterLists { max }))
+        Some(Box::new(ParameterLists {
+            max: values.count("max").unwrap_or(self.max),
+            max_optional: values
+                .count("max_optional_parameters")
+                .unwrap_or(self.max_optional),
+            count_keywords: values
+                .flag("count_keyword_args")
+                .unwrap_or(self.count_keywords),
+        }))
     }
 
     fn check_node<'pr>(
@@ -50,10 +74,11 @@ impl Cop for ParameterLists {
                 return;
             };
             let optional = params.optionals().len();
-            if optional > 3 {
+            let max_optional = self.max_optional;
+            if optional > max_optional {
                 self.report(
                     node.location(),
-                    format!("Method has too many optional parameters. [{optional}/3]"),
+                    format!("Method has too many optional parameters. [{optional}/{max_optional}]"),
                     file,
                     out,
                 );
@@ -61,7 +86,7 @@ impl Cop for ParameterLists {
             if def.name().as_slice() == b"initialize" && struct_or_data_initializer(cx) {
                 return;
             }
-            let count = parameter_count(&params);
+            let count = parameter_count(&params, self.count_keywords);
             if count > max {
                 let loc = match (def.lparen_loc(), def.rparen_loc()) {
                     (Some(open), Some(close)) => open.join(&close).unwrap(),
@@ -99,8 +124,10 @@ impl Cop for ParameterLists {
             if exempt {
                 return;
             }
-            let count =
-                params.parameters().map_or(0, |p| parameter_count(&p)) + params.locals().len();
+            let count = params
+                .parameters()
+                .map_or(0, |p| parameter_count(&p, self.count_keywords))
+                + params.locals().len();
             if count > max {
                 self.report(
                     params.location(),
@@ -134,11 +161,17 @@ impl ParameterLists {
     }
 }
 
-fn parameter_count(params: &ParametersNode<'_>) -> usize {
+/// `args_count`: without `CountKeywordArgs`, named keywords (`kwarg`,
+/// `kwoptarg`) do not count; a block parameter never does.
+fn parameter_count(params: &ParametersNode<'_>, count_keywords: bool) -> usize {
     params.requireds().len()
         + params.optionals().len()
         + params.posts().len()
-        + params.keywords().len()
+        + if count_keywords {
+            params.keywords().len()
+        } else {
+            0
+        }
         + usize::from(
             params
                 .rest()
@@ -185,6 +218,7 @@ fn struct_or_data_initializer(cx: &NodeContext<'_, '_>) -> bool {
 mod tests {
     //! Ported/adapted from RuboCop metrics/parameter_lists_spec.rb (MIT License,
     //! Copyright (c) 2012-26 Bozhidar Batsov). Spec Max=4 is adapted to fixed Max=5.
+    use super::ParameterLists;
     use crate::{offense::Offense, pipeline::lint_str_with};
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str_with(&[&super::ParameterLists::default()], source)
@@ -305,5 +339,30 @@ mod tests {
         let found = offenses("def foo(a,b,c,\r\n d,e,f)\r\nend\r\n");
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col, found[0].end_line), (1, 8, 2));
+    }
+
+    #[test]
+    fn keyword_and_optional_limits() {
+        let found = |cop: &ParameterLists, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        let source = "def f(a, b, c, d:, e:, f: 1); end\n";
+        assert_eq!(found(&ParameterLists::default(), source).len(), 1);
+        let keywords_free = ParameterLists {
+            count_keywords: false,
+            ..ParameterLists::default()
+        };
+        assert!(found(&keywords_free, source).is_empty());
+        let one_optional = ParameterLists {
+            max_optional: 1,
+            ..ParameterLists::default()
+        };
+        assert_eq!(
+            found(&one_optional, "def f(a = 1, b = 2); end\n"),
+            ["Method has too many optional parameters. [2/1]"]
+        );
     }
 }

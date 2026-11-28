@@ -1,7 +1,9 @@
 //! `Naming/PredicateMethod` — the pinned return-value matcher, in the
 //! `conservative` mode (the default), where a return value of an unknown
 //! method or `super` vetoes both findings, or the `aggressive` one.
-//! `allow_bang_methods` accepts methods whose names end with `!`.
+//! `allow_bang_methods` accepts methods whose names end with `!`, and
+//! `allowed_methods` (`call` by default) and `allowed_patterns` name methods
+//! left alone.
 //! This is deliberately syntax, not type/flow inference. In particular,
 //! descendant returns cross nested defs/blocks, and rescue/ensure/kwbegin are
 //! not conditional branches in the reference. No corrections are emitted.
@@ -24,6 +26,9 @@ use crate::{
 pub struct PredicateMethod {
     aggressive: bool,
     allow_bang_methods: bool,
+    /// `AllowedMethods`; `None` is RuboCop's default, `call`.
+    allowed_methods: Option<Vec<String>>,
+    allowed_patterns: Vec<regex::bytes::Regex>,
 }
 
 impl Cop for PredicateMethod {
@@ -41,6 +46,14 @@ impl Cop for PredicateMethod {
                 name: "allow_bang_methods",
                 kind: Kind::Flag,
             },
+            Setting {
+                name: "allowed_methods",
+                kind: Kind::Strings,
+            },
+            Setting {
+                name: "allowed_patterns",
+                kind: Kind::Patterns,
+            },
         ];
         SETTINGS
     }
@@ -53,6 +66,13 @@ impl Cop for PredicateMethod {
             allow_bang_methods: values
                 .flag("allow_bang_methods")
                 .unwrap_or(self.allow_bang_methods),
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map(<[String]>::to_vec)
+                .or_else(|| self.allowed_methods.clone()),
+            allowed_patterns: values
+                .patterns("allowed_patterns")
+                .map_or_else(|| self.allowed_patterns.clone(), <[_]>::to_vec),
         }))
     }
 
@@ -72,7 +92,13 @@ impl Cop for PredicateMethod {
         };
         let name = def.name();
         let name = name.as_slice();
-        if matches!(name, b"initialize" | b"call")
+        let allowed_method = match &self.allowed_methods {
+            Some(methods) => methods.iter().any(|m| m.as_bytes() == name),
+            None => name == b"call",
+        };
+        if name == b"initialize"
+            || allowed_method
+            || self.allowed_patterns.iter().any(|p| p.is_match(name))
             || (self.allow_bang_methods && name.ends_with(b"!"))
             || ast::is_operator_method(name)
             || def.body().is_none()
