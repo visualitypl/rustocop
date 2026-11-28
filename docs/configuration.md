@@ -341,6 +341,8 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   whose names end with `!` alone, and `mode` is `"conservative"` (the
   default), where a return value of an unknown method or `super` keeps the
   cop quiet, or `"aggressive"`.
+- `Style/ArgumentsForwarding`: `use_anonymous_forwarding` (`true`) suggests
+  the anonymous `*`, `**` and `&` forwarding; without it, only `...`.
 - `Style/ParenthesesAroundCondition`: `allow_safe_assignment` (`true`) keeps
   the parentheses of `if (a = b)`, as does Lint/AssignmentInCondition's
   `allow_safe_assignment` while that cop is enabled, as in RuboCop;

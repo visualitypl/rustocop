@@ -1,4 +1,6 @@
-//! `Style/ArgumentsForwarding`: fixed Ruby 3.4 detection and atomic safe fixes.
+//! `Style/ArgumentsForwarding`: Ruby 3.4 detection and atomic safe fixes.
+//! `use_anonymous_forwarding = false` leaves out the anonymous `*`, `**` and
+//! `&` forwarding that RuboCop suggests from Ruby 3.2 on, keeping `...`.
 
 use std::collections::HashSet;
 
@@ -7,13 +9,18 @@ use ruby_prism::{Node, Visit};
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
         variables::{Scope, ScopeAnalysis},
     },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct ArgumentsForwarding;
+#[derive(Default)]
+pub struct ArgumentsForwarding {
+    /// `UseAnonymousForwarding: false`.
+    no_anonymous: bool,
+}
 const ALL: &str = "Use shorthand syntax `...` for arguments forwarding.";
 const PARTIAL: [&str; 3] = [
     "Use anonymous positional arguments forwarding (`*`).",
@@ -28,6 +35,22 @@ fn span(node: &Node<'_>) -> Span {
 impl Cop for ArgumentsForwarding {
     fn name(&self) -> &'static str {
         "Style/ArgumentsForwarding"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ANONYMOUS: Setting = Setting {
+            name: "use_anonymous_forwarding",
+            kind: Kind::Flag,
+        };
+        &[ANONYMOUS]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ArgumentsForwarding {
+            no_anonymous: values
+                .flag("use_anonymous_forwarding")
+                .map_or(self.no_anonymous, |anonymous| !anonymous),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -110,7 +133,9 @@ impl Cop for ArgumentsForwarding {
                     file,
                     out,
                 );
-            } else {
+            } else if !self.no_anonymous {
+                // `add_post_ruby_32_offenses`, which returns unless
+                // `use_anonymous_forwarding?`.
                 let mut reported = [false; 3];
                 for c in &classified {
                     for (kind, forwarded) in c.forwards.iter().enumerate() {
@@ -931,7 +956,11 @@ mod tests {
             } else {
                 before
             };
-            crate::cops::testing::assert_correction(&super::ArgumentsForwarding, before, after);
+            crate::cops::testing::assert_correction(
+                &super::ArgumentsForwarding::default(),
+                before,
+                after,
+            );
         }
     }
 
@@ -964,9 +993,11 @@ mod tests {
                 "def foo(...)\n  bar(...)\nend\n",
             ),
         ] {
-            assert_correction(&super::ArgumentsForwarding, before, after);
-            let found =
-                crate::cops::testing::correction_offenses(&super::ArgumentsForwarding, before);
+            assert_correction(&super::ArgumentsForwarding::default(), before, after);
+            let found = crate::cops::testing::correction_offenses(
+                &super::ArgumentsForwarding::default(),
+                before,
+            );
             assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 1);
         }
     }
@@ -1005,7 +1036,7 @@ mod tests {
             let source = format!(
                 "def foo(*args, **kwargs, &block); bar(*args, **kwargs, &block); end\n{observer}\n"
             );
-            let found = correction_offenses(&super::ArgumentsForwarding, &source);
+            let found = correction_offenses(&super::ArgumentsForwarding::default(), &source);
             assert_eq!(found.len(), 2, "{source}");
             assert!(found.iter().all(|o| o.correction.is_none()), "{source}");
         }
@@ -1022,7 +1053,7 @@ mod tests {
             "bar(*args); def inner; baz; end",
         ] {
             let source = format!("def foo(*args); {body}; end\n");
-            let found = correction_offenses(&super::ArgumentsForwarding, &source);
+            let found = correction_offenses(&super::ArgumentsForwarding::default(), &source);
             assert!(!found.is_empty(), "{source}");
             assert!(found.iter().all(|o| o.correction.is_none()), "{source}");
         }
@@ -1030,7 +1061,7 @@ mod tests {
             "def foo(**kwargs); bar(**kwargs); ->(**other) { baz(**kwargs) }; end\n",
             "def foo(&block); bar(&block); ->(&other) { baz(&block) }; end\n",
         ] {
-            let found = correction_offenses(&super::ArgumentsForwarding, source);
+            let found = correction_offenses(&super::ArgumentsForwarding::default(), source);
             assert!(!found.is_empty(), "{source}");
             assert!(found.iter().all(|o| o.correction.is_none()), "{source}");
         }
@@ -1052,16 +1083,16 @@ mod tests {
             let found = offenses(&source);
             assert_eq!(found.len(), 2, "{source}");
             assert!(found.iter().all(|o| o.message == super::ALL), "{source}");
-            let found = correction_offenses(&super::ArgumentsForwarding, &source);
+            let found = correction_offenses(&super::ArgumentsForwarding::default(), &source);
             assert!(found.iter().all(|o| o.correction.is_none()), "{source}");
-            assert_correction(&super::ArgumentsForwarding, &source, &source);
+            assert_correction(&super::ArgumentsForwarding::default(), &source, &source);
         }
     }
 
     #[test]
     fn nested_commands_and_grouped_arguments_keep_all_delimiters() {
         crate::cops::testing::assert_correction(
-            &super::ArgumentsForwarding,
+            &super::ArgumentsForwarding::default(),
             "def foo(*args, &block)\n outer *args, (inner &block)\nend\n",
             "def foo(*, &)\n outer(*, (inner(&)))\nend\n",
         );
@@ -1073,7 +1104,7 @@ mod tests {
         for operator in ["+", "==", "===", "<=", ">=", "!=", "=~", "!~", "[]"] {
             let before = format!("def foo(*args); obj.{operator} *args; end\n");
             let after = format!("def foo(*); obj.{operator}(*); end\n");
-            assert_correction(&super::ArgumentsForwarding, &before, &after);
+            assert_correction(&super::ArgumentsForwarding::default(), &before, &after);
         }
         for call in [
             "obj << {**kwargs}",
@@ -1083,7 +1114,7 @@ mod tests {
         ] {
             let before = format!("def foo(**kwargs); {call}; end\n");
             assert_correction(
-                &super::ArgumentsForwarding,
+                &super::ArgumentsForwarding::default(),
                 &before,
                 &before.replace("**kwargs", "**"),
             );
@@ -1098,16 +1129,16 @@ mod tests {
             "def foo(*args, **kwargs, &block)\n bar(*args,\n **kwargs, &block)\nend\np __LINE__\n",
             "def foo(*args, **kwargs, &block); bar[*args, **kwargs, &block]; end\n",
         ] {
-            assert_correction(&super::ArgumentsForwarding, before, before);
+            assert_correction(&super::ArgumentsForwarding::default(), before, before);
         }
         assert_correction(
-            &super::ArgumentsForwarding,
+            &super::ArgumentsForwarding::default(),
             "def foo *args\\\n, &block\n bar(*args, &block)\nend\n",
             "def foo(*\\\n, &)\n bar(*, &)\nend\n",
         );
         let before = "def foo(*args, **kwargs) # signature\n bar(*args, # positional\n **kwargs) # keyword\n bar(\"#{1}\", '*args', /kwargs/, {**kwargs})\nend\np __LINE__\n__END__\n*args **kwargs\n";
         let after = "def foo(*, **) # signature\n bar(*, # positional\n **) # keyword\n bar(\"#{1}\", '*args', /kwargs/, {**})\nend\np __LINE__\n__END__\n*args **kwargs\n";
-        assert_correction(&super::ArgumentsForwarding, before, after);
+        assert_correction(&super::ArgumentsForwarding::default(), before, after);
     }
 
     #[test]
@@ -1132,15 +1163,19 @@ mod tests {
                 "def foo(*, x); bar(*, x); end\n",
             ),
         ] {
-            assert_correction(&super::ArgumentsForwarding, before, after);
+            assert_correction(&super::ArgumentsForwarding::default(), before, after);
         }
         // Before its declaration, &block is a method call returning an unknown
         // callback, not the forwarded parameter: retain this uncertain edit.
         let default_block = "def foo(x = bar(&block), &block); baz(&block); end\n";
-        assert_correction(&super::ArgumentsForwarding, default_block, default_block);
+        assert_correction(
+            &super::ArgumentsForwarding::default(),
+            default_block,
+            default_block,
+        );
         let before = "def outer(*args)\n bar(*args)\n def inner(*args); baz(*args); end\nend\n";
         assert_correction(
-            &super::ArgumentsForwarding,
+            &super::ArgumentsForwarding::default(),
             before,
             "def outer(*args)\n bar(*args)\n def inner(*); baz(*); end\nend\n",
         );
@@ -1545,8 +1580,8 @@ mod tests {
         let registry = Registry::new();
         let config = ResolvedConfig::default();
         let only = ["Style/ArgumentsForwarding".to_owned()];
-        assert!(super::ArgumentsForwarding.default_enabled());
-        assert!(super::ArgumentsForwarding.safe_fixes());
+        assert!(super::ArgumentsForwarding::default().default_enabled());
+        assert!(super::ArgumentsForwarding::default().safe_fixes());
         for (version, count) in [
             (RubyVersion(2, 6), 0),
             (RubyVersion(2, 7), 2),
@@ -1589,7 +1624,7 @@ mod tests {
                 "&"
             };
             crate::cops::testing::assert_correction(
-                &super::ArgumentsForwarding,
+                &super::ArgumentsForwarding::default(),
                 &source,
                 &format!("def self.foo({sigil})\n  bar({sigil})\nend\n"),
             );
@@ -1624,8 +1659,11 @@ mod tests {
             "def foo(*, **, &); bar(*, **, &); baz({**}); end\n",
         ] {
             assert!(
-                crate::cops::testing::correction_offenses(&super::ArgumentsForwarding, source)
-                    .is_empty()
+                crate::cops::testing::correction_offenses(
+                    &super::ArgumentsForwarding::default(),
+                    source
+                )
+                .is_empty()
             );
         }
     }
@@ -1656,7 +1694,7 @@ mod tests {
             walk::walk(&mut count, &root);
             assert_eq!(safety.visits, count.0);
             assert!(safety.visits < source.len());
-            let found = correction_offenses(&super::ArgumentsForwarding, &source);
+            let found = correction_offenses(&super::ArgumentsForwarding::default(), &source);
             let edits: Vec<_> = found.iter().filter_map(|o| o.correction.as_ref()).collect();
             assert_eq!(edits.len(), size);
             assert!(edits.iter().map(|c| c.range.len()).sum::<usize>() <= source.len());
@@ -1666,7 +1704,7 @@ mod tests {
             "def foo(*args); bar(*args)\n".repeat(24),
             "end\n".repeat(24)
         );
-        let found = correction_offenses(&super::ArgumentsForwarding, &source);
+        let found = correction_offenses(&super::ArgumentsForwarding::default(), &source);
         assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 1);
     }
 
@@ -1704,7 +1742,7 @@ mod tests {
                 }
             }
             assert_eq!((calls, reads), (2 * size, 2 * size));
-            let active: [&dyn Cop; 1] = [&super::ArgumentsForwarding];
+            let active: [&dyn Cop; 1] = [&super::ArgumentsForwarding::default()];
             assert_eq!(
                 crate::pipeline::lint_str_with(&active, &source).len(),
                 3 * size
@@ -1726,5 +1764,28 @@ mod tests {
             );
             assert!(offense.correction.is_none());
         }
+    }
+
+    #[test]
+    fn anonymous_forwarding_can_be_left_out() {
+        let found = |cop: super::ArgumentsForwarding, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        let anonymous = "def foo(*args)\n  bar(*args)\nend\n";
+        assert_eq!(
+            found(super::ArgumentsForwarding::default(), anonymous).len(),
+            2
+        );
+        let cop = || super::ArgumentsForwarding { no_anonymous: true };
+        assert_eq!(found(cop(), anonymous), Vec::<String>::new());
+        // `...` is still suggested.
+        let all = "def foo(*args, **kwargs, &block)\n  bar(*args, **kwargs, &block)\nend\n";
+        assert_eq!(
+            found(cop(), all),
+            ["Use shorthand syntax `...` for arguments forwarding."; 2]
+        );
     }
 }
