@@ -1,14 +1,45 @@
-//! `Style/Lambda`: fixed `line_count_dependent` syntax.
+//! `Style/Lambda`: `->` or `lambda`, by `enforced_style`:
+//! `line_count_dependent` (the default: `->` on one line, `lambda` over
+//! several), `lambda` or `literal` (`->`) for all lambdas.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct Lambda;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Style {
+    #[default]
+    LineCountDependent,
+    Lambda,
+    Literal,
+}
+#[derive(Default)]
+pub struct Lambda {
+    style: Style,
+}
 impl Cop for Lambda {
     fn name(&self) -> &'static str {
         "Style/Lambda"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["line_count_dependent", "lambda", "literal"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let style = match values.choice("enforced_style") {
+            Some("lambda") => Style::Lambda,
+            Some("literal") => Style::Literal,
+            Some(_) => Style::LineCountDependent,
+            None => self.style,
+        };
+        Some(Box::new(Lambda { style }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -36,9 +67,22 @@ impl Cop for Lambda {
         };
         let multiline =
             file.line_of(selector.start_offset()) != file.line_of(closing.end_offset() - 1);
-        if multiline != literal {
+        // `OFFENDING_SELECTORS`: the literal is reported in the `lambda`
+        // style and over several lines; the method in the `literal` style
+        // and on one line.
+        let offending = match self.style {
+            Style::LineCountDependent => multiline == literal,
+            Style::Lambda => literal,
+            Style::Literal => !literal,
+        };
+        if !offending {
             return;
         }
+        let modifier = match self.style {
+            Style::LineCountDependent if multiline => "multiline",
+            Style::LineCountDependent => "single line",
+            _ => "all",
+        };
         let (line, col) = file.line_col(selector.start_offset());
         out.push(Offense {
             cop: self.name(),
@@ -47,11 +91,10 @@ impl Cop for Lambda {
             col,
             end_line: line,
             message: if literal {
-                "Use the `lambda` method for multiline lambdas."
+                format!("Use the `lambda` method for {modifier} lambdas.")
             } else {
-                "Use the `-> { ... }` lambda literal syntax for single line lambdas."
-            }
-            .into(),
+                format!("Use the `-> {{ ... }}` lambda literal syntax for {modifier} lambdas.")
+            },
             correction: cx
                 .corrections_requested()
                 .then(|| correction(node, cx, file))
@@ -153,7 +196,56 @@ fn correction(node: &Node<'_>, cx: &NodeContext<'_, '_>, file: &SourceFile) -> O
         if binding_uncertain(node, cx) {
             return None;
         }
-        let mut replacement = format!("lambda {}", if braces { "{" } else { "do" });
+        // `LambdaLiteralToMethodCorrector`: the text between `->` and the
+        // opening stays, less the parameters, the blanks before unparenthesized
+        // ones and all but one blank after them, plus a blank where `->` or
+        // `(...)` touches the opening.
+        let selector_end = lambda.operator_loc().end_offset();
+        let blanks = |range: std::ops::Range<usize>| -> Option<String> {
+            Some(std::str::from_utf8(&file.bytes[range]).ok()?.to_owned())
+        };
+        let mut middle = match lambda
+            .parameters()
+            .and_then(|p| p.as_block_parameters_node())
+        {
+            None => {
+                let middle = blanks(selector_end..opening.start_offset())?;
+                if middle.is_empty() {
+                    " ".to_owned()
+                } else {
+                    middle
+                }
+            }
+            Some(params) if params.opening_loc().is_some() => {
+                let loc = params.location();
+                let left = blanks(selector_end..loc.start_offset())?;
+                let right = blanks(loc.end_offset()..opening.start_offset())?;
+                if left.is_empty() && right.is_empty() {
+                    " ".to_owned()
+                } else {
+                    left + &right
+                }
+            }
+            Some(params) => {
+                let right = blanks(params.location().end_offset()..opening.start_offset())?;
+                if right.len() > 1 {
+                    " ".to_owned()
+                } else {
+                    right
+                }
+            }
+        };
+        middle.push_str(if braces { "{" } else { "do" });
+        if braces
+            && opening.as_slice() == b"do"
+            && !file
+                .bytes
+                .get(opening.end_offset())
+                .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            middle.push(' ');
+        }
+        let mut replacement = format!("lambda{middle}");
         if !args.is_empty() {
             replacement.push_str(&format!(" |{args}|"));
         }
@@ -510,14 +602,14 @@ mod tests {
         assert_eq!(pairs.as_array().unwrap().len(), 23);
         for pair in pairs.as_array().unwrap() {
             crate::cops::testing::assert_correction(
-                &Lambda,
+                &Lambda::default(),
                 pair["before"].as_str().unwrap(),
                 pair["after"].as_str().unwrap(),
             );
         }
     }
     fn unchanged(source: &str) {
-        let found = crate::cops::testing::correction_offenses(&Lambda, source);
+        let found = crate::cops::testing::correction_offenses(&Lambda::default(), source);
         assert!(!found.is_empty(), "{source}");
         assert!(
             found.iter().all(|o| o.correction.is_none()),
@@ -563,8 +655,10 @@ mod tests {
         ] {
             unchanged(source);
         }
-        let nested =
-            crate::cops::testing::correction_offenses(&Lambda, "f = -> { -> do\n 1\nend }");
+        let nested = crate::cops::testing::correction_offenses(
+            &Lambda::default(),
+            "f = -> { -> do\n 1\nend }",
+        );
         assert_eq!(nested.len(), 2);
         assert!(nested[0].correction.is_some());
         assert!(nested[1].correction.is_none());
@@ -610,7 +704,7 @@ mod tests {
                 "f = lambda do |x = y[1], key: (..y)|\n x\nend",
             ),
         ] {
-            crate::cops::testing::assert_correction(&Lambda, before, after);
+            crate::cops::testing::assert_correction(&Lambda::default(), before, after);
         }
         unchanged("f = lambda { |x,| x }");
     }
@@ -638,7 +732,7 @@ mod tests {
                 "f = lambda do\n <<~TEXT\n  } end | # literal\nTEXT\nend\n",
             ),
         ] {
-            crate::cops::testing::assert_correction(&Lambda, before, after);
+            crate::cops::testing::assert_correction(&Lambda::default(), before, after);
         }
     }
     #[test]
@@ -663,5 +757,32 @@ mod tests {
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (1, col));
         }
+    }
+
+    #[test]
+    fn lambda_and_literal_styles_cover_all_lambdas() {
+        use super::{Lambda, Style};
+        let found = |style, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&Lambda { style }], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(
+            found(Style::Lambda, "f = ->(x) { x }\n"),
+            ["Use the `lambda` method for all lambdas."]
+        );
+        assert_eq!(
+            found(Style::Lambda, "f = lambda { |x| x }\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(Style::Literal, "f = lambda do |x|\n  x\nend\n"),
+            ["Use the `-> { ... }` lambda literal syntax for all lambdas."]
+        );
+        assert_eq!(
+            found(Style::Literal, "f = ->(x) do\n  x\nend\n"),
+            Vec::<String>::new()
+        );
     }
 }

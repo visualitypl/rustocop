@@ -235,6 +235,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
   every one. RuboCop's `"require_single_line"` and `"require_always"` are not
   offered. As in RuboCop, `Style/SingleLineMethods` does not correct to an
   endless method in the `"disallow"` style.
+- `Style/Lambda`: `"line_count_dependent"` (the default: `->` on one line,
+  `lambda` over several), `"lambda"` or `"literal"` (`->`) for all lambdas.
 
 ### `enforced_style_align_with`
 

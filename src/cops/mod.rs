@@ -723,7 +723,7 @@ impl Registry {
                 Box::new(style::MultilineBlockChain),
                 Box::new(style::SingleLineDoEndBlock),
                 Box::new(style::SingleLineBlockParams),
-                Box::new(style::Lambda),
+                Box::new(style::Lambda::default()),
                 Box::new(style::LambdaCall),
                 Box::new(style::Proc),
                 Box::new(style::StabbyLambdaParentheses),
