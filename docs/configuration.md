@@ -245,6 +245,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/RegexpLiteral`: `"slashes"` (the default), `"percent_r"` or `"mixed"`
   (slashes on one line, `%r` over several); `allow_inner_slashes` (`false`)
   lets slashes hold an escaped slash.
+- `Style/PercentQLiterals`: `"lower_case_q"` (the default: `%q` unless
+  `%Q` is needed) or `"upper_case_q"` (`%Q` wherever it reads the same).
 
 ### `enforced_style_align_with`
 

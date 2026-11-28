@@ -1953,7 +1953,7 @@ class PercentDelimiterSettingsTest < Minitest::Test
   end
 
   def test_all_applicable_percent_examples_are_evaluated
-    { 'Style/BarePercentLiterals' => 11, 'Style/PercentLiteralDelimiters' => 97, 'Style/PercentQLiterals' => 8 }.each do |cop, count|
+    { 'Style/BarePercentLiterals' => 11, 'Style/PercentLiteralDelimiters' => 97, 'Style/PercentQLiterals' => 11 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
