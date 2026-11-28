@@ -102,8 +102,8 @@ fn check(cop: &dyn Cop, single: bool, node: &Node<'_>, file: &SourceFile, out: &
         let Some(statements) = embedded.statements() else {
             continue;
         };
-        for (offset, correction) in wrong_quotes(&statements.as_node(), file, single) {
-            let (line, col) = file.line_col(offset);
+        for (range, correction) in wrong_quotes(&statements.as_node(), file, single) {
+            let (line, col) = file.line_col(range.start);
             let kind = if single { "single" } else { "double" };
             out.push(Offense {
                 correction,
@@ -111,7 +111,7 @@ fn check(cop: &dyn Cop, single: bool, node: &Node<'_>, file: &SourceFile, out: &
                 severity: cop.severity(),
                 message: format!("Prefer {kind}-quoted strings inside interpolations."),
                 line,
-                end_line: line,
+                end_line: file.line_of(range.end - 1),
                 col,
             });
         }

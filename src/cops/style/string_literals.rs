@@ -16,11 +16,15 @@
 //! - strings inside the interpolation of a string, symbol or regexp
 //!   (`Style/StringLiteralsInInterpolation` checks those), but not inside a
 //!   backtick command's interpolation;
-//! - a literal spanning several lines (`'a⏎b'`): the parser gem splits it
-//!   into one string per line, which RuboCop never checks.
+//! - a literal that the parser gem splits into one string per line
+//!   (`'a⏎b'`), which RuboCop never checks. It splits at each newline that
+//!   more of the literal follows, except a backslash-newline in double
+//!   quotes; `'a⏎'` and `"a\⏎b"` stay one string and are checked.
 //!
 //! Each part of an adjacent-literal concatenation (`'a' 'b'`, `'a' \⏎ 'b'`)
 //! is checked on its own. Offenses are reported at the opening quote.
+
+use std::ops::Range;
 
 use ruby_prism::{
     InterpolatedMatchLastLineNode, InterpolatedRegularExpressionNode, InterpolatedStringNode,
@@ -125,15 +129,15 @@ fn check(cop: &dyn Cop, single: bool, node: &Node<'_>, file: &SourceFile, out: &
         "Prefer double-quoted strings unless you need single quotes to avoid extra backslashes \
          for escaping."
     };
-    for (offset, correction) in wrong_quotes(node, file, single) {
-        let (line, col) = file.line_col(offset);
+    for (range, correction) in wrong_quotes(node, file, single) {
+        let (line, col) = file.line_col(range.start);
         out.push(Offense {
             correction,
             cop: cop.name(),
             severity: cop.severity(),
             message: message.to_string(),
             line,
-            end_line: line,
+            end_line: file.line_of(range.end - 1),
             col,
         });
     }
@@ -147,7 +151,7 @@ pub(super) fn wrong_quotes(
     node: &Node<'_>,
     file: &SourceFile,
     single: bool,
-) -> Vec<(usize, Option<Correction>)> {
+) -> Vec<(Range<usize>, Option<Correction>)> {
     let mut search = QuoteSearch {
         file,
         single,
@@ -163,7 +167,7 @@ struct QuoteSearch<'a> {
     file: &'a SourceFile,
     /// Whether the style is single quotes.
     single: bool,
-    offsets: Vec<(usize, Option<Correction>)>,
+    offsets: Vec<(Range<usize>, Option<Correction>)>,
 }
 
 impl QuoteSearch<'_> {
@@ -179,55 +183,39 @@ impl QuoteSearch<'_> {
 
 impl<'pr> Visit<'pr> for QuoteSearch<'_> {
     fn visit_string_node(&mut self, node: &StringNode<'pr>) {
-        // The quote of the style, and the one that is reported.
-        let (quote, other) = if self.single {
-            (b'\'', b'"')
-        } else {
-            (b'"', b'\'')
-        };
+        // The quote that is reported.
+        let other = if self.single { b'"' } else { b'\'' };
         let opening = node.opening_loc();
         if !opening.is_some_and(|opening| opening.as_slice() == [other]) {
             return;
         }
         let location = node.location();
         let source = location.as_slice();
-        let single_line =
-            self.file.line_of(location.start_offset()) == self.file.line_of(location.end_offset());
         let needs_its_quotes = if self.single {
             super::literal_spelling::double_quotes_required(source.iter().copied())
         } else {
             double_quotes_need_escaping(source)
         };
-        if single_line && !needs_its_quotes {
-            // The escapes left are `\\` and the escaped quote, which needs
-            // no backslash between the other quotes.
-            // For single quotes RuboCop writes a character that
-            // `String#inspect` escapes, such as a raw tab, as its escape in
-            // double quotes. The quotes change here and the value is the same.
-            let mut replacement = vec![quote];
-            let mut index = 1;
-            while index < source.len() - 1 {
-                if source[index] == b'\\' && index + 1 < source.len() - 1 {
-                    if source[index + 1] != other {
-                        replacement.push(b'\\');
-                    }
-                    index += 1;
-                }
-                replacement.push(source[index]);
-                index += 1;
-            }
-            replacement.push(quote);
-            // Single quotes: RuboCop's `to_string_literal(str_content)`.
+        if !split_by_parser(source) && !needs_its_quotes {
+            // RuboCop's StringLiteralCorrector: the value's
+            // `to_string_literal` for single quotes, its `inspect` for double.
             let replacement = if self.single {
                 super::correction::to_string_literal(node.unescaped(), self.file)
             } else {
-                String::from_utf8(replacement).ok()
+                let mut inspected = Vec::new();
+                crate::cops::lint::duplicate_match_pattern::inspect_source(
+                    node.unescaped(),
+                    self.file,
+                    &mut inspected,
+                );
+                String::from_utf8(inspected).ok()
             };
             let correction = replacement.map(|replacement| Correction {
                 range: location.start_offset()..location.end_offset(),
                 replacement,
             });
-            self.offsets.push((location.start_offset(), correction));
+            self.offsets
+                .push((location.start_offset()..location.end_offset(), correction));
         }
     }
 
@@ -252,6 +240,30 @@ impl<'pr> Visit<'pr> for QuoteSearch<'_> {
     ) {
         self.visit_literal_parts(node.parts());
     }
+}
+
+/// Whether the parser gem splits the `'…'` or `"…"` literal `source` into
+/// one string per line, making it a `dstr` that RuboCop's `on_str` never
+/// sees: a newline in it that more of the literal follows. Double quotes
+/// continue the line after a backslash (CRLF folds to LF first).
+fn split_by_parser(source: &[u8]) -> bool {
+    let double = source[0] == b'"';
+    let content = &source[1..source.len() - 1];
+    let mut index = 0;
+    while index < content.len() {
+        match content[index] {
+            b'\\' if double || matches!(content.get(index + 1), Some(b'\\' | b'\'')) => {
+                index += 1;
+                if content.get(index..index + 2) == Some(&b"\r\n"[..]) {
+                    index += 1;
+                }
+            }
+            b'\n' if index + 1 < content.len() => return true,
+            _ => {}
+        }
+        index += 1;
+    }
+    false
 }
 
 /// Whether a quoted literal's source needs its single quotes: it contains a
@@ -303,6 +315,8 @@ mod tests {
             ),
             ("puts 'España'\r\n", "puts \"España\"\r\n"),
             ("'a' 'b'\n", "\"a\" \"b\"\n"),
+            ("'a\tb'\n", "\"a\\tb\"\n"),
+            ("x = 'a\n'\n", "x = \"a\\n\"\n"),
         ] {
             assert!(StringLiterals.safe_fixes());
             let found = crate::cops::testing::correction_offenses(&StringLiterals, before);
@@ -407,6 +421,32 @@ mod tests {
             "x = \"it's\"\n",
         ] {
             assert!(offenses(source).is_empty(), "should accept {source:?}");
+        }
+    }
+
+    #[test]
+    fn checks_multiline_literals_the_parser_keeps_whole() {
+        for (source, expected) in [
+            ("x = 'a\n'\n", vec![(1, 5, 2)]),
+            ("x = 'a\r\n'\r\n", vec![(1, 5, 2)]),
+            ("x = 'a\n\n'\n", vec![]),
+            ("x = 'a\\\nb'\n", vec![]),
+            ("x = '\\\\\n'\n", vec![]),
+        ] {
+            let found: Vec<_> = offenses(source)
+                .iter()
+                .map(|o| (o.line, o.col, o.end_line))
+                .collect();
+            assert_eq!(found, expected, "{source:?}");
+        }
+        for (source, expected) in [
+            ("v = \"a\n\"\n", 1),
+            ("w = \"a\\\nb\"\n", 0),
+            ("w = \"a\\\r\nb\"\r\n", 0),
+            ("w = \"a\\\\\nb\"\n", 0),
+        ] {
+            let found = crate::cops::testing::correction_offenses(&SingleQuotes, source);
+            assert_eq!(found.len(), expected, "{source:?}");
         }
     }
 
