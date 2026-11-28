@@ -1,14 +1,35 @@
-//! `Style/HashAsLastArrayItem` — fixed explicit braces for a trailing array hash.
+//! `Style/HashAsLastArrayItem` — explicit braces for a trailing array hash
+//! (`braces`, the default) or none (`no_braces`).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct HashAsLastArrayItem;
+#[derive(Default)]
+pub struct HashAsLastArrayItem {
+    no_braces: bool,
+}
 impl Cop for HashAsLastArrayItem {
     fn name(&self) -> &'static str {
         "Style/HashAsLastArrayItem"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["braces", "no_braces"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(HashAsLastArrayItem {
+            no_braces: values
+                .choice("enforced_style")
+                .map_or(self.no_braces, |style| style == "no_braces"),
+        }))
     }
     /// Upstream's Style/MutableConstant lists this cop as
     /// autocorrect-incompatible and runs first.
@@ -42,6 +63,10 @@ impl Cop for HashAsLastArrayItem {
         let Some(last) = elements.last() else {
             return;
         };
+        if self.no_braces {
+            self.check_no_braces(&elements, &last, cx, file, out);
+            return;
+        }
         let Some(hash) = last.as_keyword_hash_node() else {
             return;
         };
@@ -95,6 +120,66 @@ impl Cop for HashAsLastArrayItem {
         });
     }
 }
+impl HashAsLastArrayItem {
+    /// `check_no_braces`: a non-empty braced hash, not starting with `**`,
+    /// that ends a bracketed array whose element before it is no hash. The
+    /// correction removes the braces and a comma after the hash.
+    fn check_no_braces<'pr>(
+        &self,
+        elements: &ruby_prism::NodeList<'pr>,
+        last: &Node<'pr>,
+        cx: &NodeContext<'_, 'pr>,
+        file: &SourceFile,
+        out: &mut Vec<Offense>,
+    ) {
+        let Some(hash) = last.as_hash_node() else {
+            return;
+        };
+        let pairs = hash.elements();
+        if pairs.is_empty()
+            || pairs
+                .iter()
+                .next()
+                .is_some_and(|n| n.as_assoc_splat_node().is_some())
+            || elements
+                .len()
+                .checked_sub(2)
+                .and_then(|i| elements.iter().nth(i))
+                .is_some_and(|n| n.as_hash_node().is_some() || n.as_keyword_hash_node().is_some())
+        {
+            return;
+        }
+        let loc = hash.location();
+        let (line, col) = file.line_col(loc.start_offset());
+        let correction = cx.corrections_requested().then(|| {
+            let (open, close) = (hash.opening_loc(), hash.closing_loc());
+            let mut edits = vec![
+                (open.start_offset()..open.end_offset(), String::new()),
+                (close.start_offset()..close.end_offset(), String::new()),
+            ];
+            // `remove_last_element_trailing_comma`: the first character after
+            // the blanks and line breaks that follow the hash.
+            let mut at = loc.end_offset();
+            while at < file.bytes.len() && matches!(file.bytes[at], b' ' | b'\t' | b'\n') {
+                at += 1;
+            }
+            if file.bytes.get(at) == Some(&b',') {
+                edits.push((at..at + 1, String::new()));
+            }
+            crate::offense::Correction::from_edits(&file.bytes, edits)
+        });
+        out.push(Offense {
+            cop: self.name(),
+            severity: self.severity(),
+            message: "Omit the braces around the hash.".into(),
+            line,
+            col,
+            end_line: file.last_line_of(loc),
+            correction: correction.flatten(),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop hash_as_last_array_item_spec.rb (MIT License,
@@ -104,7 +189,7 @@ mod tests {
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
-            .filter(|o| o.cop == HashAsLastArrayItem.name())
+            .filter(|o| o.cop == HashAsLastArrayItem::default().name())
             .collect()
     }
     #[test]
@@ -118,7 +203,7 @@ mod tests {
             ),
             ("[a: /#{[inner: 1]}/o]", "[{a: /#{[inner: 1]}/o}]"),
         ] {
-            assert_correction(&HashAsLastArrayItem, s, a);
+            assert_correction(&HashAsLastArrayItem::default(), s, a);
         }
     }
     #[test]
@@ -157,5 +242,21 @@ mod tests {
         ] {
             assert!(offenses(s).is_empty(), "{s}");
         }
+    }
+
+    #[test]
+    fn no_braces_style() {
+        let cop = HashAsLastArrayItem { no_braces: true };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(found("[1, {a: 1}]\n"), ["Omit the braces around the hash."]);
+        assert_eq!(found("[1, a: 1]\n"), Vec::<String>::new());
+        assert_eq!(found("[1, {}]\n"), Vec::<String>::new());
+        assert_eq!(found("[{a: 1}, {b: 2}]\n"), Vec::<String>::new());
+        assert_correction(&cop, "[1, {a: 1}]\n", "[1, a: 1]\n");
     }
 }

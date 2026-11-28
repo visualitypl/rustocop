@@ -805,7 +805,7 @@ impl Registry {
                 Box::new(style::StringMethods),
                 Box::new(style::Strip),
                 Box::new(style::UnpackFirst),
-                Box::new(style::HashAsLastArrayItem),
+                Box::new(style::HashAsLastArrayItem::default()),
                 Box::new(style::HashConversion),
                 Box::new(style::HashEachMethods),
                 Box::new(style::EachForSimpleLoop),

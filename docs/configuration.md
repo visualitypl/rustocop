@@ -257,6 +257,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/ClassCheck`: `"is_a?"` (the default) or `"kind_of?"`.
 - `Style/PreferredHashMethods`: `"short"` (the default: `key?`, `value?`) or
   `"verbose"` (`has_key?`, `has_value?`).
+- `Style/HashAsLastArrayItem`: `"braces"` (the default) or `"no_braces"`, for
+  a hash that ends an array.
 
 ### `enforced_style_align_with`
 
