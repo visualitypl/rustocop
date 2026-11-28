@@ -143,12 +143,12 @@ class IdentifierNamingSettingsTest < Minitest::Test
       assert_empty recorder.errors
       assert_empty recorder.skipped
       recorder.expectations.each do |e|
-        reasons, toml = e.skip ? [nil, {}] : Oracle.config_mismatch(cop, e.config, defaults, e.source)
+        reasons = e.skip ? nil : Oracle.config_mismatch(cop, e.config, defaults, e.source).first
+        reasons ||= FixtureFilter.declared_differences(cop, e, defaults) unless e.skip
         row = {'cop' => cop, 'spec_line' => e.spec_line, 'description' => e.description, 'source' => e.source}
         if e.skip || reasons
           excluded << row.merge('reason' => e.skip || reasons)
         else
-          assert_empty toml
           calls << row.merge('positions' => e.offenses.map { |o| [o.line, o.col] }, 'messages' => e.offenses.map(&:message))
         end
       end

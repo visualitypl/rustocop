@@ -1,8 +1,9 @@
 //! `Naming/MethodName` — flags method names not written in snake_case.
 //!
-//! Matches RuboCop's semantics at its defaults (`EnforcedStyle:
-//! snake_case`, no allowed or forbidden patterns, `ForbiddenIdentifiers`
-//! `__id__` and `__send__`). Checked are `def` and `def obj.` names
+//! Matches RuboCop's semantics with `EnforcedStyle: snake_case` and its
+//! `allowed_patterns` (none), `forbidden_identifiers` (`__id__` and
+//! `__send__`) and `forbidden_patterns` (none): an allowed name is never
+//! reported, and a forbidden one has its own message. Checked are `def` and `def obj.` names
 //! (operators aside), the new name of `alias`, the first argument of
 //! `define_method`, `define_singleton_method` and two-argument
 //! `alias_method`, the members of `Struct.new` (after a leading class name
@@ -29,19 +30,48 @@ use crate::{
     cops::{
         Cop, NodeContext,
         ast::{call_arguments, is_global_const, is_operator_method},
+        settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
     offense::Offense,
     source::SourceFile,
 };
+use regex::bytes::Regex;
 
 use super::format::is_snake_case;
 
 /// The `Naming/MethodName` cop.
-pub struct MethodName;
+#[derive(Default)]
+pub struct MethodName {
+    allowed_patterns: Vec<Regex>,
+    /// `ForbiddenIdentifiers`; `None` is RuboCop's two.
+    forbidden_identifiers: Option<Vec<String>>,
+    forbidden_patterns: Vec<Regex>,
+}
 
 /// RuboCop's default `ForbiddenIdentifiers`.
 const FORBIDDEN: [&[u8]; 2] = [b"__id__", b"__send__"];
+
+impl MethodName {
+    /// `matches_allowed_pattern?`.
+    fn allowed(&self, name: &[u8]) -> bool {
+        self.allowed_patterns.iter().any(|p| p.is_match(name))
+    }
+
+    /// `forbidden_identifier?` (without `@` and `$`) or `forbidden_pattern?`.
+    fn forbidden(&self, name: &[u8]) -> bool {
+        let bare: Vec<u8> = name
+            .iter()
+            .copied()
+            .filter(|b| !matches!(b, b'@' | b'$'))
+            .collect();
+        let identifier = match &self.forbidden_identifiers {
+            None => FORBIDDEN.contains(&bare.as_slice()),
+            Some(list) => list.iter().any(|f| f.as_bytes() == bare),
+        };
+        identifier || self.forbidden_patterns.iter().any(|p| p.is_match(name))
+    }
+}
 
 /// The `attr*` methods whose arguments name methods.
 const ATTR_METHODS: [&[u8]; 4] = [b"attr", b"attr_reader", b"attr_writer", b"attr_accessor"];
@@ -49,6 +79,40 @@ const ATTR_METHODS: [&[u8]; 4] = [b"attr", b"attr_reader", b"attr_writer", b"att
 impl Cop for MethodName {
     fn name(&self) -> &'static str {
         "Naming/MethodName"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: &[Setting] = &[
+            Setting {
+                name: "allowed_patterns",
+                kind: Kind::Patterns,
+            },
+            Setting {
+                name: "forbidden_identifiers",
+                kind: Kind::Strings,
+            },
+            Setting {
+                name: "forbidden_patterns",
+                kind: Kind::Patterns,
+            },
+        ];
+        SETTINGS
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let patterns = |name, own: &Vec<Regex>| {
+            values
+                .patterns(name)
+                .map_or_else(|| own.clone(), <[Regex]>::to_vec)
+        };
+        Some(Box::new(MethodName {
+            allowed_patterns: patterns("allowed_patterns", &self.allowed_patterns),
+            forbidden_identifiers: values
+                .strings("forbidden_identifiers")
+                .map(<[String]>::to_vec)
+                .or_else(|| self.forbidden_identifiers.clone()),
+            forbidden_patterns: patterns("forbidden_patterns", &self.forbidden_patterns),
+        }))
     }
 
     fn check_node<'pr>(
@@ -75,10 +139,10 @@ impl Cop for MethodName {
                 let def = node.as_def_node().unwrap();
                 let name = def.name().as_slice();
                 let offset = def.name_loc().start_offset();
-                if is_operator_method(name) {
+                if is_operator_method(name) || self.allowed(name) {
                     return;
                 }
-                if FORBIDDEN.contains(&name) {
+                if self.forbidden(name) {
                     report(offset, def.name_loc().end_offset(), forbidden_message(name));
                 } else if !is_snake_case(&String::from_utf8_lossy(name))
                     && !may_be_class_emitter(&def, file)
@@ -94,6 +158,7 @@ impl Cop for MethodName {
                 // The singleton methods that may be class emitters are judged
                 // here, in one walk with ancestors (cops get no parents).
                 let mut checker = EmitterChecker {
+                    cop: self,
                     ancestors: Vec::new(),
                     offenders: Vec::new(),
                 };
@@ -106,7 +171,7 @@ impl Cop for MethodName {
                 let new_name = node.as_alias_method_node().unwrap().new_name();
                 if let Some(name) = literal_name(&new_name) {
                     let offset = new_name.location().start_offset();
-                    if let Some(message) = method_name_problem(&name) {
+                    if let Some(message) = self.method_name_problem(&name) {
                         report(offset, new_name.location().end_offset(), message);
                     }
                 }
@@ -114,7 +179,7 @@ impl Cop for MethodName {
             Node::CallNode { .. } => {
                 let call = node.as_call_node().unwrap();
                 if !call.is_safe_navigation() {
-                    check_call(&call, &mut report);
+                    self.check_call(&call, &mut report);
                 }
             }
             _ => {}
@@ -131,122 +196,134 @@ fn forbidden_message(name: &[u8]) -> String {
     )
 }
 
-/// RuboCop's `handle_method_name` judgement of a name given as a symbol or
-/// string: forbidden, or (unless an operator) not snake_case.
-fn method_name_problem(name: &[u8]) -> Option<String> {
-    if FORBIDDEN.contains(&name) {
-        Some(forbidden_message(name))
-    } else if !is_operator_method(name) && !is_snake_case(&String::from_utf8_lossy(name)) {
-        Some(SNAKE_CASE_MESSAGE.to_string())
-    } else {
-        None
-    }
-}
-
-/// Checks the method-defining calls (RuboCop's `on_send`).
-fn check_call(call: &CallNode<'_>, report: &mut impl FnMut(usize, usize, String)) {
-    let method = call.name().as_slice();
-    if !matches!(
-        method,
-        b"define_method" | b"define_singleton_method" | b"new" | b"define" | b"alias_method"
-    ) && !ATTR_METHODS.contains(&method)
-    {
-        return;
-    }
-    let arguments = call_arguments(call);
-    // RuboCop's range for a non-forbidden name passed to `define_method` or
-    // `attr*`: from one past the end of the method name.
-    let past_selector = || {
-        call.message_loc()
-            .map_or(call.location().start_offset(), |selector| {
-                selector.end_offset() + 1
-            })
-    };
-    match method {
-        b"define_method" | b"define_singleton_method" => {
-            let Some(first) = arguments.first() else {
-                return;
-            };
-            let Some(name) = literal_name(first) else {
-                return;
-            };
-            if FORBIDDEN.contains(&name.as_slice()) {
-                report(
-                    first.location().start_offset(),
-                    first.location().end_offset(),
-                    forbidden_message(&name),
-                );
-            } else if let Some(message) = method_name_problem(&name) {
-                report(
-                    past_selector(),
-                    crate::cops::ast::source_end(&call.as_node()),
-                    message,
-                );
-            }
+impl MethodName {
+    /// RuboCop's `handle_method_name` judgement of a name given as a symbol or
+    /// string: allowed, forbidden, or (unless an operator) not snake_case.
+    fn method_name_problem(&self, name: &[u8]) -> Option<String> {
+        if self.allowed(name) {
+            None
+        } else if self.forbidden(name) {
+            Some(forbidden_message(name))
+        } else if !is_operator_method(name) && !is_snake_case(&String::from_utf8_lossy(name)) {
+            Some(SNAKE_CASE_MESSAGE.to_string())
+        } else {
+            None
         }
-        b"new" | b"define" => {
-            let constant = if method == b"new" { "Struct" } else { "Data" };
-            if !call
-                .receiver()
-                .is_some_and(|receiver| is_global_const(&receiver, &[constant]))
-            {
-                return;
-            }
-            // A leading string names the struct class.
-            let skip = usize::from(
-                method == b"new"
-                    && arguments
-                        .first()
-                        .is_some_and(|first| first.as_string_node().is_some()),
-            );
-            for argument in &arguments[skip..] {
-                if let Some(message) =
-                    literal_name(argument).and_then(|name| method_name_problem(&name))
-                {
+    }
+
+    /// Checks the method-defining calls (RuboCop's `on_send`).
+    fn check_call(&self, call: &CallNode<'_>, report: &mut impl FnMut(usize, usize, String)) {
+        let method = call.name().as_slice();
+        if !matches!(
+            method,
+            b"define_method" | b"define_singleton_method" | b"new" | b"define" | b"alias_method"
+        ) && !ATTR_METHODS.contains(&method)
+        {
+            return;
+        }
+        let arguments = call_arguments(call);
+        // RuboCop's range for a non-forbidden name passed to `define_method` or
+        // `attr*`: from one past the end of the method name.
+        let past_selector = || {
+            call.message_loc()
+                .map_or(call.location().start_offset(), |selector| {
+                    selector.end_offset() + 1
+                })
+        };
+        match method {
+            b"define_method" | b"define_singleton_method" => {
+                let Some(first) = arguments.first() else {
+                    return;
+                };
+                let Some(name) = literal_name(first) else {
+                    return;
+                };
+                if self.allowed(&name) {
+                    return;
+                }
+                if self.forbidden(&name) {
                     report(
-                        argument.location().start_offset(),
-                        argument.location().end_offset(),
+                        first.location().start_offset(),
+                        first.location().end_offset(),
+                        forbidden_message(&name),
+                    );
+                } else if let Some(message) = self.method_name_problem(&name) {
+                    report(
+                        past_selector(),
+                        crate::cops::ast::source_end(&call.as_node()),
                         message,
                     );
                 }
             }
-        }
-        b"alias_method" => {
-            let [first, _] = arguments.as_slice() else {
-                return;
-            };
-            if let Some(message) = literal_name(first).and_then(|name| method_name_problem(&name)) {
-                report(
-                    first.location().start_offset(),
-                    first.location().end_offset(),
-                    message,
+            b"new" | b"define" => {
+                let constant = if method == b"new" { "Struct" } else { "Data" };
+                if !call
+                    .receiver()
+                    .is_some_and(|receiver| is_global_const(&receiver, &[constant]))
+                {
+                    return;
+                }
+                // A leading string names the struct class.
+                let skip = usize::from(
+                    method == b"new"
+                        && arguments
+                            .first()
+                            .is_some_and(|first| first.as_string_node().is_some()),
                 );
+                for argument in &arguments[skip..] {
+                    if let Some(message) =
+                        literal_name(argument).and_then(|name| self.method_name_problem(&name))
+                    {
+                        report(
+                            argument.location().start_offset(),
+                            argument.location().end_offset(),
+                            message,
+                        );
+                    }
+                }
             }
-        }
-        _ if ATTR_METHODS.contains(&method) && call.receiver().is_none() => {
-            let mut reported_case = false;
-            for argument in &arguments {
-                let Some(name) = literal_name(argument) else {
-                    continue;
+            b"alias_method" => {
+                let [first, _] = arguments.as_slice() else {
+                    return;
                 };
-                if FORBIDDEN.contains(&name.as_slice()) {
+                if let Some(message) =
+                    literal_name(first).and_then(|name| self.method_name_problem(&name))
+                {
                     report(
-                        argument.location().start_offset(),
-                        argument.location().end_offset(),
-                        forbidden_message(&name),
-                    );
-                } else if !reported_case && !is_snake_case(&String::from_utf8_lossy(&name)) {
-                    // Every name shares this range; RuboCop keeps the first.
-                    reported_case = true;
-                    report(
-                        past_selector(),
-                        crate::cops::ast::source_end(&call.as_node()),
-                        SNAKE_CASE_MESSAGE.to_string(),
+                        first.location().start_offset(),
+                        first.location().end_offset(),
+                        message,
                     );
                 }
             }
+            _ if ATTR_METHODS.contains(&method) && call.receiver().is_none() => {
+                let mut reported_case = false;
+                for argument in &arguments {
+                    let Some(name) = literal_name(argument) else {
+                        continue;
+                    };
+                    if self.allowed(&name) {
+                        continue;
+                    }
+                    if self.forbidden(&name) {
+                        report(
+                            argument.location().start_offset(),
+                            argument.location().end_offset(),
+                            forbidden_message(&name),
+                        );
+                    } else if !reported_case && !is_snake_case(&String::from_utf8_lossy(&name)) {
+                        // Every name shares this range; RuboCop keeps the first.
+                        reported_case = true;
+                        report(
+                            past_selector(),
+                            crate::cops::ast::source_end(&call.as_node()),
+                            SNAKE_CASE_MESSAGE.to_string(),
+                        );
+                    }
+                }
+            }
+            _ => {}
         }
-        _ => {}
     }
 }
 
@@ -278,19 +355,21 @@ fn may_be_class_emitter(def: &DefNode<'_>, file: &SourceFile) -> bool {
 /// not class emitters: a class emitter is named after a class defined among
 /// its siblings (in the parser gem's tree), after climbing out of enclosing
 /// singleton methods it is the only statement of.
-struct EmitterChecker<'pr> {
+struct EmitterChecker<'a, 'pr> {
+    cop: &'a MethodName,
     ancestors: Vec<Node<'pr>>,
     /// Name spans of the non-snake_case singleton methods to report.
     offenders: Vec<(usize, usize)>,
 }
 
-impl<'pr> NodeVisitor<'pr> for EmitterChecker<'pr> {
+impl<'pr> NodeVisitor<'pr> for EmitterChecker<'_, 'pr> {
     fn enter(&mut self, node: Node<'pr>) {
         if let Some(def) = node.as_def_node() {
             let name = def.name().as_slice();
             if def.receiver().is_some()
                 && !is_operator_method(name)
-                && !FORBIDDEN.contains(&name)
+                && !self.cop.allowed(name)
+                && !self.cop.forbidden(name)
                 && !is_snake_case(&String::from_utf8_lossy(name))
                 && !self.has_sibling_class(name)
             {
@@ -306,7 +385,7 @@ impl<'pr> NodeVisitor<'pr> for EmitterChecker<'pr> {
     }
 }
 
-impl EmitterChecker<'_> {
+impl EmitterChecker<'_, '_> {
     /// Whether the definition being entered (just past the ancestors) has a
     /// sibling class named `name`, as RuboCop sees siblings.
     fn has_sibling_class(&self, name: &[u8]) -> bool {
@@ -727,5 +806,28 @@ mod tests {
             "fooBar = 1\n",
             "FooBar = 1\n",
         ]);
+    }
+
+    #[test]
+    fn allowed_and_forbidden_names() {
+        let cop = super::MethodName {
+            allowed_patterns: vec![
+                regex::bytes::Regex::new("^test_").unwrap(),
+                regex::bytes::Regex::new("Url").unwrap(),
+            ],
+            forbidden_identifiers: Some(vec!["call".into()]),
+            forbidden_patterns: vec![regex::bytes::Regex::new("_v1$").unwrap()],
+        };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert!(found("def fooUrl; end\ndef __id__; end\n").is_empty());
+        assert_eq!(
+            found("def call; end\ndef get_v1; end\nattr_reader :barBaz\n"),
+            [forbidden("call"), forbidden("get_v1"), SNAKE.to_string()]
+        );
     }
 }

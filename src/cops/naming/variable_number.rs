@@ -1,15 +1,90 @@
-//! `Naming/VariableNumber`: normalcase numbering at the pinned fixed defaults.
+//! `Naming/VariableNumber`: numbering in `enforced_style` (`normalcase`, the
+//! default, `snake_case` or `non_integer`) for variables, method names
+//! (`check_method_names`) and symbols (`check_symbols`), except
+//! `allowed_identifiers` and names matching `allowed_patterns`.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
+use regex::bytes::Regex;
 use ruby_prism::Node;
 
-pub struct VariableNumber;
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Numbering {
+    #[default]
+    Normalcase,
+    SnakeCase,
+    NonInteger,
+}
+
+#[derive(Default)]
+pub struct VariableNumber {
+    numbering: Numbering,
+    /// `CheckMethodNames: false`.
+    skip_method_names: bool,
+    /// `CheckSymbols: false`.
+    skip_symbols: bool,
+    /// `AllowedIdentifiers`; `None` is RuboCop's list.
+    allowed_identifiers: Option<Vec<String>>,
+    allowed_patterns: Vec<Regex>,
+}
 impl Cop for VariableNumber {
     fn name(&self) -> &'static str {
         "Naming/VariableNumber"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: &[Setting] = &[
+            Setting {
+                name: "enforced_style",
+                kind: Kind::Choice(&["snake_case", "normalcase", "non_integer"]),
+            },
+            Setting {
+                name: "check_method_names",
+                kind: Kind::Flag,
+            },
+            Setting {
+                name: "check_symbols",
+                kind: Kind::Flag,
+            },
+            Setting {
+                name: "allowed_identifiers",
+                kind: Kind::Strings,
+            },
+            Setting {
+                name: "allowed_patterns",
+                kind: Kind::Patterns,
+            },
+        ];
+        SETTINGS
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(VariableNumber {
+            numbering: match values.choice("enforced_style") {
+                Some("snake_case") => Numbering::SnakeCase,
+                Some("non_integer") => Numbering::NonInteger,
+                Some(_) => Numbering::Normalcase,
+                None => self.numbering,
+            },
+            skip_method_names: values
+                .flag("check_method_names")
+                .map_or(self.skip_method_names, |check| !check),
+            skip_symbols: values
+                .flag("check_symbols")
+                .map_or(self.skip_symbols, |check| !check),
+            allowed_identifiers: values
+                .strings("allowed_identifiers")
+                .map(<[String]>::to_vec)
+                .or_else(|| self.allowed_identifiers.clone()),
+            allowed_patterns: values
+                .patterns("allowed_patterns")
+                .map_or_else(|| self.allowed_patterns.clone(), <[Regex]>::to_vec),
+        }))
     }
 
     fn check_node<'pr>(
@@ -21,6 +96,9 @@ impl Cop for VariableNumber {
     ) {
         let symbol = node.as_symbol_node();
         let (name, offset, kind, end) = if let Some(def) = node.as_def_node() {
+            if self.skip_method_names {
+                return;
+            }
             (
                 def.name().as_slice(),
                 def.name_loc().start_offset(),
@@ -28,6 +106,9 @@ impl Cop for VariableNumber {
                 def.name_loc().end_offset(),
             )
         } else if let Some(sym) = symbol.as_ref() {
+            if self.skip_symbols {
+                return;
+            }
             // Standalone physically split symbols are dsym in the reference;
             // quoted hash labels remain sym, as do percent-array elements.
             if sym
@@ -63,16 +144,22 @@ impl Cop for VariableNumber {
             return;
         };
         // AllowedIdentifiers deletes every @/$, including inside symbols.
-        if normalcase(
-            name,
-            file,
-            symbol.as_ref().is_some_and(|s| s.is_forced_utf8_encoding()),
-        ) || ALLOWED.iter().any(|allowed| {
-            name.iter()
-                .copied()
-                .filter(|b| !matches!(b, b'@' | b'$'))
-                .eq(allowed.iter().copied())
-        }) {
+        let bare = || name.iter().copied().filter(|b| !matches!(b, b'@' | b'$'));
+        let allowed = match &self.allowed_identifiers {
+            None => ALLOWED
+                .iter()
+                .any(|allowed| bare().eq(allowed.iter().copied())),
+            Some(list) => list.iter().any(|allowed| bare().eq(allowed.bytes())),
+        };
+        if allowed
+            || valid(
+                self.numbering,
+                name,
+                file,
+                symbol.as_ref().is_some_and(|s| s.is_forced_utf8_encoding()),
+            )
+            || self.allowed_patterns.iter().any(|p| p.is_match(name))
+        {
             return;
         }
         if node
@@ -87,7 +174,14 @@ impl Cop for VariableNumber {
             correction: None,
             cop: self.name(),
             severity: self.severity(),
-            message: format!("Use normalcase for {kind} numbers."),
+            message: format!(
+                "Use {} for {kind} numbers.",
+                match self.numbering {
+                    Numbering::Normalcase => "normalcase",
+                    Numbering::SnakeCase => "snake_case",
+                    Numbering::NonInteger => "non_integer",
+                }
+            ),
             line,
             end_line: file.line_of(end.saturating_sub(1).max(offset)),
             col,
@@ -107,29 +201,46 @@ const ALLOWED: [&[u8]; 9] = [
     b"x86_64",
 ];
 
-// Port of ConfigurableNumbering's normalcase regexp. Only a trailing ASCII
-// digit run preceded by '_' is forbidden; integer and implicit-param names pass.
-fn normalcase(name: &[u8], file: &SourceFile, forced_utf8: bool) -> bool {
+// Port of ConfigurableNumbering's regexps. A name that ends in a non-digit or
+// is all digits passes each; otherwise the trailing ASCII digit run must
+// follow an underscore (snake_case), must not (normalcase), or must not exist
+// (non_integer); an implicit parameter (`_1`) passes normalcase and
+// non_integer.
+fn valid(style: Numbering, name: &[u8], file: &SourceFile, forced_utf8: bool) -> bool {
     let start = name
         .iter()
         .rposition(|b| !b.is_ascii_digit())
         .map_or(0, |i| i + 1);
-    if start == name.len() || start == 0 || name[start - 1] != b'_' || start == 1 {
+    if start == name.len() || start == 0 {
         return true;
     }
+    let under = name[start - 1] == b'_' && underscore_character(name, start - 1, file, forced_utf8);
+    match style {
+        Numbering::Normalcase => !under || start == 1,
+        Numbering::SnakeCase => under,
+        Numbering::NonInteger => under && start == 1,
+    }
+}
+
+/// Whether the `_` byte at `underscore` is a character of its own.
+fn underscore_character(
+    name: &[u8],
+    underscore: usize,
+    file: &SourceFile,
+    forced_utf8: bool,
+) -> bool {
     // Unicode escapes force decoded symbol values to UTF-8 independently of
     // the source encoding. In UTF-8, ASCII '_' is always a character boundary.
     if forced_utf8 {
-        return false;
+        return true;
     }
     // Otherwise decoded symbols retain the source encoding. An ASCII-looking
     // trailing byte (e.g. Shift_JIS ダ = 83 5f) is not an underscore.
-    let underscore = start - 1;
     let mut offset = 0;
     while offset < underscore {
         offset += file.encoded_character_width(&name[offset..]).max(1);
     }
-    offset != underscore
+    offset == underscore
 }
 
 /// Syntactic writes, not reads/pattern bindings. No binding-flow analysis or
@@ -181,6 +292,7 @@ fn assignment_name<'pr>(node: &Node<'pr>, cx: &NodeContext<'_, 'pr>) -> Option<(
 mod tests {
     //! Ported from RuboCop's naming/variable_number_spec.rb (MIT License,
     //! Copyright (c) 2012-26 Bozhidar Batsov), normalcase fixed defaults.
+    use super::{Numbering, VariableNumber};
     use crate::pipeline::lint_str;
     fn found(source: &str) -> Vec<(u32, u32, String)> {
         assert_eq!(
@@ -339,7 +451,7 @@ mod tests {
                     assert_eq!(parsed.errors().count(), 0);
                     let mut found = Vec::new();
                     run_cops_with_corrections(
-                        &[&super::VariableNumber],
+                        &[&super::VariableNumber::default()],
                         &parsed,
                         &file,
                         &mut found,
@@ -430,5 +542,39 @@ mod tests {
         }
         assert_eq!(found("a_1 = 1; a_1").len(), 1);
         assert_eq!(found("alias foo_1 bar_1").len(), 2);
+    }
+
+    #[test]
+    fn numbering_styles_and_lists() {
+        let found = |cop: &VariableNumber, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        let snake = VariableNumber {
+            numbering: Numbering::SnakeCase,
+            ..VariableNumber::default()
+        };
+        assert!(found(&snake, "a_1 = 1\n").is_empty());
+        assert_eq!(
+            found(&snake, "a1 = 1\n"),
+            ["Use snake_case for variable numbers."]
+        );
+        let none = VariableNumber {
+            numbering: Numbering::NonInteger,
+            ..VariableNumber::default()
+        };
+        assert_eq!(found(&none, "a_1 = 1\na1 = 2\n").len(), 2);
+        assert!(found(&none, "_1 = 1\n").is_empty());
+        let unchecked = VariableNumber {
+            skip_method_names: true,
+            skip_symbols: true,
+            allowed_identifiers: Some(vec!["v_1".into()]),
+            allowed_patterns: vec![regex::bytes::Regex::new("^x_").unwrap()],
+            ..VariableNumber::default()
+        };
+        assert!(found(&unchecked, "def f_1; end\n:s_1\nv_1 = 1\nx_2 = 1\n").is_empty());
+        assert_eq!(found(&unchecked, "y_3 = 1\n").len(), 1);
     }
 }

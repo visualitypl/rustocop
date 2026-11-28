@@ -586,7 +586,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case registers an offense for normal case numbering in symbol",
       "source": ":sym1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -595,7 +595,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case does not register an offense for snake case numbering in symbol",
       "source": ":sym_1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -604,7 +604,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case registers an offense for normal case numbering in method parameter",
       "source": "def method(arg1); end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -613,7 +613,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case registers an offense for normal case numbering in method camel case parameter",
       "source": "def method(funnyArg1); end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -622,7 +622,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case registers an offense for normal case numbering in method name",
       "source": "def method1; end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -631,7 +631,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case registers an offense for normal case numbering in a global variable name",
       "source": "$arg1 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -640,7 +640,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense registers an offense for local1 in snake_case",
       "source": "local1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -649,7 +649,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense registers an offense for @local1 in snake_case",
       "source": "@local1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -658,7 +658,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense registers an offense for @@local1 in snake_case",
       "source": "@@local1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -667,7 +667,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense registers an offense for camelCase1 in snake_case",
       "source": "camelCase1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -676,7 +676,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense registers an offense for @camelCase1 in snake_case",
       "source": "@camelCase1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -685,7 +685,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense registers an offense for _unused1 in snake_case",
       "source": "_unused1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -694,7 +694,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense registers an offense for aB1 in snake_case",
       "source": "aB1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -703,7 +703,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like offense_array registers an offense for [\"a1\", \"a_2\"] in snake_case",
       "source": "a1 = 1\na_2 = 1",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -803,7 +803,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like accepts integer symbols accepts integer symbol",
       "source": ":\"42\"",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -812,7 +812,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like accepts integer symbols accepts integer symbol array literal",
       "source": "%i[1 2 3]",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -821,7 +821,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for snake_case behaves like accepts empty symbol accepts an empty symbol hash key",
       "source": "x = { \"\": [] }\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\""
+        "Naming/VariableNumber enforced_style=\"snake_case\""
       ]
     },
     {
@@ -935,7 +935,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for snake case numbering in symbol",
       "source": ":sym_1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -944,7 +944,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for normal case numbering in symbol",
       "source": ":sym1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -953,7 +953,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for snake case numbering in method parameter",
       "source": "def method(arg_1); end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -962,7 +962,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for normal case numbering in method parameter",
       "source": "def method(arg1); end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -971,7 +971,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for snake case numbering in method camel case parameter",
       "source": "def method(myArg_1); end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -980,7 +980,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for normal case numbering in method camel case parameter",
       "source": "def method(myArg1); end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -989,7 +989,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for snake case numbering in method name",
       "source": "def method_1; end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -998,7 +998,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer registers an offense for normal case numbering in method name",
       "source": "def method1; end\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1007,7 +1007,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for local_1 in non_integer",
       "source": "local_1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1016,7 +1016,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for local1 in non_integer",
       "source": "local1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1025,7 +1025,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for @local_1 in non_integer",
       "source": "@local_1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1034,7 +1034,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for @local1 in non_integer",
       "source": "@local1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1043,7 +1043,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for myAttribute_1 in non_integer",
       "source": "myAttribute_1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1052,7 +1052,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for myAttribute1 in non_integer",
       "source": "myAttribute1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1061,7 +1061,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for @myAttribute_1 in non_integer",
       "source": "@myAttribute_1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1070,7 +1070,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for @myAttribute1 in non_integer",
       "source": "@myAttribute1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1079,7 +1079,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for _myLocal_1 in non_integer",
       "source": "_myLocal_1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1088,7 +1088,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense registers an offense for _myLocal1 in non_integer",
       "source": "_myLocal1 = 1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1097,7 +1097,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like offense_array registers an offense for [\"a_1\", \"aone\"] in non_integer",
       "source": "a_1 = 1\naone = 1",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1183,7 +1183,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like accepts integer symbols accepts integer symbol",
       "source": ":\"42\"",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1192,7 +1192,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like accepts integer symbols accepts integer symbol array literal",
       "source": "%i[1 2 3]",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1201,7 +1201,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when configured for non integer behaves like accepts empty symbol accepts an empty symbol hash key",
       "source": "x = { \"\": [] }\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"non_integer\""
+        "Naming/VariableNumber enforced_style=\"non_integer\""
       ]
     },
     {
@@ -1210,7 +1210,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when CheckMethodNames is false does not register an offense for snake case numbering in method name",
       "source": "def method_1; end",
       "reason": [
-        "Naming/VariableNumber CheckMethodNames=false"
+        "Naming/VariableNumber check_method_names=false"
       ]
     },
     {
@@ -1219,7 +1219,7 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when CheckSymbols is false does not register an offense for snake case numbering in symbol",
       "source": ":sym_1",
       "reason": [
-        "Naming/VariableNumber CheckSymbols=false"
+        "Naming/VariableNumber check_symbols=false"
       ]
     },
     {
@@ -1228,8 +1228,8 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedIdentifiers is set does not register an offense for a local variable name that is allowed",
       "source": "capture3 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[\"capture3\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[\"capture3\"]"
       ]
     },
     {
@@ -1238,8 +1238,8 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedIdentifiers is set does not register an offense for an instance variable name that is allowed",
       "source": "@capture3 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[\"capture3\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[\"capture3\"]"
       ]
     },
     {
@@ -1248,8 +1248,8 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedIdentifiers is set does not register an offense for a class variable name that is allowed",
       "source": "@@capture3 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[\"capture3\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[\"capture3\"]"
       ]
     },
     {
@@ -1258,8 +1258,8 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedIdentifiers is set does not register an offense for a global variable name that is allowed",
       "source": "$capture3 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[\"capture3\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[\"capture3\"]"
       ]
     },
     {
@@ -1268,8 +1268,8 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedIdentifiers is set does not register an offense for a method name that is allowed",
       "source": "def capture3\nend\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[\"capture3\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[\"capture3\"]"
       ]
     },
     {
@@ -1278,8 +1278,8 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedIdentifiers is set does not register an offense for a symbol that is allowed",
       "source": ":capture3",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[\"capture3\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[\"capture3\"]"
       ]
     },
     {
@@ -1288,9 +1288,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set registers an offense for a local variable name that does not match an allowed pattern",
       "source": "foo_a1 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1299,9 +1299,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set does not register an offense for a local variable name that matches an allowed pattern",
       "source": "foo_v1 = :foo\nfoo_allow_me_a1 = :allowed\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1310,9 +1310,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set registers an offense for an instance variable name that does not match an allowed pattern",
       "source": "@foo_a1 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1321,9 +1321,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set does not register an offense for an instance variable name that matches an allowed pattern",
       "source": "@foo_v1 = :foo\n@foo_allow_me_a1 = :allowed\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1332,9 +1332,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set registers an offense for a class variable name that does not match an allowed pattern",
       "source": "@@foo_a1 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1343,9 +1343,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set does not register an offense for a class variable name that matches an allowed pattern",
       "source": "@@foo_v1 = :foo\n@@foo_allow_me_a1 = :allowed\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1354,9 +1354,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set registers an offense for a global variable name that does not match an allowed pattern",
       "source": "$foo_a1 = :foo\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1365,9 +1365,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set does not register an offense for a global variable name that matches an allowed pattern",
       "source": "$foo_v1 = :foo\n$foo_allow_me_a1 = :allowed\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1376,9 +1376,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set registers an offense for a method name that does not match an allowed pattern",
       "source": "def foo_a1\nend\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1387,9 +1387,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set does not register an offense for a method name that matches an allowed pattern",
       "source": "def foo_v1\nend\n\ndef foo_allow_me_a1\nend\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1398,9 +1398,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set registers an offense for a symbol that does not match an allowed pattern",
       "source": ":foo_a1\n",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1409,9 +1409,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set does not register an offense for a symbol that matches an allowed pattern",
       "source": ":foo_v1",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     },
     {
@@ -1420,9 +1420,9 @@
       "description": "RuboCop::Cop::Naming::VariableNumber when AllowedPatterns is set does not register an offense for a symbol that matches an allowed pattern",
       "source": ":foo_allow_me_a1",
       "reason": [
-        "Naming/VariableNumber EnforcedStyle=\"snake_case\"",
-        "Naming/VariableNumber AllowedIdentifiers=[]",
-        "Naming/VariableNumber AllowedPatterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
+        "Naming/VariableNumber enforced_style=\"snake_case\"",
+        "Naming/VariableNumber allowed_identifiers=[]",
+        "Naming/VariableNumber allowed_patterns=[\"_v\\\\d+\\\\z\", \"allow_me\"]"
       ]
     }
   ]

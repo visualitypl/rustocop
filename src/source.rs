@@ -3052,7 +3052,13 @@ mod tests {
         let ordinary = SourceFile::new("x.rb".into(), b"def self.foo1; end\n".to_vec());
         let parsed = crate::parser::parse(&ordinary.bytes);
         let mut found = Vec::new();
-        run_cops_with_corrections(&[&VariableNumber], &parsed, &ordinary, &mut found, false);
+        run_cops_with_corrections(
+            &[&VariableNumber::default()],
+            &parsed,
+            &ordinary,
+            &mut found,
+            false,
+        );
         assert!(
             crate::cops::naming::class_emitters::CLASS_EMITTER_SIBLINGS
                 .peek(&ordinary)
@@ -3071,12 +3077,24 @@ mod tests {
                 .peek(&file)
                 .is_none()
         );
-        run_cops_with_corrections(&[&VariableNumber], &parsed, &file, &mut found, false);
+        run_cops_with_corrections(
+            &[&VariableNumber::default()],
+            &parsed,
+            &file,
+            &mut found,
+            false,
+        );
         assert!(found.is_empty());
         let pointer = crate::cops::naming::class_emitters::CLASS_EMITTER_SIBLINGS
             .peek(&file)
             .unwrap() as *const _;
-        run_cops_with_corrections(&[&VariableNumber], &parsed, &file, &mut found, true);
+        run_cops_with_corrections(
+            &[&VariableNumber::default()],
+            &parsed,
+            &file,
+            &mut found,
+            true,
+        );
         assert!(found.is_empty());
         assert_eq!(
             crate::cops::naming::class_emitters::CLASS_EMITTER_SIBLINGS

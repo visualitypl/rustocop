@@ -161,6 +161,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `"no_space"` or `"compact"` (spaces, except between the braces of nested
   hashes: `{ a: { b: 1 }}`). With `"no_space"`, `Layout/SpaceAfterComma`
   accepts a comma right before `}`, as in RuboCop.
+- `Naming/MemoizedInstanceVariableName`:
+  `enforced_style_for_leading_underscores`, `"disallowed"` (the default),
+  `"required"` or `"optional"`: whether a memoized variable is `@_name`.
 - `Style/Alias`: `"prefer_alias"` (the default) or `"prefer_alias_method"`.
 - `Style/ClassAndModuleChildren`: `"nested"` (the default) or `"compact"`
   (`class Foo::Bar` instead of a class or module whose body is one class or
@@ -441,6 +444,15 @@ A list of strings, the same parameter of the cop in RuboCop.
   style: `allowed_methods` and `allowed_patterns` (none), the calls that may
   omit parentheses; `ignore_macros` (`true`) leaves macros alone, except
   `included_macros` and those matching `included_macro_patterns`.
+- `Naming/ClassAndModuleCamelCase`: `allowed_names` (`["module_parent"]`),
+  joined into one regular expression as in RuboCop and removed from a name
+  before it is checked for underscores.
+- `Naming/MethodName`: `allowed_patterns` (none), names never reported;
+  `forbidden_identifiers` (`__id__ __send__`) and `forbidden_patterns` (none),
+  names reported as forbidden.
+- `Naming/VariableNumber`: `enforced_style` (`"normalcase"`, `"snake_case"`
+  or `"non_integer"`), `check_method_names` and `check_symbols` (`true`),
+  `allowed_identifiers` (RuboCop's nine) and `allowed_patterns` (none).
 
 ### Tables of methods
 

@@ -1,22 +1,30 @@
 //! `Naming/ClassAndModuleCamelCase` — flags class and module names with an
 //! underscore in them.
 //!
-//! Matches RuboCop's semantics at its default `AllowedNames`
-//! (`module_parent`): the written name, namespace included (`Top::My_Class`,
-//! `module_parent::MyClass`), is checked after removing every
-//! `module_parent`, and the offense covers the whole name. Singleton classes
+//! Matches RuboCop's semantics with its `AllowedNames` (`allowed_names`,
+//! `module_parent` by default): the written name, namespace included
+//! (`Top::My_Class`, `module_parent::MyClass`), is checked after removing
+//! every match of the names joined as one regular expression, and the
+//! offense covers the whole name. Singleton classes
 //! (`class << obj`) are not checked.
 
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
 /// The `Naming/ClassAndModuleCamelCase` cop.
-pub struct ClassAndModuleCamelCase;
+#[derive(Default)]
+pub struct ClassAndModuleCamelCase {
+    /// Configured `AllowedNames`, joined as RuboCop's `/#{names.join('|')}/`.
+    allowed: Option<regex::bytes::Regex>,
+}
 
 /// RuboCop's default `AllowedNames`: removed from the name before checking.
 const ALLOWED_NAME: &[u8] = b"module_parent";
@@ -24,6 +32,29 @@ const ALLOWED_NAME: &[u8] = b"module_parent";
 impl Cop for ClassAndModuleCamelCase {
     fn name(&self) -> &'static str {
         "Naming/ClassAndModuleCamelCase"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOWED_NAMES: Setting = Setting {
+            name: "allowed_names",
+            kind: Kind::Strings,
+        };
+        &[ALLOWED_NAMES]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let allowed = match values.strings("allowed_names") {
+            Some(names) => {
+                let joined = names.join("|");
+                Some(
+                    regex::bytes::Regex::new(&joined)
+                        .or_else(|_| regex::bytes::Regex::new(&regex::escape(&joined)))
+                        .ok()?,
+                )
+            }
+            None => self.allowed.clone(),
+        };
+        Some(Box::new(ClassAndModuleCamelCase { allowed }))
     }
 
     fn check_node<'pr>(
@@ -41,7 +72,13 @@ impl Cop for ClassAndModuleCamelCase {
             return;
         };
         let location = constant_path.location();
-        if !has_disallowed_underscore(location.as_slice()) {
+        let disallowed = match &self.allowed {
+            None => has_disallowed_underscore(location.as_slice()),
+            Some(allowed) => allowed
+                .replace_all(location.as_slice(), &b""[..])
+                .contains(&b'_'),
+        };
+        if !disallowed {
             return;
         }
         let (line, col) = file.line_col(location.start_offset());
@@ -80,6 +117,7 @@ mod tests {
     //! (MIT License, Copyright (c) 2012-26 Bozhidar Batsov), for the default
     //! `AllowedNames`.
 
+    use super::ClassAndModuleCamelCase;
     use crate::pipeline::lint_str;
 
     const MESSAGE: &str = "Use CamelCase for classes and modules.";
@@ -152,5 +190,23 @@ mod tests {
         ] {
             assert!(found(source).is_empty(), "should not flag {source:?}");
         }
+    }
+
+    #[test]
+    fn allowed_names_are_a_regex_alternation() {
+        let cop = ClassAndModuleCamelCase {
+            allowed: Some(regex::bytes::Regex::new("Foo_|_v1").unwrap()),
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("class Foo_Bar; end\nmodule Api_v1; end\n"), 0);
+        assert_eq!(found("class module_parent::My_Class; end\n"), 1);
+        // No names: every underscore counts.
+        let none = ClassAndModuleCamelCase {
+            allowed: Some(regex::bytes::Regex::new("").unwrap()),
+        };
+        assert_eq!(
+            crate::pipeline::lint_str_with(&[&none], "class A_B; end\n").len(),
+            1
+        );
     }
 }

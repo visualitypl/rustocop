@@ -221,7 +221,7 @@ mod pinned_naming_tests {
         let mut failures = Vec::new();
         for row in &rows {
             let actual = crate::pipeline::lint_str_with(
-                &[&super::MemoizedInstanceVariableName],
+                &[&super::MemoizedInstanceVariableName::default()],
                 row["source"].as_str().unwrap(),
             );
             let positions: Vec<_> = actual.iter().map(|o| vec![o.line, o.col]).collect();
@@ -276,7 +276,7 @@ mod pinned_naming_tests {
             &[
                 &super::AsciiIdentifiers,
                 &super::BlockParameterName,
-                &super::VariableNumber,
+                &super::VariableNumber::default(),
             ],
             &source,
         );

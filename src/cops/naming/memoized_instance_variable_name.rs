@@ -1,16 +1,50 @@
-//! `Naming/MemoizedInstanceVariableName`: fixed disallowed leading underscores.
-//! Unsafe correction: renames the instance variable.
+//! `Naming/MemoizedInstanceVariableName`, with
+//! `enforced_style_for_leading_underscores` `disallowed` (the default),
+//! `required` or `optional`. Unsafe correction: renames the instance
+//! variable.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{Location, Node};
 
-pub struct MemoizedInstanceVariableName;
+/// `EnforcedStyleForLeadingUnderscores`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Underscores {
+    #[default]
+    Disallowed,
+    Required,
+    Optional,
+}
+
+#[derive(Default)]
+pub struct MemoizedInstanceVariableName {
+    underscores: Underscores,
+}
 impl Cop for MemoizedInstanceVariableName {
     fn name(&self) -> &'static str {
         "Naming/MemoizedInstanceVariableName"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style_for_leading_underscores",
+            kind: Kind::Choice(&["disallowed", "required", "optional"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(MemoizedInstanceVariableName {
+            underscores: match values.choice("enforced_style_for_leading_underscores") {
+                Some("required") => Underscores::Required,
+                Some("optional") => Underscores::Optional,
+                Some(_) => Underscores::Disallowed,
+                None => self.underscores,
+            },
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -32,7 +66,8 @@ impl Cop for MemoizedInstanceVariableName {
         let Some((method, body)) = definition(cx) else {
             return;
         };
-        let Some(suggestion) = suggestion(&method, write.name().as_slice()) else {
+        let Some(suggestion) = suggestion(&method, write.name().as_slice(), self.underscores)
+        else {
             return;
         };
         let body = unwrap_statements(body);
@@ -184,7 +219,7 @@ fn check_defined(
     {
         return;
     }
-    let Some(suggestion) = suggestion(&method, write.name().as_slice()) else {
+    let Some(suggestion) = suggestion(&method, write.name().as_slice(), cop.underscores) else {
         return;
     };
     for loc in [variable.location(), value.location(), write.name_loc()] {
@@ -385,7 +420,9 @@ fn equivalent(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
     cache.0[&key(a)] == cache.0[&key(b)]
 }
 
-fn suggestion(method: &MethodName, variable: &[u8]) -> Option<String> {
+/// `matches?` and `suggested_var`: `None` when the variable is one of the
+/// style's candidates for the method.
+fn suggestion(method: &MethodName, variable: &[u8], style: Underscores) -> Option<String> {
     if method.is_symbol
         && matches!(
             method.bytes.as_slice(),
@@ -408,10 +445,26 @@ fn suggestion(method: &MethodName, variable: &[u8]) -> Option<String> {
         return None;
     }
     let variable = variable.strip_prefix(b"@").unwrap_or(variable);
-    if variable == name || variable == name.strip_prefix(b"_").unwrap_or(&name) {
+    let no_underscore = name.strip_prefix(b"_").unwrap_or(&name);
+    let with_underscore = [b"_".as_slice(), &name].concat();
+    let matches = match style {
+        Underscores::Required => {
+            variable == with_underscore || (name.starts_with(b"_") && variable == name)
+        }
+        Underscores::Disallowed => variable == name || variable == no_underscore,
+        Underscores::Optional => {
+            variable == name || variable == with_underscore || variable == no_underscore
+        }
+    };
+    if matches {
         return None;
     }
-    Some(String::from_utf8(name).unwrap())
+    let name = String::from_utf8(name).unwrap();
+    Some(if style == Underscores::Required {
+        format!("_{name}")
+    } else {
+        name
+    })
 }
 
 fn report(
@@ -431,11 +484,18 @@ fn report(
         }),
         cop: cop.name(),
         severity: cop.severity(),
-        message: format!(
-            "Memoized variable `{}` does not match method name `{}`. Use `@{suggestion}` instead.",
-            String::from_utf8_lossy(loc.as_slice()),
-            String::from_utf8_lossy(&method.bytes)
-        ),
+        message: if cop.underscores == Underscores::Required && !loc.as_slice().starts_with(b"@_") {
+            format!(
+                "Memoized variable `{}` does not start with `_`. Use `@{suggestion}` instead.",
+                String::from_utf8_lossy(loc.as_slice()),
+            )
+        } else {
+            format!(
+                "Memoized variable `{}` does not match method name `{}`. Use `@{suggestion}` instead.",
+                String::from_utf8_lossy(loc.as_slice()),
+                String::from_utf8_lossy(&method.bytes)
+            )
+        },
         line,
         col,
         end_line: file.line_of(loc.end_offset().saturating_sub(1)),
@@ -528,7 +588,12 @@ mod tests {
         let file = SourceFile::new("x.rb".into(), source.into_bytes());
         let parse = crate::parser::parse(&file.bytes);
         let mut found = Vec::new();
-        crate::cops::run_cops(&[&MemoizedInstanceVariableName], &parse, &file, &mut found);
+        crate::cops::run_cops(
+            &[&MemoizedInstanceVariableName::default()],
+            &parse,
+            &file,
+            &mut found,
+        );
         assert_eq!(found.len(), 2000);
         assert!(
             file.memoized_name_fingerprints()
@@ -546,14 +611,24 @@ mod tests {
         let file = SourceFile::new("x.rb".into(), source.into_bytes());
         let parse = crate::parser::parse(&file.bytes);
         found.clear();
-        crate::cops::run_cops(&[&MemoizedInstanceVariableName], &parse, &file, &mut found);
+        crate::cops::run_cops(
+            &[&MemoizedInstanceVariableName::default()],
+            &parse,
+            &file,
+            &mut found,
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(
             file.memoized_name_fingerprints().lock().unwrap().0.len(),
             2001
         );
         found.clear();
-        crate::cops::run_cops(&[&MemoizedInstanceVariableName], &parse, &file, &mut found);
+        crate::cops::run_cops(
+            &[&MemoizedInstanceVariableName::default()],
+            &parse,
+            &file,
+            &mut found,
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(
             file.memoized_name_fingerprints().lock().unwrap().0.len(),
@@ -583,5 +658,26 @@ mod tests {
             "Memoized variable `@my_var` does not match method name `x`. Use `@x` instead."
         );
         assert!(found[0].correction.is_none());
+    }
+
+    #[test]
+    fn leading_underscore_styles() {
+        let found = |underscores, source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&MemoizedInstanceVariableName { underscores }], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        let plain = "def x\n  @x ||= 1\nend\n";
+        let underscored = "def x\n  @_x ||= 1\nend\n";
+        assert!(found(Underscores::Disallowed, plain).is_empty());
+        assert!(found(Underscores::Disallowed, underscored).len() == 1);
+        assert_eq!(
+            found(Underscores::Required, plain),
+            ["Memoized variable `@x` does not start with `_`. Use `@_x` instead."]
+        );
+        assert!(found(Underscores::Required, underscored).is_empty());
+        assert!(found(Underscores::Optional, plain).is_empty());
+        assert!(found(Underscores::Optional, underscored).is_empty());
     }
 }
