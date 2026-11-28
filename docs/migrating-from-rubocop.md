@@ -75,20 +75,13 @@ The import carries over:
   `disabled`;
 - `Exclude` of a cop;
 - `Include` of a cop, when every entry is a relative glob;
-- `Max` of `Layout/LineLength` and of a Metrics cop, when it is a whole
-  number;
-- `EnforcedStyle` of `Style/StringLiterals`,
-  `Style/StringLiteralsInInterpolation`, `Style/QuotedSymbols`,
-  `Style/HashSyntax`, `Layout/CaseIndentation` and
-  `Layout/SpaceInsideArrayLiteralBrackets`;
-- `EnforcedStyleAlignWith` of `Layout/EndAlignment`,
-  `EnforcedStyleForEmptyBrackets` of `Layout/SpaceInsideArrayLiteralBrackets`
-  and `EnforcedStyleForEmptyBraces` of `Layout/SpaceInsideBlockBraces`;
-- `AllowMultipleReturnValues` of `Style/RedundantReturn` and
-  `AllowAsExpressionSeparator` of `Style/Semicolon`;
-- `AllowedPatterns` of `Layout/LineLength`. A pattern is a Ruby regexp, and
-  the import keeps the ones that Rust's `regex` crate reads too. It lists the
-  others, such as a pattern with a lookbehind.
+- every parameter of a cop that rustocop has as a
+  [setting](configuration.md#settings), under its name in snake case
+  (`EnforcedStyle` is `enforced_style`), when the value is one the setting
+  takes: a style or list of styles, a number, `true` or `false`, a list of
+  names, a table, or regexps. Rust's `regex` crate reads a Ruby regexp too
+  unless it uses lookaround, an atomic group or a backreference; the import
+  lists the patterns it cannot read.
 
 RuboCop's default for string literals is single quotes and rustocop's is
 double quotes. A config that names no quote style means RuboCop's default, so
@@ -97,12 +90,12 @@ In the same way, a config without `NewCops` runs no pending cop in RuboCop, so
 the import writes `new_cops = "disable"`. It does neither when the config
 inherits from a gem or a URL, because it cannot read what those say.
 
-It lists everything else: other style parameters, cops that rustocop does not
-have, `require`, `plugins`, `inherit_gem`, an `inherit_from` URL, and
-`Exclude` entries that are absolute paths or regexps. A setting in
-`.rubocop.yml` replaces the same setting of an inherited file, as in RuboCop;
-`inherit_mode` with `merge: [Exclude]` at the top of a file joins the
-`Exclude` lists.
+It lists everything else: parameters that rustocop has no setting for, cops
+that rustocop does not have, `require`, `plugins`, `inherit_gem`, an
+`inherit_from` URL, and `Exclude` entries that are absolute paths or regexps.
+A setting in `.rubocop.yml` replaces the same setting of an inherited file,
+as in RuboCop; `inherit_mode` with `merge: [Exclude]` at the top of a file
+joins the `Exclude` lists.
 
 The import never changes an existing config: when a `rustocop.toml` already
 exists, it stops with an error.
