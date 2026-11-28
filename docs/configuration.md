@@ -348,6 +348,9 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   several lines.
 - `Style/SoleNestedConditional`: `allow_modifier` (`false`) accepts a nested
   conditional when either level is a modifier `if` or `unless`.
+- `Style/TernaryParentheses`: `allow_safe_assignment` (`true`) accepts
+  `(a = b) ? c : d`; without it, such a condition is reported in every style
+  and not corrected.
 
 ### `enforced_shorthand_syntax`
 

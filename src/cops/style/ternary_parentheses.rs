@@ -22,6 +22,8 @@ enum Style {
 #[derive(Default)]
 pub struct TernaryParentheses {
     style: Style,
+    /// `AllowSafeAssignment: false`.
+    no_safe_assignment: bool,
 }
 impl Cop for TernaryParentheses {
     fn name(&self) -> &'static str {
@@ -36,7 +38,11 @@ impl Cop for TernaryParentheses {
                 "require_parentheses_when_complex",
             ]),
         };
-        &[ENFORCED_STYLE]
+        const ALLOW_SAFE_ASSIGNMENT: Setting = Setting {
+            name: "allow_safe_assignment",
+            kind: settings::Kind::Flag,
+        };
+        &[ENFORCED_STYLE, ALLOW_SAFE_ASSIGNMENT]
     }
     fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
         let style = match values.choice("enforced_style") {
@@ -45,7 +51,12 @@ impl Cop for TernaryParentheses {
             Some(_) => Style::NoParentheses,
             None => self.style,
         };
-        Some(Box::new(TernaryParentheses { style }))
+        Some(Box::new(TernaryParentheses {
+            style,
+            no_safe_assignment: values
+                .flag("allow_safe_assignment")
+                .map_or(self.no_safe_assignment, |allow| !allow),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -83,15 +94,23 @@ impl Cop for TernaryParentheses {
                     .as_unless_node()
                     .is_some_and(|n| n.end_keyword_loc().is_none())
                 || first.as_match_predicate_node().is_some()
-                || (body.as_ref().is_some_and(|b| b.body().len() == 1) && safe_assignment(first))
         }) {
             return;
         }
-        let offense = match self.style {
-            Style::NoParentheses => parens.is_some(),
-            Style::Parentheses => parens.is_none(),
-            Style::ParenthesesWhenComplex => complex_condition(&condition) == parens.is_none(),
-        };
+        // `safe_assignment?`: reported only when not allowed, and never
+        // corrected.
+        let safe = first.as_ref().is_some_and(|first| {
+            body.as_ref().is_some_and(|b| b.body().len() == 1) && safe_assignment(first)
+        });
+        if safe && !self.no_safe_assignment {
+            return;
+        }
+        let offense = safe
+            || match self.style {
+                Style::NoParentheses => parens.is_some(),
+                Style::Parentheses => parens.is_none(),
+                Style::ParenthesesWhenComplex => complex_condition(&condition) == parens.is_none(),
+            };
         if !offense {
             return;
         }
@@ -105,8 +124,7 @@ impl Cop for TernaryParentheses {
                 "Use parentheses for ternary expressions with complex conditions."
             }
         };
-        let correction = cx
-            .corrections_requested()
+        let correction = (cx.corrections_requested() && !safe)
             .then(|| {
                 if parens.is_none() {
                     // `corrector.wrap(condition, '(', ')')`
@@ -676,10 +694,16 @@ mod tests {
     #[test]
     fn styles_that_require_parentheses() {
         let found = |style: Style, source: &str| {
-            crate::pipeline::lint_str_with(&[&TernaryParentheses { style }], source)
-                .into_iter()
-                .map(|o| (o.line, o.col, o.message))
-                .collect::<Vec<_>>()
+            crate::pipeline::lint_str_with(
+                &[&TernaryParentheses {
+                    style,
+                    ..TernaryParentheses::default()
+                }],
+                source,
+            )
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect::<Vec<_>>()
         };
         let require = Style::Parentheses;
         assert_eq!(
@@ -689,7 +713,10 @@ mod tests {
         assert!(found(require, "x = (a) ? b : c\n").is_empty());
         assert!(found(require, "x = (a = b) ? a : c\n").is_empty());
         assert_correction(
-            &TernaryParentheses { style: require },
+            &TernaryParentheses {
+                style: require,
+                ..TernaryParentheses::default()
+            },
             "x = a && b ? c : d\n",
             "x = (a && b) ? c : d\n",
         );
@@ -732,13 +759,19 @@ mod tests {
             assert_eq!(found(complex, source).len(), 1, "{source}");
         }
         assert_correction(
-            &TernaryParentheses { style: complex },
+            &TernaryParentheses {
+                style: complex,
+                ..TernaryParentheses::default()
+            },
             "x = (a.b) ? c : d\n",
             "x = a.b ? c : d\n",
         );
         // RuboCop's `yield` examples, which are only valid in a method.
         assert_correction(
-            &TernaryParentheses { style: require },
+            &TernaryParentheses {
+                style: require,
+                ..TernaryParentheses::default()
+            },
             "def f\n  foo = yield ? a : b\nend\n",
             "def f\n  foo = (yield) ? a : b\nend\n",
         );
@@ -751,9 +784,31 @@ mod tests {
             )]
         );
         assert_correction(
-            &TernaryParentheses { style: complex },
+            &TernaryParentheses {
+                style: complex,
+                ..TernaryParentheses::default()
+            },
             "def f\n  foo = (yield) ? a : b\nend\n",
             "def f\n  foo = yield ? a : b\nend\n",
+        );
+    }
+
+    #[test]
+    fn safe_assignment_can_be_disallowed() {
+        let cop = TernaryParentheses {
+            no_safe_assignment: true,
+            ..TernaryParentheses::default()
+        };
+        let found = crate::cops::testing::correction_offenses(&cop, "foo = (bar = baz) ? a : b\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].message, "Omit parentheses for ternary conditions.");
+        assert!(found[0].correction.is_none());
+        assert!(
+            crate::pipeline::lint_str_with(
+                &[&TernaryParentheses::default()],
+                "foo = (bar = baz) ? a : b\n"
+            )
+            .is_empty()
         );
     }
 }
