@@ -17,6 +17,7 @@ fn main() {
                 Kind::Choice(choices) => format!("choice\t{}", choices.join(",")),
                 Kind::Choices(choices) => format!("choices\t{}", choices.join(",")),
                 Kind::Patterns => "patterns".to_owned(),
+                Kind::Pattern => "pattern".to_owned(),
                 Kind::Flag => "flag".to_owned(),
                 Kind::Delimiters(keys) => format!("delimiters\t{}", keys.join(",")),
                 Kind::Strings => "strings".to_owned(),

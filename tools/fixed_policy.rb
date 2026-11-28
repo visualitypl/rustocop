@@ -69,6 +69,7 @@ module FixedPolicy
       when "patterns"
         patterns = Array(value).map { |pattern| rust_regex(pattern) }
         patterns unless patterns.include?(nil)
+      when "pattern" then rust_regex(value) if value.is_a?(Regexp) || value.is_a?(String)
       end
     end
 
@@ -83,6 +84,8 @@ module FixedPolicy
       return if source.match?(/\(\?<?[=!]|\(\?>|\\[1-9]|\\k</)
 
       prefix = { Regexp::IGNORECASE => "(?i)", Regexp::EXTENDED => "(?x)", Regexp::MULTILINE => "(?s)" }
+      # Ruby's `\p{Word}` is the `regex` crate's Unicode `\w`.
+      source = source.gsub(/\\([pP])\{[Ww]ord\}/) { $1 == 'p' ? '\\w' : '\\W' }
       prefix.select { |flag, _| flags.anybits?(flag) }.values.join + source
     end
   end

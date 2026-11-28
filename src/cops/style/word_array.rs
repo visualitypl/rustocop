@@ -1,5 +1,7 @@
 //! `Style/WordArray`, with `EnforcedStyle` `percent` (the default) or
-//! `brackets`, and `MinSize` (2). `WordRegex` is fixed at its default.
+//! `brackets`, `MinSize` (2) and `WordRegex` (`word_regex`), whose default,
+//! `\A(?:\w|\w-\w|\n|\t)+\z` (Ruby's `\p{Word}` is `\w`), keeps Ruby's own
+//! word characters.
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -8,18 +10,33 @@ use crate::{
     offense::{Correction, Offense},
     source::SourceFile,
 };
+use regex::bytes::Regex;
 use ruby_prism::{ArrayNode, Node, StringNode};
 pub struct WordArray {
     brackets: bool,
     min_size: usize,
+    /// A `WordRegex` other than the default.
+    word_regex: Option<Regex>,
 }
 impl Default for WordArray {
     fn default() -> Self {
         WordArray {
             brackets: false,
             min_size: 2,
+            word_regex: None,
         }
     }
+}
+/// RuboCop's default `WordRegex`, in the `regex` crate's syntax.
+const DEFAULT_WORD_REGEX: &str = r"\A(?:\w|\w-\w|\n|\t)+\z";
+/// What a string must be to be a word.
+#[derive(Clone, Copy)]
+enum Words<'a> {
+    /// Anything without a space (a percent array's elements).
+    Any,
+    /// The default `WordRegex`, with Ruby's word characters.
+    Default,
+    Custom(&'a Regex),
 }
 impl Cop for WordArray {
     fn name(&self) -> &'static str {
@@ -34,7 +51,11 @@ impl Cop for WordArray {
             name: "min_size",
             kind: settings::Kind::Size,
         };
-        &[ENFORCED_STYLE, MIN_SIZE]
+        const WORD_REGEX: Setting = Setting {
+            name: "word_regex",
+            kind: settings::Kind::Pattern,
+        };
+        &[ENFORCED_STYLE, MIN_SIZE, WORD_REGEX]
     }
     fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
         Some(Box::new(WordArray {
@@ -42,6 +63,11 @@ impl Cop for WordArray {
                 .choice("enforced_style")
                 .map_or(self.brackets, |style| style == "brackets"),
             min_size: values.count("min_size").unwrap_or(self.min_size),
+            word_regex: match values.pattern("word_regex") {
+                Some(regex) if regex.as_str() == DEFAULT_WORD_REGEX => None,
+                Some(regex) => Some(regex.clone()),
+                None => self.word_regex.clone(),
+            },
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -71,7 +97,7 @@ impl Cop for WordArray {
                     .is_some_and(|l| l.as_slice().starts_with(b"%w"));
                 row.elements()
                     .iter()
-                    .any(|s| complex(&s, file, true, lower))
+                    .any(|s| complex(&s, file, self.words(), lower))
             })
         {
             file.word_array_matrices()
@@ -88,7 +114,7 @@ impl Cop for WordArray {
                 && !array
                     .elements()
                     .iter()
-                    .any(|s| complex(&s, file, false, open.as_slice().starts_with(b"%w")))
+                    .any(|s| complex(&s, file, Words::Any, open.as_slice().starts_with(b"%w")))
             {
                 return;
             }
@@ -101,7 +127,7 @@ impl Cop for WordArray {
                         !reference_static(&s, file, false)
                             || s.opening_loc()
                                 .is_some_and(|l| l.as_slice().starts_with(b"<<"))
-                    }) || complex(&n, file, true, false)
+                    }) || complex(&n, file, self.words(), false)
                 })
             {
                 return;
@@ -128,7 +154,7 @@ impl Cop for WordArray {
         let replacement = if percent {
             brackets(&array, file)
         } else if cx.corrections_requested() {
-            words(&array)
+            words(&array, file)
         } else {
             None
         };
@@ -186,7 +212,14 @@ pub(super) fn ambiguous_context(cx: &NodeContext<'_, '_>) -> bool {
         c.opening_loc().is_none() && c.block().is_some_and(|b| b.as_block_node().is_some())
     })
 }
-fn complex(node: &Node<'_>, file: &SourceFile, word: bool, lower: bool) -> bool {
+impl WordArray {
+    fn words(&self) -> Words<'_> {
+        self.word_regex
+            .as_ref()
+            .map_or(Words::Default, Words::Custom)
+    }
+}
+fn complex(node: &Node<'_>, file: &SourceFile, words: Words<'_>, lower: bool) -> bool {
     let Some(s) = node.as_string_node() else {
         return false;
     };
@@ -205,8 +238,10 @@ fn complex(node: &Node<'_>, file: &SourceFile, word: bool, lower: bool) -> bool 
     if text.contains(' ') {
         return true;
     }
-    if !word {
-        return false;
+    match words {
+        Words::Any => return false,
+        Words::Custom(regex) => return !regex.is_match(text.as_bytes()),
+        Words::Default => {}
     }
     let chars: Vec<_> = text.chars().collect();
     let is_word = |c: char| {
@@ -442,31 +477,30 @@ fn projected(s: &StringNode<'_>, file: &SourceFile, lower: bool) -> Option<Vec<u
     }
     (d == decoded.len()).then_some(out)
 }
-fn escaped(s: &StringNode<'_>, percent: bool, upper: bool) -> Option<String> {
+/// `PercentLiteralCorrector#fix_escaped_content`: the value, escaped as by
+/// `escape_string` when any word needs it.
+fn escaped(s: &StringNode<'_>, upper: bool, file: &SourceFile) -> Option<String> {
     if s.is_forced_binary_encoding() {
         return None;
     }
-    let text = std::str::from_utf8(s.unescaped()).ok()?;
+    let mut rest = std::str::from_utf8(s.unescaped()).ok()?;
     let mut out = String::new();
-    for (i, c) in text.chars().enumerate() {
-        if upper && s.is_forced_utf8_encoding() && i == 0 {
+    if upper {
+        if s.is_forced_utf8_encoding()
+            && let Some(c) = rest.chars().next()
+        {
             out.push_str(&format!("\\u{{{:x}}}", c as u32));
-            continue;
+            rest = &rest[c.len_utf8()..];
         }
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\\' => out.push_str("\\\\"),
-            '"' if !percent => out.push_str("\\\""),
-            '#' if upper => out.push_str("\\#"),
-            '[' | ']' | ' ' if percent => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
-            c => out.push(c),
-        }
+        out.push_str(
+            std::str::from_utf8(&super::correction::escape_string(rest.as_bytes(), file)).ok()?,
+        );
+    } else {
+        out.push_str(rest);
+    }
+    // `substitute_escaped_delimiters`: balanced brackets need no escapes.
+    if out.matches('[').count() != out.matches(']').count() {
+        out = out.replace('[', "\\[").replace(']', "\\]");
     }
     Some(out)
 }
@@ -493,7 +527,7 @@ pub(super) fn word_separator(raw: &[u8]) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
-fn words(array: &ArrayNode<'_>) -> Option<String> {
+fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
     #[cfg(test)]
     WORD_BUILDS.set(WORD_BUILDS.get() + 1);
     let elements: Vec<_> = array
@@ -502,7 +536,7 @@ fn words(array: &ArrayNode<'_>) -> Option<String> {
         .map(|n| n.as_string_node())
         .collect::<Option<_>>()?;
     let upper = elements.iter().any(|s| {
-        s.is_forced_utf8_encoding() || s.unescaped().iter().any(|b| matches!(b, b'\n' | b'\t'))
+        s.is_forced_utf8_encoding() || super::correction::needs_escaping(s.unescaped(), file)
     });
     let open = array.opening_loc()?;
     let close = array.closing_loc()?;
@@ -517,7 +551,7 @@ fn words(array: &ArrayNode<'_>) -> Option<String> {
         } else {
             out.push_str(&gap);
         }
-        out.push_str(&escaped(&s, true, upper)?);
+        out.push_str(&escaped(&s, upper, file)?);
         // Preserve physical line counts even for newline-containing/continued
         // element tokens. Separator newlines cannot change a word's value.
         for line in s.location().as_slice().split_inclusive(|&b| b == b'\n') {
@@ -823,6 +857,7 @@ mod tests {
         let brackets = WordArray {
             brackets: true,
             min_size: 2,
+            word_regex: None,
         };
         assert_eq!(
             found(&brackets, "%w[a b]\n"),
@@ -833,14 +868,43 @@ mod tests {
         let three = WordArray {
             brackets: false,
             min_size: 3,
+            word_regex: None,
         };
         assert!(found(&three, "['a', 'b']\n").is_empty());
         assert_eq!(found(&three, "['a', 'b', 'c']\n").len(), 1);
         let zero = WordArray {
             brackets: false,
             min_size: 0,
+            word_regex: None,
         };
         assert_eq!(found(&zero, "['a']\n").len(), 1);
         assert!(found(&zero, "[]\n").is_empty());
+    }
+
+    #[test]
+    fn word_regex_decides_the_words() {
+        let custom = WordArray {
+            word_regex: Some(Regex::new(r"\A[\w@.]+\z").unwrap()),
+            ..WordArray::default()
+        };
+        let found =
+            |cop: &WordArray, source: &str| crate::pipeline::lint_str_with(&[cop], source).len();
+        assert_eq!(found(&custom, "['a@b.c', 'd']\n"), 1);
+        assert_eq!(found(&WordArray::default(), "['a@b.c', 'd']\n"), 0);
+        assert_eq!(found(&custom, "['a-b', 'd']\n"), 0);
+        // RuboCop's correction: the raw value, brackets escaped only when
+        // unbalanced, and `%W` with `escape_string` when a word needs it.
+        let brackets = WordArray {
+            word_regex: Some(Regex::new(r"\A[\w\[\]' ]+\z").unwrap()),
+            ..WordArray::default()
+        };
+        for (source, corrected) in [
+            ("['a', 'b[]', 'c[]]']\n", "%w[a b[] c\\[\\]\\]]\n"),
+            ("['it\\'s', 'c']\n", "%W[it's c]\n"),
+        ] {
+            crate::cops::testing::assert_correction(&brackets, source, corrected);
+        }
+        // `complex_content?`: a space is never part of a word.
+        assert_eq!(found(&brackets, "['a b', 'c']\n"), 0);
     }
 }

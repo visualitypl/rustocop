@@ -87,10 +87,9 @@ pub(crate) fn whole_lines(file: &SourceFile, r: std::ops::Range<usize>) -> std::
 /// RuboCop's `Util#to_string_literal`: single quotes, unless the value
 /// needs an escape that only double quotes can spell (`inspect` then).
 pub(crate) fn to_string_literal(value: &[u8], file: &SourceFile) -> Option<String> {
-    let mut inspected = Vec::new();
-    crate::cops::lint::duplicate_match_pattern::inspect_source(value, file, &mut inspected);
-    let escaped = replace(&inspected[1..inspected.len() - 1], b"\\\"", b"\"");
-    let text = if double_quotes_required(&escaped) && std::str::from_utf8(value).is_ok() {
+    let text = if needs_escaping(value, file) && std::str::from_utf8(value).is_ok() {
+        let mut inspected = Vec::new();
+        crate::cops::lint::duplicate_match_pattern::inspect_source(value, file, &mut inspected);
         inspected
     } else {
         let mut text = vec![b'\''];
@@ -99,6 +98,19 @@ pub(crate) fn to_string_literal(value: &[u8], file: &SourceFile) -> Option<Strin
         text
     };
     String::from_utf8(text).ok()
+}
+
+/// RuboCop's `Util#escape_string`: `inspect` without its quotes, with `"`
+/// unescaped.
+pub(crate) fn escape_string(value: &[u8], file: &SourceFile) -> Vec<u8> {
+    let mut inspected = Vec::new();
+    crate::cops::lint::duplicate_match_pattern::inspect_source(value, file, &mut inspected);
+    replace(&inspected[1..inspected.len() - 1], b"\\\"", b"\"")
+}
+
+/// RuboCop's `Util#needs_escaping?`.
+pub(crate) fn needs_escaping(value: &[u8], file: &SourceFile) -> bool {
+    double_quotes_required(&escape_string(value, file))
 }
 
 /// RuboCop's `trim_string_interpolation_escape_character`: `\#{x}` becomes

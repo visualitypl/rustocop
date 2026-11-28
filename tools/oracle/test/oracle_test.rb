@@ -1781,7 +1781,7 @@ class WordArraySettingsTest < Minitest::Test
     assert_equal original, [Encoding.default_external, Encoding.default_internal]
   end
 
-  def test_minimum_and_style_are_declared_but_regexes_are_fixed
+  def test_minimum_style_and_word_regex_are_declared
     cop = 'Style/WordArray'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     config = { cop => defaults.fetch(cop).merge('MinSize' => 0), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()' } } }
@@ -1793,12 +1793,14 @@ class WordArraySettingsTest < Minitest::Test
     mismatch, toml = Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('EnforcedStyle' => 'brackets')), defaults, "['one','two']")
     assert_nil mismatch
     assert_equal 'brackets', toml.dig(cop, 'enforced_style')
-    refute_nil Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('WordRegex' => /x/)), defaults, "['one','two']").first
+    mismatch, toml = Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('WordRegex' => /\A\p{Word}+\z/)), defaults, "['one','two']")
+    assert_nil mismatch
+    assert_equal '\A\w+\z', toml.dig(cop, 'word_regex')
   end
 
   def test_all_assigned_examples_including_encoding_around_and_large_matrix_execute
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    { 'Style/WordArray' => 51, 'Style/SlicingWithRange' => 23 }.each do |cop, count|
+    { 'Style/WordArray' => 59, 'Style/SlicingWithRange' => 23 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors

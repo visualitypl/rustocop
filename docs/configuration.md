@@ -497,6 +497,14 @@ groups. A method entry is a call's dotted chain, `binding.pry` or
 debugger_methods = { SystemHelpers = ["pause_test"], Capybara = false }
 ```
 
+### `word_regex`
+
+The `WordRegex` of `Style/WordArray`: one regular expression that every
+string of a bracketed array must match to be a word. Its default is
+`\A(?:\w|\w-\w|\n|\t)+\z`, RuboCop's with Ruby's `\p{Word}` as `\w`; that
+default keeps Ruby's own word characters. `--import-rubocop-config` spells
+`\p{Word}` as `\w`.
+
 ### `allowed_patterns`
 
 `Naming/HeredocDelimiterNaming`'s `forbidden_delimiters` is a list of regular

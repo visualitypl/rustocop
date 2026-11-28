@@ -36,6 +36,8 @@ pub enum Kind {
     Choices(&'static [&'static str]),
     /// A list of regular expressions, in the syntax of the `regex` crate.
     Patterns,
+    /// One regular expression, in the syntax of the `regex` crate.
+    Pattern,
     /// `true` or `false`.
     Flag,
     /// A table from some of these keys to a pair of delimiter characters
@@ -68,6 +70,7 @@ pub enum Value {
     /// The strings as the setting declares them, in the order given.
     Choices(Vec<&'static str>),
     Patterns(Vec<Regex>),
+    Pattern(Regex),
     Flag(bool),
     /// The keys as the setting declares them, with their two characters.
     Delimiters(Vec<(&'static str, [char; 2])>),
@@ -211,6 +214,10 @@ impl Setting {
                 Ok(Value::Patterns(patterns))
             }
             (Kind::Patterns, _) => bail!("`{name}` for `{cop}` must be a list of strings"),
+            (Kind::Pattern, toml::Value::String(pattern)) => Regex::new(pattern)
+                .map(Value::Pattern)
+                .with_context(|| format!("invalid `{name}` `{pattern}` for `{cop}`")),
+            (Kind::Pattern, _) => bail!("`{name}` for `{cop}` must be a string"),
             (Kind::Flag, toml::Value::Boolean(flag)) => Ok(Value::Flag(*flag)),
             (Kind::Flag, _) => bail!("`{name}` for `{cop}` must be true or false"),
             (Kind::Delimiters(keys), toml::Value::Table(table)) => {
@@ -400,6 +407,14 @@ impl Values {
     pub fn flag(&self, name: &str) -> Option<bool> {
         match self.0.get(name)? {
             Value::Flag(flag) => Some(*flag),
+            _ => None,
+        }
+    }
+
+    /// The value of the [`Kind::Pattern`] setting `name`.
+    pub fn pattern(&self, name: &str) -> Option<&Regex> {
+        match self.0.get(name)? {
+            Value::Pattern(pattern) => Some(pattern),
             _ => None,
         }
     }

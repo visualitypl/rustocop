@@ -330,6 +330,12 @@ fn carry_over(
             }
             let _ = write!(lines, "{name} = [\n{kept}]\n");
         }
+        (Kind::Pattern, Yaml::String(pattern)) => match rust_regex(&pattern) {
+            Some(regex) => {
+                let _ = writeln!(lines, "{name} = {}", toml::Value::String(regex));
+            }
+            None => dropped.push(format!("{key} `{pattern}`")),
+        },
         (Kind::Patterns, Yaml::Array(patterns)) => {
             let mut kept = String::new();
             for pattern in patterns {
@@ -375,6 +381,12 @@ fn rust_regex(pattern: &str) -> Option<String> {
         }
         None => pattern.to_owned(),
     };
+    // Ruby's `\p{Word}` is the `regex` crate's Unicode `\w`.
+    let regex = regex
+        .replace(r"\p{Word}", r"\w")
+        .replace(r"\p{word}", r"\w")
+        .replace(r"\P{Word}", r"\W")
+        .replace(r"\P{word}", r"\W");
     regex::bytes::Regex::new(&regex).is_ok().then_some(regex)
 }
 
