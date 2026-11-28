@@ -343,6 +343,12 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   whose names end with `!` alone, and `mode` is `"conservative"` (the
   default), where a return value of an unknown method or `super` keeps the
   cop quiet, or `"aggressive"`.
+- `Style/AccessModifierDeclarations`: `allow_modifiers_on_symbols`,
+  `allow_modifiers_on_attrs` and `allow_modifiers_on_alias_method` (`true`)
+  accept `private :a`, `private attr_reader :a` and `private alias_method
+  :a, :b`. Without one, such a modifier is reported, and a modifier of
+  symbols moves the definitions it names under a bare modifier. RuboCop's
+  `inline` style is not offered.
 - `Style/ArgumentsForwarding`: `use_anonymous_forwarding` (`true`) suggests
   the anonymous `*`, `**` and `&` forwarding; without it, only `...`.
 - `Style/ParenthesesAroundCondition`: `allow_safe_assignment` (`true`) keeps

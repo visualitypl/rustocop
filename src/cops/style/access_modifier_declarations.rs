@@ -1,16 +1,51 @@
-//! `Style/AccessModifierDeclarations` — fixed group style; unsafe correction.
+//! `Style/AccessModifierDeclarations` — the `group` style (RuboCop's default;
+//! its `inline` style is not offered); unsafe correction. A modifier applied
+//! to symbols, to an `attr...` call or to an `alias_method` call is accepted
+//! while `allow_modifiers_on_symbols`, `allow_modifiers_on_attrs` or
+//! `allow_modifiers_on_alias_method` (all true by default) says so.
 
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct AccessModifierDeclarations;
+/// The `AllowModifiersOn...` flags, inverted so that the defaults are false.
+#[derive(Clone, Copy, Default)]
+pub struct AccessModifierDeclarations {
+    no_symbols: bool,
+    no_attrs: bool,
+    no_alias_method: bool,
+}
 impl Cop for AccessModifierDeclarations {
     fn name(&self) -> &'static str {
         "Style/AccessModifierDeclarations"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const fn flag(name: &'static str) -> Setting {
+            Setting {
+                name,
+                kind: Kind::Flag,
+            }
+        }
+        const SETTINGS: &[Setting] = &[
+            flag("allow_modifiers_on_symbols"),
+            flag("allow_modifiers_on_attrs"),
+            flag("allow_modifiers_on_alias_method"),
+        ];
+        SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let off = |name, own: bool| values.flag(name).map_or(own, |allow| !allow);
+        Some(Box::new(AccessModifierDeclarations {
+            no_symbols: off("allow_modifiers_on_symbols", self.no_symbols),
+            no_attrs: off("allow_modifiers_on_attrs", self.no_attrs),
+            no_alias_method: off("allow_modifiers_on_alias_method", self.no_alias_method),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -83,32 +118,97 @@ impl Cop for AccessModifierDeclarations {
             })
             .map(|end| end.start_offset());
         let fix = cx.corrections_requested().then_some(Fix { scope_end });
-        check_group(&children, file, fix, out);
+        // A sole top-level statement has no parser parent, and upstream then
+        // accepts a modifier of symbols.
+        let orphan = node
+            .as_statements_node()
+            .is_some_and(|s| s.body().len() == 1)
+            && cx.parent().is_some_and(|p| p.as_program_node().is_some());
+        check_group(*self, &children, orphan, file, fix, out);
     }
 }
 
-fn allowed_arguments(args: &[Node<'_>]) -> bool {
-    // Anonymous `*` is forwarded_restarg upstream, not a dynamic list splat.
-    if args.iter().any(|arg| {
-        arg.as_splat_node()
-            .is_some_and(|splat| splat.expression().is_some())
-    }) || args.iter().all(|arg| arg.as_symbol_node().is_some())
-    {
-        return true;
+/// `access_modifier_with_symbol?`: symbols, or one splat of a `%i` array, a
+/// constant or a call.
+fn symbol_arguments(args: &[Node<'_>]) -> bool {
+    match args {
+        [splat] if splat.as_splat_node().is_some() => splat
+            .as_splat_node()
+            .unwrap()
+            .expression()
+            .is_some_and(|e| {
+                matches!(
+                    e,
+                    Node::ConstantReadNode { .. } | Node::ConstantPathNode { .. }
+                ) || e.as_call_node().is_some_and(|c| !c.is_safe_navigation())
+                    || e.as_array_node().is_some_and(|a| {
+                        a.opening_loc().is_some_and(|o| {
+                            o.as_slice().starts_with(b"%i") || o.as_slice().starts_with(b"%I")
+                        })
+                    })
+            }),
+        _ => !args.is_empty() && args.iter().all(|arg| arg.as_symbol_node().is_some()),
     }
-    let [arg] = args else { return false };
-    arg.as_call_node().is_some_and(|call| {
-        call.receiver().is_none()
-            && !call.is_safe_navigation()
-            && match call.name().as_slice() {
-                b"attr" | b"attr_reader" | b"attr_writer" | b"attr_accessor" => {
-                    !ast::call_arguments(&call).is_empty()
+}
+
+impl AccessModifierDeclarations {
+    /// `allowed?` for a modifier with arguments: a dynamic method list, or
+    /// symbols, an `attr...` call or an `alias_method` call while allowed.
+    fn allowed(&self, args: &[Node<'_>]) -> bool {
+        let symbols = symbol_arguments(args);
+        // Anonymous `*` is forwarded_restarg upstream, not a dynamic list splat.
+        if !symbols
+            && args.iter().any(|arg| {
+                arg.as_splat_node()
+                    .is_some_and(|splat| splat.expression().is_some())
+            })
+        {
+            return true;
+        }
+        if symbols {
+            return !self.no_symbols;
+        }
+        let [arg] = args else { return false };
+        arg.as_call_node().is_some_and(|call| {
+            call.receiver().is_none()
+                && !call.is_safe_navigation()
+                && match call.name().as_slice() {
+                    b"attr" | b"attr_reader" | b"attr_writer" | b"attr_accessor" => {
+                        !self.no_attrs && !ast::call_arguments(&call).is_empty()
+                    }
+                    b"alias_method" => {
+                        !self.no_alias_method && ast::call_arguments(&call).len() == 2
+                    }
+                    _ => false,
                 }
-                b"alias_method" => ast::call_arguments(&call).len() == 2,
-                _ => false,
-            }
-            && !call.block().is_some_and(|b| b.as_block_node().is_some())
-    })
+                && !call.block().is_some_and(|b| b.as_block_node().is_some())
+        })
+    }
+}
+
+/// `find_corresponding_def_nodes`: for symbols, the sibling `def`s of those
+/// names, when there is one for each; otherwise the first argument.
+fn corresponding<'a, 'pr>(children: &'a [Node<'pr>], args: &'a [Node<'pr>]) -> Vec<&'a Node<'pr>> {
+    if !symbol_arguments(args) {
+        return vec![&args[0]];
+    }
+    let names: Vec<Vec<u8>> = args
+        .iter()
+        .filter_map(|a| a.as_symbol_node().map(|s| s.unescaped().to_vec()))
+        .collect();
+    let defs: Vec<&Node<'pr>> = children
+        .iter()
+        .filter(|c| {
+            c.as_def_node().is_some_and(|d| {
+                d.receiver().is_none() && names.iter().any(|n| n == d.name().as_slice())
+            })
+        })
+        .collect();
+    if defs.len() == names.len() {
+        defs
+    } else {
+        Vec::new()
+    }
 }
 
 fn singleton_body(body: Option<Node<'_>>) -> Option<Node<'_>> {
@@ -125,7 +225,9 @@ struct Fix {
 
 /// Returns the number of direct siblings examined, for bounded-work tests.
 fn check_group(
+    cop: AccessModifierDeclarations,
     children: &[Node<'_>],
+    orphan: bool,
     file: &SourceFile,
     fix: Option<Fix>,
     out: &mut Vec<Offense>,
@@ -151,14 +253,21 @@ fn check_group(
             continue;
         }
         let args = ast::call_arguments(&call);
-        if args.is_empty() || allowed_arguments(&args) || std::mem::replace(&mut seen[index], true)
-        {
+        if args.is_empty() || cop.allowed(&args) || (orphan && symbol_arguments(&args)) {
             continue;
         }
-        let correction =
-            fix.and_then(|fix| correction(children, child, &call, &args[0], fix, file));
+        // `right_siblings_same_inline_method?`: a later modifier of the same
+        // name that names its definitions takes the offense.
+        let definitions = corresponding(children, &args);
+        let blocked = seen[index];
+        seen[index] |= !definitions.is_empty();
+        if blocked {
+            continue;
+        }
+        let correction = fix
+            .filter(|_| !definitions.is_empty())
+            .and_then(|fix| correction(children, child, &call, &definitions, fix, file));
         let (line, col) = file.line_col(call.message_loc().unwrap().start_offset());
-        let cop = AccessModifierDeclarations;
         out.push(Offense {
             cop: cop.name(),
             severity: cop.severity(),
@@ -183,7 +292,7 @@ fn correction(
     children: &[Node<'_>],
     child: &Node<'_>,
     call: &ruby_prism::CallNode<'_>,
-    definition: &Node<'_>,
+    definitions: &[&Node<'_>],
     fix: Fix,
     file: &SourceFile,
 ) -> Option<Correction> {
@@ -193,7 +302,7 @@ fn correction(
     let source = comments
         .iter()
         .map(|c| String::from_utf8_lossy(&file.bytes[c.clone()]).into_owned())
-        .chain(std::iter::once(text(definition)))
+        .chain(definitions.iter().map(|d| text(d)))
         .collect::<Vec<_>>()
         .join("\n");
     let bare = children.iter().find_map(|sibling| {
@@ -216,7 +325,20 @@ fn correction(
     // range_with_comments_and_lines of the definition and of the call: the
     // definition's trailing comment shares the call's last line.
     let removal = super::correction::whole_lines(file, start..child.location().end_offset());
-    Correction::from_edits(&file.bytes, vec![(removal, String::new()), insertion])
+    let mut edits = vec![(removal.clone(), String::new()), insertion];
+    // Definitions named by symbols go too, each with its comments and lines.
+    for definition in definitions {
+        let loc = definition.location();
+        if removal.start <= loc.start_offset() && loc.end_offset() <= removal.end {
+            continue;
+        }
+        let (start, _) = leading_comments(loc.start_offset(), file);
+        edits.push((
+            super::correction::whole_lines(file, start..loc.end_offset()),
+            String::new(),
+        ));
+    }
+    Correction::from_edits(&file.bytes, edits)
 }
 
 /// Parser's leading comments of a statement: the comments on lines of their
@@ -537,17 +659,17 @@ mod tests {
                 ),
             ] {
                 assert_eq!(
-                    fix_until_stable(&super::AccessModifierDeclarations, &source),
+                    fix_until_stable(&super::AccessModifierDeclarations::default(), &source),
                     fixed,
                     "{source}"
                 );
             }
         }
         assert!(!crate::cops::Cop::safe_fixes(
-            &super::AccessModifierDeclarations
+            &super::AccessModifierDeclarations::default()
         ));
         assert!(crate::cops::Cop::unsafe_fixes(
-            &super::AccessModifierDeclarations
+            &super::AccessModifierDeclarations::default()
         ));
     }
     #[test]
@@ -564,7 +686,17 @@ mod tests {
             .collect();
         let file = crate::source::SourceFile::new("x.rb".into(), source.as_bytes().to_vec());
         let mut found = Vec::new();
-        assert_eq!(super::check_group(&children, &file, None, &mut found), 4001);
+        assert_eq!(
+            super::check_group(
+                super::AccessModifierDeclarations::default(),
+                &children,
+                false,
+                &file,
+                None,
+                &mut found
+            ),
+            4001
+        );
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (4001, 1));
         assert_positions(&source, "private", &[(4001, 1)]);
@@ -579,5 +711,34 @@ mod tests {
             );
             assert_positions(&format!("{modifier} def foo; end\n"), modifier, &[(1, 1)]);
         }
+    }
+
+    #[test]
+    fn allowances_can_be_turned_off() {
+        let strict = super::AccessModifierDeclarations {
+            no_symbols: true,
+            no_attrs: true,
+            no_alias_method: true,
+        };
+        let found = |cop: super::AccessModifierDeclarations, source: &str| {
+            crate::pipeline::lint_str_with(&[&cop], source).len()
+        };
+        for source in [
+            "class A\n  def foo; end\n  private :foo\nend\n",
+            "class A\n  private attr_reader :foo\nend\n",
+            "class A\n  private alias_method :a, :b\nend\n",
+        ] {
+            assert_eq!(
+                found(super::AccessModifierDeclarations::default(), source),
+                0,
+                "{source}"
+            );
+            assert_eq!(found(strict, source), 1, "{source}");
+        }
+        crate::cops::testing::assert_correction(
+            &strict,
+            "class A\n  def foo; end\n  private :foo\nend\n",
+            "class A\nprivate\n\ndef foo; end\nend\n",
+        );
     }
 }

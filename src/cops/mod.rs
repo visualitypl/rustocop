@@ -662,7 +662,7 @@ impl Registry {
                 Box::new(style::InfiniteLoop),
                 Box::new(style::InPatternThen),
                 Box::new(style::MultilineInPatternThen),
-                Box::new(style::AccessModifierDeclarations),
+                Box::new(style::AccessModifierDeclarations::default()),
                 Box::new(style::AccessorGrouping::default()),
                 Box::new(style::Attr),
                 Box::new(style::BisectedAttrAccessor),
