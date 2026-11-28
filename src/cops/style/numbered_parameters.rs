@@ -1,15 +1,36 @@
-//! `Style/NumberedParameters` — numbered parameters only in single-line blocks.
+//! `Style/NumberedParameters` — numbered parameters only in single-line
+//! blocks (`allow_single_line`, the default), or nowhere (`disallow`).
 use super::implicit_parameters;
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct NumberedParameters;
+#[derive(Default)]
+pub struct NumberedParameters {
+    disallow: bool,
+}
 impl Cop for NumberedParameters {
     fn name(&self) -> &'static str {
         "Style/NumberedParameters"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["allow_single_line", "disallow"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(NumberedParameters {
+            disallow: values
+                .choice("enforced_style")
+                .map_or(self.disallow, |style| style == "disallow"),
+        }))
     }
     fn check_node<'pr>(
         &self,
@@ -21,19 +42,20 @@ impl Cop for NumberedParameters {
         let Some(b) = implicit_parameters::block(node) else {
             return;
         };
-        if b.parameters
+        if !b
+            .parameters
             .is_some_and(|p| p.as_numbered_parameters_node().is_some())
-            && file.line_of(b.opening.start_offset()) != file.line_of(b.closing.start_offset())
         {
-            implicit_parameters::report(
-                self,
-                node,
-                cx,
-                file,
-                out,
-                "Avoid using numbered parameters for multi-line blocks.",
-            );
+            return;
         }
+        let message = if self.disallow {
+            "Avoid using numbered parameters."
+        } else if file.line_of(b.opening.start_offset()) != file.line_of(b.closing.start_offset()) {
+            "Avoid using numbered parameters for multi-line blocks."
+        } else {
+            return;
+        };
+        implicit_parameters::report(self, node, cx, file, out, message);
     }
 }
 #[cfg(test)]
@@ -45,7 +67,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == NumberedParameters.name())
+            .filter(|o| o.cop == NumberedParameters::default().name())
             .collect()
     }
     #[test]
@@ -57,7 +79,7 @@ mod tests {
             f[0].message,
             "Avoid using numbered parameters for multi-line blocks."
         );
-        assert!(!NumberedParameters.safe_fixes());
+        assert!(!NumberedParameters::default().safe_fixes());
         assert!(f[0].correction.is_none());
     }
     #[test]
@@ -67,16 +89,16 @@ mod tests {
             style::{ItAssignment, ItBlockParameter},
         };
         assert_eq!(
-            NumberedParameters.ruby_versions().minimum,
+            NumberedParameters::default().ruby_versions().minimum,
             Some(RubyVersion(2, 7))
         );
         assert!(
-            !NumberedParameters
+            !NumberedParameters::default()
                 .ruby_versions()
                 .supports(RubyVersion(2, 6))
         );
         assert!(
-            NumberedParameters
+            NumberedParameters::default()
                 .ruby_versions()
                 .supports(DEFAULT_RUBY_VERSION)
         );
@@ -114,7 +136,7 @@ mod tests {
                 "{source}"
             );
             assert!(
-                crate::cops::testing::correction_offenses(&NumberedParameters, source)
+                crate::cops::testing::correction_offenses(&NumberedParameters::default(), source)
                     .iter()
                     .all(|o| o.correction.is_none())
             );
@@ -132,5 +154,15 @@ mod tests {
         ] {
             assert!(offenses(s).is_empty(), "{s}");
         }
+    }
+
+    #[test]
+    fn disallow_style_reports_every_numbered_block() {
+        let cop = NumberedParameters { disallow: true };
+        let found: Vec<_> = crate::pipeline::lint_str_with(&[&cop], "a.each { puts _1 }\n")
+            .into_iter()
+            .map(|o| o.message)
+            .collect();
+        assert_eq!(found, ["Avoid using numbered parameters."]);
     }
 }

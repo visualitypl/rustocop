@@ -667,7 +667,7 @@ impl Registry {
                 Box::new(style::ArgumentsForwarding),
                 Box::new(style::ItAssignment),
                 Box::new(style::ItBlockParameter::default()),
-                Box::new(style::NumberedParameters),
+                Box::new(style::NumberedParameters::default()),
                 Box::new(style::NumberedParametersLimit),
                 Box::new(style::NilLambda),
                 Box::new(style::SuperArguments),

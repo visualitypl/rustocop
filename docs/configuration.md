@@ -240,6 +240,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/MutableConstant`: `"literals"` (the default) reports a mutable
   literal assigned to a constant; `"strict"` reports any value that is not
   known to be immutable.
+- `Style/NumberedParameters`: `"allow_single_line"` (the default) or
+  `"disallow"`.
 
 ### `enforced_style_align_with`
 
