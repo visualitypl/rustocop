@@ -393,11 +393,11 @@ fn opt_in_comment_and_version_cops_run_only_when_selected_or_enabled() {
         fs::write(d.path().join("rustocop.toml"), &config).unwrap();
         assert_eq!(run(&[]), expected, "{config}");
     }
-    // Fixed OnlyFor/AllowedGems/EnforcedStyle: no public knobs.
+    // RuboCop's spellings of the settings: rejected.
     for key in [
-        "only_for=[]",
-        "allowed_gems=['rake']",
-        "enforced_style='forbidden'",
+        "OnlyFor=[]",
+        "AllowedGems=['rake']",
+        "EnforcedStyle='forbidden'",
     ] {
         for name in [comment, version] {
             fs::write(
