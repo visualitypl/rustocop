@@ -78,6 +78,9 @@ not reported in their `percent` style.
 
 The `EnforcedStyle` of the same cop in RuboCop.
 
+- `Bundler/GemVersion`: `"required"` (the default) or `"forbidden"`, a
+  version (or a commit reference) for each gem; its `allowed_gems` names
+  gems left alone.
 - `Layout/AccessModifierIndentation`: `"indent"` (the default) or
   `"outdent"`: a bare access modifier is one step deeper than the `end` of its
   class, module or block, or as deep as it. While `"outdent"` is set, enabled

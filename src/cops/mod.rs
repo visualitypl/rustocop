@@ -440,7 +440,7 @@ impl Registry {
                 Box::new(bundler::DuplicatedGem),
                 Box::new(bundler::DuplicatedGroup),
                 Box::new(bundler::GemComment),
-                Box::new(bundler::GemVersion),
+                Box::new(bundler::GemVersion::default()),
                 Box::new(bundler::InsecureProtocolSource),
                 Box::new(bundler::OrderedGems::default()),
                 Box::new(gemspec::AddRuntimeDependency),

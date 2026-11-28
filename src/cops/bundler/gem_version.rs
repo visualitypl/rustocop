@@ -1,21 +1,53 @@
-//! `Bundler/GemVersion` (opt-in): fixed `EnforcedStyle: required` and
-//! `AllowedGems: []`. A gem declaration needs a version specification (any
-//! `str` argument matching the pinned pattern, the name included) or a
-//! `branch:`/`ref:`/`tag:` string commit reference.
+//! `Bundler/GemVersion` (opt-in): in the `required` style (the default) a
+//! gem declaration needs a version specification (any `str` argument
+//! matching the pinned pattern, the name included) or a `branch:`/`ref:`/
+//! `tag:` string commit reference; in the `forbidden` style it must have
+//! neither. `allowed_gems` names gems left alone.
 use ruby_prism::Node;
 
 use super::declarations::{gem_name, str_value};
 use crate::{
-    cops::{Cop, lint::reference_basic_literal::is_basic_literal},
+    cops::{
+        Cop,
+        lint::reference_basic_literal::is_basic_literal,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
-pub struct GemVersion;
+#[derive(Default)]
+pub struct GemVersion {
+    forbidden: bool,
+    allowed_gems: Vec<String>,
+}
 
 impl Cop for GemVersion {
     fn name(&self) -> &'static str {
         "Bundler/GemVersion"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["required", "forbidden"]),
+        };
+        const ALLOWED_GEMS: Setting = Setting {
+            name: "allowed_gems",
+            kind: Kind::Strings,
+        };
+        &[STYLE, ALLOWED_GEMS]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(GemVersion {
+            forbidden: values
+                .choice("enforced_style")
+                .map_or(self.forbidden, |style| style == "forbidden"),
+            allowed_gems: values
+                .strings("allowed_gems")
+                .map_or_else(|| self.allowed_gems.clone(), <[String]>::to_vec),
+        }))
     }
 
     fn check_node<'pr>(
@@ -28,7 +60,14 @@ impl Cop for GemVersion {
         let Some(call) = node.as_call_node() else {
             return;
         };
-        if gem_name(&call, file).is_none() {
+        let Some(name) = gem_name(&call, file) else {
+            return;
+        };
+        if self
+            .allowed_gems
+            .iter()
+            .any(|gem| gem.as_bytes() == &name[..])
+        {
             return;
         }
         let arguments: Vec<_> = call
@@ -36,10 +75,11 @@ impl Cop for GemVersion {
             .iter()
             .flat_map(|a| a.arguments().iter())
             .collect();
-        if arguments.iter().any(|a| {
+        let specified = arguments.iter().any(|a| {
             str_value(a, file).is_some_and(|v| version_specification(&v))
                 || commit_reference(a, file)
-        }) {
+        });
+        if specified != self.forbidden {
             return;
         }
         let (line, col) = file.reference_line_col(call.location().start_offset());
@@ -49,7 +89,12 @@ impl Cop for GemVersion {
             line,
             col,
             end_line: line,
-            message: "Gem version specification is required.".into(),
+            message: if self.forbidden {
+                "Gem version specification is forbidden."
+            } else {
+                "Gem version specification is required."
+            }
+            .into(),
             correction: None,
         });
     }
@@ -119,7 +164,7 @@ mod tests {
             .iter()
             .map(|&(line, col)| (line, col, MSG.to_owned()))
             .collect();
-        assert_offenses(&GemVersion, "Gemfile", source, &expected);
+        assert_offenses(&GemVersion::default(), "Gemfile", source, &expected);
     }
 
     #[test]
@@ -157,7 +202,33 @@ mod tests {
         expect("gem 'a', \"branch\": 'main'\n", &[]);
         expect("gem 'a', { tag: 'v1' }\n", &[]);
         expect("gem 'a', github: 'x/y'\n", &[(1, 1)]);
-        assert!(lint(&GemVersion, "a.rb", "gem 'a'\n").is_empty());
+        assert!(lint(&GemVersion::default(), "a.rb", "gem 'a'\n").is_empty());
         expect("gem :a\nfoo.gem 'a'\ngem \"#{a}\"\n", &[]);
+    }
+
+    #[test]
+    fn forbidden_style_and_allowed_gems() {
+        let forbidden = GemVersion {
+            forbidden: true,
+            ..GemVersion::default()
+        };
+        assert_offenses(&forbidden, "Gemfile", "gem 'a'\n", &[]);
+        assert_offenses(
+            &forbidden,
+            "Gemfile",
+            "gem 'a', '~> 1.0'\n",
+            &[(1, 1, "Gem version specification is forbidden.".to_owned())],
+        );
+        let allowed = GemVersion {
+            allowed_gems: vec!["rails".to_owned()],
+            ..GemVersion::default()
+        };
+        assert_offenses(&allowed, "Gemfile", "gem 'rails'\n", &[]);
+        assert_offenses(
+            &allowed,
+            "Gemfile",
+            "gem 'rake'\n",
+            &[(1, 1, MSG.to_owned())],
+        );
     }
 }
