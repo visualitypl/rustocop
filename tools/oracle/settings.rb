@@ -114,78 +114,6 @@ module Oracle
     end
   end
 
-  # Threshold-only MultipleComparison examples still apply when the collected
-  # first-variable group crosses both thresholds (or neither).
-  module MultipleComparisonMinimum
-    def self.equivalent?(limit, source)
-      return false unless limit.is_a?(Integer) && limit.positive? && source
-
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      return true unless ast
-
-      matcher = RuboCop::Cop::Style::MultipleComparison.new(RuboCop::ConfigLoader.default_configuration)
-      ast.each_node(:or).all? do |node|
-        next true if node.parent&.or_type? || !matcher.send(:nested_comparison?, node)
-
-        result = matcher.send(:find_offending_var, node)
-        count = result ? result[1].size : 0
-        (count >= limit) == (count >= 2)
-      end
-    end
-  end
-
-  # CaseLikeIf's threshold matters only for fully convertible elsif chains.
-  # Use the pinned matcher rather than skipping all its MinBranchesCount=2
-  # negative examples (or rewriting their sources/expected positions).
-  module CaseLikeIfMinimum
-    def self.equivalent?(value, source)
-      return false unless value.is_a?(Integer) && value.positive? && source
-
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      return true unless ast
-
-      matcher = RuboCop::Cop::Style::CaseLikeIf.new(RuboCop::Config.new(
-        'Style/CaseLikeIf' => { 'MinBranchesCount' => 1 }
-      ))
-      ast.each_node(:if).all? do |node|
-        next true unless matcher.send(:should_check?, node)
-
-        target = matcher.send(:find_target, node.condition)
-        next true unless target
-
-        branches = matcher.send(:branch_conditions, node)
-        next true unless branches.all? { |condition|
-          !matcher.send(:regexp_with_working_captures?, condition) &&
-            matcher.send(:collect_conditions, condition, target, [])
-        }
-
-        (branches.size >= value) == (branches.size >= 3)
-      end
-    end
-  end
-
-  # HashLikeCase's threshold affects only otherwise-eligible mappings. Retain
-  # the pinned negative syntax examples under MinBranchesCount=2 as well.
-  module HashLikeCaseMinimum
-    def self.equivalent?(value, source)
-      return false unless value.is_a?(Integer) && value.positive? && source
-
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      return true unless ast
-
-      matcher = RuboCop::Cop::Style::HashLikeCase.new
-      ast.each_node(:case).all? do |node|
-        captures = matcher.hash_like_case?(node)
-        next true unless captures
-
-        conditions, bodies = captures
-        next true unless conditions.map(&:type).uniq.one? && bodies.map(&:type).uniq.one?
-
-        (node.when_branches.size >= value) == (node.when_branches.size >= 3)
-      end
-    end
-  end
-
   # ArrayIntersect has pre-3.4 examples where `it` is a method call, not an
   # implicit local. Skip only source that actually changes binding at fixed 3.4;
   # explicit/shadowed `it` and unrelated older-version examples still execute.
@@ -983,22 +911,11 @@ module Oracle
              NextMinimum.equivalent?(values['MinBodyLength'], source, defaults.fetch(cop))
             values = values.merge('MinBodyLength' => 3)
           end
-          if cop == 'Style/MultipleComparison' && MultipleComparisonMinimum.equivalent?(values['ComparisonsThreshold'], source)
-            values = values.merge('ComparisonsThreshold' => 2)
-          end
           if cop == 'Style/YodaExpression'
             fixed = defaults.fetch(cop, {})
             if YodaOperatorSettings.equivalent?(values['SupportedOperators'], fixed.fetch('SupportedOperators'), source)
               values = values.merge(fixed.slice('SupportedOperators'))
             end
-          end
-          if cop == 'Style/CaseLikeIf' && values.key?('MinBranchesCount') &&
-             CaseLikeIfMinimum.equivalent?(values['MinBranchesCount'], source)
-            values = values.merge('MinBranchesCount' => 3)
-          end
-          if cop == 'Style/HashLikeCase' && values.key?('MinBranchesCount') &&
-             HashLikeCaseMinimum.equivalent?(values['MinBranchesCount'], source)
-            values = values.merge('MinBranchesCount' => 3)
           end
           if cop == 'Style/NumberedParametersLimit'
             fixed = defaults.fetch(cop, {})

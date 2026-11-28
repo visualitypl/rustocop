@@ -10,6 +10,79 @@ Oracle.load_rubocop(Oracle.locate_rubocop(nil))
 require "minitest/autorun"
 require "tmpdir"
 
+# The pinned fixtures replay their examples at rustocop's defaults: they keep
+# the examples whose declared settings for the cop are RuboCop's defaults, or
+# differ from them in a way that cannot change the example (`equivalent`).
+module FixtureFilter
+  # The declared settings of `cop` that an example sets to other values than
+  # RuboCop's defaults, as reasons; nil when there are none.
+  def self.declared_differences(cop, example, defaults)
+    _, toml = Oracle.config_mismatch(cop, example.config, defaults, example.source)
+    _, base = Oracle.config_mismatch(cop, { cop => defaults[cop] }, defaults, example.source)
+    mine = toml.fetch(cop, {})
+    fixed = base.fetch(cop, {})
+    keys = (mine.keys | fixed.keys).reject { |key| mine[key] == fixed[key] }
+    keys.map { |key| "#{cop} #{key}=#{mine[key].inspect}" } unless keys.empty?
+  end
+
+  def self.default_settings?(cop, example, defaults, &equivalent)
+    return false if Oracle.config_mismatch(cop, example.config, defaults, example.source).first
+    return true unless declared_differences(cop, example, defaults)
+
+    equivalent ? equivalent.call(example) : false
+  end
+
+  # A MinBranchesCount other than 3 that cannot change a CaseLikeIf example:
+  # each fully convertible elsif chain has enough branches for both, or for
+  # neither.
+  def self.case_like_if_threshold_irrelevant?(example)
+    value = example.config.dig('Style/CaseLikeIf', 'MinBranchesCount')
+    return false unless value.is_a?(Integer) && value.positive? && example.source
+
+    ast = RuboCop::ProcessedSource.new(example.source, 3.4, '(fixture)', parser_engine: :parser_prism).ast
+    return true unless ast
+
+    matcher = RuboCop::Cop::Style::CaseLikeIf.new(RuboCop::Config.new(
+      'Style/CaseLikeIf' => { 'MinBranchesCount' => 1 }
+    ))
+    ast.each_node(:if).all? do |node|
+      next true unless matcher.send(:should_check?, node)
+
+      target = matcher.send(:find_target, node.condition)
+      next true unless target
+
+      branches = matcher.send(:branch_conditions, node)
+      next true unless branches.all? { |condition|
+        !matcher.send(:regexp_with_working_captures?, condition) &&
+          matcher.send(:collect_conditions, condition, target, [])
+      }
+
+      (branches.size >= value) == (branches.size >= 3)
+    end
+  end
+
+  # A ComparisonsThreshold other than 2 that cannot change a
+  # MultipleComparison example: each first-variable group crosses both
+  # thresholds, or neither.
+  def self.multiple_comparison_threshold_irrelevant?(example)
+    config = example.config.fetch('Style/MultipleComparison', {})
+    limit = config['ComparisonsThreshold']
+    return false unless config['AllowMethodComparison'] != false && limit.is_a?(Integer) && limit.positive? && example.source
+
+    ast = RuboCop::ProcessedSource.new(example.source, 3.4, '(fixture)', parser_engine: :parser_prism).ast
+    return true unless ast
+
+    matcher = RuboCop::Cop::Style::MultipleComparison.new(RuboCop::ConfigLoader.default_configuration)
+    ast.each_node(:or).all? do |node|
+      next true if node.parent&.or_type? || !matcher.send(:nested_comparison?, node)
+
+      result = matcher.send(:find_offending_var, node)
+      count = result ? result[1].size : 0
+      (count >= limit) == (count >= 2)
+    end
+  end
+end
+
 class OrdinaryLintPolicyTest < Minitest::Test
   def test_landed_and_next_consumer_source_main_spec_and_config_match_the_pin
     inventory = JSON.parse(File.read(File.join(Oracle::ROOT, 'tools/oracle/lint_reference.json')))
@@ -1217,9 +1290,8 @@ class CaseLikeIfFixtureTest < Minitest::Test
     assert_equal 18, corrections.size
     assert_equal 17, fixture.count { |e| e['adapted'] }
     expected = recorder.expectations.map do |e|
-      mismatch = Oracle.config_mismatch(cop, e.config, defaults, e.source).first
       adapted = nil
-      if mismatch
+      unless FixtureFilter.default_settings?(cop, e, defaults) { |x| FixtureFilter.case_like_if_threshold_irrelevant?(x) }
         assert_equal 1, e.offenses.size
         assert_equal 2, e.config[cop]['MinBranchesCount']
         ast = RuboCop::ProcessedSource.new(e.source, 3.4, '(fixture)', parser_engine: :parser_prism).ast
@@ -1236,23 +1308,15 @@ class CaseLikeIfFixtureTest < Minitest::Test
     Oracle::ExampleGroup.define_method(:expect_correction, original) if original
   end
 
-  def test_minimum_projection_retains_unaffected_matchers_only
+  def test_minimum_branches_count_is_declared
     cop = 'Style/CaseLikeIf'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    mismatch = ->(source, value = 2) {
-      Oracle.config_mismatch(cop, {cop => defaults.fetch(cop).merge('MinBranchesCount' => value)}, defaults, source).first
-    }
-    short = 'if x == 1; elsif x == 2; end'
-    long = 'if x == 1; elsif x == 2; elsif x == 3; end'
-    assert mismatch.call(short)
-    refute mismatch.call(long)
-    refute mismatch.call('if x == Foo; elsif x == Bar; end')
-    refute mismatch.call('if x == 1; elsif y == 2; end')
-    refute mismatch.call('if /(?<name>.*)/ =~ x; elsif x == 1; end')
-    refute mismatch.call('if x == 1; elsif x == 2; end', 4)
-    assert mismatch.call(long, 4)
-    assert mismatch.call(long + "; #{short}")
-    assert mismatch.call(long, 0)
+    [2, 4].each do |value|
+      config = { cop => defaults.fetch(cop).merge('MinBranchesCount' => value) }
+      mismatch, toml = Oracle.config_mismatch(cop, config, defaults, 'if x == 1; elsif x == 2; end')
+      assert_nil mismatch
+      assert_equal value, toml.dig(cop, 'min_branches_count')
+    end
   end
 end
 
@@ -1315,12 +1379,13 @@ class GuardClauseFixtureTest < Minitest::Test
     assert_empty recorder.errors
     assert_empty recorder.skipped
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+    matching, skipped = recorder.expectations.partition { |e| !e.skip && FixtureFilter.default_settings?(cop, e, defaults) }
     assert_equal 77, matching.size # 76 unique sources; retain the repeated call too.
     assert_equal 21, skipped.size # 5 alternate configs, 16 upstream Prism exclusions.
     assert_equal 46, matching.count { |e| corrections[e.object_id] }
     expected = matching.map do |e|
       _, toml = Oracle.config_mismatch(cop, e.config, defaults, e.source)
+      toml = toml.reject { |section, _| section == cop }
       {'spec_line' => e.spec_line, 'source' => e.source,
        'positions' => e.offenses.map { |o| [o.line, o.col] },
        'messages' => e.offenses.map(&:message), 'correction' => corrections[e.object_id],
@@ -1452,9 +1517,17 @@ class InverseMultipleComparisonFixtureTest < Minitest::Test
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      applicable, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
-      matching = applicable.reject(&configured_example)
-      assert_equal configured, (applicable - matching).map(&:spec_line)
+      if cop == 'Style/MultipleComparison'
+        # Its threshold is declared: keep the examples at RuboCop's default
+        # or with a threshold that cannot change them.
+        matching, skipped = recorder.expectations.partition do |e|
+          !e.skip && FixtureFilter.default_settings?(cop, e, defaults) { |x| FixtureFilter.multiple_comparison_threshold_irrelevant?(x) }
+        end
+      else
+        applicable, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+        matching = applicable.reject(&configured_example)
+        assert_equal configured, (applicable - matching).map(&:spec_line)
+      end
       assert_equal calls, matching.size
       assert_equal skips, skipped.size
       assert_equal fixes, matching.count { |e| corrections[e.object_id] }
@@ -1480,12 +1553,9 @@ class InverseMultipleComparisonFixtureTest < Minitest::Test
     assert_nil mismatch.call('foo.select { |e| !e }')
     cop = 'Style/MultipleComparison'
     options = defaults.fetch(cop).merge('ComparisonsThreshold' => 3)
-    assert_nil mismatch.call('a=1; a == 1 || a == 2 || a == 3')
-    assert_nil mismatch.call('a=1; a == 1')
-    refute_nil mismatch.call('a=1; a == 1 || a == 2')
-    refute_nil mismatch.call('a=1; a == foo || a == 1 || a == 2')
+    assert_nil mismatch.call('a=1; a == 1 || a == 2')
     options = defaults.fetch(cop).merge('AllowMethodComparison' => false)
-    refute_nil mismatch.call('a[:key] == 1 || a[:key] == 2')
+    assert_nil mismatch.call('a[:key] == 1 || a[:key] == 2')
   end
 end
 
@@ -2026,18 +2096,16 @@ class HashLookupSettingsTest < Minitest::Test
     refute_nil Oracle.config_mismatch(cop, config, defaults, 'hash[key]').first
   end
 
-  def test_case_threshold_only_skips_changed_eligible_mappings
+  def test_case_threshold_is_declared
     cop = 'Style/HashLikeCase'
     config = { cop => defaults.fetch(cop).merge('MinBranchesCount' => 2) }
-    refute_nil Oracle.config_mismatch(cop, config, defaults, 'case x; when :a; 1; when :b; 2; end').first
-    ['case x; when :a; 1; when :b; effect(); end', 'case x; when :a; 1; when "b"; 2; end',
-     'case x; when :a; 1; when :b; 2; when :c; 3; end'].each do |source|
-      assert_nil Oracle.config_mismatch(cop, config, defaults, source).first
-    end
+    mismatch, toml = Oracle.config_mismatch(cop, config, defaults, 'case x; when :a; 1; when :b; 2; end')
+    assert_nil mismatch
+    assert_equal 2, toml.dig(cop, 'min_branches_count')
   end
 
   def test_all_assigned_pinned_examples_are_evaluated
-    { 'Style/HashFetchChain' => 34, 'Style/HashLikeCase' => 6, 'Style/HashLookupMethod' => 15 }.each do |cop, count|
+    { 'Style/HashFetchChain' => 34, 'Style/HashLikeCase' => 8, 'Style/HashLookupMethod' => 15 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
