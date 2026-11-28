@@ -17,7 +17,7 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
    Not carried over; rustocop has no setting for these:
      plugins
      AllCops: SuggestExtensions, TargetRubyVersion, UseProjectIndex
-     Layout/HashAlignment: EnforcedColonStyle, EnforcedHashRocketStyle
+     Naming/InclusiveLanguage: FlaggedTerms
      ...
      not rustocop cops or departments: RSpec, RSpec/AnyInstance, Rake/MethodDefinitionInTask
    ```
@@ -26,12 +26,12 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
 
    ```console
    $ rustocop --format offenses
-   378  Style/DisableCopsWithinSourceCodeDirective
-   144  Layout/HashAlignment
+   380  Style/DisableCopsWithinSourceCodeDirective
+   104  Style/ArgumentsForwarding
    102  Lint/RedundantCopDisableDirective
    ...
 
-   1766 files inspected, 1053 offenses detected
+   1778 files inspected, 916 offenses detected
    ```
 
 3. Apply the safe corrections:
@@ -39,22 +39,22 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
    ```console
    $ rustocop -a
    ...
-   1766 files inspected, 1362 corrections applied, 355 offenses remaining
+   1778 files inspected, 1134 corrections applied, 362 offenses remaining
    ```
 
 4. Write a baseline for the rest:
 
    ```console
    $ rustocop --write-baseline
-   Updated /home/me/rubocop/rustocop.toml: 355 offenses silenced, 4 cops switched off, 28 cops with skipped files.
+   Updated /home/me/rubocop/rustocop.toml: 362 offenses silenced, 4 cops switched off, 28 cops with skipped files.
    ```
 
 A run with the baseline reports nothing, and each entry that you delete from
 it brings its offenses back for you to fix.
 
 Without a `.rubocop.yml`, start at step 2. On the same code without a config,
-rustocop reports 56,152 offenses, mostly `Style/StringLiterals` because
-RuboCop's source uses single quotes; `-a` corrects 54,364 of them.
+rustocop reports 56,330 offenses, mostly `Style/StringLiterals` because
+RuboCop's source uses single quotes; `-a` corrects 54,533 of them.
 
 ## Importing .rubocop.yml
 
