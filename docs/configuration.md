@@ -294,6 +294,9 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   `Layout/MultilineMethodParameterLineBreaks`: `allow_multiline_final_element`
   (`false`) accepts a last element that starts on the line of the others and
   spans several lines.
+- `Lint/DuplicateBranch`: `ignore_literal_branches` and
+  `ignore_constant_branches` (both `false`) leave out branches whose body is
+  a literal (of literals) or a constant.
 - `Lint/AssignmentInCondition`: `allow_safe_assignment` (`true`) accepts an
   assignment in its own parentheses, `if (line = gets)`; without it, that is
   reported too and nothing is corrected.
@@ -453,6 +456,16 @@ A list of strings, the same parameter of the cop in RuboCop.
 - `Naming/VariableNumber`: `enforced_style` (`"normalcase"`, `"snake_case"`
   or `"non_integer"`), `check_method_names` and `check_symbols` (`true`),
   `allowed_identifiers` (RuboCop's nine) and `allowed_patterns` (none).
+- `Lint/UnusedMethodArgument`: `not_implemented_exceptions`
+  (`["NotImplementedError"]`), the exceptions whose `raise` marks a method as
+  not implemented.
+- `Lint/UselessAccessModifier`: `context_creating_methods` (none), methods
+  whose block opens a new visibility scope, such as `concerning`, and
+  `method_creating_methods` (none), methods that define a method, such as
+  `delegate`.
+- `Lint/UselessDefaultValueArgument`: `allowed_receivers` (none), such as
+  `"Rails.cache"`, named as RuboCop names them: up to the first constant
+  receiver.
 
 ### Tables of methods
 

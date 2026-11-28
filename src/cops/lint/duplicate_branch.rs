@@ -5,18 +5,50 @@ use std::collections::HashSet;
 use ruby_prism::{Location, Node, StatementsNode};
 
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+        walk::{NodeVisitor, walk},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
-/// Fixed defaults: literal, constant and else branches are all considered.
+/// `ignore_literal_branches` and `ignore_constant_branches` leave literal and
+/// constant bodies out; duplicate else branches are always considered.
 /// Upstream provides no autocorrection; duplicate effects cannot be merged safely.
-pub struct DuplicateBranch;
+#[derive(Default)]
+pub struct DuplicateBranch {
+    ignore_literal_branches: bool,
+    ignore_constant_branches: bool,
+}
 
 impl Cop for DuplicateBranch {
     fn name(&self) -> &'static str {
         "Lint/DuplicateBranch"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const LITERAL: Setting = Setting {
+            name: "ignore_literal_branches",
+            kind: Kind::Flag,
+        };
+        const CONSTANT: Setting = Setting {
+            name: "ignore_constant_branches",
+            kind: Kind::Flag,
+        };
+        &[LITERAL, CONSTANT]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(DuplicateBranch {
+            ignore_literal_branches: values
+                .flag("ignore_literal_branches")
+                .unwrap_or(self.ignore_literal_branches),
+            ignore_constant_branches: values
+                .flag("ignore_constant_branches")
+                .unwrap_or(self.ignore_constant_branches),
+        }))
     }
 
     fn check_node<'pr>(
@@ -81,6 +113,12 @@ impl Cop for DuplicateBranch {
         }
         let mut previous = HashSet::new();
         for (body, range) in branches {
+            // `consider_branch?`.
+            if (self.ignore_literal_branches && self.literal_branch(&body))
+                || (self.ignore_constant_branches && constant(&body))
+            {
+                continue;
+            }
             let key = ast::fingerprint_for_branch(&body, file);
             if previous.insert(key) {
                 continue;
@@ -97,6 +135,61 @@ impl Cop for DuplicateBranch {
             });
         }
     }
+}
+
+impl DuplicateBranch {
+    /// `literal_branch?`: a basic literal, or a composite one (not a backtick
+    /// string) of basic literals and pairs, and constants while
+    /// `ignore_constant_branches` is set.
+    fn literal_branch(&self, branch: &Node<'_>) -> bool {
+        if !ast::is_literal(branch)
+            || matches!(
+                branch,
+                Node::XStringNode { .. } | Node::InterpolatedXStringNode { .. }
+            )
+        {
+            return false;
+        }
+        if ast::is_basic_literal(branch) {
+            return true;
+        }
+        struct Descendants {
+            depth: usize,
+            constants: bool,
+            all: bool,
+        }
+        impl<'pr> NodeVisitor<'pr> for Descendants {
+            fn enter(&mut self, node: Node<'pr>) {
+                if self.depth > 0
+                    && !(ast::is_basic_literal(&node)
+                        || node.as_assoc_node().is_some()
+                        || (self.constants && constant(&node)))
+                {
+                    self.all = false;
+                }
+                self.depth += 1;
+            }
+            fn leave(&mut self) {
+                self.depth -= 1;
+            }
+        }
+        let mut descendants = Descendants {
+            depth: 0,
+            constants: self.ignore_constant_branches,
+            all: true,
+        };
+        walk(&mut descendants, branch);
+        descendants.all
+    }
+}
+
+/// `const_type?`: a constant without a leading `::` (the parser's `cbase`
+/// is no constant).
+fn constant(node: &Node<'_>) -> bool {
+    node.as_constant_read_node().is_some()
+        || node
+            .as_constant_path_node()
+            .is_some_and(|path| path.parent().is_some())
 }
 
 type Branch<'pr> = (Node<'pr>, std::ops::Range<usize>);
@@ -169,6 +262,7 @@ fn if_branches<'pr>(node: &Node<'pr>, branches: &mut Vec<Branch<'pr>>) {
 mod tests {
     //! Examples ported from RuboCop's `spec/rubocop/cop/lint/duplicate_branch_spec.rb`.
     //! MIT License, Copyright (c) 2012-26 Bozhidar Batsov.
+    use super::DuplicateBranch;
     use crate::{offense::Offense, pipeline::lint_str};
 
     fn offenses(source: &str) -> Vec<Offense> {
@@ -537,5 +631,32 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn literal_and_constant_branches_can_be_ignored() {
+        let found = |cop: &DuplicateBranch, source: &str| {
+            crate::pipeline::lint_str_with(&[cop], source).len()
+        };
+        let literals = "if a\n  1\nelsif b\n  2\nelse\n  1\nend\n";
+        let arrays = "if a\n  [1, :b]\nelse\n  [1, :b]\nend\n";
+        let constants = "if a\n  Foo\nelse\n  Foo\nend\n";
+        let mixed = "if a\n  [Foo]\nelse\n  [Foo]\nend\n";
+        let literal = DuplicateBranch {
+            ignore_literal_branches: true,
+            ignore_constant_branches: false,
+        };
+        assert_eq!(found(&DuplicateBranch::default(), literals), 1);
+        assert_eq!(found(&literal, literals), 0);
+        assert_eq!(found(&literal, arrays), 0);
+        assert_eq!(found(&literal, constants), 1);
+        assert_eq!(found(&literal, mixed), 1);
+        let both = DuplicateBranch {
+            ignore_literal_branches: true,
+            ignore_constant_branches: true,
+        };
+        assert_eq!(found(&both, constants), 0);
+        assert_eq!(found(&both, mixed), 0);
+        assert_eq!(found(&both, "if a\n  foo\nelse\n  foo\nend\n"), 1);
     }
 }

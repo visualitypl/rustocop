@@ -2226,6 +2226,33 @@ pub(crate) fn is_reference_symbol(n: &Node<'_>, file: &SourceFile) -> bool {
 
 /// RuboCop's `const_type?`: a constant reference (`Foo`, `Foo::Bar`, `::Foo`).
 /// `__ENCODING__` counts: RuboCop's AST spells it `Encoding::UTF_8`.
+/// RuboCop's `AllowedReceivers#receiver_name`: the name of a receiver up to
+/// its first constant receiver (`Rails.cache`), else the first call of the
+/// chain, else the node's source.
+pub fn receiver_name(node: &Node<'_>) -> String {
+    let call = node.as_call_node();
+    // `Node#receiver`: a send's, or the call of a literal block's.
+    let receiver = call.as_ref().and_then(|c| c.receiver());
+    if let Some(receiver) = &receiver
+        && !is_const(receiver)
+    {
+        return receiver_name(receiver);
+    }
+    // `send_type?`: not `&.` and not a literal block.
+    match call.filter(|c| {
+        !c.is_safe_navigation() && !c.block().is_some_and(|b| b.as_block_node().is_some())
+    }) {
+        Some(c) => {
+            let name = String::from_utf8_lossy(c.name().as_slice());
+            match receiver {
+                Some(receiver) => format!("{}.{name}", receiver_name(&receiver)),
+                None => name.into_owned(),
+            }
+        }
+        None => String::from_utf8_lossy(node.location().as_slice()).into_owned(),
+    }
+}
+
 pub fn is_const(node: &Node<'_>) -> bool {
     matches!(
         node,

@@ -1,5 +1,6 @@
 //! `Lint/UnusedMethodArgument`: unused method parameters. Methods with an
-//! empty body or one that raises `NotImplementedError` are skipped unless
+//! empty body or one that raises one of `not_implemented_exceptions`
+//! (`NotImplementedError` by default) or calls `fail` are skipped unless
 //! `ignore_empty_methods` or `ignore_not_implemented_methods` is false, and
 //! `allow_unused_keyword_arguments` accepts unused keywords.
 use crate::{
@@ -23,6 +24,8 @@ pub struct UnusedMethodArgument {
     check_empty_methods: bool,
     /// `IgnoreNotImplementedMethods: false`.
     check_not_implemented_methods: bool,
+    /// `NotImplementedExceptions`; `None` is the default list.
+    not_implemented_exceptions: Option<Vec<String>>,
 }
 impl Cop for UnusedMethodArgument {
     fn name(&self) -> &'static str {
@@ -39,6 +42,10 @@ impl Cop for UnusedMethodArgument {
             flag("allow_unused_keyword_arguments"),
             flag("ignore_empty_methods"),
             flag("ignore_not_implemented_methods"),
+            Setting {
+                name: "not_implemented_exceptions",
+                kind: Kind::Strings,
+            },
         ];
         SETTINGS
     }
@@ -53,6 +60,10 @@ impl Cop for UnusedMethodArgument {
             check_not_implemented_methods: values
                 .flag("ignore_not_implemented_methods")
                 .map_or(self.check_not_implemented_methods, |ignore| !ignore),
+            not_implemented_exceptions: values
+                .strings("not_implemented_exceptions")
+                .map(<[String]>::to_vec)
+                .or_else(|| self.not_implemented_exceptions.clone()),
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -90,7 +101,9 @@ impl Cop for UnusedMethodArgument {
                 None if !self.check_empty_methods => continue,
                 Some(_)
                     if !self.check_not_implemented_methods
-                        && scope.body().is_some_and(not_implemented) =>
+                        && scope.body().is_some_and(|body| {
+                            not_implemented(body, self.not_implemented_exceptions.as_deref())
+                        }) =>
                 {
                     continue;
                 }
@@ -192,7 +205,7 @@ fn reference_name(name: &[u8], file: &SourceFile) -> String {
         })
         .collect()
 }
-fn not_implemented(mut body: Node<'_>) -> bool {
+fn not_implemented(mut body: Node<'_>, exceptions: Option<&[String]>) -> bool {
     if let Some(statements) = body.as_statements_node() {
         if statements.body().len() != 1 {
             return false;
@@ -209,7 +222,11 @@ fn not_implemented(mut body: Node<'_>) -> bool {
         || (call.name().as_slice() == b"raise"
             && ast::call_arguments(&call)
                 .first()
-                .is_some_and(|arg| ast::is_global_const(arg, &["NotImplementedError"])))
+                .and_then(ast::const_name)
+                .is_some_and(|name| match exceptions {
+                    Some(names) => names.contains(&name),
+                    None => name == "NotImplementedError",
+                }))
 }
 #[derive(Default)]
 struct Yields<'pr> {
@@ -339,5 +356,20 @@ mod tests {
         let source = "def f(a); raise NotImplementedError; end\n";
         assert_eq!(found(UnusedMethodArgument::default(), source), 0);
         assert_eq!(found(raising, source), 1);
+        let custom = || UnusedMethodArgument {
+            not_implemented_exceptions: Some(vec!["Library::AbstractMethodError".into()]),
+            ..UnusedMethodArgument::default()
+        };
+        assert_eq!(found(custom(), source), 1);
+        for source in [
+            "def f(a); raise Library::AbstractMethodError; end\n",
+            "def f(a); raise ::Library::AbstractMethodError, 'x'; end\n",
+        ] {
+            assert_eq!(found(custom(), source), 0, "{source}");
+        }
+        assert_eq!(
+            found(custom(), "def f(a); raise AbstractMethodError; end\n"),
+            1
+        );
     }
 }

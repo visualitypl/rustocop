@@ -708,6 +708,8 @@ module Oracle
     # `ignore_hash_argument?` matches no case, like always_inspect.
     "Layout/HashAlignment" => { "EnforcedLastArgumentHashStyle" => "always_inspect" },
     "Lint/DuplicateMethods" => { "DelegatingMethods" => ["delegate"] },
+    # `cop_config.fetch(key, [])`.
+    "Lint/UselessAccessModifier" => { "ContextCreatingMethods" => [], "MethodCreatingMethods" => [] },
     # The AllowedMethods mixin's `cop_config.fetch('AllowedMethods', [])`.
     "Lint/SafeNavigationChain" => { "AllowedMethods" => [] },
     "Naming/PredicatePrefix" => { "AllowedMethods" => [] },

@@ -2,15 +2,34 @@
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
-pub struct UselessDefaultValueArgument;
+#[derive(Default)]
+pub struct UselessDefaultValueArgument {
+    allowed_receivers: Vec<String>,
+}
 impl Cop for UselessDefaultValueArgument {
     fn name(&self) -> &'static str {
         "Lint/UselessDefaultValueArgument"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        &[Setting {
+            name: "allowed_receivers",
+            kind: Kind::Strings,
+        }]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(UselessDefaultValueArgument {
+            allowed_receivers: values
+                .strings("allowed_receivers")
+                .map_or_else(|| self.allowed_receivers.clone(), <[String]>::to_vec),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -35,7 +54,7 @@ impl Cop for UselessDefaultValueArgument {
         };
         // Pinned `call` accepts send/csend for fetch, but Array.new uses
         // `send (const _ :Array)`: arbitrary qualifier, never safe navigation.
-        // No inferred receiver types or custom receiver allowances (fixed []).
+        // No inferred receiver types.
         let matches = match call.name().as_slice() {
             b"fetch" => true,
             b"new" if !call.is_safe_navigation() => {
@@ -53,7 +72,11 @@ impl Cop for UselessDefaultValueArgument {
         let [previous, default] = arguments.as_slice() else {
             return;
         };
-        if default.as_keyword_hash_node().is_some() {
+        if default.as_keyword_hash_node().is_some()
+            || self
+                .allowed_receivers
+                .contains(&crate::cops::ast::receiver_name(&receiver))
+        {
             return;
         }
         let (line, col) = file.reference_line_col(default.location().start_offset());
@@ -171,7 +194,8 @@ mod tests {
         ))
         .unwrap();
         let config = crate::config::ResolvedConfig::default();
-        let active = [&UselessDefaultValueArgument as &dyn Cop];
+        let cop = UselessDefaultValueArgument::default();
+        let active = [&cop as &dyn Cop];
         let mut errors = Vec::new();
         for row in rows {
             let bytes: Vec<u8> = crate::fixture::value(&row["bytes"]);
@@ -225,5 +249,30 @@ mod tests {
         assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 16, 2));
         assert_eq!(found[0].message, "Block supersedes default value argument.");
         assert!(found[0].correction.is_none());
+    }
+
+    #[test]
+    fn allowed_receivers_compare_the_receiver_name() {
+        let cop = UselessDefaultValueArgument {
+            allowed_receivers: vec!["Rails.cache".into(), "foo".into(), "A&.b".into()],
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        for source in [
+            "Rails.cache.fetch(name, options) { block }\n",
+            "foo.fetch(k, d) { b }\n",
+            "foo.bar.baz.fetch(k, d) { b }\n",
+            "A&.b.fetch(k, d) { b }\n",
+            // The name stops at the first non-constant receiver's own name.
+            "Rails.cache.store.fetch(k, d) { b }\n",
+        ] {
+            assert_eq!(found(source), 0, "{source}");
+        }
+        for source in [
+            "::Rails.cache.fetch(k, d) { b }\n",
+            "Rails&.cache.fetch(k, d) { b }\n",
+            "bar.fetch(k, d) { b }\n",
+        ] {
+            assert_eq!(found(source), 1, "{source}");
+        }
     }
 }

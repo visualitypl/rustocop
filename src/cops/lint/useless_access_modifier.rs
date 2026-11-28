@@ -2,6 +2,7 @@
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        settings::{Kind as SettingKind, Setting, Values},
         walk::{self, NodeVisitor},
     },
     offense::Offense,
@@ -10,10 +11,45 @@ use crate::{
 use ruby_prism::Node;
 use std::collections::{HashMap, HashSet};
 
-pub struct UselessAccessModifier;
+#[derive(Default)]
+pub struct UselessAccessModifier {
+    /// `ContextCreatingMethods`: a literal block of these opens a scope.
+    context_creating_methods: Vec<String>,
+    /// `MethodCreatingMethods`: a receiverless call of these defines a method.
+    method_creating_methods: Vec<String>,
+}
 impl Cop for UselessAccessModifier {
     fn name(&self) -> &'static str {
         "Lint/UselessAccessModifier"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        &[
+            Setting {
+                name: "context_creating_methods",
+                kind: SettingKind::Strings,
+            },
+            Setting {
+                name: "method_creating_methods",
+                kind: SettingKind::Strings,
+            },
+        ]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        // Upstream skips `included`, a leftover of older configurations.
+        let names = |name: &str, current: &Vec<String>| match values.strings(name) {
+            Some(names) => names.iter().filter(|m| *m != "included").cloned().collect(),
+            None => current.clone(),
+        };
+        Some(Box::new(UselessAccessModifier {
+            context_creating_methods: names(
+                "context_creating_methods",
+                &self.context_creating_methods,
+            ),
+            method_creating_methods: names(
+                "method_creating_methods",
+                &self.method_creating_methods,
+            ),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -46,7 +82,7 @@ impl Cop for UselessAccessModifier {
         let end = report_end(node);
         let root = cx.ancestors().last().unwrap_or(node);
         if !file
-            .useless_access_modifiers(root)
+            .useless_access_modifiers(root, self)
             .reports
             .contains(&(node.location().start_offset(), end))
         {
@@ -226,6 +262,7 @@ struct Entry {
 }
 struct Analysis<'a, 'pr> {
     raw: &'a [Raw<'pr>],
+    method_creating_methods: &'a [String],
     entries: Vec<Entry>,
     scanned: HashSet<usize>,
     reports: HashSet<(usize, usize)>,
@@ -233,11 +270,12 @@ struct Analysis<'a, 'pr> {
     visits: usize,
 }
 impl Facts {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
+    pub(crate) fn build(root: &Node<'_>, cop: &UselessAccessModifier) -> Self {
         let mut tree = Tree::default();
         walk::walk(&mut tree, root);
         let mut analysis = Analysis {
             raw: &tree.raw,
+            method_creating_methods: &cop.method_creating_methods,
             entries: vec![],
             scanned: HashSet::new(),
             reports: HashSet::new(),
@@ -335,7 +373,9 @@ impl Facts {
                     raw: id,
                     kind: Kind::Block,
                     children,
-                    new_scope: constructor(node) || eval_block(node),
+                    new_scope: constructor(node)
+                        || eval_block(node)
+                        || context_block(node, &cop.context_creating_methods),
                 });
                 block_id
             } else {
@@ -440,7 +480,9 @@ impl Analysis<'_, '_> {
             let raw = &self.raw[entry.raw];
             if entry.kind == Kind::Send && (raw.bare || private_class(&raw.node)) {
                 (visibility, unused) = self.send(child, visibility, unused);
-            } else if entry.kind == Kind::Def || method_creator(&raw.node, entry.kind) {
+            } else if entry.kind == Kind::Def
+                || method_creator(&raw.node, entry.kind, self.method_creating_methods)
+            {
                 unused = None;
             } else if entry.new_scope {
                 self.scope(child);
@@ -524,16 +566,29 @@ fn private_class(node: &Node<'_>) -> bool {
             !c.is_safe_navigation() && c.name().as_slice() == b"private_class_method"
         })
 }
-fn method_creator(node: &Node<'_>, kind: Kind) -> bool {
+fn method_creator(node: &Node<'_>, kind: Kind, methods: &[String]) -> bool {
     node.as_call_node().is_some_and(|c| {
         c.receiver().is_none()
             && !c.is_safe_navigation()
             && (c.name().as_slice() == b"define_method"
                 || kind == Kind::Send
-                    && matches!(
+                    && (matches!(
                         c.name().as_slice(),
                         b"attr" | b"attr_reader" | b"attr_writer" | b"attr_accessor"
-                    ))
+                    ) || methods.iter().any(|m| m.as_bytes() == c.name().as_slice())))
+    })
+}
+/// `(any_block (send {nil? const} :m ...) ...)` for a context-creating `m`.
+fn context_block(node: &Node<'_>, methods: &[String]) -> bool {
+    node.as_call_node().is_some_and(|c| {
+        !c.is_safe_navigation()
+            && c.receiver().is_none_or(|r| {
+                matches!(
+                    r,
+                    Node::ConstantReadNode { .. } | Node::ConstantPathNode { .. }
+                )
+            })
+            && methods.iter().any(|m| m.as_bytes() == c.name().as_slice())
     })
 }
 fn constructor(node: &Node<'_>) -> bool {
@@ -559,8 +614,12 @@ fn eval_block(node: &Node<'_>) -> bool {
 pub(crate) static USELESS_ACCESS_MODIFIERS: crate::source::Fact<Facts> = crate::source::Fact::new();
 
 impl crate::source::SourceFile {
-    pub(crate) fn useless_access_modifiers(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        USELESS_ACCESS_MODIFIERS.get(self, || Facts::build(root))
+    pub(crate) fn useless_access_modifiers(
+        &self,
+        root: &ruby_prism::Node<'_>,
+        cop: &UselessAccessModifier,
+    ) -> &Facts {
+        USELESS_ACCESS_MODIFIERS.get(self, || Facts::build(root, cop))
     }
 }
 
@@ -573,7 +632,7 @@ mod tests {
     #[test]
     fn removes_the_modifier_lines() {
         crate::cops::testing::assert_correction(
-            &UselessAccessModifier,
+            &UselessAccessModifier::default(),
             "class SomeClass\n  def some_method\n    puts 10\n  end\n  protected\nend\n",
             "class SomeClass\n  def some_method\n    puts 10\n  end\nend\n",
         );
@@ -653,7 +712,7 @@ mod tests {
     fn canonical_whole_line_removal_in_a_closed_inactive_constructor() {
         for name in ["public", "protected", "private", "module_function"] {
             crate::cops::testing::assert_correction(
-                &UselessAccessModifier,
+                &UselessAccessModifier::default(),
                 &format!("if false\n  Class.new do\n    {name}\n  end\nend\n"),
                 "if false\n  Class.new do\n  end\nend\n",
             );
@@ -704,12 +763,15 @@ mod tests {
         let file = SourceFile::new("x.rb".into(), source.into_bytes());
         let parsed = ruby_prism::parse(&file.bytes);
         let root = parsed.node();
-        let facts = file.useless_access_modifiers(&root);
+        let facts = file.useless_access_modifiers(&root, &UselessAccessModifier::default());
         assert_eq!(facts.reports.len(), 1020);
         assert!(facts.nodes_visited > 2000 && facts.nodes_visited < 2500);
         assert!(facts.visits <= 2 * facts.nodes_visited, "{}", facts.visits);
         for _ in 0..1000 {
-            assert!(std::ptr::eq(facts, file.useless_access_modifiers(&root)));
+            assert!(std::ptr::eq(
+                facts,
+                file.useless_access_modifiers(&root, &UselessAccessModifier::default())
+            ));
         }
         assert!(offenses("class C;private;def f;end;end").is_empty());
     }
@@ -786,5 +848,26 @@ mod tests {
         let source = "class C\n included do\n private\n def f;end\n end\n private\n def g;end\nend";
         let found = offenses(source);
         assert_eq!(found.iter().map(|o| o.line).collect::<Vec<_>>(), [6]);
+    }
+
+    #[test]
+    fn context_and_method_creating_methods() {
+        let cop = UselessAccessModifier {
+            context_creating_methods: vec!["concerning".into()],
+            method_creating_methods: vec!["delegate".into()],
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        let default = |source: &str| offenses(source).len();
+        let concerning = "class C\n  concerning :A do\n    private\n    def f; end\n  end\n  private\n  def g; end\nend\n";
+        assert_eq!((default(concerning), found(concerning)), (1, 0));
+        let lookalike = concerning.replace("concerning :A", "x.concerning :A");
+        assert_eq!(found(&lookalike), 1);
+        let delegate = "class C\n  private\n  delegate :foo, to: :bar\nend\n";
+        assert_eq!((default(delegate), found(delegate)), (1, 0));
+        assert_eq!(
+            found("class C\n  delegate :foo, to: :bar\n  private\nend\n"),
+            1
+        );
+        assert_eq!(found("class C\n  private\n  x.delegate :foo\nend\n"), 1);
     }
 }
