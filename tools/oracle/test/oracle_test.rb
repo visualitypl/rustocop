@@ -1412,7 +1412,7 @@ class YodaOperatorSettingsTest < Minitest::Test
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      matching, skipped = recorder.expectations.partition { |e| !e.skip && FixtureFilter.default_settings?(cop, e, defaults) }
       assert_equal calls, matching.size
       assert_equal skips, skipped.size
       assert_equal fixes, matching.count { |e| corrections[e.object_id] }

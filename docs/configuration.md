@@ -251,6 +251,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `%Q()`) or `"percent_q"` (`%Q()` over `%()`).
 - `Style/NumericLiteralPrefix`: `enforced_octal_style` is `"zero_with_o"` (the
   default: `0o17`) or `"zero_only"` (`017`).
+- `Style/UnlessLogicalOperators`: `"forbid_mixed_logical_operators"` (the
+  default) or `"forbid_logical_operators"`, which reports any `&&`, `||`,
+  `and` or `or` that is the condition of an `unless`.
 
 ### `enforced_style_align_with`
 

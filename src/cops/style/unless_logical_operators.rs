@@ -1,15 +1,37 @@
-//! `Style/UnlessLogicalOperators` — mixed logical operators in unless conditions.
+//! `Style/UnlessLogicalOperators` — mixed logical operators in unless
+//! conditions (`forbid_mixed_logical_operators`, the default), or any
+//! (`forbid_logical_operators`).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct UnlessLogicalOperators;
+#[derive(Default)]
+pub struct UnlessLogicalOperators {
+    forbid_all: bool,
+}
 impl Cop for UnlessLogicalOperators {
     fn name(&self) -> &'static str {
         "Style/UnlessLogicalOperators"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["forbid_mixed_logical_operators", "forbid_logical_operators"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(UnlessLogicalOperators {
+            forbid_all: values
+                .choice("enforced_style")
+                .map_or(self.forbid_all, |style| style == "forbid_logical_operators"),
+        }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_unless_node().is_some()
@@ -26,6 +48,23 @@ impl Cop for UnlessLogicalOperators {
             return;
         };
         let condition = unless.predicate();
+        if self.forbid_all {
+            // `logical_operator?`: the condition is `and` or `or` itself.
+            if matches!(condition, Node::AndNode { .. } | Node::OrNode { .. }) {
+                let loc = node.location();
+                let (line, col) = file.line_col(loc.start_offset());
+                out.push(Offense {
+                    cop: self.name(),
+                    severity: self.severity(),
+                    line,
+                    col,
+                    end_line: file.last_line_of(loc),
+                    message: "Do not use any logical operator in an `unless`.".into(),
+                    correction: None,
+                });
+            }
+            return;
+        }
         let mut operators = Operators::default();
         crate::cops::walk::walk(&mut operators, &condition);
         let mixed_types = (condition.as_and_node().is_some() && operators.or != 0)
@@ -161,5 +200,14 @@ mod tests {
         ] {
             assert!(offenses(s).is_empty(), "{s}");
         }
+    }
+
+    #[test]
+    fn forbid_logical_operators_style() {
+        let cop = UnlessLogicalOperators { forbid_all: true };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("return unless a && b\n"), 1);
+        assert_eq!(found("return unless a\n"), 0);
+        assert_eq!(found("return unless (a || b)\n"), 0);
     }
 }

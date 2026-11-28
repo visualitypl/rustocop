@@ -846,7 +846,7 @@ impl Registry {
                 Box::new(style::NumericLiteralPrefix::default()),
                 Box::new(style::NumericLiterals::default()),
                 Box::new(style::NumericPredicate::default()),
-                Box::new(style::UnlessLogicalOperators),
+                Box::new(style::UnlessLogicalOperators::default()),
                 Box::new(style::YodaCondition),
                 Box::new(style::YodaExpression),
                 Box::new(style::ZeroLengthPredicate),
