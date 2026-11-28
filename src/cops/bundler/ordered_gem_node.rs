@@ -1,11 +1,14 @@
 //! The `OrderedGemNode` projection shared by `Bundler/OrderedGems` and
-//! `Gemspec/OrderedDependencies`, at the fixed
-//! `TreatCommentsAsGroupSeparators: true` and `ConsiderPunctuation: false`.
+//! `Gemspec/OrderedDependencies`.
 //!
 //! Declarations are collected in the parser gem's pre-order
 //! (`def_node_search`); each consecutive pair is compared when the previous
 //! `send` ends on the line just before the current one starts. A comment or
-//! blank line between them therefore separates groups. Names compare
+//! blank line between them therefore separates groups, unless
+//! `treat_comments_as_group_separators` is false: then a declaration starts
+//! at the first comment the parser gem's comment associator gives it, the
+//! first of the comment lines since the code before it, and a correction
+//! moves those comments along. Names compare
 //! case-insensitively with `-` and `_` removed. Nothing is evaluated.
 use ruby_prism::{CallNode, Node};
 
@@ -22,6 +25,8 @@ pub(crate) struct Declaration {
     start: usize,
     first_line: u32,
     last_line: u32,
+    /// The line of the first comment associated with the declaration.
+    comment_line: Option<u32>,
     name: Vec<u8>,
     /// The method name (`get_dependency_name`).
     method: Vec<u8>,
@@ -40,14 +45,35 @@ pub(crate) fn declarations<'pr>(
         }
         let name = str_value(&call.arguments()?.arguments().iter().next()?, file)?;
         let send_end = send_end(call);
+        let first_line = file.line_of(call.location().start_offset());
         Some(Declaration {
             start: call.location().start_offset(),
-            first_line: file.line_of(call.location().start_offset()),
+            first_line,
             last_line: file.line_of(send_end),
+            comment_line: first_comment_line(file, first_line),
             name,
             method: call.name().as_slice().to_vec(),
         })
     })
+}
+
+/// `ast_with_comments[node].first`: the comment lines (blank lines between
+/// them allowed) right above `line`, back to the last line with code; the
+/// first of them. A comment after code is that code's.
+fn first_comment_line(file: &SourceFile, line: u32) -> Option<u32> {
+    let mut first = None;
+    let mut at = line;
+    while at > 1 {
+        at -= 1;
+        let text = file.line_text(at);
+        let content = text.iter().position(|b| !b.is_ascii_whitespace());
+        match content.map(|i| text[i]) {
+            None => {}
+            Some(b'#') => first = Some(at),
+            Some(_) => break,
+        }
+    }
+    first
 }
 
 /// Where the pinned `send` ends: a literal block is not part of it.
@@ -132,13 +158,22 @@ pub(crate) fn investigate(
     file: &SourceFile,
     declarations: &[Declaration],
     punctuation: bool,
+    comments_as_separators: bool,
     same_group: impl Fn(&Declaration, &Declaration) -> bool,
     message: impl Fn(&str, &str) -> String,
     out: &mut Vec<Offense>,
 ) {
     for pair in declarations.windows(2) {
         let (previous, current) = (&pair[0], &pair[1]);
-        if previous.last_line + 1 != current.first_line
+        // `consecutive_lines?`, from where `get_source_range` starts.
+        let start_line = |d: &Declaration| {
+            if comments_as_separators {
+                d.first_line
+            } else {
+                d.comment_line.unwrap_or(d.first_line)
+            }
+        };
+        if previous.last_line + 1 != start_line(current)
             || canonical(&current.name, punctuation) >= canonical(&previous.name, punctuation)
             || !same_group(previous, current)
         {
@@ -152,7 +187,7 @@ pub(crate) fn investigate(
             col,
             end_line: current.last_line,
             message: message(&text(&current.name), &text(&previous.name)),
-            correction: swap(file, previous, current),
+            correction: swap(file, previous, current, start_line),
         });
     }
 }
@@ -164,8 +199,15 @@ pub(crate) fn same_method(previous: &Declaration, current: &Declaration) -> bool
 
 /// `OrderedGemCorrector`: swap the two declarations' whole lines; a last
 /// line without a line break gets one.
-fn swap(file: &SourceFile, previous: &Declaration, current: &Declaration) -> Option<Correction> {
-    let lines = |d: &Declaration| file.line_start(d.first_line)..file.line_start(d.last_line + 1);
+fn swap(
+    file: &SourceFile,
+    previous: &Declaration,
+    current: &Declaration,
+    start_line: impl Fn(&Declaration) -> u32,
+) -> Option<Correction> {
+    // `declaration_with_comment`: whole lines from where the declaration
+    // starts.
+    let lines = |d: &Declaration| file.line_start(start_line(d))..file.line_start(d.last_line + 1);
     let (previous_range, current_range) = (lines(previous), lines(current));
     let mut replacement = file.bytes[current_range.clone()].to_vec();
     if !replacement.ends_with(b"\n") {

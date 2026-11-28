@@ -1,7 +1,7 @@
 //! `Bundler/OrderedGems`: `gem` declarations on adjacent lines of a supplied
 //! Gemfile that are not in case-insensitive alphabetical order, ignoring `-`
-//! and `_` unless `consider_punctuation` is set. Fixed
-//! `TreatCommentsAsGroupSeparators: true`.
+//! and `_` unless `consider_punctuation` is set; comments separate groups
+//! unless `treat_comments_as_group_separators` is false.
 use super::ordered_gem_node::{declarations, investigate};
 use crate::{cops::Cop, offense::Offense, source::SourceFile};
 
@@ -9,6 +9,8 @@ use crate::{cops::Cop, offense::Offense, source::SourceFile};
 pub struct OrderedGems {
     /// `ConsiderPunctuation`: `-` and `_` count when sorting.
     consider_punctuation: bool,
+    /// `TreatCommentsAsGroupSeparators: false`.
+    comments_join_groups: bool,
 }
 
 impl Cop for OrderedGems {
@@ -22,7 +24,12 @@ impl Cop for OrderedGems {
                 name: "consider_punctuation",
                 kind: crate::cops::settings::Kind::Flag,
             };
-        &[CONSIDER_PUNCTUATION]
+        const COMMENTS_AS_SEPARATORS: crate::cops::settings::Setting =
+            crate::cops::settings::Setting {
+                name: "treat_comments_as_group_separators",
+                kind: crate::cops::settings::Kind::Flag,
+            };
+        &[CONSIDER_PUNCTUATION, COMMENTS_AS_SEPARATORS]
     }
 
     fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
@@ -30,6 +37,9 @@ impl Cop for OrderedGems {
             consider_punctuation: values
                 .flag("consider_punctuation")
                 .unwrap_or(self.consider_punctuation),
+            comments_join_groups: values
+                .flag("treat_comments_as_group_separators")
+                .map_or(self.comments_join_groups, |separate| !separate),
         }))
     }
 
@@ -54,6 +64,7 @@ impl Cop for OrderedGems {
             file,
             &found,
             self.consider_punctuation,
+            !self.comments_join_groups,
             |_, _| true,
             |current, previous| {
                 format!(
@@ -303,7 +314,19 @@ mod tests {
         expect(source, &[]);
         let cop = OrderedGems {
             consider_punctuation: true,
+            ..OrderedGems::default()
         };
         assert_offenses(&cop, "Gemfile", source, &[(2, 1, message("a-c", "a_b"))]);
+    }
+
+    #[test]
+    fn comments_can_join_groups() {
+        let source = "gem 'b'\n# about a\ngem 'a'\n";
+        expect(source, &[]);
+        let cop = OrderedGems {
+            comments_join_groups: true,
+            ..OrderedGems::default()
+        };
+        assert_offenses(&cop, "Gemfile", source, &[(3, 1, message("a", "b"))]);
     }
 }

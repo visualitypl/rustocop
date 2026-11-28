@@ -259,7 +259,9 @@ The parameter of the same name in RuboCop, with RuboCop's default.
 
 - `Bundler/OrderedGems` and `Gemspec/OrderedDependencies`:
   `consider_punctuation` (`false`) sorts with `-` and `_` instead of
-  ignoring them.
+  ignoring them, and `treat_comments_as_group_separators` (`true`) false
+  keeps the comment lines above a declaration with it, so they no longer
+  start a new group and move along when it is reordered.
 - `Layout/EmptyLineBetweenDefs`: `empty_line_between_method_defs`,
   `empty_line_between_class_defs` and `empty_line_between_module_defs`
   (`true`) choose the definitions it separates, and

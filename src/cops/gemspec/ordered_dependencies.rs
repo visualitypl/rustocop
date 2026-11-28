@@ -15,6 +15,8 @@ use crate::{
 pub struct OrderedDependencies {
     /// `ConsiderPunctuation`: `-` and `_` count when sorting.
     consider_punctuation: bool,
+    /// `TreatCommentsAsGroupSeparators: false`.
+    comments_join_groups: bool,
 }
 
 const METHODS: [&[u8]; 3] = [
@@ -34,7 +36,12 @@ impl Cop for OrderedDependencies {
                 name: "consider_punctuation",
                 kind: crate::cops::settings::Kind::Flag,
             };
-        &[CONSIDER_PUNCTUATION]
+        const COMMENTS_AS_SEPARATORS: crate::cops::settings::Setting =
+            crate::cops::settings::Setting {
+                name: "treat_comments_as_group_separators",
+                kind: crate::cops::settings::Kind::Flag,
+            };
+        &[CONSIDER_PUNCTUATION, COMMENTS_AS_SEPARATORS]
     }
 
     fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
@@ -42,6 +49,9 @@ impl Cop for OrderedDependencies {
             consider_punctuation: values
                 .flag("consider_punctuation")
                 .unwrap_or(self.consider_punctuation),
+            comments_join_groups: values
+                .flag("treat_comments_as_group_separators")
+                .map_or(self.comments_join_groups, |separate| !separate),
         }))
     }
 
@@ -73,6 +83,7 @@ impl Cop for OrderedDependencies {
             file,
             &found,
             self.consider_punctuation,
+            !self.comments_join_groups,
             same_method,
             |current, previous| {
                 format!(
