@@ -1,14 +1,35 @@
-//! `Style/PreferredHashMethods` — fixed short names; unsafe, detection only.
+//! `Style/PreferredHashMethods` — short names (`key?`, the default) or
+//! verbose ones (`has_key?`), by `enforced_style`; unsafe corrections.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct PreferredHashMethods;
+#[derive(Default)]
+pub struct PreferredHashMethods {
+    verbose: bool,
+}
 impl Cop for PreferredHashMethods {
     fn name(&self) -> &'static str {
         "Style/PreferredHashMethods"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["short", "verbose"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(PreferredHashMethods {
+            verbose: values
+                .choice("enforced_style")
+                .map_or(self.verbose, |style| style == "verbose"),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -27,9 +48,11 @@ impl Cop for PreferredHashMethods {
         let Some(call) = node.as_call_node() else {
             return;
         };
-        let (current, prefer) = match call.name().as_slice() {
-            b"has_key?" => ("has_key?", "key?"),
-            b"has_value?" => ("has_value?", "value?"),
+        let (current, prefer) = match (self.verbose, call.name().as_slice()) {
+            (false, b"has_key?") => ("has_key?", "key?"),
+            (false, b"has_value?") => ("has_value?", "value?"),
+            (true, b"key?") => ("key?", "has_key?"),
+            (true, b"value?") => ("value?", "has_value?"),
             _ => return,
         };
         if ast::call_arguments(&call).len() != 1 {
@@ -129,5 +152,18 @@ mod tests {
                 "{s}"
             );
         }
+    }
+
+    #[test]
+    fn verbose_style() {
+        let cop = super::PreferredHashMethods { verbose: true };
+        let found: Vec<_> = crate::pipeline::lint_str_with(&[&cop], "h.key?(a)\nh.has_key?(a)\n")
+            .into_iter()
+            .map(|o| (o.line, o.message))
+            .collect();
+        assert_eq!(
+            found,
+            [(1, "Use `Hash#has_key?` instead of `Hash#key?`.".to_owned())]
+        );
     }
 }

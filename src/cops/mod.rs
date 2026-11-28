@@ -834,7 +834,7 @@ impl Registry {
                 Box::new(style::StringHashKeys),
                 Box::new(style::HashTransformKeys),
                 Box::new(style::HashTransformValues),
-                Box::new(style::PreferredHashMethods),
+                Box::new(style::PreferredHashMethods::default()),
                 Box::new(style::CollectionCompact),
                 Box::new(style::CollectionMethods::default()),
                 Box::new(style::ObjectThen),

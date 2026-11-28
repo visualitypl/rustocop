@@ -255,6 +255,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
   default) or `"forbid_logical_operators"`, which reports any `&&`, `||`,
   `and` or `or` that is the condition of an `unless`.
 - `Style/ClassCheck`: `"is_a?"` (the default) or `"kind_of?"`.
+- `Style/PreferredHashMethods`: `"short"` (the default: `key?`, `value?`) or
+  `"verbose"` (`has_key?`, `has_value?`).
 
 ### `enforced_style_align_with`
 
