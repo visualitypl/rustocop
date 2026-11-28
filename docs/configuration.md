@@ -247,6 +247,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
   lets slashes hold an escaped slash.
 - `Style/PercentQLiterals`: `"lower_case_q"` (the default: `%q` unless
   `%Q` is needed) or `"upper_case_q"` (`%Q` wherever it reads the same).
+- `Style/BarePercentLiterals`: `"bare_percent"` (the default: `%()` over
+  `%Q()`) or `"percent_q"` (`%Q()` over `%()`).
 
 ### `enforced_style_align_with`
 

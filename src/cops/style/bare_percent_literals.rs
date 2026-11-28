@@ -1,17 +1,38 @@
-//! `Style/BarePercentLiterals` — fixed `bare_percent` spelling.
+//! `Style/BarePercentLiterals` — `bare_percent` (the default: `%()` over
+//! `%Q()`) or `percent_q` (`%Q()` over `%()`).
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct BarePercentLiterals;
+#[derive(Default)]
+pub struct BarePercentLiterals {
+    percent_q: bool,
+}
 
 impl Cop for BarePercentLiterals {
     fn name(&self) -> &'static str {
         "Style/BarePercentLiterals"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_style",
+            kind: Kind::Choice(&["bare_percent", "percent_q"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(BarePercentLiterals {
+            percent_q: values
+                .choice("enforced_style")
+                .map_or(self.percent_q, |style| style == "percent_q"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -30,6 +51,33 @@ impl Cop for BarePercentLiterals {
         } else {
             None
         };
+        if self.percent_q {
+            // `requires_percent_q?`: `/^%[^\w]/`, a bare `%` literal.
+            let Some(opening) = opening.filter(|loc| {
+                let text = loc.as_slice();
+                text.first() == Some(&b'%')
+                    && text
+                        .get(1)
+                        .is_some_and(|&b| !(b.is_ascii_alphanumeric() || b == b'_'))
+            }) else {
+                return;
+            };
+            let start = opening.start_offset();
+            let (line, col) = file.line_col(start);
+            out.push(Offense {
+                cop: self.name(),
+                severity: self.severity(),
+                message: "Use `%Q` instead of `%`.".into(),
+                line,
+                col,
+                end_line: file.line_of(opening.end_offset().saturating_sub(1)),
+                correction: cx.corrections_requested().then(|| Correction {
+                    range: start + 1..start + 1,
+                    replacement: "Q".into(),
+                }),
+            });
+            return;
+        }
         let Some(opening) = opening.filter(|loc| loc.as_slice().starts_with(b"%Q")) else {
             return;
         };
@@ -83,7 +131,8 @@ mod tests {
             "foo %Q\thi\t",
             "foo %Q\nhi\n",
         ] {
-            let found = crate::cops::testing::correction_offenses(&BarePercentLiterals, source);
+            let found =
+                crate::cops::testing::correction_offenses(&BarePercentLiterals::default(), source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none(), "{source}");
         }
@@ -92,7 +141,7 @@ mod tests {
             ("foo %Q!hi!", "foo %!hi!"),
             (r"%Q\hi\", r"%\hi\"),
         ] {
-            assert_correction(&BarePercentLiterals, before, after);
+            assert_correction(&BarePercentLiterals::default(), before, after);
         }
         // Every other ASCII punctuation delimiter retains command-argument
         // binding, not merely parser success (whitespace/= are excluded above).
@@ -107,7 +156,7 @@ mod tests {
             let (open, close) = (char::from(open), char::from(close));
             let before = format!("foo %Q{open}hi{close}");
             let after = format!("foo %{open}hi{close}");
-            assert_correction(&BarePercentLiterals, &before, &after);
+            assert_correction(&BarePercentLiterals::default(), &before, &after);
             let parsed = ruby_prism::parse(after.as_bytes());
             let program = parsed.node();
             let call = program
@@ -137,7 +186,7 @@ mod tests {
             assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 3, 2));
             assert_eq!(found[0].message, "Use `%` instead of `%Q`.");
             assert_correction(
-                &BarePercentLiterals,
+                &BarePercentLiterals::default(),
                 &format!("{before}\n"),
                 &format!("{after}\n"),
             );
@@ -168,5 +217,21 @@ mod tests {
             let expected = if source == "%Q(a); %Q(b)" { 2 } else { 0 };
             assert_eq!(found.len(), expected, "{source}");
         }
+    }
+
+    #[test]
+    fn percent_q_style() {
+        let cop = BarePercentLiterals { percent_q: true };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(found("x = %(hi)\n"), ["Use `%Q` instead of `%`."]);
+        assert_eq!(found("x = %(hi #{a})\n"), ["Use `%Q` instead of `%`."]);
+        assert_eq!(found("x = %Q(hi)\n"), Vec::<String>::new());
+        assert_eq!(found("x = %q(hi)\n"), Vec::<String>::new());
+        assert_correction(&cop, "x = %(hi)\n", "x = %Q(hi)\n");
     }
 }
