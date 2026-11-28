@@ -2797,7 +2797,7 @@ class SplitSpecEvaluationTest < Minitest::Test
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      matching, skipped = recorder.expectations.partition { |e| !e.skip && FixtureFilter.default_settings?(cop, e, defaults) }
       assert_equal calls, matching.size
       assert_equal config_skips, skipped.count { |e| !e.skip }
       assert_equal version_skips, skipped.count { |e| e.skip == 'not run on Prism' }
@@ -3203,9 +3203,9 @@ class ConfigMismatchTest < Minitest::Test
   end
 
   def test_keys_a_custom_config_leaves_out_read_as_nil
-    config = { "Style/ParenthesesAroundCondition" => {} }
-    assert_equal ["Style/ParenthesesAroundCondition AllowSafeAssignment=nil"],
-                 mismatch("Style/ParenthesesAroundCondition", config).first
+    config = { "Style/EndlessMethod" => {} }
+    assert_equal ["Style/EndlessMethod EnforcedStyle=nil"],
+                 mismatch("Style/EndlessMethod", config).first
   end
 
   def test_nil_false_and_empty_are_the_same_setting

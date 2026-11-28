@@ -722,6 +722,7 @@ module Oracle
   # A cop that reads the setting in RuboCop and is not named here runs only
   # the examples that leave the setting at rustocop's default.
   READ_BY_OTHER_COPS = {
+    "Lint/AssignmentInCondition" => { "allow_safe_assignment" => %w[Style/ParenthesesAroundCondition] },
     "Style/EndlessMethod" => { "enforced_style" => %w[Style/SingleLineMethods] },
     "Layout/LineLength" => { "max" => :all },
     "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
@@ -794,6 +795,12 @@ module Oracle
       # RuboCop's examples for this cop name Metrics cops, which are on there
       # and opt-in here: switch the department on, as the examples assume.
       toml["Metrics"] = { "enabled" => true } if cop == "Lint/RedundantCopEnableDirective"
+      # A spec config names only the cop under test, so `for_enabled_cop`
+      # reads Lint/AssignmentInCondition as disabled: its safe-assignment
+      # allowance does not keep ParenthesesAroundCondition's parentheses.
+      if cop == "Style/ParenthesesAroundCondition" && !config.key?("Lint/AssignmentInCondition")
+        toml["Lint/AssignmentInCondition"] = { "enabled" => false }
+      end
       run = FixedPolicy.run_ruby(target)
       toml["ruby_version"] = run.to_s unless run == FixedPolicy::TARGET_RUBY
       sections = { cop => {} }.merge(config)

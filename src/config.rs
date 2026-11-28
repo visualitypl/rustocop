@@ -364,6 +364,12 @@ impl ResolvedConfig {
                     .and_then(|v| v.count("max"))
                     .unwrap_or(120)
             }),
+            // `for_enabled_cop('Lint/AssignmentInCondition')['AllowSafeAssignment']`.
+            lint_allows_safe_assignment: enabled("Lint/AssignmentInCondition")
+                && settings
+                    .get("Lint/AssignmentInCondition")
+                    .and_then(|values| values.flag("allow_safe_assignment"))
+                    != Some(false),
             // `disallow_endless_method_style?`.
             endless_method: enabled("Style/EndlessMethod")
                 && settings

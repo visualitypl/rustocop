@@ -254,6 +254,9 @@ pub trait Cop: Send + Sync {
 pub struct Companions {
     /// Layout/LineLength's `max`, `None` when that cop is disabled.
     pub line_length_limit: Option<usize>,
+    /// Lint/AssignmentInCondition is enabled and allows safe assignment, for
+    /// ParenthesesAroundCondition.
+    pub lint_allows_safe_assignment: bool,
     /// Style/EndlessMethod is enabled and does not disallow endless methods:
     /// SingleLineMethods may correct to them.
     pub endless_method: bool,
@@ -889,7 +892,7 @@ impl Registry {
                 Box::new(style::WhenThen),
                 Box::new(style::EmptyCaseCondition),
                 Box::new(style::OneLineConditional),
-                Box::new(style::ParenthesesAroundCondition),
+                Box::new(style::ParenthesesAroundCondition::default()),
                 Box::new(style::NestedModifier),
                 Box::new(style::NestedTernaryOperator),
                 Box::new(style::TernaryParentheses::default()),

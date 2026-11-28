@@ -1,14 +1,63 @@
-//! `Style/ParenthesesAroundCondition` — fixed safe-assignment and multiline policy.
+//! `Style/ParenthesesAroundCondition`. A safe assignment (`if (a = b)`) keeps
+//! its parentheses while `allow_safe_assignment` (true by default) or
+//! Lint/AssignmentInCondition's allows it, and `allow_in_multiline_conditions`
+//! (false) keeps those of a condition over several lines.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Companions, Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct ParenthesesAroundCondition;
+#[derive(Clone, Copy)]
+pub struct ParenthesesAroundCondition {
+    allow_safe_assignment: bool,
+    allow_in_multiline_conditions: bool,
+    /// Lint/AssignmentInCondition is enabled and allows safe assignment.
+    lint_allows_safe_assignment: bool,
+}
+impl Default for ParenthesesAroundCondition {
+    fn default() -> Self {
+        Self {
+            allow_safe_assignment: true,
+            allow_in_multiline_conditions: false,
+            lint_allows_safe_assignment: true,
+        }
+    }
+}
 impl Cop for ParenthesesAroundCondition {
     fn name(&self) -> &'static str {
         "Style/ParenthesesAroundCondition"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const SAFE: Setting = Setting {
+            name: "allow_safe_assignment",
+            kind: Kind::Flag,
+        };
+        const MULTILINE: Setting = Setting {
+            name: "allow_in_multiline_conditions",
+            kind: Kind::Flag,
+        };
+        &[SAFE, MULTILINE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ParenthesesAroundCondition {
+            allow_safe_assignment: values
+                .flag("allow_safe_assignment")
+                .unwrap_or(self.allow_safe_assignment),
+            allow_in_multiline_conditions: values
+                .flag("allow_in_multiline_conditions")
+                .unwrap_or(self.allow_in_multiline_conditions),
+            ..*self
+        }))
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ParenthesesAroundCondition {
+            lint_allows_safe_assignment: companions.lint_allows_safe_assignment,
+            ..*self
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -71,7 +120,12 @@ impl Cop for ParenthesesAroundCondition {
                 file.bytes[first.location().end_offset()..second.location().start_offset()]
                     .contains(&b';')
             })
-            || (body.body().len() == 1 && safe_assignment(&first))
+            // `safe_assignment_kept?`
+            || (body.body().len() == 1
+                && safe_assignment(&first)
+                && (self.allow_safe_assignment || self.lint_allows_safe_assignment))
+            || (self.allow_in_multiline_conditions
+                && file.line_of(loc.start_offset()) != file.last_line_of(condition.location()))
             || (is_loop && keyword_block(&first))
         {
             return;
@@ -178,13 +232,16 @@ mod tests {
             "case x; in y if (ready); work; end\n",
         ] {
             assert!(
-                crate::cops::testing::correction_offenses(&ParenthesesAroundCondition, source)
-                    .is_empty(),
+                crate::cops::testing::correction_offenses(
+                    &ParenthesesAroundCondition::default(),
+                    source
+                )
+                .is_empty(),
                 "{source}"
             );
         }
         let found = crate::pipeline::lint_str_with(
-            &[&ParenthesesAroundCondition],
+            &[&ParenthesesAroundCondition::default()],
             "case x; in y if (ready); work if (active); end\n",
         );
         assert_eq!(found.len(), 1);
@@ -197,8 +254,10 @@ mod tests {
     #[test]
     fn required_open_range_delimiters_and_multi_expression_effects_are_not_removed() {
         for source in ["if (1..)\n  work\nend\n", "if (foo\nbar)\nwork\nend\n"] {
-            let found =
-                crate::cops::testing::correction_offenses(&ParenthesesAroundCondition, source);
+            let found = crate::cops::testing::correction_offenses(
+                &ParenthesesAroundCondition::default(),
+                source,
+            );
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none(), "{source}");
         }
@@ -226,23 +285,31 @@ mod tests {
                     "a",
                 ),
             ] {
-                let found = crate::pipeline::lint_str_with(&[&ParenthesesAroundCondition], &source);
+                let found = crate::pipeline::lint_str_with(
+                    &[&ParenthesesAroundCondition::default()],
+                    &source,
+                );
                 assert_eq!(found.len(), 1, "{source}");
                 assert_eq!((found[0].line, found[0].col), (1, col));
                 assert_eq!(
                     found[0].message,
                     format!("Don't use parentheses around the condition of {article} `{outer}`.")
                 );
-                let found =
-                    crate::cops::testing::correction_offenses(&ParenthesesAroundCondition, &source);
+                let found = crate::cops::testing::correction_offenses(
+                    &ParenthesesAroundCondition::default(),
+                    &source,
+                );
                 assert_eq!(found.len(), 1, "{source}");
                 assert!(found[0].correction.is_none(), "{source}");
             }
 
             let modifier = format!("if (work {keyword} ready); action; end\n");
             assert!(
-                crate::pipeline::lint_str_with(&[&ParenthesesAroundCondition], &modifier)
-                    .is_empty(),
+                crate::pipeline::lint_str_with(
+                    &[&ParenthesesAroundCondition::default()],
+                    &modifier
+                )
+                .is_empty(),
                 "{modifier}"
             );
         }
@@ -267,7 +334,8 @@ mod tests {
             "if (one; two); end\n",
         ] {
             assert!(
-                crate::pipeline::lint_str_with(&[&ParenthesesAroundCondition], source).is_empty(),
+                crate::pipeline::lint_str_with(&[&ParenthesesAroundCondition::default()], source)
+                    .is_empty(),
                 "{source}"
             );
         }
@@ -279,13 +347,17 @@ mod tests {
                 "if a; if b; work; end; end\n",
             ),
         ] {
-            crate::cops::testing::assert_correction(&ParenthesesAroundCondition, source, after);
+            crate::cops::testing::assert_correction(
+                &ParenthesesAroundCondition::default(),
+                source,
+                after,
+            );
         }
     }
     #[test]
     fn source_envelopes_and_literal_interiors_are_verbatim() {
         crate::cops::testing::assert_correction(
-            &ParenthesesAroundCondition,
+            &ParenthesesAroundCondition::default(),
             "\u{feff}# coding: utf-8\r\nif (\"é\r\n  value\"); end\r\np __LINE__\r\n__END__\r\npayload\x00\r\n",
             "\u{feff}# coding: utf-8\r\nif \"é\r\n  value\"; end\r\np __LINE__\r\n__END__\r\npayload\x00\r\n",
         );
@@ -295,21 +367,28 @@ mod tests {
         let source = "work if (ready)\n".repeat(6000);
         REWRITE_BYTES.with(|n| n.set(0));
         assert_eq!(
-            crate::pipeline::lint_str_with(&[&ParenthesesAroundCondition], &source).len(),
+            crate::pipeline::lint_str_with(&[&ParenthesesAroundCondition::default()], &source)
+                .len(),
             6000
         );
         assert_eq!(REWRITE_BYTES.with(|n| n.get()), 0);
         assert!(
-            crate::cops::testing::correction_offenses(&ParenthesesAroundCondition, &source)
-                .iter()
-                .all(|o| o.correction.is_some())
+            crate::cops::testing::correction_offenses(
+                &ParenthesesAroundCondition::default(),
+                &source
+            )
+            .iter()
+            .all(|o| o.correction.is_some())
         );
         assert!(REWRITE_BYTES.with(|n| n.get()) <= source.len());
         let huge = format!("if ([{}]); end\n", "1,".repeat(10000));
         assert!(
-            crate::cops::testing::correction_offenses(&ParenthesesAroundCondition, &huge)[0]
-                .correction
-                .is_none()
+            crate::cops::testing::correction_offenses(
+                &ParenthesesAroundCondition::default(),
+                &huge
+            )[0]
+            .correction
+            .is_none()
         );
     }
     #[test]
@@ -323,7 +402,7 @@ mod tests {
             let source = c["source"].as_str().unwrap();
             let found: Vec<_> = crate::pipeline::lint_str(source)
                 .into_iter()
-                .filter(|o| o.cop == ParenthesesAroundCondition.name())
+                .filter(|o| o.cop == ParenthesesAroundCondition::default().name())
                 .collect();
             assert_eq!(
                 serde_json::json!(found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>()),
@@ -336,8 +415,46 @@ mod tests {
                 "{c}"
             );
             if let Some(after) = c["correction"].as_str() {
-                crate::cops::testing::assert_correction(&ParenthesesAroundCondition, source, after);
+                crate::cops::testing::assert_correction(
+                    &ParenthesesAroundCondition::default(),
+                    source,
+                    after,
+                );
             }
         }
+    }
+
+    #[test]
+    fn safe_assignment_and_multiline_settings() {
+        let found = |cop: super::ParenthesesAroundCondition, source: &str| {
+            crate::pipeline::lint_str_with(&[&cop], source).len()
+        };
+        let source = "if (a = b)\n  c\nend\n";
+        assert_eq!(
+            found(super::ParenthesesAroundCondition::default(), source),
+            0
+        );
+        let strict = super::ParenthesesAroundCondition {
+            allow_safe_assignment: false,
+            lint_allows_safe_assignment: false,
+            ..super::ParenthesesAroundCondition::default()
+        };
+        assert_eq!(found(strict, source), 1);
+        // Lint/AssignmentInCondition's allowance keeps them too.
+        let lint = super::ParenthesesAroundCondition {
+            allow_safe_assignment: false,
+            ..super::ParenthesesAroundCondition::default()
+        };
+        assert_eq!(found(lint, source), 0);
+        let multiline = "if (a &&\n    b)\n  c\nend\n";
+        assert_eq!(
+            found(super::ParenthesesAroundCondition::default(), multiline),
+            1
+        );
+        let allow = super::ParenthesesAroundCondition {
+            allow_in_multiline_conditions: true,
+            ..super::ParenthesesAroundCondition::default()
+        };
+        assert_eq!(found(allow, multiline), 0);
     }
 }
