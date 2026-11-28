@@ -341,6 +341,8 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   whose names end with `!` alone, and `mode` is `"conservative"` (the
   default), where a return value of an unknown method or `super` keeps the
   cop quiet, or `"aggressive"`.
+- `Style/SoleNestedConditional`: `allow_modifier` (`false`) accepts a nested
+  conditional when either level is a modifier `if` or `unless`.
 
 ### `enforced_shorthand_syntax`
 

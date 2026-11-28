@@ -2928,7 +2928,7 @@ class SplitSpecEvaluationTest < Minitest::Test
     assert_empty recorder.errors
     assert_empty recorder.skipped
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+    matching, skipped = recorder.expectations.partition { |e| !e.skip && FixtureFilter.default_settings?(cop, e, defaults) }
     assert_equal 71, matching.size
     # Two duplicate comment cases disable IfUnlessModifier; one AllowModifier=true.
     assert_equal 3, skipped.size

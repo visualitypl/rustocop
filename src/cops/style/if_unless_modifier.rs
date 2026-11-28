@@ -1109,7 +1109,7 @@ mod tests {
             cop.autocorrect_incompatible_with(),
             &["Style/Next", "Style/SoleNestedConditional"]
         );
-        for peer in [&Next as &dyn Cop, &SoleNestedConditional] {
+        for peer in [&Next as &dyn Cop, &SoleNestedConditional::default()] {
             let source = "if ready\n work\nend\n";
             let found = lint_str_with_corrections(&[&cop, peer], source);
             let found: Vec<_> = found.iter().filter(|o| o.cop == cop.name()).collect();

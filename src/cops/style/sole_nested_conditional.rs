@@ -16,11 +16,29 @@ thread_local! {
     static HEREDOC_PREDICATE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub struct SoleNestedConditional;
+#[derive(Default)]
+pub struct SoleNestedConditional {
+    /// `AllowModifier`: a modifier form at either level is accepted.
+    allow_modifier: bool,
+}
 
 impl Cop for SoleNestedConditional {
     fn name(&self) -> &'static str {
         "Style/SoleNestedConditional"
+    }
+
+    fn settings(&self) -> &'static [crate::cops::settings::Setting] {
+        const ALLOW: crate::cops::settings::Setting = crate::cops::settings::Setting {
+            name: "allow_modifier",
+            kind: crate::cops::settings::Kind::Flag,
+        };
+        &[ALLOW]
+    }
+
+    fn configure(&self, values: &crate::cops::settings::Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SoleNestedConditional {
+            allow_modifier: values.flag("allow_modifier").unwrap_or(self.allow_modifier),
+        }))
     }
 
     fn safe_fixes(&self) -> bool {
@@ -51,6 +69,9 @@ impl Cop for SoleNestedConditional {
         let Some(inner) = conditional(&branch) else {
             return;
         };
+        if self.allow_modifier && (outer.modifier || inner.modifier) {
+            return;
+        }
         // Mirror upstream's correction_parses? detection gate structurally:
         // no corrections or per-candidate reparses are needed for detection.
         if !merge_is_parseable(&outer, &inner, cx, file) {
@@ -860,7 +881,7 @@ mod tests {
                 "result = if a && b\n    begin\n      work\n    rescue\n      recover\n    ensure\n      cleanup\n    end\n  end\n",
             ),
         ] {
-            assert_correction(&super::SoleNestedConditional, before, after);
+            assert_correction(&super::SoleNestedConditional::default(), before, after);
         }
     }
 
@@ -870,7 +891,7 @@ mod tests {
         for newline in ["\n", "\r\n"] {
             let before = "\u{feff}# encoding: UTF-8\n# Outer.\nif a\n  # Inner.\n  if b # inline\n    \"é\"\n  end\nend\n__END__\npayload\n".replace('\n', newline);
             let after = "\u{feff}# encoding: UTF-8\n# Outer.\n# Inner.\nif a && b # inline\n    \"é\"\n  end\n__END__\npayload\n".replace('\n', newline);
-            assert_correction(&super::SoleNestedConditional, &before, &after);
+            assert_correction(&super::SoleNestedConditional::default(), &before, &after);
         }
     }
 
@@ -918,7 +939,7 @@ mod tests {
             ("work if foo if bar\n", "work if bar && foo\n"),
             ("if foo; if bar; end; end\n", "if foo && bar; end; \n"),
         ] {
-            assert_correction(&super::SoleNestedConditional, before, after);
+            assert_correction(&super::SoleNestedConditional::default(), before, after);
         }
     }
 
@@ -932,5 +953,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn allow_modifier_accepts_modifier_forms() {
+        let cop = super::SoleNestedConditional {
+            allow_modifier: true,
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("if a\n  b if c\nend\n"), 0);
+        assert_eq!(found("if a\n  if c\n    b\n  end\nend\n"), 1);
     }
 }
