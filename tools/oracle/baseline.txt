@@ -135,7 +135,7 @@ a70686608934 Lint/UnreachableCode error -- not valid Ruby: `retry` outside `resc
 
 ## Style/MethodCallWithArgsParentheses
 # spec/rubocop/cop/style/method_call_with_args_parentheses_spec.rb:268 RuboCop::Cop::Style::MethodCallWithArgsParentheses when EnforcedStyle is require_parentheses (default) registers no offense for yield without args
-1438d61e4d5d Style/MethodCallWithArgsParentheses error -- not valid Ruby: `yield` outside a method is a syntax error (Prism, `ruby -c`), which RuboCop's Prism translation lets through; valid in-method yield negatives are tested
+1a4a284ce0bb Style/MethodCallWithArgsParentheses error -- not valid Ruby: `yield` outside a method is a syntax error (Prism, `ruby -c`), which RuboCop's Prism translation lets through; valid in-method yield negatives are tested
 
 ## Style/OneLineConditional
 # spec/rubocop/cop/style/one_line_conditional_spec.rb:117 RuboCop::Cop::Style::OneLineConditional when AlwaysCorrectToMultiline is false behaves like if/then/else/end with constructs changing precedence registers and corrects an offense with ternary operator and adding parentheses inside for if/then/else/end with `yield a` constructs inside inner branches

@@ -1,14 +1,36 @@
-//! `Style/GlobalVars` — do not introduce custom global state.
+//! `Style/GlobalVars` — do not introduce custom global state; Ruby's own
+//! globals and `allowed_variables` (with their `$`) are fine.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct GlobalVars;
+#[derive(Default)]
+pub struct GlobalVars {
+    /// `AllowedVariables`.
+    allowed_variables: Vec<String>,
+}
 impl Cop for GlobalVars {
     fn name(&self) -> &'static str {
         "Style/GlobalVars"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOWED_VARIABLES: Setting = Setting {
+            name: "allowed_variables",
+            kind: Kind::Strings,
+        };
+        &[ALLOWED_VARIABLES]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(GlobalVars {
+            allowed_variables: values
+                .strings("allowed_variables")
+                .map_or_else(|| self.allowed_variables.clone(), <[String]>::to_vec),
+        }))
     }
     fn check_node<'pr>(
         &self,
@@ -20,7 +42,12 @@ impl Cop for GlobalVars {
         let Some(loc) = global_name_location(node) else {
             return;
         };
-        if BUILT_INS.contains(&loc.as_slice()) {
+        if BUILT_INS.contains(&loc.as_slice())
+            || self
+                .allowed_variables
+                .iter()
+                .any(|name| name.as_bytes() == loc.as_slice())
+        {
             return;
         }
         let (line, col) = file.line_col(loc.start_offset());
@@ -159,7 +186,7 @@ mod tests {
             );
             assert_eq!(found[0].message, "Do not introduce global variables.");
             assert!(
-                correction_offenses(&GlobalVars, &source)[0]
+                correction_offenses(&GlobalVars::default(), &source)[0]
                     .correction
                     .is_none()
             );
@@ -260,5 +287,17 @@ mod tests {
             [(1, 7), (1, 14)]
         );
         assert!(offenses("# $custom\n'$custom'\n@custom\ncustom = 1\n").is_empty());
+    }
+
+    #[test]
+    fn allowed_variables_are_fine() {
+        let cop = GlobalVars {
+            allowed_variables: vec!["$allowed".into()],
+        };
+        assert!(crate::pipeline::lint_str_with(&[&cop], "puts $allowed\n").is_empty());
+        assert_eq!(
+            crate::pipeline::lint_str_with(&[&cop], "puts $other\n").len(),
+            1
+        );
     }
 }

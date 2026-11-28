@@ -101,10 +101,11 @@ fn default_opt_in_config_and_selectors_never_write_without_fix() {
 #[test]
 fn fixed_options_are_strict_and_config_disabled_fixes_do_not_write() {
     let dir = project();
-    for (cop, option) in [
-        (RETURN, "enforced_style = 'return_nil'"),
-        (PREDICATE, "allowed_methods = ['f?']"),
-        (PREDICATE, "allowed_patterns = ['f']"),
+    // `allowed_methods` and `allowed_patterns` are settings: they exempt `f?`.
+    for (cop, option, status) in [
+        (RETURN, "enforced_style = 'return_nil'", 2),
+        (PREDICATE, "allowed_methods = ['f?']", 0),
+        (PREDICATE, "allowed_patterns = ['f']", 0),
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
@@ -115,7 +116,7 @@ fn fixed_options_are_strict_and_config_disabled_fixes_do_not_write() {
             dir.path(),
             &["--only", cop, "--fix", "a.rb"],
             SOURCE.as_bytes(),
-            2,
+            status,
             [0, 0],
         );
     }

@@ -438,23 +438,6 @@ module Oracle
     end
   end
 
-  GlobalAllowedVariables = Struct.new(:fixed) do
-    def matches?(spec, source)
-      return true if spec == fixed
-      return false unless source
-
-      processed = RuboCop::ProcessedSource.new(source, FixedPolicy::TARGET_RUBY, nil,
-                                              parser_engine: :parser_prism)
-      return true unless processed.ast
-
-      builtins = RuboCop::Cop::Style::GlobalVars::BUILT_IN_VARS
-      processed.ast.each_node(:gvar, :gvasgn).all? do |node|
-        builtins.include?(node.name) ||
-          Array(spec).include?(node.name.to_s) == Array(fixed).include?(node.name.to_s)
-      end
-    end
-  end
-
   # The equality spec clears AllowedMethods globally. Compare the *combined*
   # method/pattern exemption only for nearest defs of actual reference matcher
   # candidates. This retains all unaffected examples, including equivalent
@@ -564,35 +547,26 @@ module Oracle
     end
   end
 
-  # Optional-parameter specs narrow their name lists globally. Compare only
-  # actual matcher candidates, so unrelated examples still exercise fixed policy.
+  # OptionHash specs narrow their name lists globally. Compare only actual
+  # matcher candidates, so unrelated examples still exercise fixed policy.
   module OptionalParameterSettings
-    def self.equivalent?(cop, options, fixed, source)
+    def self.equivalent?(options, fixed, source)
       return false unless source
 
       processed = RuboCop::ProcessedSource.new(source, FixedPolicy::TARGET_RUBY, nil,
                                               parser_engine: :parser_prism)
       return true unless processed.ast
 
-      if cop == 'Style/OptionalBooleanParameter'
-        processed.ast.each_node(:def, :defs).all? do |node|
-          next true unless node.arguments.any? { |arg| arg.optarg_type? && arg.default_value.boolean_type? }
+      processed.ast.each_node(:args).all? do |node|
+        arg = node.children.last
+        next true unless arg&.optarg_type? && arg.default_value.hash_type? && arg.default_value.children.empty?
+        next true if node.parent.each_node(:zsuper, :super).any?
 
-          Array(options['AllowedMethods']).include?(node.method_name.to_s) ==
-            Array(fixed['AllowedMethods']).include?(node.method_name.to_s)
+        eligible = lambda do |settings|
+          Array(settings['SuspiciousParamNames']).include?(arg.name.to_s) &&
+            !Array(settings['Allowlist']).include?(node.parent.method_name.to_s)
         end
-      else
-        processed.ast.each_node(:args).all? do |node|
-          arg = node.children.last
-          next true unless arg&.optarg_type? && arg.default_value.hash_type? && arg.default_value.children.empty?
-          next true if node.parent.each_node(:zsuper, :super).any?
-
-          eligible = lambda do |settings|
-            Array(settings['SuspiciousParamNames']).include?(arg.name.to_s) &&
-              !Array(settings['Allowlist']).include?(node.parent.method_name.to_s)
-          end
-          eligible.call(options) == eligible.call(fixed)
-        end
+        eligible.call(options) == eligible.call(fixed)
       end
     end
   end
@@ -669,7 +643,6 @@ module Oracle
       'AllowOnConstant' => Relevant.new(false, CaseEqualityAllowance.new(:constant)),
       'AllowOnSelfClass' => Relevant.new(false, CaseEqualityAllowance.new(:self_class))
     },
-    'Style/GlobalVars' => { 'AllowedVariables' => GlobalAllowedVariables.new([]) },
     'Bundler/GemComment' => { 'AllowedGems' => BundlerAllowedGems.new([]) },
     'Bundler/GemVersion' => { 'AllowedGems' => BundlerAllowedGems.new([]) },
     # TreatCommentsAsGroupSeparators only matters where a comment line can
@@ -700,11 +673,6 @@ module Oracle
     # actually reads PreferredMethods (still compared strictly); this redundant
     # key neither replaces nor overrides that effective fixed map.
     "Style/StringMethods" => { "intern" => AnyOf.new([nil, "to_sym"]) },
-    # Pinned macro specs spell this boolean as a string. The matcher checks
-    # truthiness, so both spellings exercise the same fixed IgnoreMacros policy.
-    "Style/MethodCallWithArgsParentheses" => {
-      "IgnoreMacros" => AnyOf.new([true, "true"])
-    },
     # Layout/LineLength counts a leading tab as the indentation width, 2;
     # unset, RuboCop falls back to Layout/IndentationWidth's Width, also 2.
     "Layout/IndentationStyle" => { "IndentationWidth" => AnyOf.new([nil, 2]) },
@@ -874,11 +842,10 @@ module Oracle
               values = values.merge(fixed.slice('AllowedMethods', 'AllowedPatterns'))
             end
           end
-          if ['Style/OptionalBooleanParameter', 'Style/OptionHash'].include?(cop)
+          if cop == 'Style/OptionHash'
             fixed = defaults.fetch(cop, {})
-            if OptionalParameterSettings.equivalent?(cop, fixed.merge(values), fixed, source)
-              keys = cop == 'Style/OptionHash' ? %w[SuspiciousParamNames Allowlist] : ['AllowedMethods']
-              values = values.merge(fixed.slice(*keys))
+            if OptionalParameterSettings.equivalent?(fixed.merge(values), fixed, source)
+              values = values.merge(fixed.slice('SuspiciousParamNames', 'Allowlist'))
             end
           end
           # This flag is only read for an AND clause whose LHS is !x.nil?.
@@ -1129,7 +1096,7 @@ module Oracle
         true
       when AnyOf
         rustocop_value.choices.any? { |value| same_setting?(spec_value, value) }
-      when BlockMethodList, CommentList, CopyrightNotice, MagicDirectiveCapitalization, GlobalAllowedVariables,
+      when BlockMethodList, CommentList, CopyrightNotice, MagicDirectiveCapitalization,
            BundlerAllowedGems, GemspecAllowedGems
         rustocop_value.matches?(spec_value, source)
       when Relevant

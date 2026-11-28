@@ -431,6 +431,16 @@ A list of strings, the same parameter of the cop in RuboCop.
   `Style/DocumentationMethod` also do not count as documentation, as in
   RuboCop. `require_colon = false` wants `# TODO note` instead of
   `# TODO: note`.
+- `Style/GlobalVars`: `allowed_variables` (none), globals allowed besides
+  Ruby's own, written with their `$`.
+- `Style/OptionalBooleanParameter`: `allowed_methods`
+  (`["respond_to_missing?"]`).
+- `Style/ReturnNilInPredicateMethodDefinition`: `allowed_methods` and
+  `allowed_patterns` (regular expressions), both none.
+- `Style/MethodCallWithArgsParentheses`, in its fixed `require_parentheses`
+  style: `allowed_methods` and `allowed_patterns` (none), the calls that may
+  omit parentheses; `ignore_macros` (`true`) leaves macros alone, except
+  `included_macros` and those matching `included_macro_patterns`.
 
 ### Tables of methods
 

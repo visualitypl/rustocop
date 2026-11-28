@@ -1,20 +1,50 @@
-//! `Style/ReturnNilInPredicateMethodDefinition` — predicate nil returns.
+//! `Style/ReturnNilInPredicateMethodDefinition` — predicate nil returns,
+//! except in `allowed_methods` and methods matching `allowed_patterns`.
 //! Upstream's nil-to-false correction is unsafe.
 use super::return_nil::nil_argument;
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
+use regex::bytes::Regex;
 use ruby_prism::Node;
 
 #[cfg(test)]
 thread_local! { static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-pub struct ReturnNilInPredicateMethodDefinition;
+#[derive(Default)]
+pub struct ReturnNilInPredicateMethodDefinition {
+    allowed_methods: Vec<String>,
+    allowed_patterns: Vec<Regex>,
+}
 impl Cop for ReturnNilInPredicateMethodDefinition {
     fn name(&self) -> &'static str {
         "Style/ReturnNilInPredicateMethodDefinition"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOWED_METHODS: Setting = Setting {
+            name: "allowed_methods",
+            kind: Kind::Strings,
+        };
+        const ALLOWED_PATTERNS: Setting = Setting {
+            name: "allowed_patterns",
+            kind: Kind::Patterns,
+        };
+        &[ALLOWED_METHODS, ALLOWED_PATTERNS]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ReturnNilInPredicateMethodDefinition {
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map_or_else(|| self.allowed_methods.clone(), <[String]>::to_vec),
+            allowed_patterns: values
+                .patterns("allowed_patterns")
+                .map_or_else(|| self.allowed_patterns.clone(), <[Regex]>::to_vec),
+        }))
     }
     fn unsafe_fixes(&self) -> bool {
         true
@@ -38,6 +68,7 @@ impl Cop for ReturnNilInPredicateMethodDefinition {
                     STEPS.with(|steps| steps.set(steps.get() + 1));
                     n.as_def_node().is_some_and(|def| {
                         def.name().as_slice().ends_with(b"?")
+                            && !self.allowed(def.name().as_slice())
                             && def.body().is_some_and(|body| {
                                 let loc = node.location();
                                 let inside_body = body.location().start_offset()
@@ -49,7 +80,8 @@ impl Cop for ReturnNilInPredicateMethodDefinition {
                     })
                 })
         });
-        let implicit = node.as_nil_node().is_some() && implicit_tail(node, cx);
+        let implicit = node.as_nil_node().is_some()
+            && implicit_tail(node, cx, &|name: &[u8]| self.allowed(name));
         if !explicit && !implicit {
             return;
         }
@@ -114,6 +146,14 @@ fn requires_parentheses(cx: &NodeContext<'_, '_>) -> bool {
     }
 }
 
+impl ReturnNilInPredicateMethodDefinition {
+    /// `allowed_method?` or `matches_allowed_pattern?` for a method name.
+    fn allowed(&self, name: &[u8]) -> bool {
+        self.allowed_methods.iter().any(|m| m.as_bytes() == name)
+            || self.allowed_patterns.iter().any(|p| p.is_match(name))
+    }
+}
+
 fn same(a: &Node<'_>, b: &Node<'_>) -> bool {
     a.location().start_offset() == b.location().start_offset()
         && a.location().end_offset() == b.location().end_offset()
@@ -130,7 +170,11 @@ fn body_root(node: Node<'_>) -> Node<'_> {
 /// Only literal nil at method/if/unless/ternary tails is inferred upstream.
 /// A missing branch, assignment, case, block or rescue/ensure result is not.
 /// Climb the existing bounded context rather than rescanning each method body.
-fn implicit_tail(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
+fn implicit_tail(
+    node: &Node<'_>,
+    cx: &NodeContext<'_, '_>,
+    allowed: &dyn Fn(&[u8]) -> bool,
+) -> bool {
     let mut child = node;
     let mut begins = 0;
     for parent in cx.ancestors() {
@@ -159,6 +203,7 @@ fn implicit_tail(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
             n.statements().is_some_and(|n| same(&n.as_node(), child))
         } else if let Some(n) = parent.as_def_node() {
             return n.name().as_slice().ends_with(b"?")
+                && !allowed(n.name().as_slice())
                 && n.body().is_some_and(|n| same(&n, child));
         } else {
             false
@@ -182,7 +227,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<crate::offense::Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == ReturnNilInPredicateMethodDefinition.name())
+            .filter(|o| o.cop == ReturnNilInPredicateMethodDefinition::default().name())
             .collect()
     }
     #[test]
@@ -207,13 +252,14 @@ mod tests {
                     "Return `false` instead of `nil` in predicate methods."
                 );
             }
-            let with_fixes = correction_offenses(&ReturnNilInPredicateMethodDefinition, source);
+            let with_fixes =
+                correction_offenses(&ReturnNilInPredicateMethodDefinition::default(), source);
             assert_eq!(with_fixes.len(), found.len());
             assert!(with_fixes.iter().all(|o| o.correction.is_some()));
             if let Some(expected) = case["correction"].as_str() {
                 assert_eq!(
                     crate::cops::testing::fix_until_stable(
-                        &ReturnNilInPredicateMethodDefinition,
+                        &ReturnNilInPredicateMethodDefinition::default(),
                         source
                     ),
                     expected,
@@ -275,7 +321,7 @@ mod tests {
             let found = offenses(&source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(
-                correction_offenses(&ReturnNilInPredicateMethodDefinition, &source)
+                correction_offenses(&ReturnNilInPredicateMethodDefinition::default(), &source)
                     .iter()
                     .all(|o| o.correction.is_some())
             );
@@ -304,7 +350,7 @@ mod tests {
         );
         STEPS.with(|s| s.set(0));
         assert_eq!(
-            lint_str_with(&[&ReturnNilInPredicateMethodDefinition], &source).len(),
+            lint_str_with(&[&ReturnNilInPredicateMethodDefinition::default()], &source).len(),
             4001
         );
         STEPS.with(|s| assert!(s.get() <= 4000 * 10 + 3, "{}", s.get()));
@@ -328,5 +374,17 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn allowed_methods_and_patterns() {
+        let cop = ReturnNilInPredicateMethodDefinition {
+            allowed_methods: vec!["foo?".into()],
+            allowed_patterns: vec![Regex::new("^bar").unwrap()],
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("def foo?\n  return if x\n  true\nend\n"), 0);
+        assert_eq!(found("def bar_baz?\n  nil\nend\n"), 0);
+        assert_eq!(found("def qux?\n  return if x\n  true\nend\n"), 1);
     }
 }

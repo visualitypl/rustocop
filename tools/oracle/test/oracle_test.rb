@@ -544,7 +544,7 @@ class ReturnNilFixtureTest < Minitest::Test
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
       assert_empty recorder.skipped
-      matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
+      matching, skipped = recorder.expectations.partition { |e| !e.skip && FixtureFilter.default_settings?(cop, e, defaults) }
       assert_equal calls, matching.size
       assert_equal fixes, matching.count { |e| corrections[e.object_id] }
       assert_equal skips, skipped.size
@@ -554,8 +554,9 @@ class ReturnNilFixtureTest < Minitest::Test
         if name == 'ReturnNil'
           assert_equal ['Style/ReturnNil EnforcedStyle="return_nil"'], mismatch
         else
-          assert_includes [['Style/ReturnNilInPredicateMethodDefinition AllowedMethods=["foo?"]'],
-                           ['Style/ReturnNilInPredicateMethodDefinition AllowedPatterns=[/foo/]']], mismatch
+          # Declared settings, other than the defaults.
+          assert_nil mismatch
+          refute_empty e.config[cop].values_at('AllowedMethods', 'AllowedPatterns').compact.flatten
         end
       end
       expected = matching.map do |e|
@@ -2037,16 +2038,10 @@ class OptionalParameterSettingsTest < Minitest::Test
     Oracle.config_mismatch(cop, { cop => defaults.fetch(cop).merge(options) }, defaults, source).first
   end
 
-  def test_boolean_allowlist_only_matters_for_actual_method_boolean_defaults
+  def test_boolean_allowlist_is_a_declared_setting
     cop = 'Style/OptionalBooleanParameter'
-    ['def some_method(flag=false); end', 'def respond_to_missing?(name, flag: false); end',
-     'proc { |flag=false| }', '"def respond_to_missing?(x=false); end"',
-     'def respond_to_missing?(name, flag=(false)); end'].each do |source|
-      assert_nil mismatch(cop, { 'AllowedMethods' => [] }, source), source
-    end
-    refute_nil mismatch(cop, { 'AllowedMethods' => [] }, 'def self.respond_to_missing?(name, flag=false); end')
-    refute_nil mismatch(cop, { 'AllowedMethods' => ['custom'] }, 'def custom(flag=true); end')
-    refute_nil mismatch(cop, { 'AllowedMethods' => [] }, nil)
+    assert_nil mismatch(cop, { 'AllowedMethods' => [] }, 'def self.respond_to_missing?(name, flag=false); end')
+    assert_nil mismatch(cop, { 'AllowedMethods' => ['custom'] }, nil)
   end
 
   def test_option_hash_names_and_allowlist_compare_only_final_unforwarded_empty_hashes
@@ -2259,16 +2254,12 @@ class GlobalVariableSettingsTest < Minitest::Test
     Oracle.config_mismatch(cop, config, defaults, source).first
   end
 
-  def test_allowed_variables_only_skip_changed_actual_reads_and_writes
+  def test_allowed_variables_are_declared
     cop = 'Style/GlobalVars'
     options = { 'AllowedVariables' => ['$allowed', '$stdin'] }
-    ['$custom', '$custom = 1', '$stdin', '$1', "'$allowed' # $allowed"].each do |source|
-      assert_nil mismatch(cop, options, source), source
+    ['$custom', '$allowed = 1', 'alias $allowed $custom', nil].each do |source|
+      assert_nil mismatch(cop, options, source), source.inspect
     end
-    ['$allowed', '$allowed = 1', '$allowed ||= 1', '$allowed, x = 1, 2', '"#$allowed"', 'defined?($allowed)', 'alias $allowed $custom'].each do |source|
-      refute_nil mismatch(cop, options, source), source
-    end
-    refute_nil mismatch(cop, options, nil)
   end
 
   def test_require_english_and_the_styles_are_settings
@@ -2672,11 +2663,11 @@ class SpecEvaluationTest < Minitest::Test
     matching = recorder.expectations.reject do |e|
       e.skip || Oracle.config_mismatch(cop, e.config, defaults, e.source).first
     end
-    assert_equal 42, matching.uniq { |e| Oracle.case_id(cop, e, {}) }.size
+    assert_equal 57, matching.uniq { |e| Oracle.case_id(cop, e, {}) }.size
     assert matching.any? { |e| e.source.include?('class Foo') && e.config[cop]['IgnoreMacros'] == 'true' }
     assert matching.any? { |e| e.source.include?('module Foo') && e.config[cop]['IgnoreMacros'] == 'true' }
     refute matching.any? { |e| e.config[cop]['EnforcedStyle'] == 'omit_parentheses' }
-    refute matching.any? { |e| !e.config[cop]['IncludedMacros'].empty? || !e.config[cop]['IncludedMacroPatterns'].empty? }
+    assert matching.any? { |e| !e.config[cop]['IncludedMacros'].empty? || !e.config[cop]['IncludedMacroPatterns'].empty? }
   end
 
   def test_prism_exclusions_pending_mocks_and_project_index_are_skipped
@@ -3148,16 +3139,16 @@ class ConfigMismatchTest < Minitest::Test
                  Oracle.toml_text("Layout/LineLength" => { "allowed_patterns" => ['^\s*#'] })
   end
 
-  def test_method_call_parentheses_accepts_pinned_truthy_macro_setting_only
+  def test_method_call_parentheses_macro_settings_are_declared
     cop = 'Style/MethodCallWithArgsParentheses'
-    [true, 'true'].each do |ignore|
+    [true, 'true', false].each do |ignore|
       config = { cop => DEFAULTS[cop].merge('IgnoreMacros' => ignore) }
       assert_nil mismatch(cop, config, 'class Foo; bar :baz; end').first
     end
-    config = { cop => DEFAULTS[cop].merge('IgnoreMacros' => false) }
-    assert_equal ["#{cop} IgnoreMacros=false"], mismatch(cop, config).first
     config = { cop => DEFAULTS[cop].merge('IncludedMacros' => ['bar']) }
-    assert_equal ["#{cop} IncludedMacros=[\"bar\"]"], mismatch(cop, config).first
+    assert_nil mismatch(cop, config).first
+    config = { cop => DEFAULTS[cop].merge('AllowParenthesesInChaining' => true) }
+    assert_equal ["#{cop} AllowParenthesesInChaining=true"], mismatch(cop, config).first
   end
 
   def test_fixed_ruby_applicability_is_not_an_inert_config_key

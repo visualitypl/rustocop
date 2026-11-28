@@ -523,7 +523,7 @@ fn upstream_holds_keep_the_finding_without_an_edit() {
 
 #[test]
 fn the_incompatible_style_peer_holds_the_edits() {
-    let peer = crate::cops::style::MethodCallWithArgsParentheses;
+    let peer = crate::cops::style::MethodCallWithArgsParentheses::default();
     for source in ["foo(a,\n  b\n)\n", "foo(\n  a,\n  b)\n"] {
         let alone = correction_offenses(&MultilineMethodCallBraceLayout, source);
         assert!(alone.iter().all(|o| o.correction.is_some()), "{source:?}");

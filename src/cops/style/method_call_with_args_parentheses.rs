@@ -1,15 +1,29 @@
-//! `Style/MethodCallWithArgsParentheses`: fixed `require_parentheses`.
+//! `Style/MethodCallWithArgsParentheses`: fixed `require_parentheses`, with
+//! its `allowed_methods`, `allowed_patterns`, `ignore_macros` (true),
+//! `included_macros` and `included_macro_patterns`.
 //! Atomic edits retain argument association, block ownership and physical lines.
 
+use regex::bytes::Regex;
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct MethodCallWithArgsParentheses;
+#[derive(Default)]
+pub struct MethodCallWithArgsParentheses {
+    allowed_methods: Vec<String>,
+    allowed_patterns: Vec<Regex>,
+    /// `IgnoreMacros: false`.
+    check_macros: bool,
+    included_macros: Vec<String>,
+    included_macro_patterns: Vec<Regex>,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -19,6 +33,55 @@ thread_local! {
 impl Cop for MethodCallWithArgsParentheses {
     fn name(&self) -> &'static str {
         "Style/MethodCallWithArgsParentheses"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const SETTINGS: &[Setting] = &[
+            Setting {
+                name: "allowed_methods",
+                kind: Kind::Strings,
+            },
+            Setting {
+                name: "allowed_patterns",
+                kind: Kind::Patterns,
+            },
+            Setting {
+                name: "ignore_macros",
+                kind: Kind::Flag,
+            },
+            Setting {
+                name: "included_macros",
+                kind: Kind::Strings,
+            },
+            Setting {
+                name: "included_macro_patterns",
+                kind: Kind::Patterns,
+            },
+        ];
+        SETTINGS
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        let strings = |name, own: &Vec<String>| {
+            values
+                .strings(name)
+                .map_or_else(|| own.clone(), <[String]>::to_vec)
+        };
+        let patterns = |name, own: &Vec<Regex>| {
+            values
+                .patterns(name)
+                .map_or_else(|| own.clone(), <[Regex]>::to_vec)
+        };
+        Some(Box::new(MethodCallWithArgsParentheses {
+            allowed_methods: strings("allowed_methods", &self.allowed_methods),
+            allowed_patterns: patterns("allowed_patterns", &self.allowed_patterns),
+            check_macros: values
+                .flag("ignore_macros")
+                .map_or(self.check_macros, |ignore| !ignore),
+            included_macros: strings("included_macros", &self.included_macros),
+            included_macro_patterns: patterns(
+                "included_macro_patterns",
+                &self.included_macro_patterns,
+            ),
+        }))
     }
     /// Upstream's Style/AndOr lists this cop as autocorrect-incompatible
     /// and runs first.
@@ -38,18 +101,21 @@ impl Cop for MethodCallWithArgsParentheses {
         out: &mut Vec<Offense>,
     ) {
         let missing = if let Some(call) = node.as_call_node() {
-            !ast::is_operator_method(call.name().as_slice())
+            let name = call.name().as_slice();
+            !ast::is_operator_method(name)
                 && call.equal_loc().is_none()
                 && call.opening_loc().is_none()
                 && (call.arguments().is_some()
                     || call
                         .block()
                         .is_some_and(|block| block.as_block_argument_node().is_some()))
-                && !(call.receiver().is_none() && macro_scope(node, cx))
+                && !self.allowed(name)
+                && !(call.receiver().is_none() && self.ignored_macro(name, node, cx))
         } else if let Some(yield_node) = node.as_yield_node() {
             yield_node.arguments().is_some()
                 && yield_node.lparen_loc().is_none()
-                && !macro_scope(node, cx)
+                && !self.allowed(b"yield")
+                && !self.ignored_macro(b"yield", node, cx)
         } else {
             false
         };
@@ -71,6 +137,25 @@ impl Cop for MethodCallWithArgsParentheses {
                 .then(|| correction(node, end, file))
                 .flatten(),
         });
+    }
+}
+
+impl MethodCallWithArgsParentheses {
+    /// `allowed_method_name?`.
+    fn allowed(&self, name: &[u8]) -> bool {
+        self.allowed_methods.iter().any(|m| m.as_bytes() == name)
+            || self.allowed_patterns.iter().any(|p| p.is_match(name))
+    }
+
+    /// `ignored_macro?` for a receiverless call or `yield`.
+    fn ignored_macro(&self, name: &[u8], node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
+        !self.check_macros
+            && macro_scope(node, cx)
+            && !self.included_macros.iter().any(|m| m.as_bytes() == name)
+            && !self
+                .included_macro_patterns
+                .iter()
+                .any(|p| p.is_match(name))
     }
 }
 
@@ -303,7 +388,7 @@ mod tests {
             parsed.errors().next().is_none(),
             "invalid test source: {source}"
         );
-        lint_str_with(&[&MethodCallWithArgsParentheses], source)
+        lint_str_with(&[&MethodCallWithArgsParentheses::default()], source)
     }
 
     fn assert_correction(cop: &dyn Cop, before: &str, after: &str) {
@@ -370,7 +455,7 @@ mod tests {
             ),
             ("def f\n  sleep 1\nend\n", "def f\n  sleep(1)\nend\n"),
         ] {
-            assert_correction(&MethodCallWithArgsParentheses, before, after);
+            assert_correction(&MethodCallWithArgsParentheses::default(), before, after);
             assert!(offenses(after).is_empty(), "{after}");
         }
     }
@@ -389,14 +474,14 @@ mod tests {
         ] {
             let before = format!("self.sink ({argument})\nobject.test 2\n");
             let after = format!("self.sink(({argument}))\nobject.test(2)\n");
-            assert_correction(&MethodCallWithArgsParentheses, &before, &after);
+            assert_correction(&MethodCallWithArgsParentheses::default(), &before, &after);
             assert!(offenses(&after).is_empty(), "{after}");
         }
         // Semicolons within expressions are not statement separators belonging
         // to the outer group, and must not prevent delimiter reuse.
         for expression in ["\"a;b\"", "begin; 1; end"] {
             assert_correction(
-                &MethodCallWithArgsParentheses,
+                &MethodCallWithArgsParentheses::default(),
                 &format!("object.test ({expression})\n"),
                 &format!("object.test({expression})\n"),
             );
@@ -415,7 +500,7 @@ mod tests {
             let before = format!("self.sink ({argument})\nself.other 1\n");
             let after = format!("self.sink(({argument}))\nself.other(1)\n");
             assert_positions(&before, &[(1, 1), (before.lines().count() as u32, 1)]);
-            assert_correction(&MethodCallWithArgsParentheses, &before, &after);
+            assert_correction(&MethodCallWithArgsParentheses::default(), &before, &after);
             assert!(offenses(&after).is_empty(), "{after}");
         }
     }
@@ -459,7 +544,7 @@ mod tests {
             ("object.test -> { body }\n", "object.test(-> { body })\n"),
             ("object::test value\n", "object::test(value)\n"),
         ] {
-            assert_correction(&MethodCallWithArgsParentheses, before, after);
+            assert_correction(&MethodCallWithArgsParentheses::default(), before, after);
         }
     }
 
@@ -511,7 +596,7 @@ mod tests {
                 "\u{feff}object.test(1,\r\n  __LINE__)\r\n__END__\r\nraw data\r\n",
             ),
         ] {
-            assert_correction(&MethodCallWithArgsParentheses, before, after);
+            assert_correction(&MethodCallWithArgsParentheses::default(), before, after);
         }
     }
 
@@ -767,7 +852,7 @@ mod tests {
         CORRECTION_BYTES.with(|bytes| bytes.set(0));
         assert_eq!(offenses(&source).len(), 4000);
         assert_eq!(CORRECTION_BYTES.with(|bytes| bytes.get()), 0);
-        let found = correction_offenses(&MethodCallWithArgsParentheses, &source);
+        let found = correction_offenses(&MethodCallWithArgsParentheses::default(), &source);
         assert_eq!(found.len(), 4000);
         assert!(found.iter().all(|o| o.correction.is_some()));
         assert_eq!(
@@ -785,5 +870,38 @@ mod tests {
         assert_positions("def f; Class.new { yield a }; end", &[]);
         assert_positions("def f; Class.new(yield a); end", &[]);
         assert_positions("def f; Class&.new { yield a }; end", &[(1, 21)]);
+    }
+
+    #[test]
+    fn allowed_methods_and_macros() {
+        let found = |cop: &MethodCallWithArgsParentheses, source: &str| {
+            crate::pipeline::lint_str_with(&[cop], source).len()
+        };
+        let allowed = MethodCallWithArgsParentheses {
+            allowed_methods: vec!["puts".into()],
+            allowed_patterns: vec![Regex::new("^assert").unwrap()],
+            ..MethodCallWithArgsParentheses::default()
+        };
+        assert_eq!(
+            found(
+                &allowed,
+                "def f\n  puts 1\n  assert_equal 1, 2\n  foo 1\nend\n"
+            ),
+            1
+        );
+        assert_eq!(
+            found(&MethodCallWithArgsParentheses::default(), "include Foo\n"),
+            0
+        );
+        let macros = MethodCallWithArgsParentheses {
+            check_macros: true,
+            ..MethodCallWithArgsParentheses::default()
+        };
+        assert_eq!(found(&macros, "include Foo\n"), 1);
+        let included = MethodCallWithArgsParentheses {
+            included_macros: vec!["include".into()],
+            ..MethodCallWithArgsParentheses::default()
+        };
+        assert_eq!(found(&included, "include Foo\nextend Bar\n"), 1);
     }
 }

@@ -1,15 +1,38 @@
-//! Prefer keyword parameters for literal boolean positional defaults (methods only).
+//! Prefer keyword parameters for literal boolean positional defaults
+//! (methods only), except in `allowed_methods` (`respond_to_missing?`).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::{Offense, single_line},
     source::SourceFile,
 };
 use ruby_prism::Node;
 
-pub struct OptionalBooleanParameter;
+#[derive(Default)]
+pub struct OptionalBooleanParameter {
+    /// `AllowedMethods`; `None` is RuboCop's `respond_to_missing?`.
+    allowed_methods: Option<Vec<String>>,
+}
 impl Cop for OptionalBooleanParameter {
     fn name(&self) -> &'static str {
         "Style/OptionalBooleanParameter"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const ALLOWED_METHODS: Setting = Setting {
+            name: "allowed_methods",
+            kind: Kind::Strings,
+        };
+        &[ALLOWED_METHODS]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(OptionalBooleanParameter {
+            allowed_methods: values
+                .strings("allowed_methods")
+                .map(<[String]>::to_vec)
+                .or_else(|| self.allowed_methods.clone()),
+        }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_def_node().is_some()
@@ -25,7 +48,12 @@ impl Cop for OptionalBooleanParameter {
         let Some(def) = node.as_def_node() else {
             return;
         };
-        if def.name().as_slice() == b"respond_to_missing?" {
+        let name = def.name().as_slice();
+        let allowed = match &self.allowed_methods {
+            None => name == b"respond_to_missing?",
+            Some(methods) => methods.iter().any(|m| m.as_bytes() == name),
+        };
+        if allowed {
             return;
         }
         let Some(params) = def.parameters() else {
@@ -69,7 +97,7 @@ mod tests {
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == OptionalBooleanParameter.name())
+            .filter(|o| o.cop == OptionalBooleanParameter::default().name())
             .collect()
     }
     #[test]
@@ -137,7 +165,7 @@ mod tests {
             "proc { def f(flag=false); end }",
             "def respond_to_missing?(name, flag=false); def f(flag=true); end; end",
         ] {
-            let found = correction_offenses(&OptionalBooleanParameter, source);
+            let found = correction_offenses(&OptionalBooleanParameter::default(), source);
             assert_eq!(found.len(), 1, "{source}");
             assert!(found[0].correction.is_none());
         }
@@ -151,5 +179,15 @@ mod tests {
             found[0].message,
             "Prefer keyword arguments for arguments with a boolean default value; use `flag: false` instead of `flag =     false`."
         );
+    }
+
+    #[test]
+    fn allowed_methods_replace_the_default() {
+        let cop = OptionalBooleanParameter {
+            allowed_methods: Some(vec!["foo".into()]),
+        };
+        let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
+        assert_eq!(found("def foo(a = false); end\n"), 0);
+        assert_eq!(found("def respond_to_missing?(a, b = false); end\n"), 1);
     }
 }
