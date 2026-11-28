@@ -843,7 +843,7 @@ impl Registry {
                 Box::new(style::EvenOdd),
                 Box::new(style::ExponentialNotation),
                 Box::new(style::FloatDivision),
-                Box::new(style::NumericLiteralPrefix),
+                Box::new(style::NumericLiteralPrefix::default()),
                 Box::new(style::NumericLiterals::default()),
                 Box::new(style::NumericPredicate::default()),
                 Box::new(style::UnlessLogicalOperators),

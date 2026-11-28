@@ -1,14 +1,36 @@
-//! `Style/NumericLiteralPrefix` — lowercase bases, explicit octal, no decimal prefix.
+//! `Style/NumericLiteralPrefix` — lowercase bases, no decimal prefix, and
+//! octal as `0o` (`enforced_octal_style = "zero_with_o"`, the default) or `0`
+//! (`"zero_only"`).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{
+        Cop, NodeContext,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct NumericLiteralPrefix;
+#[derive(Default)]
+pub struct NumericLiteralPrefix {
+    zero_only: bool,
+}
 impl Cop for NumericLiteralPrefix {
     fn name(&self) -> &'static str {
         "Style/NumericLiteralPrefix"
+    }
+    fn settings(&self) -> &'static [Setting] {
+        const STYLE: Setting = Setting {
+            name: "enforced_octal_style",
+            kind: Kind::Choice(&["zero_with_o", "zero_only"]),
+        };
+        &[STYLE]
+    }
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(NumericLiteralPrefix {
+            zero_only: values
+                .choice("enforced_octal_style")
+                .map_or(self.zero_only, |style| style == "zero_only"),
+        }))
     }
     fn safe_fixes(&self) -> bool {
         true
@@ -25,9 +47,13 @@ impl Cop for NumericLiteralPrefix {
         };
         let int = super::numeric_literal::integer_part(loc.as_slice(), file);
         // Ruby's ^/$ match physical lines, including a separated prefix sign.
-        static PATTERNS: std::sync::LazyLock<[(regex::bytes::Regex, &str); 4]> =
+        static PATTERNS: std::sync::LazyLock<[(regex::bytes::Regex, &str); 5]> =
             std::sync::LazyLock::new(|| {
                 [
+                    (
+                        regex::bytes::Regex::new(r"(?m-u:^0[Oo][0-7]+$)").unwrap(),
+                        "Use 0 for octal literals.",
+                    ),
                     (
                         regex::bytes::Regex::new(r"(?m-u:^0O?[0-7]+$)").unwrap(),
                         "Use 0o for octal literals.",
@@ -46,9 +72,16 @@ impl Cop for NumericLiteralPrefix {
                     ),
                 ]
             });
+        // `octal_literal_type`: the zero-only pattern in that style, the
+        // other octal pattern otherwise; then hex, binary and decimal.
         let Some((kind, (_, message))) = PATTERNS
             .iter()
             .enumerate()
+            .filter(|(kind, _)| match kind {
+                0 => self.zero_only,
+                1 => !self.zero_only,
+                _ => true,
+            })
             .find(|(_, (re, _))| re.is_match(int))
         else {
             return;
@@ -75,13 +108,13 @@ fn correction(node: &Node<'_>, kind: usize) -> Option<crate::offense::Correction
     let sign = usize::from(matches!(token.as_slice().first(), Some(b'+' | b'-')));
     let raw = &token.as_slice()[sign..];
     let old_prefix = match kind {
-        0 if raw.starts_with(b"0O") => 2,
-        0 => 1,
+        1 if raw.starts_with(b"0O") => 2,
+        1 => 1,
         _ => 2,
     };
-    let prefix = ["0o", "0x", "0b", ""][kind];
+    let prefix = ["0", "0o", "0x", "0b", ""][kind];
     let mut digits = &raw[old_prefix..];
-    if kind == 3 {
+    if kind == 4 {
         // Simply dropping 0d would reinterpret leading zeroes as octal.
         while digits.len() > 1 && digits[0] == b'0' {
             digits = &digits[1..];
@@ -127,8 +160,10 @@ mod tests {
                 assert_eq!(found.len(), 1, "{source}");
                 assert_eq!((found[0].line, found[0].col), (2, 3));
                 assert_eq!(found[0].message, message);
-                let fixed_offenses =
-                    crate::cops::testing::correction_offenses(&NumericLiteralPrefix, &source);
+                let fixed_offenses = crate::cops::testing::correction_offenses(
+                    &NumericLiteralPrefix::default(),
+                    &source,
+                );
                 let edit = fixed_offenses[0].correction.as_ref().unwrap();
                 let mut fixed = source.clone();
                 fixed.replace_range(edit.range.clone(), &edit.replacement);
@@ -168,7 +203,7 @@ mod tests {
             let found = offenses(s);
             assert_eq!(found.len(), 1);
             assert_eq!((found[0].line, found[0].col), (line, col));
-            crate::cops::testing::assert_correction(&NumericLiteralPrefix, s, after);
+            crate::cops::testing::assert_correction(&NumericLiteralPrefix::default(), s, after);
         }
         // Match the pinned IntegerNode mixin/regexes, not every uppercase token.
         for s in ["- 01234", "0XEEEE", "0Xeeee", "0XabE12", "0XAB_CD"] {
@@ -178,9 +213,26 @@ mod tests {
     #[test]
     fn decimal_leading_zeroes_never_become_octal() {
         for (s, expected) in [("0d0008", "8"), ("0D000123", "123"), ("0d000", "0")] {
-            let found = crate::cops::testing::correction_offenses(&NumericLiteralPrefix, s);
+            let found =
+                crate::cops::testing::correction_offenses(&NumericLiteralPrefix::default(), s);
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].correction.as_ref().unwrap().replacement, expected);
         }
+    }
+
+    #[test]
+    fn zero_only_octal_style() {
+        let cop = NumericLiteralPrefix { zero_only: true };
+        let found = |source: &str| -> Vec<String> {
+            crate::pipeline::lint_str_with(&[&cop], source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        assert_eq!(found("x = 0o17\n"), ["Use 0 for octal literals."]);
+        assert_eq!(found("x = 0O17\n"), ["Use 0 for octal literals."]);
+        assert_eq!(found("x = 017\n"), Vec::<String>::new());
+        assert_eq!(found("x = 0X1F\n"), ["Use 0x for hexadecimal literals."]);
+        crate::cops::testing::assert_correction(&cop, "x = 0o17\n", "x = 017\n");
     }
 }

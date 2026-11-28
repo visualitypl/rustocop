@@ -249,6 +249,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `%Q` is needed) or `"upper_case_q"` (`%Q` wherever it reads the same).
 - `Style/BarePercentLiterals`: `"bare_percent"` (the default: `%()` over
   `%Q()`) or `"percent_q"` (`%Q()` over `%()`).
+- `Style/NumericLiteralPrefix`: `enforced_octal_style` is `"zero_with_o"` (the
+  default: `0o17`) or `"zero_only"` (`017`).
 
 ### `enforced_style_align_with`
 
