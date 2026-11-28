@@ -1843,7 +1843,7 @@ mod tests {
                 Path::new("x.rb"),
                 Path::new("x.rb"),
                 Some(&source),
-                &[&crate::cops::lint::Debugger],
+                &[&crate::cops::lint::Debugger::default()],
                 &ResolvedConfig::default(),
             );
             assert!(report.errors.is_empty(), "{report:?}");
@@ -1885,9 +1885,9 @@ mod tests {
             ("binding.pry\n  binding.pry\n", 1),
             ("é = 1; binding.pry\n  binding.pry\n", 8),
         ] {
-            let plain = lint_str_with(&[&crate::cops::lint::Debugger], source);
+            let plain = lint_str_with(&[&crate::cops::lint::Debugger::default()], source);
             let bom = lint_str_with(
-                &[&crate::cops::lint::Debugger],
+                &[&crate::cops::lint::Debugger::default()],
                 &format!("\u{feff}{source}"),
             );
             assert_eq!(plain.len(), 2);
@@ -2000,7 +2000,7 @@ mod tests {
         Registry::from_cops(vec![
             Box::new(crate::cops::testing::PanicOnCall),
             Box::new(crate::cops::testing::PanicOnSource),
-            Box::new(crate::cops::lint::Debugger),
+            Box::new(crate::cops::lint::Debugger::default()),
         ])
     }
 

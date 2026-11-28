@@ -41,7 +41,7 @@ impl Cop for Probe {
 #[test]
 fn post_receives_raw_suppressed_multiline_findings_once_after_investigation() {
     let probe = Probe::default();
-    let debugger = crate::cops::lint::Debugger;
+    let debugger = crate::cops::lint::Debugger::default();
     for prefix in ["rubocop", "rustocop"] {
         let source =
             format!("binding.pry(\n value\n) # {prefix}:disable Lint/Debugger\nbinding.pry\n");
@@ -119,7 +119,7 @@ fn post_uses_shared_next_signed_push_pop_and_lookalike_scopes() {
         ] {
             let probe = Probe::default();
             let source = body.replace("PREFIX", prefix);
-            lint_str_with(&[&crate::cops::lint::Debugger, &probe], &source);
+            lint_str_with(&[&crate::cops::lint::Debugger::default(), &probe], &source);
             assert_eq!(
                 probe.0.lock().unwrap()[0]
                     .suppressed
@@ -143,7 +143,7 @@ fn selected_snapshot(
     let probe = Probe::default();
     let registry = Registry::from_cops(vec![
         Box::new(probe.clone()),
-        Box::new(crate::cops::lint::Debugger),
+        Box::new(crate::cops::lint::Debugger::default()),
         Box::new(crate::cops::lint::ItWithoutArgumentsInBlock),
         Box::new(crate::cops::lint::TopLevelReturnWithArgument),
     ]);

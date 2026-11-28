@@ -278,6 +278,48 @@ fn carry_over(
                 .collect();
             let _ = writeln!(lines, "{name} = {{ {} }}", pairs.join(", "));
         }
+        (Kind::Groups, Yaml::Array(entries)) if entries.iter().all(|e| e.as_str().is_some()) => {
+            let quoted: Vec<_> = entries
+                .iter()
+                .filter_map(Yaml::as_str)
+                .map(|e| toml::Value::String(e.into()).to_string())
+                .collect();
+            let _ = writeln!(lines, "{name} = [{}]", quoted.join(", "));
+        }
+        (Kind::Groups, Yaml::Hash(table))
+            if table.iter().all(|(group, entries)| {
+                group.as_str().is_some()
+                    && (entries.is_null()
+                        || entries.as_str().is_some()
+                        || entries
+                            .as_vec()
+                            .is_some_and(|v| v.iter().all(|e| e.as_str().is_some())))
+            }) =>
+        {
+            let pairs: Vec<_> = table
+                .iter()
+                .filter_map(|(group, entries)| {
+                    let value = if entries.is_null() {
+                        "false".to_owned()
+                    } else if let Some(entry) = entries.as_str() {
+                        toml::Value::String(entry.into()).to_string()
+                    } else {
+                        let quoted: Vec<_> = entries
+                            .as_vec()?
+                            .iter()
+                            .filter_map(Yaml::as_str)
+                            .map(|e| toml::Value::String(e.into()).to_string())
+                            .collect();
+                        format!("[{}]", quoted.join(", "))
+                    };
+                    Some(format!(
+                        "{} = {value}",
+                        toml::Value::String(group.as_str()?.into())
+                    ))
+                })
+                .collect();
+            let _ = writeln!(lines, "{name} = {{ {} }}", pairs.join(", "));
+        }
         (Kind::Flag, Yaml::Boolean(flag)) => {
             let _ = writeln!(lines, "{name} = {flag}");
         }

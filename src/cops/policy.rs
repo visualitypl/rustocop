@@ -554,7 +554,7 @@ mod tests {
             out: &mut Vec<crate::offense::Offense>,
         ) {
             let start = out.len();
-            crate::cops::lint::Debugger.check_node(node, cx, file, out);
+            crate::cops::lint::Debugger::default().check_node(node, cx, file, out);
             for offense in &mut out[start..] {
                 offense.cop = self.name();
             }
@@ -875,7 +875,7 @@ mod tests {
         let registry = Registry::from_cops(vec![
             Box::new(PathFilteredSignal),
             Box::new(crate::cops::style::StringLiterals),
-            Box::new(crate::cops::lint::Debugger),
+            Box::new(crate::cops::lint::Debugger::default()),
         ]);
         let raw = toml::from_str(
             "[cops.\"Style/StringLiterals\"]\nexclude = [\"z.rb\"]\n\

@@ -3019,7 +3019,8 @@ class EvaluationAccountingTest < Minitest::Test
             unknown_helper
           end
           context 'another configuration' do
-            let(:cop_config) { { 'DebuggerMethods' => ['custom'] } }
+            # Not a list of strings: no rustocop.toml can say it.
+            let(:cop_config) { { 'DebuggerMethods' => { 'Custom' => 42 } } }
             it('inapplicable helper') { unknown_helper }
             it('inapplicable source') { expect_no_offenses('custom') }
           end
@@ -3052,8 +3053,8 @@ class ConfigMismatchTest < Minitest::Test
   end
 
   def test_default_configuration_matches
-    config = { "Lint/Debugger" => Oracle.deep_dup(DEFAULTS["Lint/Debugger"]) }
-    assert_equal [nil, {}], mismatch("Lint/Debugger", config)
+    config = { "Lint/EmptyFile" => Oracle.deep_dup(DEFAULTS["Lint/EmptyFile"]) }
+    assert_equal [nil, {}], mismatch("Lint/EmptyFile", config)
   end
 
   def test_a_declared_setting_goes_to_the_toml_of_the_example

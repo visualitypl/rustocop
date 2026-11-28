@@ -47,6 +47,10 @@ pub enum Kind {
     /// over the cop's default table as a `.rubocop.yml` is. A symbol keeps
     /// its colon (`":any?"`), as RuboCop tells it from a string.
     Table,
+    /// A table from group names to lists of strings (a single string is a
+    /// list of one, `false` RuboCop's `nil`), laid over the cop's default
+    /// groups; or a plain list of strings, which replaces them.
+    Groups,
 }
 
 /// `max`, RuboCop's `Max`.
@@ -69,6 +73,11 @@ pub enum Value {
     Delimiters(Vec<(&'static str, [char; 2])>),
     Strings(Vec<String>),
     Table(Vec<(String, Option<String>)>),
+    /// `list` when the setting is a plain list, kept as one group.
+    Groups {
+        list: bool,
+        groups: Vec<(String, Option<Vec<String>>)>,
+    },
 }
 
 /// A [`Kind::Table`] laid over a cop's default table as RuboCop's
@@ -109,6 +118,19 @@ pub fn symbol_entries(table: &[(String, Option<String>)]) -> Vec<(String, String
                 name.to_owned(),
                 value.strip_prefix(':').unwrap_or(value).to_owned(),
             ))
+        })
+        .collect()
+}
+
+/// A TOML array of strings.
+fn strings(entries: &[toml::Value]) -> Result<Vec<String>> {
+    entries
+        .iter()
+        .map(|entry| {
+            entry
+                .as_str()
+                .map(str::to_owned)
+                .context("not a list of strings")
         })
         .collect()
 }
@@ -236,6 +258,36 @@ impl Setting {
                 .collect::<Result<_>>()
                 .map(Value::Table),
             (Kind::Table, _) => bail!("`{name}` for `{cop}` must be a table of strings"),
+            (Kind::Groups, toml::Value::Array(entries)) => {
+                let list = strings(entries)
+                    .with_context(|| format!("`{name}` for `{cop}` must be a list of strings"))?;
+                Ok(Value::Groups {
+                    list: true,
+                    groups: vec![(String::new(), Some(list))],
+                })
+            }
+            (Kind::Groups, toml::Value::Table(table)) => table
+                .iter()
+                .map(|(group, value)| {
+                    let entries = match value {
+                        toml::Value::String(text) => Some(vec![text.clone()]),
+                        toml::Value::Array(entries) => Some(strings(entries)?),
+                        toml::Value::Boolean(false) => None,
+                        _ => bail!("not a list of strings"),
+                    };
+                    Ok((group.clone(), entries))
+                })
+                .collect::<Result<_>>()
+                .map(|groups| Value::Groups {
+                    list: false,
+                    groups,
+                })
+                .with_context(|| {
+                    format!("`{name}` for `{cop}` must be a table of lists of strings, or a list")
+                }),
+            (Kind::Groups, _) => {
+                bail!("`{name}` for `{cop}` must be a table of lists of strings, or a list")
+            }
         }
     }
 }
@@ -306,6 +358,42 @@ impl Values {
             Value::Table(entries) => Some(entries),
             _ => None,
         }
+    }
+
+    /// The value of the [`Kind::Groups`] setting `name`: the strings of its
+    /// groups laid over `default` (`merge_with_default` with `unset_nil`),
+    /// or its plain list.
+    pub fn groups(&self, name: &str, default: &[(&str, &[&str])]) -> Option<Vec<String>> {
+        let Value::Groups { list, groups } = self.0.get(name)? else {
+            return None;
+        };
+        if *list {
+            return groups.first().and_then(|(_, entries)| entries.clone());
+        }
+        let mut merged: Vec<(String, Option<Vec<String>>)> = default
+            .iter()
+            .map(|(group, entries)| {
+                (
+                    (*group).to_owned(),
+                    Some(entries.iter().map(|e| (*e).to_owned()).collect()),
+                )
+            })
+            .collect();
+        for (group, entries) in groups {
+            match merged.iter().position(|(g, _)| g == group) {
+                Some(i) if entries.is_none() => {
+                    merged.remove(i);
+                }
+                Some(i) => merged[i].1 = entries.clone(),
+                None => merged.push((group.clone(), entries.clone())),
+            }
+        }
+        Some(
+            merged
+                .into_iter()
+                .flat_map(|(_, e)| e.unwrap_or_default())
+                .collect(),
+        )
     }
 
     /// The value of the [`Kind::Flag`] setting `name`.

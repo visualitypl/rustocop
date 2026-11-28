@@ -633,7 +633,7 @@ mod tests {
                             let out = crate::pipeline::lint_str_with_corrections(
                                 &[
                                     &RedundantCopDisableDirective,
-                                    &super::super::Debugger,
+                                    &super::super::Debugger::default(),
                                     &super::super::Void,
                                 ],
                                 &source,
@@ -709,7 +709,7 @@ mod tests {
     fn department_precedes_alias_for_next_directives() {
         let cops: &[&dyn Cop] = &[
             &RedundantCopDisableDirective,
-            &super::super::Debugger,
+            &super::super::Debugger::default(),
             &super::super::Void,
         ];
         for prefix in ["rubocop", "rustocop"] {
@@ -758,7 +758,10 @@ mod tests {
                         let source =
                             format!("# {prefix}:next {targets}\n{tail}").replace('\n', eol);
                         let out = crate::pipeline::lint_str_with_corrections(
-                            &[&RedundantCopDisableDirective, &super::super::Debugger],
+                            &[
+                                &RedundantCopDisableDirective,
+                                &super::super::Debugger::default(),
+                            ],
                             &source,
                         );
                         let found: Vec<_> = out.iter().filter(|o| o.cop == NAME).collect();
@@ -920,7 +923,10 @@ mod tests {
             "# rubocop:disable UnknownCop\n",
         ] {
             let out = crate::pipeline::lint_str_with_corrections(
-                &[&RedundantCopDisableDirective, &super::super::Debugger],
+                &[
+                    &RedundantCopDisableDirective,
+                    &super::super::Debugger::default(),
+                ],
                 source,
             );
             let found: Vec<_> = out.iter().filter(|o| o.cop == NAME).collect();

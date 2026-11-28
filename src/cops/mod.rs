@@ -438,7 +438,7 @@ impl Registry {
     pub fn new() -> Self {
         Registry {
             cops: vec![
-                Box::new(lint::Debugger),
+                Box::new(lint::Debugger::default()),
                 Box::new(bundler::GemFilename),
                 Box::new(bundler::DuplicatedGem),
                 Box::new(bundler::DuplicatedGroup),
@@ -2436,8 +2436,8 @@ mod tests {
     fn a_cop_panicking_on_a_node_does_not_stop_the_other_cops() {
         let source = "binding.pry\nboom\ndebugger\n";
         let orders: [&[&dyn Cop]; 2] = [
-            &[&testing::PanicOnCall, &lint::Debugger],
-            &[&lint::Debugger, &testing::PanicOnCall],
+            &[&testing::PanicOnCall, &lint::Debugger::default()],
+            &[&lint::Debugger::default(), &testing::PanicOnCall],
         ];
         for cops in orders {
             let (offenses, panics) = run_isolated(cops, source);
@@ -2466,7 +2466,7 @@ mod tests {
             &[
                 &testing::PanicOnCall,
                 &testing::PanicOnCall,
-                &lint::Debugger,
+                &lint::Debugger::default(),
             ],
             "boom\nbinding.pry\n",
         );
@@ -2477,7 +2477,7 @@ mod tests {
     #[test]
     fn a_cop_panicking_in_check_source_is_isolated_and_skips_the_walk() {
         let (offenses, panics) = run_isolated(
-            &[&testing::PanicOnSource, &lint::Debugger],
+            &[&testing::PanicOnSource, &lint::Debugger::default()],
             "mark\nboom\nbinding.pry\n",
         );
         assert_eq!(offenses, [("Lint/Debugger", 3, 1)], "no `mark` offense");
@@ -2516,7 +2516,8 @@ mod tests {
                 panic!("must not walk a failed cop");
             }
         }
-        let (offenses, panics) = run_isolated(&[&ParsePanic, &lint::Debugger], "binding.pry");
+        let (offenses, panics) =
+            run_isolated(&[&ParsePanic, &lint::Debugger::default()], "binding.pry");
         assert_eq!(offenses, [("Lint/Debugger", 1, 1)]);
         assert_eq!(panics.len(), 1);
         assert_eq!(panics[0].cop, "Lint/ParsePanic");
@@ -2926,7 +2927,7 @@ end
     #[test]
     fn a_cop_panicking_in_leave_node_is_isolated() {
         let (offenses, panics) = run_isolated(
-            &[&testing::PanicOnLeave, &lint::Debugger],
+            &[&testing::PanicOnLeave, &lint::Debugger::default()],
             "mark\nbang\nmark\nbinding.pry\n",
         );
         assert_eq!(
@@ -2945,7 +2946,7 @@ end
         // `mark(boom)`: the panic on `boom` drops the cop before it leaves
         // `boom` or `mark`, so `mark` is never reported.
         let (offenses, panics) = run_isolated(
-            &[&testing::PanicOnLeave, &lint::Debugger],
+            &[&testing::PanicOnLeave, &lint::Debugger::default()],
             "mark(boom)\nmark\nbinding.pry\n",
         );
         assert_eq!(offenses, [("Lint/Debugger", 3, 1)]);

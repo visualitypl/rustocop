@@ -453,6 +453,21 @@ enabled = true
 inverse_methods = { ":==" = ":!=", ":zero?" = false }
 ```
 
+### `debugger_methods` and `debugger_requires`
+
+The `DebuggerMethods` and `DebuggerRequires` of `Lint/Debugger`: tables of
+groups, each a list of entries (a single string is one), laid over RuboCop's
+default groups (`Kernel`, `Byebug`, `Capybara`, `debug.rb`, `Pry`, `Rails`,
+`RubyJard`, `WebConsole`; and `debug.rb` with `debug/open` and
+`debug/start`). A group set to `false` is dropped; a plain list replaces all
+groups. A method entry is a call's dotted chain, `binding.pry` or
+`Kernel.binding.pry`; a require entry is the string given to `require`.
+
+```toml
+[cops."Lint/Debugger"]
+debugger_methods = { SystemHelpers = ["pause_test"], Capybara = false }
+```
+
 ### `allowed_patterns`
 
 `Naming/HeredocDelimiterNaming`'s `forbidden_delimiters` is a list of regular

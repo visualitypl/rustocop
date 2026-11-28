@@ -511,7 +511,7 @@ fn encoded_columns_do_not_change_correction_byte_ranges_or_output() {
 
     let registry = Registry::from_cops(vec![
         Box::new(TrailingWhitespace::default()),
-        Box::new(Debugger),
+        Box::new(Debugger::default()),
         Box::new(SignalException),
     ]);
     for (prefix, col) in super::tests::encoded_position_prefixes() {
@@ -525,7 +525,11 @@ fn encoded_columns_do_not_change_correction_byte_ranges_or_output() {
             Path::new("x.rb"),
             SourceInput::Memory(&source),
             &CopSelection::explicit(
-                &[&TrailingWhitespace::default(), &Debugger, &SignalException],
+                &[
+                    &TrailingWhitespace::default(),
+                    &Debugger::default(),
+                    &SignalException,
+                ],
                 &config,
             ),
             &config,

@@ -1,45 +1,125 @@
 //! `Lint/Debugger` — flags debugger entry points left in source.
 //!
-//! Covers RuboCop's default `DebuggerMethods` and `DebuggerRequires`, with
-//! fixed lists rather than configuration parameters. Receivers are matched
-//! structurally, including `Kernel` / `::Kernel` and `Pry` / `::Pry`.
+//! As RuboCop does, a call is matched by its dotted chain (`binding.pry`,
+//! `Kernel.binding.pry`) against `debugger_methods`, and `require` of one
+//! string against `debugger_requires`: tables of groups laid over RuboCop's
+//! default ones, where a group set to `false` is dropped.
 
 use ruby_prism::{CallNode, Node};
 
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext, ast,
+        settings::{Kind, Setting, Values},
+    },
     offense::Offense,
     source::SourceFile,
 };
 
+/// RuboCop's default `DebuggerMethods`, by group.
+const METHODS: &[(&str, &[&str])] = &[
+    ("Kernel", &["binding.irb", "Kernel.binding.irb"]),
+    (
+        "Byebug",
+        &[
+            "byebug",
+            "remote_byebug",
+            "Kernel.byebug",
+            "Kernel.remote_byebug",
+        ],
+    ),
+    (
+        "Capybara",
+        &[
+            "page.save_and_open_page",
+            "page.save_and_open_screenshot",
+            "page.save_page",
+            "page.save_screenshot",
+            "save_and_open_page",
+            "save_and_open_screenshot",
+            "save_page",
+            "save_screenshot",
+        ],
+    ),
+    (
+        "debug.rb",
+        &[
+            "binding.b",
+            "binding.break",
+            "Kernel.binding.b",
+            "Kernel.binding.break",
+        ],
+    ),
+    (
+        "Pry",
+        &[
+            "binding.pry",
+            "binding.remote_pry",
+            "binding.pry_remote",
+            "Kernel.binding.pry",
+            "Kernel.binding.remote_pry",
+            "Kernel.binding.pry_remote",
+            "Pry.rescue",
+            "pry",
+        ],
+    ),
+    ("Rails", &["debugger", "Kernel.debugger"]),
+    ("RubyJard", &["jard"]),
+    ("WebConsole", &["binding.console"]),
+];
+
+/// RuboCop's default `DebuggerRequires`, by group.
+const REQUIRES: &[(&str, &[&str])] = &[("debug.rb", &["debug/open", "debug/start"])];
+
 /// The `Lint/Debugger` cop.
-pub struct Debugger;
+pub struct Debugger {
+    /// The chains of `debugger_methods`, all groups flattened.
+    methods: Vec<String>,
+    requires: Vec<String>,
+}
 
-/// Debugger methods called on `binding`.
-const BINDING_METHODS: [&[u8]; 7] = [
-    b"pry",
-    b"remote_pry",
-    b"pry_remote",
-    b"console",
-    b"irb",
-    b"b",
-    b"break",
-];
+fn flatten(groups: &[(&str, &[&str])]) -> Vec<String> {
+    groups
+        .iter()
+        .flat_map(|(_, entries)| entries.iter().map(|e| (*e).to_owned()))
+        .collect()
+}
 
-/// Debugger methods called with no receiver.
-const BARE_METHODS: [&[u8]; 5] = [b"byebug", b"remote_byebug", b"pry", b"debugger", b"jard"];
-
-/// Capybara methods called bare or on `page`.
-const CAPYBARA_METHODS: [&[u8]; 4] = [
-    b"save_and_open_page",
-    b"save_and_open_screenshot",
-    b"save_page",
-    b"save_screenshot",
-];
+impl Default for Debugger {
+    fn default() -> Self {
+        Debugger {
+            methods: flatten(METHODS),
+            requires: flatten(REQUIRES),
+        }
+    }
+}
 
 impl Cop for Debugger {
     fn name(&self) -> &'static str {
         "Lint/Debugger"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        const METHODS_SETTING: Setting = Setting {
+            name: "debugger_methods",
+            kind: Kind::Groups,
+        };
+        const REQUIRES_SETTING: Setting = Setting {
+            name: "debugger_requires",
+            kind: Kind::Groups,
+        };
+        &[METHODS_SETTING, REQUIRES_SETTING]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Debugger {
+            methods: values
+                .groups("debugger_methods", METHODS)
+                .unwrap_or_else(|| self.methods.clone()),
+            requires: values
+                .groups("debugger_requires", REQUIRES)
+                .unwrap_or_else(|| self.requires.clone()),
+        }))
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -56,7 +136,9 @@ impl Cop for Debugger {
         let Some(call) = node.as_call_node() else {
             return;
         };
-        if call.is_safe_navigation() || (!debugger_method(&call) && !debugger_require(&call)) {
+        if call.is_safe_navigation()
+            || (!self.debugger_method(&call) && !self.debugger_require(&call))
+        {
             return;
         }
         if assumed_usage_context(&call, cx) {
@@ -151,45 +233,94 @@ fn has_literal_block(call: &CallNode<'_>) -> bool {
         .is_some_and(|block| block.as_block_node().is_some())
 }
 
-fn debugger_require(call: &CallNode<'_>) -> bool {
-    if call.name().as_slice() != b"require" {
-        return false;
+impl Debugger {
+    /// `debugger_require?`: `require` of one plain string in the list.
+    fn debugger_require(&self, call: &CallNode<'_>) -> bool {
+        if call.name().as_slice() != b"require" {
+            return false;
+        }
+        let arguments = ast::call_arguments(call);
+        let [argument] = arguments.as_slice() else {
+            return false;
+        };
+        argument.as_string_node().is_some_and(|string| {
+            self.requires
+                .iter()
+                .any(|r| r.as_bytes() == string.unescaped())
+        })
     }
-    let arguments = ast::call_arguments(call);
-    let [argument] = arguments.as_slice() else {
-        return false;
-    };
-    argument
-        .as_string_node()
-        .is_some_and(|string| matches!(string.unescaped(), b"debug/open" | b"debug/start"))
+
+    /// `debugger_method?`: the method is the last name of an entry, and the
+    /// call's `chained_method_name` is an entry.
+    fn debugger_method(&self, call: &CallNode<'_>) -> bool {
+        let name = call.name().as_slice();
+        if !self
+            .methods
+            .iter()
+            .any(|m| m.rsplit('.').next().unwrap_or(m).as_bytes() == name)
+        {
+            return false;
+        }
+        let chain = chained_method_name(call);
+        self.methods.iter().any(|m| m.as_bytes() == chain)
+    }
 }
 
-fn debugger_method(call: &CallNode<'_>) -> bool {
-    let name = call.name().as_slice();
-    let Some(receiver) = call.receiver() else {
-        // Shadowed locals are LocalVariableReadNodes, not calls.
-        return BARE_METHODS.contains(&name) || CAPYBARA_METHODS.contains(&name);
+/// RuboCop's `chained_method_name`: the call's name, preceded by each
+/// receiver's: a `send`'s method name, a constant's name (without a leading
+/// `::`), and nothing for anything else (a `csend`, a call with a literal
+/// block, which is the parser's `block`, a variable).
+fn chained_method_name(call: &CallNode<'_>) -> Vec<u8> {
+    let mut chain = call.name().as_slice().to_vec();
+    let mut receiver = call.receiver();
+    while let Some(node) = receiver {
+        let (name, next): (Vec<u8>, Option<Node<'_>>) = match &node {
+            Node::CallNode { .. } => {
+                let inner = node.as_call_node().unwrap();
+                let send = !inner.is_safe_navigation() && !has_literal_block(&inner);
+                let name = if send {
+                    inner.name().as_slice().to_vec()
+                } else {
+                    Vec::new()
+                };
+                (name, inner.receiver())
+            }
+            Node::ConstantReadNode { .. } | Node::ConstantPathNode { .. } => {
+                (const_name(&node), None)
+            }
+            _ => (Vec::new(), None),
+        };
+        let mut prefixed = name;
+        prefixed.push(b'.');
+        prefixed.extend_from_slice(&chain);
+        chain = prefixed;
+        receiver = next;
+    }
+    chain
+}
+
+/// rubocop-ast's `const_name`: `A::B` for `A::B` and `::A::B`, and the
+/// namespace's name before `::` otherwise (empty for a non-constant one).
+fn const_name(node: &Node<'_>) -> Vec<u8> {
+    if let Some(constant) = node.as_constant_read_node() {
+        return constant.name().as_slice().to_vec();
+    }
+    let Some(path) = node.as_constant_path_node() else {
+        return Vec::new();
     };
-    if matches!(name, b"byebug" | b"remote_byebug" | b"debugger") {
-        return ast::is_global_const(&receiver, &["Kernel"]);
+    let short = path
+        .name()
+        .map(|n| n.as_slice().to_vec())
+        .unwrap_or_default();
+    match path.parent() {
+        None => short,
+        Some(parent) => {
+            let mut name = const_name(&parent);
+            name.extend_from_slice(b"::");
+            name.extend_from_slice(&short);
+            name
+        }
     }
-    if name == b"rescue" {
-        return ast::is_global_const(&receiver, &["Pry"]);
-    }
-    let Some(receiver) = receiver.as_call_node() else {
-        return false;
-    };
-    if receiver.is_safe_navigation() {
-        return false;
-    }
-    if CAPYBARA_METHODS.contains(&name) {
-        return receiver.name().as_slice() == b"page" && receiver.receiver().is_none();
-    }
-    BINDING_METHODS.contains(&name)
-        && receiver.name().as_slice() == b"binding"
-        && receiver.receiver().is_none_or(|namespace| {
-            name != b"console" && ast::is_global_const(&namespace, &["Kernel"])
-        })
 }
 
 #[cfg(test)]
@@ -593,5 +724,51 @@ mod tests {
         assert!(offenses("# rubocop:disable Lint/Debugger\nbinding.pry\n").is_empty());
         assert!(offenses("# rustocop:disable Lint\nbinding.pry\n").is_empty());
         assert!(offenses("# rustocop:disable all\nbinding.pry\n").is_empty());
+    }
+
+    #[test]
+    fn configured_groups_are_laid_over_the_defaults() {
+        let values = |toml_text: &str| {
+            let raw: toml::Value = toml::from_str(toml_text).unwrap();
+            let setting = Debugger::default().settings()[0];
+            let value = setting
+                .parse("Lint/Debugger", &raw["debugger_methods"])
+                .unwrap();
+            crate::cops::settings::Values::default().with("debugger_methods", value)
+        };
+        let cop = Debugger::default()
+            .configure(&values(
+                "debugger_methods = { SystemHelpers = [\"pause_test\"], PryShell = \"binding.pry_shell\", Pry = false }",
+            ))
+            .unwrap();
+        let found = |source: &str| crate::pipeline::lint_str_with(&[cop.as_ref()], source).len();
+        assert_eq!(found("pause_test\n"), 1);
+        assert_eq!(found("binding.pry_shell\n"), 1);
+        assert_eq!(found("binding.pry\n"), 0);
+        assert_eq!(found("byebug\n"), 1);
+        // A plain list replaces every group.
+        let cop = Debugger::default()
+            .configure(&values("debugger_methods = [\"foo.bar\"]"))
+            .unwrap();
+        let found = |source: &str| crate::pipeline::lint_str_with(&[cop.as_ref()], source).len();
+        assert_eq!(found("foo.bar\n"), 1);
+        assert_eq!(found("byebug\n"), 0);
+        // Constants are matched by name, also with a leading `::`.
+        assert_eq!(
+            chained_method_name(
+                &crate::parser::parse(b"::Kernel.binding.pry")
+                    .node()
+                    .as_program_node()
+                    .unwrap()
+                    .statements()
+                    .body()
+                    .iter()
+                    .next()
+                    .unwrap()
+                    .as_call_node()
+                    .unwrap()
+            ),
+            b"Kernel.binding.pry"
+        );
     }
 }
