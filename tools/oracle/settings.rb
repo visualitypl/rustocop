@@ -662,6 +662,11 @@ module Oracle
     },
     # SpaceAroundOperators reads ForceEqualSignAlignment, not Enabled.
     "Layout/ExtraSpacing" => { "Enabled" => INERT },
+    # IndentationWidth and CommentIndentation read EnforcedStyle, not Enabled.
+    "Layout/AccessModifierIndentation" => { "Enabled" => INERT },
+    # The spec's assignment contexts set an EnforcedStyle that the cop has
+    # no use for.
+    "Layout/RescueEnsureAlignment" => { "EnforcedStyle" => INERT },
     "Layout/EndAlignment" => {
       "EnforcedStyleAlignWith" => Relevant.new("keyword", InlineConditional)
     },
@@ -712,7 +717,8 @@ module Oracle
     "Layout/ArgumentAlignment" => {
       "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]
     },
-    "Layout/AccessModifierIndentation" => { "enforced_style" => %w[Layout/IndentationWidth] },
+    "Layout/AccessModifierIndentation" => { "enforced_style" => %w[Layout/IndentationWidth Layout/CommentIndentation] },
+    "Layout/BeginEndAlignment" => { "enforced_style_align_with" => %w[Layout/RescueEnsureAlignment] },
     "Layout/ArrayAlignment" => { "enforced_style" => %w[Layout/FirstArrayElementIndentation] },
     "Layout/DefEndAlignment" => { "enforced_style_align_with" => %w[Layout/IndentationWidth] },
     "Layout/IndentationConsistency" => { "enforced_style" => %w[Layout/IndentationWidth] },
@@ -733,6 +739,18 @@ module Oracle
       "enforced_style" => %w[Style/QuotedSymbols Style/EmptyHeredoc Style/EmptyLiteral Style/RedundantRegexpArgument]
     },
     "Style/TernaryParentheses" => { "enforced_style" => %w[Style/RedundantParentheses] }
+  }.freeze
+
+  # Cops that read only whether another cop is enabled with one style
+  # (`conf['Enabled'] && conf[key] == style`): the other cop, its key and
+  # the style.
+  OTHER_COP_STYLES = {
+    "Layout/RescueEnsureAlignment" => {
+      "Layout/BeginEndAlignment" => %w[EnforcedStyleAlignWith start_of_line]
+    },
+    "Layout/EmptyLinesAroundAccessModifier" => {
+      "Layout/EmptyLinesAroundBlockBody" => %w[EnforcedStyle no_empty_lines]
+    }
   }.freeze
 
   INERT_KEYS = %w[
@@ -798,6 +816,15 @@ module Oracle
 
           sections[section] = { name => defaults[section][name] }
         end
+      end
+      # A spec config holds only the sections it names, where `for_cop`
+      # reads an unnamed setting as nil. These cops ask only whether another
+      # cop is enabled with one style; rustocop.toml says "no" with that
+      # cop's `enabled = false`, whatever style the example names.
+      OTHER_COP_STYLES.fetch(cop, {}).each do |section, (key, style)|
+        named = config.fetch(section, {})
+        toml[section] = { "enabled" => false } unless named["Enabled"] != false && named[key] == style
+        sections.delete(section)
       end
       sections.each do |section, values|
         next unless values.is_a?(Hash)

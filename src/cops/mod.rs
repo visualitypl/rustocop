@@ -322,8 +322,14 @@ pub struct Companions {
     /// `indented_internal_methods`, enabled or not, for IndentationWidth.
     pub indented_internal_methods: bool,
     /// Layout/AccessModifierIndentation's `enforced_style` is `outdent`,
-    /// enabled or not, for IndentationWidth.
+    /// enabled or not, for IndentationWidth and CommentIndentation.
     pub outdent_access_modifiers: bool,
+    /// Layout/BeginEndAlignment is enabled with `start_of_line`, for
+    /// RescueEnsureAlignment.
+    pub begin_end_align_start_of_line: bool,
+    /// Layout/EmptyLinesAroundBlockBody is enabled with `no_empty_lines`, for
+    /// EmptyLinesAroundAccessModifier.
+    pub block_body_no_empty_lines: bool,
     /// Layout/DefEndAlignment's `enforced_style_align_with` is `def`,
     /// enabled or not, for IndentationWidth.
     pub def_end_align_def: bool,
@@ -1009,10 +1015,10 @@ impl Registry {
                 Box::new(layout::FirstHashElementIndentation::default()),
                 Box::new(layout::CaseIndentation::default()),
                 Box::new(layout::ElseAlignment::default()),
-                Box::new(layout::RescueEnsureAlignment),
+                Box::new(layout::RescueEnsureAlignment::default()),
                 Box::new(layout::HeredocIndentation),
                 Box::new(layout::ClosingHeredocIndentation),
-                Box::new(layout::CommentIndentation),
+                Box::new(layout::CommentIndentation::default()),
                 Box::new(layout::InitialIndentation),
                 Box::new(layout::HeredocArgumentClosingParenthesis),
                 Box::new(layout::IndentationConsistency::default()),

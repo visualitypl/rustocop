@@ -1,6 +1,7 @@
 //! `Layout/FirstParameterIndentation` — fixed `consistent` style: the first
 //! parameter after a line break is indented two spaces from the start of the
-//! line holding the opening parenthesis.
+//! line holding the opening parenthesis. Upstream reads
+//! Layout/ParameterAlignment's style only for `align_parentheses`.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,

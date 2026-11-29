@@ -151,7 +151,7 @@ fn rewrite(
     {
         return None;
     }
-    let send_end = send_end(call)?;
+    let send_end = crate::cops::ast::send_end(call)?;
     let mut edits = vec![edit(send_end..block.location().end_offset(), String::new())];
     let insert_after = |edits: &mut Vec<Correction>, last: &Node<'_>| {
         let mut end = last.location().end_offset();
@@ -248,28 +248,6 @@ fn call_parentheses(
         }
         _ => edits.push(edit(send_end..send_end, format!("({arguments})"))),
     }
-}
-
-/// Where parser's send node ends: before the literal block.
-fn send_end(call: &Node<'_>) -> Option<usize> {
-    if let Some(c) = call.as_call_node() {
-        let ends = [
-            c.receiver().map(|n| n.location().end_offset()),
-            c.message_loc().map(|l| l.end_offset()),
-            c.arguments().map(|a| a.location().end_offset()),
-            c.closing_loc().map(|l| l.end_offset()),
-        ];
-        return ends.into_iter().flatten().max();
-    }
-    if let Some(s) = call.as_super_node() {
-        let ends = [
-            Some(s.keyword_loc().end_offset()),
-            s.arguments().map(|a| a.location().end_offset()),
-            s.rparen_loc().map(|l| l.end_offset()),
-        ];
-        return ends.into_iter().flatten().max();
-    }
-    Some(call.as_forwarding_super_node()?.location().start_offset() + "super".len())
 }
 
 /// The method's parameters in source order.

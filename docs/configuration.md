@@ -100,8 +100,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Layout/AccessModifierIndentation`: `"indent"` (the default) or
   `"outdent"`: a bare access modifier is one step deeper than the `end` of its
   class, module or block, or as deep as it. While `"outdent"` is set, enabled
-  or not, `Layout/IndentationWidth` does not check a leading modifier, as in
-  RuboCop.
+  or not, `Layout/IndentationWidth` does not check a leading modifier, and
+  `Layout/CommentIndentation` indents a comment above a bare modifier one
+  step deeper than the modifier, as in RuboCop.
 - `Layout/ArgumentAlignment`, `Layout/ArrayAlignment` and
   `Layout/ParameterAlignment`: `"with_first_argument"`,
   `"with_first_element"` and `"with_first_parameter"` (the defaults) align
@@ -115,7 +116,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
   that `when` and `in` are as deep as.
 - `Layout/EmptyLinesAroundAccessModifier`: `"around"` (the default) or
   `"only_before"`, which wants a blank line before a bare access modifier
-  and, after `private` or `protected`, none after it.
+  and, after `private` or `protected`, none after it. As in RuboCop, its
+  correction adds no blank line at the start or end of a block while
+  `Layout/EmptyLinesAroundBlockBody` is enabled.
 - `Layout/EndOfLine`: `"native"` (the default, `"lf"` on every platform
   rustocop runs on), `"lf"` or `"crlf"`: the line ending that the first line
   with another one is reported for.
@@ -280,7 +283,11 @@ disabled.
 `"start_of_line"` (the default) aligns the `end` with the start of the
 line, `"begin"` and `"def"` with the keyword, also after a modifier such as
 `private def`. As in RuboCop, `Layout/IndentationWidth` then indents the body
-of such a definition from `def`, enabled or not.
+of such a definition from `def`, enabled or not. `Layout/RescueEnsureAlignment`
+aligns `rescue` and `ensure` with the start of the line that opens their body
+while `Layout/BeginEndAlignment` is enabled with `"start_of_line"`; otherwise,
+as in RuboCop, with the `begin`, `def` or other node that opens it, or for a
+block with the start of its call's last line.
 
 ### `enforced_style_for_empty_brackets` and `enforced_style_for_empty_braces`
 

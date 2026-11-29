@@ -37,18 +37,6 @@ d981242797a1 Layout/HashAlignment miss 2:3; error -- invalid Ruby: top-level yie
 # spec/rubocop/cop/layout/line_length_spec.rb:1162 RuboCop::Cop::Layout::LineLength autocorrection string when over limit when SplitStrings: true when there is a multibyte character at the limit breaks the string at the limit
 fcb4146d5d8f Layout/LineLength miss 1:41; fp 1:40 -- length is display width: the wide character takes two columns
 
-## Layout/RescueEnsureAlignment
-# spec/rubocop/cop/layout/rescue_ensure_alignment_spec.rb:475 RuboCop::Cop::Layout::RescueEnsureAlignment accepts correctly aligned rescue in assigned begin-end block
-c45a76fbc267 Layout/RescueEnsureAlignment fp 3:7 -- the spec's :config omits Layout/BeginEndAlignment, so upstream skips its start_of_line anchor; at the fixed defaults (BeginEndAlignment enabled, start_of_line) RuboCop reports `rescue` against `foo = begin` at 1, 0 exactly as rustocop (unit-tested)
-# spec/rubocop/cop/layout/rescue_ensure_alignment_spec.rb:537 RuboCop::Cop::Layout::RescueEnsureAlignment registers an offense and corrects unindented `rescue` with do-end block that line break with leading dot for method calls
-4dca94b92eef Layout/RescueEnsureAlignment miss 4:1 -- the spec's :config omits Layout/BeginEndAlignment; at the fixed defaults (enabled, start_of_line) the anchor is the block's first line `[1, 2, 3]` at column 0, so RuboCop accepts the column-0 clause exactly as rustocop (unit-tested)
-# spec/rubocop/cop/layout/rescue_ensure_alignment_spec.rb:590 RuboCop::Cop::Layout::RescueEnsureAlignment registers an offense and corrects unindented `rescue` with do-end block that line break with trailing dot for method calls
-17cc8d2c20f6 Layout/RescueEnsureAlignment miss 4:1 -- the spec's :config omits Layout/BeginEndAlignment; at the fixed defaults (enabled, start_of_line) the anchor is the block's first line `[1, 2, 3]` at column 0, so RuboCop accepts the column-0 clause exactly as rustocop (unit-tested)
-# spec/rubocop/cop/layout/rescue_ensure_alignment_spec.rb:643 RuboCop::Cop::Layout::RescueEnsureAlignment registers an offense and corrects unindented `ensure` with do-end block that line break with leading dot for method calls
-b6d9a0fa4bc3 Layout/RescueEnsureAlignment miss 4:1 -- the spec's :config omits Layout/BeginEndAlignment; at the fixed defaults (enabled, start_of_line) the anchor is the block's first line `[1, 2, 3]` at column 0, so RuboCop accepts the column-0 clause exactly as rustocop (unit-tested)
-# spec/rubocop/cop/layout/rescue_ensure_alignment_spec.rb:696 RuboCop::Cop::Layout::RescueEnsureAlignment registers an offense and corrects unindented `ensure` with do-end block that line break with trailing dot for method calls
-7dc06d022bc1 Layout/RescueEnsureAlignment miss 4:1 -- the spec's :config omits Layout/BeginEndAlignment; at the fixed defaults (enabled, start_of_line) the anchor is the block's first line `[1, 2, 3]` at column 0, so RuboCop accepts the column-0 clause exactly as rustocop (unit-tested)
-
 ## Layout/SpaceAroundKeyword
 # spec/rubocop/cop/layout/space_around_keyword_spec.rb:19 RuboCop::Cop::Layout::SpaceAroundKeyword behaves like missing after registers an offense for missing space after keyword in `yield""` and autocorrects
 d18037dd3aa8 Layout/SpaceAroundKeyword miss 1:1; error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); the method-wrapped diagnostic and correction are unit-tested

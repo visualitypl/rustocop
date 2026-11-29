@@ -219,7 +219,7 @@ fn pinned_reported_examples_and_single_pass_corrections() {
             .map(|&(l, c, m)| (l, c, m.to_owned()))
             .collect();
         assert_eq!(positions(source), expected, "{source}");
-        assert_correction(&CommentIndentation, source, after);
+        assert_correction(&CommentIndentation::default(), source, after);
     }
 }
 
@@ -229,7 +229,7 @@ fn msg(column: usize, correct: usize) -> String {
 
 #[test]
 fn metadata_is_fixed() {
-    let cop = CommentIndentation;
+    let cop = CommentIndentation::default();
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.severity(), Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
@@ -309,7 +309,7 @@ fn canonical_edits_and_chains() {
             "#!/usr/bin/env ruby\n\n  # a\n  x\n",
         ),
     ] {
-        assert_correction(&CommentIndentation, before, after);
+        assert_correction(&CommentIndentation::default(), before, after);
     }
 }
 
@@ -327,8 +327,54 @@ fn uncorrectable_shapes_keep_the_finding() {
         "#!/usr/bin/env ruby\n  puts 1\n",
         "  #!/bin/sh\nputs 1\n",
     ] {
-        let found = correction_offenses(&CommentIndentation, source);
+        let found = correction_offenses(&CommentIndentation::default(), source);
         assert_eq!(found.len(), 1, "{source:?}");
         assert!(found[0].correction.is_none(), "{source:?}");
     }
+}
+
+#[test]
+fn outdented_access_modifiers_follow_access_modifier_indentation() {
+    // The `Layout/AccessModifierIndentation EnforcedStyle: outdent` context.
+    let cop = CommentIndentation { outdent: true };
+    let found = |source: &str| -> Vec<(u32, u32, String)> {
+        crate::pipeline::lint_str_with(&[&cop], source)
+            .into_iter()
+            .map(|o| (o.line, o.col, o.message))
+            .collect()
+    };
+    let aligned = "class A\n  # rubocop:disable\n  def foo\n  end\n  # rubocop:enable\n\nprivate\n\n  def bar\n  end\nend\n";
+    assert_eq!(found(aligned), []);
+    let before = "class A\n  # rubocop:disable\n  def foo\n  end\n# rubocop:enable\nprivate\n\n  def bar\n  end\nend\n";
+    assert_eq!(
+        found(before),
+        [(
+            5,
+            1,
+            "Incorrect indentation detected (column 0 instead of 2).".to_owned()
+        )]
+    );
+    assert_correction(
+        &cop,
+        before,
+        "class A\n  # rubocop:disable\n  def foo\n  end\n  # rubocop:enable\nprivate\n\n  def bar\n  end\nend\n",
+    );
+    // An inline modifier keeps the method's indentation.
+    assert_eq!(
+        found("class A\n  # Explains what bar does.\n  private def bar\n  end\nend\n"),
+        []
+    );
+    // A comment after the keyword still makes it bare; another word does not.
+    for (line, outdented) in [
+        ("private # rest", true),
+        ("protected\t", true),
+        ("public#x", true),
+        ("private_constant :X", false),
+        ("privately", false),
+    ] {
+        let source = format!("class A\n# a\n{line}\nend\n");
+        assert_eq!(found(&source).is_empty(), !outdented, "{line}");
+    }
+    // The default `indent` style does not outdent the keyword.
+    assert_eq!(positions("class A\n# a\nprivate\nend\n"), []);
 }

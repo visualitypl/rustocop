@@ -2371,6 +2371,29 @@ pub fn call_arguments<'pr>(call: &CallNode<'pr>) -> Vec<Node<'pr>> {
     arguments
 }
 
+/// Where the parser gem's send node of a call carrying a literal block ends:
+/// the block is not part of it. `call` is a call, `super` or bare `super`.
+pub(crate) fn send_end(call: &Node<'_>) -> Option<usize> {
+    if let Some(c) = call.as_call_node() {
+        let ends = [
+            c.receiver().map(|n| n.location().end_offset()),
+            c.message_loc().map(|l| l.end_offset()),
+            c.arguments().map(|a| a.location().end_offset()),
+            c.closing_loc().map(|l| l.end_offset()),
+        ];
+        return ends.into_iter().flatten().max();
+    }
+    if let Some(s) = call.as_super_node() {
+        let ends = [
+            Some(s.keyword_loc().end_offset()),
+            s.arguments().map(|a| a.location().end_offset()),
+            s.rparen_loc().map(|l| l.end_offset()),
+        ];
+        return ends.into_iter().flatten().max();
+    }
+    Some(call.as_forwarding_super_node()?.location().start_offset() + "super".len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

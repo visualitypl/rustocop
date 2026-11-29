@@ -23,11 +23,11 @@
 //! AST, where the block node encloses its call.
 //!
 //! The correction inserts the missing line breaks before and after the
-//! modifier's line, with that line's own ending, as one edit. With
-//! `Layout/EmptyLinesAroundBlockBody` at its fixed `no_empty_lines`, nothing
-//! is inserted before the first or after the last statement of a `do`/brace
-//! block (not a numbered or `it` block), so the sole statement of a block
-//! keeps its finding without an edit. The correction is withheld, finding
+//! modifier's line, with that line's own ending, as one edit. While
+//! `Layout/EmptyLinesAroundBlockBody` is enabled with its `no_empty_lines`
+//! style (the default), nothing is inserted before the first or after the
+//! last statement of a `do`/brace block (not a numbered or `it` block), so
+//! the sole statement of a block keeps its finding without an edit. The correction is withheld, finding
 //! kept, for the listed source observers (the shared position
 //! barrier holds a later `__LINE__`), when an insertion point is inside a
 //! literal, ends a line that a heredoc body continues, or meets a backslash
@@ -47,9 +47,20 @@ use crate::{
     source::SourceFile,
 };
 
-#[derive(Default)]
 pub struct EmptyLinesAroundAccessModifier {
     only_before: bool,
+    /// `no_empty_lines_around_block_body?`: Layout/EmptyLinesAroundBlockBody
+    /// is enabled with its `no_empty_lines` style (the default).
+    block_body_no_empty_lines: bool,
+}
+
+impl Default for EmptyLinesAroundAccessModifier {
+    fn default() -> Self {
+        Self {
+            only_before: false,
+            block_body_no_empty_lines: true,
+        }
+    }
 }
 
 impl Cop for EmptyLinesAroundAccessModifier {
@@ -70,6 +81,14 @@ impl Cop for EmptyLinesAroundAccessModifier {
             only_before: values
                 .choice("enforced_style")
                 .map_or(self.only_before, |style| style == "only_before"),
+            ..*self
+        }))
+    }
+
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(EmptyLinesAroundAccessModifier {
+            block_body_no_empty_lines: companions.block_body_no_empty_lines,
+            ..*self
         }))
     }
 
@@ -176,10 +195,9 @@ impl EmptyLinesAroundAccessModifier {
         } else {
             format!("Keep a blank line before and after `{name}`.")
         };
-        // `inside_block?` with EmptyLinesAroundBlockBody's fixed
-        // `no_empty_lines`: the parser parent is a `block` (sole statement)
-        // or a `begin` in one.
-        let block = cx.parent().is_some_and(plain_block);
+        // `inside_block?(node) && no_empty_lines_around_block_body?`: the
+        // parser parent is a `block` (sole statement) or a `begin` in one.
+        let block = self.block_body_no_empty_lines && cx.parent().is_some_and(plain_block);
         let insert_before = !before_empty && !(block && position.first && !position.last);
         let after_allowed = !(block && position.last);
         let insert_after = !self.only_before && !after_empty && after_allowed;

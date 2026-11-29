@@ -1,17 +1,23 @@
 //! `Layout/CommentIndentation` — an own-line comment is indented like the next
 //! non-blank line (one step deeper before `end`, `)`, `}` or `]`; a comment
 //! before `else`/`when`/`rescue`-like keywords may also be one step deeper).
-//! Fixed `AllowForAlignment: false`, `IndentationWidth` 2 and
-//! AccessModifierIndentation `indent`.
+//! Fixed `AllowForAlignment: false` and `IndentationWidth` 2. With
+//! Layout/AccessModifierIndentation's `outdent` style, enabled or not, a bare
+//! access modifier is less indented too.
 use std::ops::Range;
 
 use crate::{
-    cops::Cop,
+    cops::{Companions, Cop},
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct CommentIndentation;
+#[derive(Default)]
+pub struct CommentIndentation {
+    /// `config.for_cop('Layout/AccessModifierIndentation')['EnforcedStyle']
+    /// == 'outdent'`.
+    outdent: bool,
+}
 
 const WIDTH: usize = 2;
 
@@ -22,6 +28,12 @@ impl Cop for CommentIndentation {
 
     fn safe_fixes(&self) -> bool {
         true
+    }
+
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            outdent: companions.outdent_access_modifiers,
+        }))
     }
 
     fn check_parse(
@@ -49,7 +61,12 @@ impl Cop for CommentIndentation {
                 .map(|n| file.line_text(n))
                 .find(|text| !blank(text));
             let correct = next.map_or(0, |text| {
-                leading_space(text) + if less_indented(text) { WIDTH } else { 0 }
+                leading_space(text)
+                    + if less_indented(text, self.outdent) {
+                        WIDTH
+                    } else {
+                        0
+                    }
             });
             let column = column(file, comment.start);
             if correct == column {
@@ -107,11 +124,27 @@ fn blank(text: &[u8]) -> bool {
     text.iter().all(|&b| space(b) || b == 0)
 }
 
-/// `/\A\s*(end\b|[)}\]])/`; the fixed AccessModifierIndentation `indent`
-/// style never outdents a bare access modifier.
-fn less_indented(text: &[u8]) -> bool {
+/// `/\A\s*(end\b|[)}\]])/`, or with the `outdent` style a bare access
+/// modifier.
+fn less_indented(text: &[u8], outdent: bool) -> bool {
     let rest = &text[leading_space(text)..];
-    matches!(rest.first(), Some(b')' | b'}' | b']')) || keyword(rest, b"end")
+    matches!(rest.first(), Some(b')' | b'}' | b']'))
+        || keyword(rest, b"end")
+        || (outdent && bare_access_modifier(rest))
+}
+
+/// `/\A\s*(private|protected|public)\s*(#.*)?\z/` after the leading space:
+/// the keyword alone on its line, a comment aside. `private def foo` keeps
+/// the method's indentation.
+fn bare_access_modifier(rest: &[u8]) -> bool {
+    let Some(after) = [&b"private"[..], b"protected", b"public"]
+        .iter()
+        .find_map(|word| rest.strip_prefix(*word))
+    else {
+        return false;
+    };
+    let after = &after[after.iter().take_while(|&&b| space(b)).count()..];
+    after.is_empty() || after[0] == b'#'
 }
 
 /// `/^\s*(else|elsif|when|in|rescue|ensure)\b/`.

@@ -591,7 +591,10 @@ fn metadata_is_default_on_and_safe() {
 
 #[test]
 fn only_before_style() {
-    let cop = EmptyLinesAroundAccessModifier { only_before: true };
+    let cop = EmptyLinesAroundAccessModifier {
+        only_before: true,
+        ..Default::default()
+    };
     let found = |source: &str| -> Vec<(u32, String)> {
         crate::pipeline::lint_str_with(&[&cop], source)
             .into_iter()
@@ -620,4 +623,28 @@ fn only_before_style() {
         "class A\n  def a; end\n\n  private\n\n  def b; end\nend\n",
         "class A\n  def a; end\n\n  private\n  def b; end\nend\n",
     );
+}
+
+/// With Layout/EmptyLinesAroundBlockBody disabled, a block's first and last
+/// statements get both line breaks, as anywhere else.
+#[test]
+fn block_body_cop_disabled() {
+    let cop = EmptyLinesAroundAccessModifier {
+        block_body_no_empty_lines: false,
+        ..Default::default()
+    };
+    for (before, after) in [
+        (
+            "foo do\n  x\n  private\nend\n",
+            "foo do\n  x\n\n  private\n\nend\n",
+        ),
+        // The line after the block's first line needs no blank line before.
+        ("foo do\n  private\nend\n", "foo do\n  private\n\nend\n"),
+        (
+            "foo do # a\n  # b\n  private\n  y\nend\n",
+            "foo do # a\n  # b\n\n  private\n\n  y\nend\n",
+        ),
+    ] {
+        crate::cops::testing::assert_correction(&cop, before, after);
+    }
 }

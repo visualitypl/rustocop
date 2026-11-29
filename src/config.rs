@@ -453,6 +453,20 @@ impl ResolvedConfig {
                 .get("Layout/AccessModifierIndentation")
                 .and_then(|values| values.choice("enforced_style"))
                 == Some("outdent"),
+            // `conf['Enabled'] && conf['EnforcedStyleAlignWith']`.
+            begin_end_align_start_of_line: enabled("Layout/BeginEndAlignment")
+                && settings
+                    .get("Layout/BeginEndAlignment")
+                    .and_then(|values| values.choice("enforced_style_align_with"))
+                    .unwrap_or("start_of_line")
+                    == "start_of_line",
+            // `for_enabled_cop('Layout/EmptyLinesAroundBlockBody')['EnforcedStyle']`.
+            block_body_no_empty_lines: enabled("Layout/EmptyLinesAroundBlockBody")
+                && settings
+                    .get("Layout/EmptyLinesAroundBlockBody")
+                    .and_then(|values| values.choice("enforced_style"))
+                    .unwrap_or("no_empty_lines")
+                    == "no_empty_lines",
             percent_delimiters: crate::cops::style::PercentDelimiters::new(
                 settings
                     .get("Style/PercentLiteralDelimiters")

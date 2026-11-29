@@ -1,7 +1,8 @@
 //! `Layout/RescueEnsureAlignment` — align `rescue` and `ensure` with the
-//! start of the line that opens their body. `Layout/BeginEndAlignment` is
-//! enabled with the fixed `start_of_line` style, so upstream always anchors
-//! on that line, from its first non-blank character.
+//! node that opens their body. While `Layout/BeginEndAlignment` is enabled
+//! with its `start_of_line` style (the default), that is the start of the
+//! node's line, from its first non-blank character; otherwise the node itself,
+//! or for a block the start of the call's last line.
 
 use ruby_prism::{CallNode, Location, Node};
 
@@ -10,12 +11,24 @@ use super::{
     indentation_width::in_macro_scope,
 };
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext},
     offense::Offense,
     source::SourceFile,
 };
 
-pub struct RescueEnsureAlignment;
+pub struct RescueEnsureAlignment {
+    /// `begin_end_alignment_style == 'start_of_line'`: Layout/BeginEndAlignment
+    /// is enabled with that style.
+    start_of_line: bool,
+}
+
+impl Default for RescueEnsureAlignment {
+    fn default() -> Self {
+        Self {
+            start_of_line: true,
+        }
+    }
+}
 
 impl Cop for RescueEnsureAlignment {
     fn name(&self) -> &'static str {
@@ -24,6 +37,12 @@ impl Cop for RescueEnsureAlignment {
 
     fn safe_fixes(&self) -> bool {
         true
+    }
+
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            start_of_line: companions.begin_end_align_start_of_line,
+        }))
     }
 
     fn check_node<'pr>(
@@ -49,10 +68,18 @@ impl Cop for RescueEnsureAlignment {
         else {
             return;
         };
-        let Some((anchor, ending)) = alignment(file, &ancestors[index..], &keyword) else {
+        let Some((anchor, ending, block_send_end)) = alignment(file, &ancestors[index..], &keyword)
+        else {
             return;
         };
-        let range = start_line_range(file, anchor);
+        // `alignment_location`.
+        let range = if self.start_of_line {
+            start_line_range(file, anchor)
+        } else if let Some(send_end) = block_send_end {
+            start_line_range(file, send_end.saturating_sub(1))
+        } else {
+            anchor..anchor
+        };
         let (line, col) = file.line_col(keyword.start_offset());
         let (align_line, align_col) = file.line_col(range.start);
         if col == align_col || line == align_line {
@@ -85,20 +112,22 @@ impl Cop for RescueEnsureAlignment {
     }
 }
 
-/// `alignment_node` and `alignment_source`: the offset whose line anchors the
-/// clause and the end of the reported source, or `None` when upstream skips
-/// the clause. `chain` starts at the `BeginNode` holding the clause and
-/// continues with its ancestors, innermost first.
+/// `alignment_node` and `alignment_source`: where the alignment node starts,
+/// the end of the reported source and, when the node is a block, where its
+/// send node ends; or `None` when upstream skips the clause. `chain` starts
+/// at the `BeginNode` holding the clause and continues with its ancestors,
+/// innermost first.
 fn alignment(
     file: &SourceFile,
     chain: &[&Node<'_>],
     keyword: &Location<'_>,
-) -> Option<(usize, usize)> {
+) -> Option<(usize, usize, Option<usize>)> {
     let begin = chain[0].as_begin_node()?;
     if let Some(begin_keyword) = begin.begin_keyword_loc() {
         return Some((
             chain[0].location().start_offset(),
             begin_keyword.end_offset(),
+            None,
         ));
     }
     // The owner in RuboCop's AST: a definition, class-like body, or a block
@@ -154,7 +183,7 @@ fn alignment(
     if let Some((wrapper, ending)) = assignment(owner, rest)
         && file.line_of(wrapper) == file.line_of(start)
     {
-        return Some((wrapper, ending));
+        return Some((wrapper, ending, None));
     }
     if owner.as_def_node().is_some()
         && let Some((call, index)) = parent_send(owner, rest)
@@ -163,9 +192,15 @@ fn alignment(
         let ending = call
             .receiver()
             .map_or(ending, |receiver| receiver.location().end_offset());
-        return Some((call.location().start_offset(), ending));
+        return Some((call.location().start_offset(), ending, None));
     }
-    Some((start, ending))
+    // A block's send node: the call without its block, or the lambda's `->`.
+    let send_end = match chain[1] {
+        Node::BlockNode { .. } => crate::cops::ast::send_end(owner),
+        Node::LambdaNode { .. } => Some(chain[1].as_lambda_node()?.operator_loc().end_offset()),
+        _ => None,
+    };
+    Some((start, ending, send_end))
 }
 
 /// `aligned_with_line_break_method?`: a clause in a block whose `do` shares
@@ -333,9 +368,10 @@ mod tests {
     //! at 97f30c4 (MIT License, Copyright (c) 2012-26 Bozhidar Batsov). The
     //! spec's examples without a `Layout/BeginEndAlignment` configuration, with
     //! it disabled, with its `begin` style or with tab indentation are replayed
-    //! at the fixed defaults (BeginEndAlignment enabled, `start_of_line`,
-    //! spaces); the findings and single-pass corrections match the fixed
-    //! replay recorded in the pinned RuboCop reference run.
+    //! at the defaults (BeginEndAlignment enabled, `start_of_line`) and with
+    //! spaces; the findings and single-pass corrections match that replay as
+    //! recorded in the pinned RuboCop reference run. The other styles are
+    //! tested on their own below.
 
     use super::*;
     use crate::{
@@ -989,10 +1025,10 @@ mod tests {
                 .collect();
             assert_eq!(positions(before), expected, "{before}");
             if before == after {
-                let found = correction_offenses(&RescueEnsureAlignment, before);
+                let found = correction_offenses(&RescueEnsureAlignment::default(), before);
                 assert!(found.iter().all(|o| o.correction.is_none()), "{before}");
             } else {
-                assert_correction(&RescueEnsureAlignment, before, after);
+                assert_correction(&RescueEnsureAlignment::default(), before, after);
             }
         }
         let found = offenses(REPORTED[0].0);
@@ -1184,7 +1220,7 @@ mod tests {
             )]
         );
         assert_correction(
-            &RescueEnsureAlignment,
+            &RescueEnsureAlignment::default(),
             before,
             "\u{feff}begin\r\n  a\r\nrescue\r\nend\r\n",
         );
@@ -1198,7 +1234,7 @@ mod tests {
             )]
         );
         assert_correction(
-            &RescueEnsureAlignment,
+            &RescueEnsureAlignment::default(),
             before,
             "  é = begin\n  a\n  rescue\nend\n",
         );
@@ -1207,7 +1243,7 @@ mod tests {
     #[test]
     fn literal_interiors_keep_their_bytes() {
         let source = "x = <<~H\n  #{begin\n    a\n      rescue\n    end}\nH\n";
-        let found = correction_offenses(&RescueEnsureAlignment, source);
+        let found = correction_offenses(&RescueEnsureAlignment::default(), source);
         assert_eq!(found.len(), 1);
         assert!(found[0].correction.is_none());
         for source in [
@@ -1228,9 +1264,62 @@ mod tests {
                     format!("begin\n  1\n  ensure # {prefix}:disable {target}\nend\n"),
                 ] {
                     assert!(offenses(&source).is_empty(), "{source}");
-                    assert!(correction_offenses(&RescueEnsureAlignment, &source).is_empty());
+                    assert!(
+                        correction_offenses(&RescueEnsureAlignment::default(), &source).is_empty()
+                    );
                 }
             }
         }
+    }
+
+    #[test]
+    fn without_start_of_line_the_node_itself_anchors_the_clause() {
+        // The spec's `Layout/BeginEndAlignment` "is not enabled" and `begin`
+        // contexts.
+        let cop = RescueEnsureAlignment {
+            start_of_line: false,
+        };
+        let found = |source: &str| -> Vec<(u32, u32, String)> {
+            correction_offenses(&cop, source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect()
+        };
+        for source in [
+            "x ||= begin\n        1\n      rescue\n        2\n     end\n",
+            "x ||=\n  begin\n    1\n  rescue\n    2\n  end\n",
+        ] {
+            assert_eq!(found(source), [], "{source}");
+        }
+        let before = "x ||= begin\n  1\nrescue\n  2\nend\n";
+        assert_eq!(
+            found(before),
+            [(
+                3,
+                1,
+                "`rescue` at 3, 0 is not aligned with `begin` at 1, 6.".to_owned()
+            )]
+        );
+        assert_correction(&cop, before, "x ||= begin\n  1\n      rescue\n  2\nend\n");
+        // A block aligns with the start of its call's last line.
+        let block = "foo.bar(1,\n  2) do\n  x\nrescue\n  y\nend\n";
+        assert_eq!(
+            found(block),
+            [(
+                4,
+                1,
+                "`rescue` at 4, 0 is not aligned with `2) do` at 2, 2.".to_owned()
+            )]
+        );
+        assert_eq!(found("foo.bar(1,\n  2) do\n  x\n  rescue\n  y\nend\n"), []);
+        // A definition aligns with its `def`.
+        assert_eq!(
+            found("x = 1; def foo\n  1\nrescue\n  2\nend\n"),
+            [(
+                3,
+                1,
+                "`rescue` at 3, 0 is not aligned with `def foo` at 1, 7.".to_owned()
+            )]
+        );
     }
 }
