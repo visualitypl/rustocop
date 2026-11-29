@@ -136,30 +136,6 @@ module Oracle
     end
   end
 
-  # Word and symbol array specs override the delimiters of every literal type.
-  # Keep examples whose actual types retain the default delimiters, including
-  # nested literals in interpolation; never let comment/string text select types.
-  module PercentDelimiterSettings
-    def self.equivalent?(options, fixed, source)
-      return false unless source
-
-      wanted = options.fetch('PreferredDelimiters', {})
-      pinned = fixed.fetch('PreferredDelimiters', {})
-      return false unless (wanted.keys - %w[default % %q %Q %w %W %i %I %r %s %x]).empty?
-
-      ast = RuboCop::ProcessedSource.new(source, 3.4, '(oracle)', parser_engine: :parser_prism).ast
-      return true unless ast
-
-      ast.each_node(:str, :dstr, :sym, :array, :regexp, :xstr).all? do |node|
-        opening = node.loc.begin.source if node.loc.respond_to?(:begin) && node.loc.begin
-        next true unless opening&.start_with?('%')
-
-        type = opening[0...-1]
-        wanted.fetch(type, wanted.fetch('default', '()')) == pinned.fetch(type, pinned.fetch('default', '()'))
-      end
-    end
-  end
-
   # NumberedParametersLimit specs set Max=2 around unrelated syntax examples.
   # Compare offense eligibility, not messages or maximum implicit arity: _9
   # alone uses one distinct name. Retain every unaffected pinned example.
@@ -730,7 +706,9 @@ module Oracle
     "Style/ParenthesesAroundCondition" => { "allow_in_multiline_conditions" => %w[Style/RedundantParentheses] },
     "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
     "Style/CommentAnnotation" => { "keywords" => %w[Style/Documentation Style/DocumentationMethod] },
-    "Style/PercentLiteralDelimiters" => { "preferred_delimiters" => %w[Style/RegexpLiteral] },
+    "Style/PercentLiteralDelimiters" => {
+      "preferred_delimiters" => %w[Style/RegexpLiteral Style/CommandLiteral Style/WordArray Style/SymbolArray]
+    },
     "Layout/ArgumentAlignment" => {
       "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]
     },
@@ -1029,22 +1007,6 @@ module Oracle
           if cop == 'Style/SingleLineDoEndBlock' && section == 'Layout/RedundantLineBreak' &&
              DoEndBlockSuitability.unchanged?(source, config.dig('Layout/LineLength', 'Max') || defaults.dig('Layout/LineLength', 'Max'))
             values = values.merge(defaults.fetch(section, {}).slice('Enabled', 'InspectBlocks'))
-          end
-          # The delimiters matter only for the percent literals a correction writes.
-          if ['Style/WordArray', 'Style/SymbolArray'].include?(cop) && section == 'Style/PercentLiteralDelimiters' &&
-             (!correction || PercentDelimiterSettings.equivalent?(defaults.fetch(section, {}).merge(values),
-                                                                  defaults.fetch(section, {}), source))
-            values = values.reject { |key, _| key == 'PreferredDelimiters' }
-          end
-          # CommandLiteral reads only the effective %x delimiter (falling
-          # back to default), not unrelated word/regexp entries in this map.
-          if cop == 'Style/CommandLiteral' && section == 'Style/PercentLiteralDelimiters' &&
-             values['PreferredDelimiters'].is_a?(Hash)
-            map = values['PreferredDelimiters']
-            fixed = defaults.fetch(section, {}).fetch('PreferredDelimiters', {})
-            if map.fetch('%x', map.fetch('default', '()')) == fixed.fetch('%x', fixed.fetch('default', '()'))
-              values = values.merge('PreferredDelimiters' => fixed)
-            end
           end
           # A cop that takes its quotes from Style/StringLiterals writes
           # single quotes when that cop is disabled.

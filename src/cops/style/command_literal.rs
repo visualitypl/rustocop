@@ -1,6 +1,7 @@
 //! `Style/CommandLiteral` — backticks (the default style), except when the
 //! raw body contains backticks and `allow_inner_backticks` is off; `%x`
 //! (`percent_x`); or backticks on one line and `%x` across lines (`mixed`).
+//! A `%x` it writes has Style/PercentLiteralDelimiters' `%x` delimiters.
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -23,6 +24,8 @@ enum Style {
 pub struct CommandLiteral {
     style: Style,
     allow_inner_backticks: bool,
+    /// Style/PercentLiteralDelimiters' `PreferredDelimiters`, enabled or not.
+    delimiters: super::PercentDelimiters,
 }
 impl Cop for CommandLiteral {
     fn name(&self) -> &'static str {
@@ -52,6 +55,13 @@ impl Cop for CommandLiteral {
             allow_inner_backticks: values
                 .flag("allow_inner_backticks")
                 .unwrap_or(self.allow_inner_backticks),
+            ..*self
+        }))
+    }
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(CommandLiteral {
+            delimiters: companions.percent_delimiters,
+            ..*self
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -112,13 +122,20 @@ impl Cop for CommandLiteral {
                     if inner {
                         return None;
                     }
-                    // `%x` with PercentLiteralDelimiters' default `()`.
+                    // `%x` with the preferred delimiters, unescaped, as upstream.
                     if backticks {
+                        let (open, close) = self.delimiters.pair(b"%x");
                         return Correction::from_edits(
                             &file.bytes,
                             vec![
-                                (opening.start_offset()..opening.end_offset(), "%x(".into()),
-                                (closing.start_offset()..closing.end_offset(), ")".into()),
+                                (
+                                    opening.start_offset()..opening.end_offset(),
+                                    format!("%x{}", open as char),
+                                ),
+                                (
+                                    closing.start_offset()..closing.end_offset(),
+                                    (close as char).to_string(),
+                                ),
                             ],
                         );
                     }
@@ -275,5 +292,17 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+    #[test]
+    fn percent_literal_delimiters_decide_the_written_delimiters() {
+        use crate::cops::style::PercentDelimiters;
+        let cop = |entries: &[(&str, [char; 2])]| CommandLiteral {
+            style: Style::PercentX,
+            delimiters: PercentDelimiters::new(entries),
+            ..CommandLiteral::default()
+        };
+        assert_correction(&cop(&[]), "`ls`", "%x(ls)");
+        assert_correction(&cop(&[("%x", ['[', ']'])]), "`ls`", "%x[ls]");
+        assert_correction(&cop(&[("default", ['{', '}'])]), "`ls`", "%x{ls}");
     }
 }

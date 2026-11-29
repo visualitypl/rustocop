@@ -1,7 +1,8 @@
 //! `Style/WordArray`, with `EnforcedStyle` `percent` (the default) or
 //! `brackets`, `MinSize` (2) and `WordRegex` (`word_regex`), whose default,
 //! `\A(?:\w|\w-\w|\n|\t)+\z` (Ruby's `\p{Word}` is `\w`), keeps Ruby's own
-//! word characters.
+//! word characters. A `%w` or `%W` it writes has Style/PercentLiteralDelimiters'
+//! delimiters for it.
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -17,6 +18,8 @@ pub struct WordArray {
     min_size: usize,
     /// A `WordRegex` other than the default.
     word_regex: Option<Regex>,
+    /// Style/PercentLiteralDelimiters' `PreferredDelimiters`, enabled or not.
+    delimiters: super::PercentDelimiters,
 }
 impl Default for WordArray {
     fn default() -> Self {
@@ -24,6 +27,7 @@ impl Default for WordArray {
             brackets: false,
             min_size: 2,
             word_regex: None,
+            delimiters: super::PercentDelimiters::default(),
         }
     }
 }
@@ -68,6 +72,14 @@ impl Cop for WordArray {
                 Some(regex) => Some(regex.clone()),
                 None => self.word_regex.clone(),
             },
+            delimiters: self.delimiters,
+        }))
+    }
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(WordArray {
+            word_regex: self.word_regex.clone(),
+            delimiters: companions.percent_delimiters,
+            ..*self
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -154,7 +166,7 @@ impl Cop for WordArray {
         let replacement = if percent {
             brackets(&array, file)
         } else if cx.corrections_requested() {
-            words(&array, file)
+            words(&array, file, &self.delimiters)
         } else {
             None
         };
@@ -478,31 +490,47 @@ fn projected(s: &StringNode<'_>, file: &SourceFile, lower: bool) -> Option<Vec<u
     (d == decoded.len()).then_some(out)
 }
 /// `PercentLiteralCorrector#fix_escaped_content`: the value, escaped as by
-/// `escape_string` when any word needs it.
-fn escaped(s: &StringNode<'_>, upper: bool, file: &SourceFile) -> Option<String> {
+/// `escape_string` when any word needs it, then its delimiters.
+fn escaped(
+    s: &StringNode<'_>,
+    upper: bool,
+    file: &SourceFile,
+    delimiters: (u8, u8),
+) -> Option<String> {
     if s.is_forced_binary_encoding() {
         return None;
     }
     let mut rest = std::str::from_utf8(s.unescaped()).ok()?;
-    let mut out = String::new();
-    if upper {
+    // The Unicode escape that keeps a forced UTF-8 word's encoding is not
+    // part of the content whose delimiters are counted and escaped.
+    let mut marker = String::new();
+    let content = if upper {
         if s.is_forced_utf8_encoding()
             && let Some(c) = rest.chars().next()
         {
-            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+            marker = format!("\\u{{{:x}}}", c as u32);
             rest = &rest[c.len_utf8()..];
         }
-        out.push_str(
-            std::str::from_utf8(&super::correction::escape_string(rest.as_bytes(), file)).ok()?,
-        );
+        std::str::from_utf8(&super::correction::escape_string(rest.as_bytes(), file))
+            .ok()?
+            .to_owned()
     } else {
-        out.push_str(rest);
+        rest.to_owned()
+    };
+    Some(marker + &substitute_escaped_delimiters(content, delimiters))
+}
+/// `PercentLiteralCorrector#substitute_escaped_delimiters`: two different
+/// delimiters that occur as often as each other need no escapes; otherwise
+/// each is escaped in turn, so the same delimiter twice is escaped twice, as
+/// upstream.
+fn substitute_escaped_delimiters(mut content: String, (open, close): (u8, u8)) -> String {
+    let (open, close) = (open as char, close as char);
+    if open == close || content.matches(open).count() != content.matches(close).count() {
+        for delimiter in [open, close] {
+            content = content.replace(delimiter, &format!("\\{delimiter}"));
+        }
     }
-    // `substitute_escaped_delimiters`: balanced brackets need no escapes.
-    if out.matches('[').count() != out.matches(']').count() {
-        out = out.replace('[', "\\[").replace(']', "\\]");
-    }
-    Some(out)
+    content
 }
 #[cfg(test)]
 thread_local! {
@@ -527,7 +555,11 @@ pub(super) fn word_separator(raw: &[u8]) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
-fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
+fn words(
+    array: &ArrayNode<'_>,
+    file: &SourceFile,
+    delimiters: &super::PercentDelimiters,
+) -> Option<String> {
     #[cfg(test)]
     WORD_BUILDS.set(WORD_BUILDS.get() + 1);
     let elements: Vec<_> = array
@@ -540,7 +572,9 @@ fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
     });
     let open = array.opening_loc()?;
     let close = array.closing_loc()?;
-    let mut out = if upper { "%W[" } else { "%w[" }.to_owned();
+    let kind = if upper { "%W" } else { "%w" };
+    let pair = delimiters.pair(kind.as_bytes());
+    let mut out = format!("{kind}{}", pair.0 as char);
     let source = array.location().as_slice();
     let base = array.location().start_offset();
     let mut cursor = open.end_offset();
@@ -551,7 +585,7 @@ fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
         } else {
             out.push_str(&gap);
         }
-        out.push_str(&escaped(&s, upper, file)?);
+        out.push_str(&escaped(&s, upper, file, pair)?);
         // Preserve physical line counts even for newline-containing/continued
         // element tokens. Separator newlines cannot change a word's value.
         for line in s.location().as_slice().split_inclusive(|&b| b == b'\n') {
@@ -568,7 +602,7 @@ fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
     out.push_str(&word_separator(
         &source[cursor - base..close.start_offset() - base],
     )?);
-    out.push(']');
+    out.push(pair.1 as char);
     Some(out)
 }
 /// RuboCop's `build_bracketed_array`: each word as `to_string_literal`
@@ -858,6 +892,7 @@ mod tests {
             brackets: true,
             min_size: 2,
             word_regex: None,
+            ..WordArray::default()
         };
         assert_eq!(
             found(&brackets, "%w[a b]\n"),
@@ -869,6 +904,7 @@ mod tests {
             brackets: false,
             min_size: 3,
             word_regex: None,
+            ..WordArray::default()
         };
         assert!(found(&three, "['a', 'b']\n").is_empty());
         assert_eq!(found(&three, "['a', 'b', 'c']\n").len(), 1);
@@ -876,6 +912,7 @@ mod tests {
             brackets: false,
             min_size: 0,
             word_regex: None,
+            ..WordArray::default()
         };
         assert_eq!(found(&zero, "['a']\n").len(), 1);
         assert!(found(&zero, "[]\n").is_empty());
@@ -906,5 +943,44 @@ mod tests {
         }
         // `complex_content?`: a space is never part of a word.
         assert_eq!(found(&brackets, "['a b', 'c']\n"), 0);
+    }
+
+    #[test]
+    fn percent_literal_delimiters_decide_the_written_delimiters() {
+        use crate::cops::style::PercentDelimiters;
+        let cop = |entries: &[(&str, [char; 2])]| WordArray {
+            word_regex: Some(Regex::new(r"\A[\w(){}|\t]+\z").unwrap()),
+            delimiters: PercentDelimiters::new(entries),
+            ..WordArray::default()
+        };
+        let parens = cop(&[("%w", ['(', ')']), ("%W", ['{', '}'])]);
+        for (source, corrected) in [
+            ("['a', 'b']\n", "%w(a b)\n"),
+            // As many of each delimiter: no escapes.
+            ("['a(b)', 'c']\n", "%w(a(b) c)\n"),
+            ("['a(', 'c']\n", "%w(a\\( c)\n"),
+            ("['a', \"b\\tc\"]\n", "%W{a b\\tc}\n"),
+        ] {
+            crate::cops::testing::assert_correction(&parens, source, corrected);
+        }
+        // `default` only reaches the kinds without an entry in RuboCop's table.
+        let default = cop(&[("default", ['{', '}'])]);
+        crate::cops::testing::assert_correction(&default, "['a', 'b']\n", "%w[a b]\n");
+    }
+
+    #[test]
+    fn the_same_delimiter_twice_is_escaped_twice() {
+        assert_eq!(
+            super::substitute_escaped_delimiters("a|b".into(), (b'|', b'|')),
+            "a\\\\|b"
+        );
+        assert_eq!(
+            super::substitute_escaped_delimiters("a)(b".into(), (b'(', b')')),
+            "a)(b"
+        );
+        assert_eq!(
+            super::substitute_escaped_delimiters("a((b)".into(), (b'(', b')')),
+            "a\\(\\(b\\)"
+        );
     }
 }

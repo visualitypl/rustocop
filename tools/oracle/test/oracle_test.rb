@@ -1724,7 +1724,7 @@ class SymbolProcSettingsTest < Minitest::Test
 end
 
 class SymbolArraySettingsTest < Minitest::Test
-  def test_symbol_settings_are_declared_and_delimiters_are_detection_inert
+  def test_symbol_settings_and_the_delimiters_it_writes_are_declared
     cop = 'Style/SymbolArray'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     config = { cop => { 'MinSize' => 0, 'EnforcedStyle' => 'percent' }, 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()' } } }
@@ -1732,6 +1732,7 @@ class SymbolArraySettingsTest < Minitest::Test
       mismatch, toml = Oracle.config_mismatch(cop, config, defaults, source)
       assert_nil mismatch
       assert_equal 0, toml.dig(cop, 'min_size')
+      assert_equal '()', toml.dig('Style/PercentLiteralDelimiters', 'preferred_delimiters', '%i')
     end
     mismatch, toml = Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('EnforcedStyle' => 'brackets')), defaults, '[:one,:two]')
     assert_nil mismatch
@@ -1789,6 +1790,7 @@ class WordArraySettingsTest < Minitest::Test
       mismatch, toml = Oracle.config_mismatch(cop, config, defaults, source)
       assert_nil mismatch
       assert_equal 0, toml.dig(cop, 'min_size')
+      assert_equal '()', toml.dig('Style/PercentLiteralDelimiters', 'preferred_delimiters', '%w')
     end
     mismatch, toml = Oracle.config_mismatch(cop, config.merge(cop => config[cop].merge('EnforcedStyle' => 'brackets')), defaults, "['one','two']")
     assert_nil mismatch
@@ -1873,13 +1875,15 @@ class QuotedSymbolSettingsTest < Minitest::Test
 end
 
 class CommandDelimiterSettingsTest < Minitest::Test
-  def test_only_the_effective_command_delimiter_matters
+  def test_the_command_delimiters_are_written_for_the_cop
     cop = 'Style/CommandLiteral'
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [{ '%x' => '()' }, { 'default' => '()' }, { '%x' => '()', 'default' => '[]' }].each do |map|
-      assert_nil Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => map } }, defaults, '%x(ls)').first
+    [{ '%x' => '()' }, { '%x' => '[]' }, { '%x' => '()', 'default' => '[]' }].each do |map|
+      reason, toml = Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => map } }, defaults, '%x(ls)')
+      assert_nil reason
+      assert_equal map.fetch('%x'), toml.dig('Style/PercentLiteralDelimiters', 'preferred_delimiters', '%x')
     end
-    refute_nil Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { '%x' => '[]' } } }, defaults, '%x(ls)').first
+    refute_nil Oracle.config_mismatch(cop, { cop => defaults.fetch(cop), 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { '%x' => '[' } } }, defaults, '%x(ls)').first
   end
 
   def test_all_applicable_command_examples_are_evaluated

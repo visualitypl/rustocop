@@ -227,8 +227,10 @@ The `EnforcedStyle` of the same cop in RuboCop.
   Without a setting it has the style of `Style/StringLiterals`, and single
   quotes when that cop is disabled.
 - `Style/SymbolArray` and `Style/WordArray`: `"percent"` (the default),
-  `%i[]` and `%w[]`, or `"brackets"`, `[:a, :b]` and `['a', 'b']`.
-  `Style/WordArray`'s `WordRegex` is fixed at RuboCop's default.
+  `%i[]` and `%w[]`, or `"brackets"`, `[:a, :b]` and `['a', 'b']`. The
+  delimiters they write are those of
+  [`preferred_delimiters`](#preferred_delimiters); `Style/WordArray` also
+  takes [`word_regex`](#word_regex).
 - `Style/TernaryParentheses`: `"require_no_parentheses"` (the default),
   `"require_parentheses"` or `"require_parentheses_when_complex"`, for the
   condition of a ternary. While it is enabled with one of the last two,
@@ -455,9 +457,10 @@ unless the table names it.
 preferred_delimiters = { default = "[]", "%r" = "!!" }
 ```
 
-`Style/RegexpLiteral` writes a `%r` literal with these delimiters, as in
-RuboCop. `Style/WordArray` and `Style/SymbolArray` still write `%w[]` and
-`%i[]`, which this cop then corrects.
+The cops that write a percent literal use these delimiters, enabled or not,
+as in RuboCop: `Style/RegexpLiteral` for `%r`, `Style/CommandLiteral` for
+`%x`, `Style/WordArray` for `%w` and `%W`, and `Style/SymbolArray` for `%i`
+and `%I`.
 
 ### Lists of names
 

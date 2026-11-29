@@ -1,0 +1,96 @@
+# frozen_string_literal: true
+
+# Style/PercentLiteralDelimiters' PreferredDelimiters, which the correction
+# to `%w` and `%W` reads.
+RSpec.describe RuboCop::Cop::Style::WordArray, :config do
+  context 'with other delimiters for %w and %W' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%w' => '<>', '%W' => '{}' } } }
+    end
+
+    it 'writes the %w delimiters' do
+      expect_offense(<<~RUBY)
+        ['one', 'two']
+        ^^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~RUBY)
+        %w<one two>
+      RUBY
+    end
+
+    it 'writes the %W delimiters' do
+      expect_offense(<<~'RUBY')
+        ["one\n", 'two']
+        ^^^^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        %W{one\n two}
+      RUBY
+    end
+
+    it 'keeps the line breaks of a multiline array' do
+      expect_offense(<<~RUBY)
+        [
+        ^ Use `%w` or `%W` for an array of words.
+          'one',
+          'two'
+        ]
+      RUBY
+
+      expect_correction(<<~RUBY)
+        %w<
+          one
+          two
+        >
+      RUBY
+    end
+  end
+
+  context 'with a default only' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '{}' } } }
+    end
+
+    it 'writes the default delimiters' do
+      expect_offense(<<~RUBY)
+        ['one', 'two']
+        ^^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~RUBY)
+        %w{one two}
+      RUBY
+    end
+  end
+
+  context 'with words that hold a delimiter' do
+    let(:cop_config) { { 'WordRegex' => /\A[\w()]+\z/ } }
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()' } } }
+    end
+
+    it 'leaves as many of each unescaped' do
+      expect_offense(<<~RUBY)
+        ['a(b)', 'c']
+        ^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~RUBY)
+        %w(a(b) c)
+      RUBY
+    end
+
+    it 'escapes both delimiters otherwise' do
+      expect_offense(<<~RUBY)
+        ['a(', 'b)c)']
+        ^^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        %w(a\( b\)c\))
+      RUBY
+    end
+  end
+end

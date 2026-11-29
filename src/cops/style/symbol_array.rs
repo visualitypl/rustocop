@@ -1,5 +1,6 @@
 //! `Style/SymbolArray`, with `EnforcedStyle` `percent` (the default) or
-//! `brackets`, and `MinSize` (2).
+//! `brackets`, and `MinSize` (2). A `%i` or `%I` it writes has
+//! Style/PercentLiteralDelimiters' delimiters for it.
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -12,12 +13,15 @@ use ruby_prism::{ArrayNode, Node};
 pub struct SymbolArray {
     brackets: bool,
     min_size: usize,
+    /// Style/PercentLiteralDelimiters' `PreferredDelimiters`, enabled or not.
+    delimiters: super::PercentDelimiters,
 }
 impl Default for SymbolArray {
     fn default() -> Self {
         SymbolArray {
             brackets: false,
             min_size: 2,
+            delimiters: super::PercentDelimiters::default(),
         }
     }
 }
@@ -42,6 +46,13 @@ impl Cop for SymbolArray {
                 .choice("enforced_style")
                 .map_or(self.brackets, |style| style == "brackets"),
             min_size: values.count("min_size").unwrap_or(self.min_size),
+            ..*self
+        }))
+    }
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SymbolArray {
+            delimiters: companions.percent_delimiters,
+            ..*self
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -89,7 +100,7 @@ impl Cop for SymbolArray {
         let replacement = if percent {
             brackets(&array, file)
         } else if cx.corrections_requested() {
-            words(&array, file)
+            words(&array, file, &self.delimiters)
         } else {
             None
         };
@@ -212,7 +223,13 @@ fn complex(array: &ArrayNode<'_>, file: &SourceFile) -> bool {
     }
     false
 }
-fn escaped(n: &Node<'_>, file: &SourceFile, percent: bool, upper: bool) -> Option<String> {
+fn escaped(
+    n: &Node<'_>,
+    file: &SourceFile,
+    percent: bool,
+    upper: bool,
+    (open, close): (u8, u8),
+) -> Option<String> {
     let s = n.as_symbol_node()?;
     if (!file.is_utf8() && !s.is_forced_utf8_encoding() && !s.unescaped().is_ascii())
         || (s.is_forced_binary_encoding() && !s.unescaped().is_ascii())
@@ -223,25 +240,30 @@ fn escaped(n: &Node<'_>, file: &SourceFile, percent: bool, upper: bool) -> Optio
     if percent && text.is_empty() {
         return None;
     }
-    // The reference detector strips parenthesis pairs too: `([)` is simple
-    // there, but its square bracket is still syntax to our canonical %i[...].
-    // Only leave square brackets raw when every prefix is balanced and the
-    // final depth is zero. Otherwise escape ALL of them, including paired ones,
-    // so each word is independently safe inside the outer percent delimiter.
-    let escape_brackets = percent
-        && text.bytes().try_fold(0usize, |depth, b| match b {
-            b'[' => Some(depth + 1),
-            b']' => depth.checked_sub(1),
-            _ => Some(depth),
-        }) != Some(0);
+    let (open, close) = (open as char, close as char);
+    // `substitute_escaped_delimiters`. The reference detector strips
+    // parenthesis pairs too: `([)` is simple there, but its square bracket is
+    // still syntax to a `%i[...]`. Only leave two different delimiters raw
+    // when every prefix is balanced and the final depth is zero. Otherwise
+    // escape ALL of them, including paired ones, so each word is
+    // independently safe inside the outer percent delimiter. The same
+    // delimiter twice is escaped twice, as upstream.
+    let escape_delimiters = percent
+        && (open == close
+            || text.chars().try_fold(0usize, |depth, c| match c {
+                c if c == open => Some(depth + 1),
+                c if c == close => depth.checked_sub(1),
+                _ => Some(depth),
+            }) != Some(0));
     let mut out = String::new();
     // A non-ASCII Unicode escape preserves the actual forced-UTF8 flag (an
     // ASCII-only escape does not). Prefer one wherever it occurs in the name.
-    // Otherwise keep balanced [] pairs visible to the percent lexer: escaping
-    // just one side would unbalance it. All-bracket names escape every side.
+    // Otherwise keep balanced delimiter pairs visible to the percent lexer:
+    // escaping just one side would unbalance it. All-delimiter names escape
+    // every side.
     let utf8_marker = text.chars().position(|c| !c.is_ascii()).or_else(|| {
         if percent {
-            text.chars().position(|c| !matches!(c, '[' | ']'))
+            text.chars().position(|c| c != open && c != close)
         } else {
             Some(0)
         }
@@ -267,8 +289,8 @@ fn escaped(n: &Node<'_>, file: &SourceFile, percent: bool, upper: bool) -> Optio
             '"' if !percent => out.push_str("\\\""),
             '#' if upper => out.push_str("\\#"),
             ' ' if percent => out.push_str("\\ "),
-            '[' | ']' if escape_brackets => {
-                out.push('\\');
+            c if escape_delimiters && (c == open || c == close) => {
+                out.push_str(if open == close { "\\\\" } else { "\\" });
                 out.push(c);
             }
             c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
@@ -288,7 +310,11 @@ fn physical_lines(raw: &[u8], out: &mut String) {
         }
     }
 }
-fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
+fn words(
+    array: &ArrayNode<'_>,
+    file: &SourceFile,
+    delimiters: &super::PercentDelimiters,
+) -> Option<String> {
     #[cfg(test)]
     WORD_BUILDS.set(WORD_BUILDS.get() + 1);
     let upper = array.elements().iter().any(|n| {
@@ -298,7 +324,9 @@ fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
                 || std::str::from_utf8(s.unescaped()).is_ok_and(|s| s.chars().any(char::is_control))
         })
     });
-    let mut out = if upper { "%I[" } else { "%i[" }.to_owned();
+    let kind = if upper { "%I" } else { "%i" };
+    let pair = delimiters.pair(kind.as_bytes());
+    let mut out = format!("{kind}{}", pair.0 as char);
     let open = array.opening_loc()?;
     let close = array.closing_loc()?;
     let base = array.location().start_offset();
@@ -313,14 +341,14 @@ fn words(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
         } else {
             out.push_str(&gap)
         }
-        out.push_str(&escaped(&n, file, true, upper)?);
+        out.push_str(&escaped(&n, file, true, upper, pair)?);
         physical_lines(n.location().as_slice(), &mut out);
         cursor = n.location().end_offset();
     }
     out.push_str(&super::word_array::word_separator(
         &raw[cursor - base..close.start_offset() - base],
     )?);
-    out.push(']');
+    out.push(pair.1 as char);
     Some(out)
 }
 fn bare_symbol(bytes: &[u8]) -> bool {
@@ -624,6 +652,7 @@ mod tests {
         let brackets = SymbolArray {
             brackets: true,
             min_size: 2,
+            ..SymbolArray::default()
         };
         assert_eq!(
             found(&brackets, "%i[a b]\n"),
@@ -638,14 +667,35 @@ mod tests {
         let three = SymbolArray {
             brackets: false,
             min_size: 3,
+            ..SymbolArray::default()
         };
         assert!(found(&three, "[:a, :b]\n").is_empty());
         assert_eq!(found(&three, "[:a, :b, :c]\n").len(), 1);
         let zero = SymbolArray {
             brackets: false,
             min_size: 0,
+            ..SymbolArray::default()
         };
         assert_eq!(found(&zero, "[:a]\n").len(), 1);
         assert!(found(&zero, "[]\n").is_empty());
+    }
+
+    #[test]
+    fn percent_literal_delimiters_decide_the_written_delimiters() {
+        let cop = SymbolArray {
+            delimiters: crate::cops::style::PercentDelimiters::new(&[
+                ("%i", ['{', '}']),
+                ("%I", ['(', ')']),
+            ]),
+            ..SymbolArray::default()
+        };
+        for (source, corrected) in [
+            ("[:a, :b]\n", "%i{a b}\n"),
+            ("[:\"a{b\", :c]\n", "%i{a\\{b c}\n"),
+            ("[:\"a{b}\", :c]\n", "%i{a{b} c}\n"),
+            ("[:\"a(b)\", :\"\\tc\"]\n", "%I(a(b) \\tc)\n"),
+        ] {
+            assert_correction(&cop, source, corrected);
+        }
     }
 }
