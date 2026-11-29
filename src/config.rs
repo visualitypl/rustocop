@@ -503,6 +503,22 @@ impl ResolvedConfig {
                 .get("Layout/LineLength")
                 .and_then(|values| values.patterns("allowed_patterns"))
                 .map(|patterns| patterns.iter().map(|p| p.as_str().to_owned()).collect()),
+            // `for_cop('Layout/SpaceInsideBlockBraces')['EnforcedStyle'] || 'space'`.
+            block_braces_no_space: settings
+                .get("Layout/SpaceInsideBlockBraces")
+                .and_then(|values| values.choice("enforced_style"))
+                == Some("no_space"),
+            // `for_cop(...).fetch('Enabled', true) && EnforcedStyle == 'no_space'`.
+            no_space_before_block_braces: enabled("Layout/SpaceBeforeBlockBraces")
+                && settings
+                    .get("Layout/SpaceBeforeBlockBraces")
+                    .and_then(|values| values.choice("enforced_style"))
+                    == Some("no_space"),
+            // `Array(for_cop('Layout/HashAlignment')['EnforcedHashRocketStyle'])
+            // .include?('table')`.
+            hash_rocket_table: hash_alignment
+                .and_then(|values| values.choices("enforced_hash_rocket_style"))
+                .is_some_and(|styles| styles.contains(&"table")),
         };
         for cop in registry.cops() {
             let base = configured
@@ -615,6 +631,49 @@ mod tests {
             resolve("[cops.\"Style\"]\ninclude = [\"app/**/*\"]\n").unwrap_err(),
             "`include` is not a valid setting for department `Style`; set it per cop"
         );
+    }
+
+    #[test]
+    fn spacing_cops_follow_block_brace_and_hash_rocket_styles() {
+        let registry = Registry::new();
+        // The cop's offenses on `source` under `toml`.
+        let count = |toml: &str, cop: &str, source: &str| {
+            let config =
+                ResolvedConfig::resolve(toml::from_str(toml).unwrap(), None, &registry).unwrap();
+            let active = crate::cops::select_active(&registry, &config, &[cop.into()], &[]);
+            crate::pipeline::lint_str_with(&active, source).len()
+        };
+        // `for_cop`: SpaceInsideBlockBraces' style counts, enabled or not.
+        let braces = "[cops.\"Layout/SpaceInsideBlockBraces\"]\nenforced_style = \"no_space\"\n";
+        for toml in [braces.to_owned(), format!("{braces}enabled = false\n")] {
+            assert_eq!(
+                count(&toml, "Layout/SpaceBeforeSemicolon", "test { ; }\n"),
+                1
+            );
+            assert_eq!(count(&toml, "Layout/SpaceAfterSemicolon", "test { ;}\n"), 0);
+        }
+        assert_eq!(count("", "Layout/SpaceBeforeSemicolon", "test { ; }\n"), 0);
+        assert_eq!(count("", "Layout/SpaceAfterSemicolon", "test { ;}\n"), 1);
+        // `fetch('Enabled', true)`: SpaceBeforeBlockBraces only while enabled.
+        let keyword =
+            |toml: &str| count(toml, "Layout/SpaceAroundKeyword", "def f\n  super{}\nend\n");
+        let before = "[cops.\"Layout/SpaceBeforeBlockBraces\"]\nenforced_style = \"no_space\"\n";
+        assert_eq!(keyword(before), 0);
+        assert_eq!(keyword(&format!("{before}enabled = false\n")), 1);
+        assert_eq!(keyword(""), 1);
+        // `for_cop`: HashAlignment's rocket styles, enabled or not.
+        let operators = |toml: &str| {
+            count(
+                toml,
+                "Layout/SpaceAroundOperators",
+                "{\n  1=>2,\n  a: b\n}\n",
+            )
+        };
+        let table =
+            "[cops.\"Layout/HashAlignment\"]\nenforced_hash_rocket_style = [\"key\", \"table\"]\n";
+        assert_eq!(operators(table), 0);
+        assert_eq!(operators(&format!("{table}enabled = false\n")), 0);
+        assert_eq!(operators(""), 1);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Examples ported from RuboCop's
 //! `spec/rubocop/cop/layout/space_before_semicolon_spec.rb` at 97f30c4 (MIT
 //! License, Copyright (c) 2012-26 Bozhidar Batsov). All 9 pinned examples
-//! (8 distinct sources) run with `Layout/SpaceInsideBlockBraces` at its fixed
-//! `space`; the `no_space` context is replayed at that default. Findings and
+//! (8 distinct sources) run with `Layout/SpaceInsideBlockBraces` at its
+//! default `space`; the `no_space` context's own example is
+//! `no_space_block_braces_require_no_space_after_the_brace`. Findings and
 //! single-pass corrected bytes equal the fixed replay recorded in
 //! the pinned RuboCop reference run (source and corrected SHA-256 of
 //! every row were checked against it when the rows were ported).
@@ -58,14 +59,33 @@ fn pinned_examples_replay_the_fixed_results() {
         assert_eq!(findings(source), expected, "spec lines {spec:?}");
         if expected.is_empty() {
             assert!(
-                correction_offenses(&SpaceBeforeSemicolon, source).is_empty(),
+                correction_offenses(&SpaceBeforeSemicolon::default(), source).is_empty(),
                 "{spec:?}"
             );
         } else {
-            assert_correction(&SpaceBeforeSemicolon, source, after);
+            assert_correction(&SpaceBeforeSemicolon::default(), source, after);
         }
     }
     assert_eq!(examples, 9);
+}
+
+#[test]
+fn no_space_block_braces_require_no_space_after_the_brace() {
+    let cop = SpaceBeforeSemicolon {
+        block_braces_no_space: true,
+    };
+    for (source, after, col) in [
+        ("test { ; }\n", "test {; }\n", 7),
+        ("-> { ; }\n", "-> {; }\n", 5),
+    ] {
+        let found = correction_offenses(&cop, source);
+        assert_eq!(found.len(), 1, "{source}");
+        assert_eq!((found[0].line, found[0].col), (1, col), "{source}");
+        assert_eq!(found[0].message, MESSAGE);
+        assert_correction(&cop, source, after);
+    }
+    // Other gaps are reported either way.
+    assert_correction(&cop, "x = 1 ; y = 2\n", "x = 1; y = 2\n");
 }
 
 #[test]

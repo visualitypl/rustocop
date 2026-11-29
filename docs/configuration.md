@@ -153,12 +153,15 @@ The `EnforcedStyle` of the same cop in RuboCop.
   a new line.
 - `Layout/SpaceInsideBlockBraces`: `"space"` (the default) or `"no_space"`,
   inside the braces of a block. Its `space_before_block_parameters` (`true`)
-  wants `{ |x|`; `false` wants `{|x|`.
+  wants `{ |x|`; `false` wants `{|x|`. Enabled or not, `"no_space"` also
+  makes `Layout/SpaceBeforeSemicolon` report `{ ;` and
+  `Layout/SpaceAfterSemicolon` accept `;}`, as in RuboCop.
 - `Layout/SpaceAroundEqualsInParameterDefault` and
   `Layout/SpaceBeforeBlockBraces`: `"space"` (the default) or `"no_space"`,
   around the `=` of a parameter's default value and before the `{` of a
   block. In the `no_space` style a multi-line block is left alone, as in
-  RuboCop.
+  RuboCop. While `Layout/SpaceBeforeBlockBraces` is enabled, its `"no_space"`
+  also lets `Layout/SpaceAroundKeyword` accept `super{`, as in RuboCop.
 - `Layout/SpaceInsideArrayLiteralBrackets`: `"no_space"` (the default),
   `"space"` or `"compact"`. `Layout/FirstArrayElementLineBreak` and
   `Layout/LineLength` read `"compact"`, as in RuboCop.
@@ -419,7 +422,9 @@ none, all, those without braces or those with braces.
 As in RuboCop, `Layout/FirstHashElementIndentation` indents a hash whose
 separators are aligned by its longest key, and `Layout/ArgumentAlignment` and
 `Layout/FirstArgumentIndentation` leave the pairs of such a hash to
-`Layout/HashAlignment`.
+`Layout/HashAlignment`. When `enforced_hash_rocket_style` includes `"table"`,
+enabled or not, `Layout/SpaceAroundOperators` leaves the `=>` of a hash whose
+pairs are not on one line to `Layout/HashAlignment`, as RuboCop does.
 
 ### Comment and spacing allowances
 

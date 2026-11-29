@@ -1619,7 +1619,7 @@ mod tests {
         let cops: &[&dyn Cop] = &[
             &SpaceAfterComma::default(),
             &SpaceBeforeComma,
-            &SpaceAfterSemicolon,
+            &SpaceAfterSemicolon::default(),
             &SpaceInsideParens,
         ];
         let mut found = Vec::new();

@@ -1,5 +1,5 @@
 //! Operator boundaries from the main Prism AST. Never lex literal/comment text.
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use ruby_prism::{Location, Node};
 
@@ -22,11 +22,15 @@ pub(super) struct Operator {
     pub kind: Kind,
     pub no_space: bool,
     pub anchor: bool,
+    /// A hash rocket in a hash whose pairs are on separate lines
+    /// (`!node.parent.pairs_on_same_line?`).
+    pub split_hash_pair: bool,
 }
 
 pub(super) fn collect(root: &Node<'_>) -> Vec<Operator> {
     let mut collector = Collector {
         operators: Vec::new(),
+        split_pairs: HashSet::new(),
     };
     walk::walk(&mut collector, root);
     collector
@@ -37,6 +41,8 @@ pub(super) fn collect(root: &Node<'_>) -> Vec<Operator> {
 
 struct Collector {
     operators: Vec<Operator>,
+    /// Where the pairs of hashes whose pairs are on separate lines start.
+    split_pairs: HashSet<usize>,
 }
 impl Collector {
     fn add(&mut self, loc: Location<'_>, rhs: Node<'_>, kind: Kind, no_space: bool, anchor: bool) {
@@ -46,7 +52,29 @@ impl Collector {
             kind,
             no_space,
             anchor,
+            split_hash_pair: false,
         });
+    }
+
+    /// rubocop-ast's `pairs_on_same_line?` for a hash's elements, kwsplats
+    /// left out: two consecutive pairs share a line when no line break
+    /// separates them. Records the pairs of a hash where none do.
+    fn record_pairs(&mut self, hash: &Node<'_>, elements: ruby_prism::NodeList<'_>) {
+        let pairs: Vec<_> = elements
+            .iter()
+            .filter(|element| element.as_assoc_node().is_some())
+            .map(|pair| (pair.location().start_offset(), pair.location().end_offset()))
+            .collect();
+        let start = hash.location().start_offset();
+        let bytes = hash.location().as_slice();
+        if pairs
+            .windows(2)
+            .any(|pair| !bytes[pair[0].1 - start..pair[1].0 - start].contains(&b'\n'))
+        {
+            return;
+        }
+        self.split_pairs
+            .extend(pairs.iter().map(|&(start, _)| start));
     }
 }
 impl<'pr> NodeVisitor<'pr> for Collector {
@@ -155,10 +183,20 @@ impl<'pr> NodeVisitor<'pr> for Collector {
                 let n = node.as_or_node().unwrap();
                 self.add(n.operator_loc(), n.right(), Kind::Other, false, true);
             }
+            Node::HashNode { .. } => {
+                self.record_pairs(&node, node.as_hash_node().unwrap().elements());
+            }
+            Node::KeywordHashNode { .. } => {
+                self.record_pairs(&node, node.as_keyword_hash_node().unwrap().elements());
+            }
             Node::AssocNode { .. } => {
                 let n = node.as_assoc_node().unwrap();
                 if let Some(loc) = n.operator_loc().filter(|l| l.as_slice() == b"=>") {
                     self.add(loc, n.value(), Kind::Other, false, true);
+                    let start = node.location().start_offset();
+                    if self.split_pairs.contains(&start) {
+                        self.operators.last_mut().unwrap().split_hash_pair = true;
+                    }
                 }
             }
             Node::IfNode { .. } => {

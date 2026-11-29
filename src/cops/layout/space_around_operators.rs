@@ -1,18 +1,30 @@
 //! `Layout/SpaceAroundOperators` — pinned spaces and alignment exemptions.
+//! While `Layout/HashAlignment`'s `enforced_hash_rocket_style` includes
+//! `table`, enabled or not, the hash rockets of a hash whose pairs are on
+//! separate lines are left to that cop, as in RuboCop.
 use super::operator_spacing::{self, Kind};
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext},
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-pub struct SpaceAroundOperators;
+#[derive(Default)]
+pub struct SpaceAroundOperators {
+    /// `hash_table_style?`.
+    hash_rocket_table: bool,
+}
 impl Cop for SpaceAroundOperators {
     fn name(&self) -> &'static str {
         "Layout/SpaceAroundOperators"
     }
     fn safe_fixes(&self) -> bool {
         true
+    }
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            hash_rocket_table: companions.hash_rocket_table,
+        }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_program_node().is_some()
@@ -31,7 +43,9 @@ impl Cop for SpaceAroundOperators {
         let operators = operator_spacing::collect(node);
         let alignment = operator_spacing::Alignment::new(file, &operators);
         for op in &operators {
-            if op.kind == Kind::Ignored {
+            // `on_pair`: `return if hash_table_style? &&
+            // !node.parent.pairs_on_same_line?`.
+            if op.kind == Kind::Ignored || (self.hash_rocket_table && op.split_hash_pair) {
                 continue;
             }
             let around = operator_spacing::surrounding(file, &op.range);
@@ -96,7 +110,7 @@ mod tests {
         );
         lint_str(source)
             .into_iter()
-            .filter(|o| o.cop == SpaceAroundOperators.name())
+            .filter(|o| o.cop == SpaceAroundOperators::default().name())
             .collect()
     }
     #[test]
@@ -197,7 +211,7 @@ mod tests {
             ),
         ] {
             assert!(!offenses(before).is_empty(), "{before}");
-            assert_correction(&SpaceAroundOperators, before, after);
+            assert_correction(&SpaceAroundOperators::default(), before, after);
             assert_eq!(
                 crate::cops::ast::fingerprint_ignoring_grouping(
                     &ruby_prism::parse(before.as_bytes()).node(),
@@ -216,7 +230,11 @@ mod tests {
     fn newline_scan_stops_at_prior_line_blanks_and_nonstandard_whitespace() {
         assert!(offenses("def foo()  \n  =1").is_empty());
         assert_eq!(offenses("a\u{b}+\u{c}b").len(), 1);
-        assert_correction(&SpaceAroundOperators, "a\u{b}+\u{c}b", "a\u{b} + \u{c}b");
+        assert_correction(
+            &SpaceAroundOperators::default(),
+            "a\u{b}+\u{c}b",
+            "a\u{b} + \u{c}b",
+        );
     }
 
     #[test]
@@ -244,7 +262,7 @@ mod tests {
                 "begin\nrescue Exception => e\nend",
             ),
         ] {
-            assert_correction(&SpaceAroundOperators, before, after);
+            assert_correction(&SpaceAroundOperators::default(), before, after);
         }
         for keyword in ["if", "unless", "while", "until"] {
             for before in [
@@ -252,7 +270,7 @@ mod tests {
                 format!("a =  1 {keyword} condition\nc =   2"),
             ] {
                 assert_correction(
-                    &SpaceAroundOperators,
+                    &SpaceAroundOperators::default(),
                     &before,
                     &format!("a = 1 {keyword} condition\nc = 2"),
                 );
@@ -296,7 +314,7 @@ mod tests {
             source.push_str(&format!("a{i:04}  = 1\nconsume\n"));
         }
         source.push_str("longer = 2\n");
-        let found = crate::pipeline::lint_str_with(&[&SpaceAroundOperators], &source);
+        let found = crate::pipeline::lint_str_with(&[&SpaceAroundOperators::default()], &source);
         // Each padded assignment aligns with its predecessor/successor;
         // the final unpadded assignment doesn't force earlier rescans.
         assert!(found.is_empty(), "{:?}", &found[..found.len().min(3)]);
@@ -315,7 +333,7 @@ mod tests {
                 "@a &&= 1\n@@a ||= 2\n$x <<= 3\nA::B += 4",
             ),
         ] {
-            assert_correction(&SpaceAroundOperators, before, after);
+            assert_correction(&SpaceAroundOperators::default(), before, after);
         }
     }
     #[test]
@@ -367,7 +385,7 @@ mod tests {
                 found[0].message,
                 "Operator `=` should be surrounded by a single space."
             );
-            assert_correction(&SpaceAroundOperators, before, after);
+            assert_correction(&SpaceAroundOperators::default(), before, after);
         }
         for source in [
             "long = 1\nbegin\n\n  x\nend\na    = 1\nz = 2\n",
@@ -384,7 +402,7 @@ mod tests {
             "rows[0, 100000] = 20\nrows[0] =  10\n",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
-            assert!(correction_offenses(&SpaceAroundOperators, source).is_empty());
+            assert!(correction_offenses(&SpaceAroundOperators::default(), source).is_empty());
         }
         let before = "rows[0] =  10\n";
         let found = offenses(before);
@@ -394,7 +412,7 @@ mod tests {
             found[0].message,
             "Operator `=` should be surrounded by a single space."
         );
-        assert_correction(&SpaceAroundOperators, before, "rows[0] = 10\n");
+        assert_correction(&SpaceAroundOperators::default(), before, "rows[0] = 10\n");
     }
 
     #[test]
@@ -464,7 +482,7 @@ mod tests {
             ("x = <<~H\na+b#{1+2}\nH\n", "x = <<~H\na+b#{1 + 2}\nH\n"),
             ("x = 1+2\n__END__\na+b\n", "x = 1 + 2\n__END__\na+b\n"),
         ] {
-            assert_correction(&SpaceAroundOperators, before, after);
+            assert_correction(&SpaceAroundOperators::default(), before, after);
         }
     }
     #[test]
@@ -474,7 +492,7 @@ mod tests {
             ("'yz << bar'\nx   += foo", "'yz << bar'\nx += foo"),
         ] {
             assert_eq!(offenses(before).len(), 1);
-            assert_correction(&SpaceAroundOperators, before, after);
+            assert_correction(&SpaceAroundOperators::default(), before, after);
         }
     }
     #[test]
@@ -483,12 +501,44 @@ mod tests {
             "x = 2 **\n  3\np __LINE__\n",
             "x = 2.0 /\n  3r\np __LINE__\n",
         ] {
-            let found = correction_offenses(&SpaceAroundOperators, source);
+            let found = correction_offenses(&SpaceAroundOperators::default(), source);
             assert_eq!(found.len(), 1);
             assert!(found[0].correction.is_none(), "{source}");
         }
-        let found = correction_offenses(&SpaceAroundOperators, "%q a +1");
+        let found = correction_offenses(&SpaceAroundOperators::default(), "%q a +1");
         assert_eq!(found.len(), 1);
         assert!(found[0].correction.is_none());
+    }
+
+    #[test]
+    fn table_hash_rockets_on_separate_lines_are_left_to_hash_alignment() {
+        let table = SpaceAroundOperators {
+            hash_rocket_table: true,
+        };
+        let count = |cop: &SpaceAroundOperators, source: &str| -> usize {
+            correction_offenses(cop, source).len()
+        };
+        // Pairs on separate lines, kwsplats left out.
+        for source in [
+            "{\n  1=>2,\n  a: b\n}\n",
+            "foo(\n  1=>2,\n  **c\n)\n",
+            // One pair never shares a line with another.
+            "{ 1=>2 }\n",
+            "foo 1=>2\n",
+        ] {
+            assert_eq!(count(&table, source), 0, "{source:?}");
+            assert_eq!(
+                count(&SpaceAroundOperators::default(), source),
+                1,
+                "{source:?}"
+            );
+        }
+        // Two pairs on one line: checked, as is the nested hash's own rocket.
+        assert_correction(&table, "{ 1=>2, a: b }\n", "{ 1 => 2, a: b }\n");
+        assert_eq!(count(&table, "{\n  1=>{ 2=>3, 4=>5 },\n  a: b\n}\n"), 2);
+        // A heredoc body does not separate its pair from the next one.
+        assert_eq!(count(&table, "{ 1=><<~A, 2=>3 }\n  x\nA\n"), 2);
+        // Other operators are still checked.
+        assert_eq!(count(&table, "{\n  1=>2,\n  a: b+c\n}\n"), 1);
     }
 }

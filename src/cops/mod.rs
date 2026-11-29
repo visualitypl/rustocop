@@ -354,6 +354,15 @@ pub struct Companions {
     /// Layout/LineLength's `allowed_patterns`, enabled or not, by source:
     /// IfUnlessModifier accepts a long line that one matches.
     pub line_length_allowed_patterns: Option<std::sync::Arc<[String]>>,
+    /// Layout/SpaceInsideBlockBraces's `enforced_style` is `no_space`,
+    /// enabled or not, for SpaceBeforeSemicolon and SpaceAfterSemicolon.
+    pub block_braces_no_space: bool,
+    /// Layout/SpaceBeforeBlockBraces is enabled with the `no_space` style,
+    /// for SpaceAroundKeyword.
+    pub no_space_before_block_braces: bool,
+    /// Layout/HashAlignment's `enforced_hash_rocket_style` includes `table`,
+    /// enabled or not, for SpaceAroundOperators.
+    pub hash_rocket_table: bool,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.
@@ -987,10 +996,10 @@ impl Registry {
                 Box::new(layout::EmptyLinesAroundModuleBody),
                 Box::new(layout::EmptyLinesAroundMethodBody),
                 Box::new(layout::SpaceAfterComma::default()),
-                Box::new(layout::SpaceAfterSemicolon),
+                Box::new(layout::SpaceAfterSemicolon::default()),
                 Box::new(layout::SpaceBeforeComma),
                 Box::new(layout::SpaceAroundEqualsInParameterDefault::default()),
-                Box::new(layout::SpaceAroundOperators),
+                Box::new(layout::SpaceAroundOperators::default()),
                 Box::new(layout::SpaceInsideParens),
                 Box::new(layout::SpaceInsideHashLiteralBraces::default()),
                 Box::new(layout::SpaceInsideBlockBraces::default()),
@@ -1044,7 +1053,7 @@ impl Registry {
                 Box::new(layout::EmptyLinesAroundArguments),
                 Box::new(layout::ExtraSpacing::default()),
                 Box::new(layout::SpaceBeforeFirstArg),
-                Box::new(layout::SpaceBeforeSemicolon),
+                Box::new(layout::SpaceBeforeSemicolon::default()),
                 Box::new(layout::FirstArrayElementLineBreak::default()),
                 Box::new(layout::FirstHashElementLineBreak::default()),
                 Box::new(layout::FirstMethodArgumentLineBreak::default()),
@@ -1067,7 +1076,7 @@ impl Registry {
                 Box::new(layout::SpaceAfterColon),
                 Box::new(layout::SpaceAfterMethodName),
                 Box::new(layout::SpaceAfterNot),
-                Box::new(layout::SpaceAroundKeyword),
+                Box::new(layout::SpaceAroundKeyword::default()),
                 Box::new(layout::SpaceAroundMethodCallOperator),
                 Box::new(layout::SpaceAroundBlockParameters::default()),
                 Box::new(layout::SpaceInLambdaLiteral),

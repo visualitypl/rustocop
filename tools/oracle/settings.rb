@@ -724,12 +724,17 @@ module Oracle
     "Layout/IndentationConsistency" => { "enforced_style" => %w[Layout/IndentationWidth] },
     "Layout/HashAlignment" => {
       "enforced_colon_style" => %w[Layout/ArgumentAlignment Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation],
-      "enforced_hash_rocket_style" => %w[Layout/ArgumentAlignment Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation]
+      "enforced_hash_rocket_style" => %w[Layout/ArgumentAlignment Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation
+                                         Layout/SpaceAroundOperators]
     },
     "Layout/EndAlignment" => {
       "enforced_style_align_with" => %w[Layout/ElseAlignment Layout/IndentationWidth Style/ConditionalAssignment]
     },
     "Layout/SpaceInsideHashLiteralBraces" => { "enforced_style" => %w[Layout/SpaceAfterComma] },
+    "Layout/SpaceInsideBlockBraces" => {
+      "enforced_style" => %w[Layout/SpaceBeforeSemicolon Layout/SpaceAfterSemicolon]
+    },
+    "Layout/SpaceBeforeBlockBraces" => { "enforced_style" => %w[Layout/SpaceAroundKeyword] },
     "Layout/SpaceInsideArrayLiteralBrackets" => {
       "enforced_style" => %w[Layout/FirstArrayElementLineBreak Layout/LineLength]
     },

@@ -6,20 +6,26 @@
 //! a real `;` token (never one inside a literal, comment or `$;`) that
 //! starts on its previous token's line after a gap is reported from that
 //! token's end (``Space found before semicolon.``). A block's or lambda's
-//! `{` before the gap is exempt, as `Layout/SpaceInsideBlockBraces` is fixed
-//! at `space`. Sorting puts a heredoc opener before the rest of its line.
+//! `{` before the gap is exempt while `Layout/SpaceInsideBlockBraces`'s
+//! `enforced_style` is `space`, enabled or not, as in RuboCop. Sorting puts a
+//! heredoc opener before the rest of its line.
 //!
 //! The correction removes the gap: blanks between two tokens on one line,
 //! whose removal Ruby's lexer cannot notice before a `;`. It is withheld when
 //! the gap holds anything but spaces, tabs, vertical tabs or form feeds, and
 //! for the listed source observers.
 use crate::{
-    cops::Cop,
+    cops::{Companions, Cop},
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct SpaceBeforeSemicolon;
+#[derive(Default)]
+pub struct SpaceBeforeSemicolon {
+    /// Layout/SpaceInsideBlockBraces's `no_space` style: no space is
+    /// required after a block's `{`.
+    block_braces_no_space: bool,
+}
 
 impl Cop for SpaceBeforeSemicolon {
     fn name(&self) -> &'static str {
@@ -28,6 +34,12 @@ impl Cop for SpaceBeforeSemicolon {
 
     fn safe_fixes(&self) -> bool {
         true
+    }
+
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            block_braces_no_space: companions.block_braces_no_space,
+        }))
     }
 
     fn check_parse(
@@ -48,7 +60,9 @@ impl Cop for SpaceBeforeSemicolon {
             if second.kind != "tSEMI"
                 || first.line != second.line
                 || second.start <= first.end
-                || matches!(first.kind, "tLCURLY" | "tLAMBEG")
+                // `space_required_after?`: `left_curly_brace?` with the
+                // `space` style.
+                || (matches!(first.kind, "tLCURLY" | "tLAMBEG") && !self.block_braces_no_space)
             {
                 continue;
             }

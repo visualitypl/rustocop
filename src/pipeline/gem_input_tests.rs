@@ -534,7 +534,7 @@ fn run_keeps_global_only_results_and_fix_revalidation_retains_them() {
     fs::write(&lock, b"\xff\0(").unwrap();
     let registry = Registry::from_cops(vec![
         Box::new(FilenameConsumer),
-        Box::new(crate::cops::layout::SpaceAroundOperators),
+        Box::new(crate::cops::layout::SpaceAroundOperators::default()),
     ]);
     let config = ResolvedConfig {
         root: directory.path().to_path_buf(),

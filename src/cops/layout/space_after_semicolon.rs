@@ -1,14 +1,21 @@
-//! `Layout/SpaceAfterSemicolon` — pinned default separator spacing.
+//! `Layout/SpaceAfterSemicolon` — pinned default separator spacing. A block's
+//! closing `}` needs no space before it while `Layout/SpaceInsideBlockBraces`'s
+//! `enforced_style` is `no_space`, enabled or not, as in RuboCop.
 
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct SpaceAfterSemicolon;
+#[derive(Default)]
+pub struct SpaceAfterSemicolon {
+    /// Layout/SpaceInsideBlockBraces's `no_space` style
+    /// (`space_forbidden_before_rcurly?`).
+    block_braces_no_space: bool,
+}
 
 impl Cop for SpaceAfterSemicolon {
     fn name(&self) -> &'static str {
@@ -17,6 +24,12 @@ impl Cop for SpaceAfterSemicolon {
 
     fn safe_fixes(&self) -> bool {
         true
+    }
+
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            block_braces_no_space: companions.block_braces_no_space,
+        }))
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -35,6 +48,11 @@ impl Cop for SpaceAfterSemicolon {
         }
         for token in file.punctuation(node) {
             if file.bytes[token.offset] != b';' || !token.missing_after {
+                continue;
+            }
+            // A `}` right after a real `;` that is not an interpolation's
+            // end is a `tRCURLY`.
+            if self.block_braces_no_space && file.bytes.get(token.offset + 1) == Some(&b'}') {
                 continue;
             }
             let (line, col) = file.line_col(token.offset);
@@ -59,7 +77,10 @@ mod tests {
     //! Ported from RuboCop's `spec/rubocop/cop/layout/space_after_semicolon_spec.rb`
     //! at 97f30c4 (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
-    use crate::{cops::testing::assert_correction, pipeline::lint_str};
+    use crate::{
+        cops::testing::{assert_correction, correction_offenses},
+        pipeline::lint_str,
+    };
 
     fn offenses(source: &str) -> Vec<Offense> {
         assert_eq!(
@@ -87,7 +108,7 @@ mod tests {
             );
             assert_eq!(found[0].message, "Space missing after semicolon.");
             assert_eq!(found[0].severity, crate::offense::Severity::Convention);
-            assert_correction(&SpaceAfterSemicolon, before, after);
+            assert_correction(&SpaceAfterSemicolon::default(), before, after);
         }
     }
 
@@ -103,7 +124,7 @@ mod tests {
             ),
             ("\u{feff}p \"é\";p 2\r\n", "\u{feff}p \"é\"; p 2\r\n"),
         ] {
-            assert_correction(&SpaceAfterSemicolon, before, after);
+            assert_correction(&SpaceAfterSemicolon::default(), before, after);
         }
         let found = offenses("\u{feff}p \"é\";p 2\r\n");
         assert_eq!((found[0].line, found[0].col), (1, 6));
@@ -159,7 +180,7 @@ mod tests {
             ("x = <<~H\n  a;b#{x;y}\nH\n", "x = <<~H\n  a;b#{x; y}\nH\n"),
         ] {
             assert_eq!(offenses(before).len(), 1, "{before:?}");
-            assert_correction(&SpaceAfterSemicolon, before, after);
+            assert_correction(&SpaceAfterSemicolon::default(), before, after);
         }
     }
 
@@ -170,7 +191,7 @@ mod tests {
             let before = format!("p \"{marker}\";g\n{marker}f(1 ,2);g\n");
             let after = format!("p \"{marker}\"; g\n{marker}f(1 ,2);g\n");
             assert_eq!(offenses(&before).len(), 1);
-            assert_correction(&SpaceAfterSemicolon, &before, &after);
+            assert_correction(&SpaceAfterSemicolon::default(), &before, &after);
         }
     }
 
@@ -182,7 +203,7 @@ mod tests {
         assert_eq!((found[0].line, found[0].col), (3, 12));
         assert_eq!(found[0].message, "Space missing after semicolon.");
         assert_correction(
-            &SpaceAfterSemicolon,
+            &SpaceAfterSemicolon::default(),
             before,
             "x = <<~OUT\n#{<<~IN}\n  #{f(1 ,2); g}\nIN\nOUT\n",
         );
@@ -198,8 +219,21 @@ mod tests {
             assert_eq!(found.len(), 1);
             assert_eq!((found[0].line, found[0].col), (1, 2));
             assert_eq!(found[0].message, "Space missing after semicolon.");
-            assert_correction(&SpaceAfterSemicolon, before, after);
+            assert_correction(&SpaceAfterSemicolon::default(), before, after);
         }
+    }
+
+    #[test]
+    fn no_space_block_braces_accept_a_closing_brace_after_the_semicolon() {
+        let cop = SpaceAfterSemicolon {
+            block_braces_no_space: true,
+        };
+        for source in ["test { ;}\n", "-> { ;}\n", "test {;}\n", "\"#{ ;}\"\n"] {
+            assert!(correction_offenses(&cop, source).is_empty(), "{source:?}");
+        }
+        assert_correction(&cop, "test { x;y }\n", "test { x; y }\n");
+        // The default `space` style asks for a space before the brace.
+        assert_correction(&SpaceAfterSemicolon::default(), "-> { ;}\n", "-> { ; }\n");
     }
 
     #[test]

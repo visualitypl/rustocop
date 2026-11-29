@@ -33,9 +33,9 @@
 //! `rescue`, `super` or `yield`, a `[` after `super` or `yield`, or a `::`
 //! after `super`. As upstream, one range is reported once: a keyword missing
 //! both blanks is reported for the one before, and an `elsif` is checked as
-//! the `else` of its parent first. `Layout/SpaceBeforeBlockBraces` is fixed
-//! at `space`, so upstream's `no_space` exemption for a brace block right
-//! after the keyword never applies.
+//! the `else` of its parent first. While `Layout/SpaceBeforeBlockBraces` is
+//! enabled with the `no_space` style, the brace block right after a `super`
+//! needs no blank after the keyword, as in RuboCop.
 //!
 //! The correction inserts one space before or after the keyword. It is
 //! withheld where the blank could change how Ruby lexes the code: before the
@@ -54,12 +54,16 @@ use ruby_prism::{Location, Node};
 
 use super::{space_after_colon::ruby_space, space_before_comment::bom_end};
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
 
-pub struct SpaceAroundKeyword;
+#[derive(Default)]
+pub struct SpaceAroundKeyword {
+    /// Layout/SpaceBeforeBlockBraces is enabled with the `no_space` style.
+    no_space_before_block_braces: bool,
+}
 
 /// RuboCop's `OPERATOR_METHODS`.
 const OPERATOR_METHODS: &[&[u8]] = &[
@@ -376,6 +380,22 @@ fn space_after_missing(file: &SourceFile, range: &Range<usize>) -> bool {
     !(ruby_space(next) || matches!(next, b';' | b',' | b'#' | b'\\' | b')' | b'}' | b']' | b'.'))
 }
 
+/// Where the block whose call is `node` opens: upstream's
+/// `block_brace_with_no_space_style?` compares it with the keyword's end.
+/// Only `super` and `zsuper` are keywords that take a block.
+fn block_opening(node: &Node<'_>) -> Option<usize> {
+    let block = match node {
+        Node::SuperNode { .. } => node.as_super_node().unwrap().block(),
+        Node::ForwardingSuperNode { .. } => node
+            .as_forwarding_super_node()
+            .unwrap()
+            .block()
+            .map(|block| block.as_node()),
+        _ => None,
+    }?;
+    Some(block.as_block_node()?.opening_loc().start_offset())
+}
+
 /// Whether a blank inserted on `side` of the keyword keeps Ruby's tokens.
 fn insertion_safe(file: &SourceFile, range: &Range<usize>, side: Side) -> bool {
     match side {
@@ -435,6 +455,12 @@ impl Cop for SpaceAroundKeyword {
         true
     }
 
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(Self {
+            no_space_before_block_braces: companions.no_space_before_block_braces,
+        }))
+    }
+
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
@@ -442,10 +468,17 @@ impl Cop for SpaceAroundKeyword {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
+        let brace_block = self
+            .no_space_before_block_braces
+            .then(|| block_opening(node))
+            .flatten();
         for (range, check) in checks(node, cx, file) {
             let Some(side) = side(file, &range, check) else {
                 continue;
             };
+            if side == Side::After && brace_block == Some(range.end) {
+                continue;
+            }
             let text = String::from_utf8_lossy(&file.bytes[range.clone()]);
             let message = match side {
                 Side::Before => format!("Space before keyword `{text}` is missing."),

@@ -7,7 +7,8 @@
 //! the pinned RuboCop reference run (each source and corrected
 //! SHA-256 was checked against it when the rows were ported). The
 //! `Layout/SpaceBeforeBlockBraces: no_space` context is replayed at that
-//! cop's fixed `space`, as recorded. Thirteen examples are invalid Ruby at
+//! cop's default `space`, as recorded; the context itself is
+//! `no_space_block_braces_accept_a_brace_block_after_super`. Thirteen examples are invalid Ruby at
 //! the fixed 3.4 (Prism and native Ruby reject them): six upstream runs
 //! only with the Ruby 3.2 parser (`unsupported_on: :prism`: a top-level
 //! `break` or `next`) and seven have a top-level `yield` (baselined in
@@ -28,7 +29,7 @@ fn findings(source: &str) -> Vec<(u32, u32, String)> {
         0,
         "{source:?}"
     );
-    let mut found: Vec<_> = lint_str_with(&[&SpaceAroundKeyword], source)
+    let mut found: Vec<_> = lint_str_with(&[&SpaceAroundKeyword::default()], source)
         .into_iter()
         .filter(|o| o.cop == COP)
         .map(|o| {
@@ -50,7 +51,7 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
 }
 
 fn held(source: &str) {
-    let found = correction_offenses(&SpaceAroundKeyword, source);
+    let found = correction_offenses(&SpaceAroundKeyword::default(), source);
     assert!(!found.is_empty(), "{source:?}");
     assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
 }
@@ -385,7 +386,7 @@ fn pinned_examples_match_the_fixed_replay() {
             );
             assert_eq!(positions(wrapped), expected, "{wrapped:?}");
             if !expected.is_empty() {
-                assert_correction(&SpaceAroundKeyword, wrapped, corrected);
+                assert_correction(&SpaceAroundKeyword::default(), wrapped, corrected);
             }
             replayed += 1;
             continue;
@@ -393,9 +394,9 @@ fn pinned_examples_match_the_fixed_replay() {
         assert_eq!(positions(source), expected, "spec line {line} {source:?}");
         if expected.is_empty() {
             assert!(corrected.is_empty());
-            assert!(correction_offenses(&SpaceAroundKeyword, source).is_empty());
+            assert!(correction_offenses(&SpaceAroundKeyword::default(), source).is_empty());
         } else {
-            assert_correction(&SpaceAroundKeyword, source, corrected);
+            assert_correction(&SpaceAroundKeyword::default(), source, corrected);
         }
     }
     assert_eq!(replayed, NOT_RUBY34.len());
@@ -428,14 +429,40 @@ fn messages_name_the_keyword_and_the_side() {
 
 #[test]
 fn metadata() {
-    assert!(SpaceAroundKeyword.default_enabled());
-    assert!(SpaceAroundKeyword.department_selection_enables());
-    assert!(SpaceAroundKeyword.safe_fixes());
-    assert!(
-        SpaceAroundKeyword
-            .autocorrect_incompatible_with()
-            .is_empty()
+    let cop = SpaceAroundKeyword::default();
+    assert!(cop.default_enabled());
+    assert!(cop.department_selection_enables());
+    assert!(cop.safe_fixes());
+    assert!(cop.autocorrect_incompatible_with().is_empty());
+}
+
+#[test]
+fn no_space_block_braces_accept_a_brace_block_after_super() {
+    let cop = SpaceAroundKeyword {
+        no_space_before_block_braces: true,
+    };
+    let found = |source: &str| -> Vec<(u32, u32)> {
+        correction_offenses(&cop, source)
+            .into_iter()
+            .map(|o| (o.line, o.col))
+            .collect()
+    };
+    for source in [
+        "def each\n  super{|x| yield x.foo }\nend\n",
+        "def each\n  super{ _1 }\nend\n",
+        "def each(a)\n  super{ it }\nend\n",
+        "def each(a)\n  super(a){}\nend\n",
+    ] {
+        assert_eq!(found(source), [], "{source:?}");
+    }
+    // Only the brace block of that `super` is exempt.
+    assert_correction(
+        &cop,
+        "def each\n  super\"\"\nend\n",
+        "def each\n  super \"\"\nend\n",
     );
+    assert_eq!(found("def f\n  1if super{}\nend\n"), [(2, 4)]);
+    assert_eq!(found("BEGIN{}\n"), [(1, 1)]);
 }
 
 /// `(source, [(line, col, side)], correction)`: `b` = before, `a` = after.
@@ -599,7 +626,7 @@ fn authored_offenses_and_canonical_insertions() {
             })
             .collect();
         assert_eq!(found, expected, "{source:?}");
-        assert_correction(&SpaceAroundKeyword, source, after);
+        assert_correction(&SpaceAroundKeyword::default(), source, after);
     }
 }
 
@@ -689,7 +716,7 @@ fn every_offense_of_a_file_is_corrected_in_one_pass() {
     let source = "if a then\"b\"end\nx = 1if a\nfoo(1)do|y|end\n";
     assert_eq!(positions(source), [(1, 6), (1, 13), (2, 6), (3, 7)]);
     assert_correction(
-        &SpaceAroundKeyword,
+        &SpaceAroundKeyword::default(),
         source,
         "if a then \"b\" end\nx = 1 if a\nfoo(1) do|y|end\n",
     );
