@@ -14,12 +14,16 @@ use ruby_prism::{DefNode, Node};
 pub struct EmptyMethod {
     max: Option<usize>,
     expanded: bool,
+    /// Style/SingleLineMethods is enabled with `allow_if_method_is_empty =
+    /// false` (upstream's `compact_style_disallowed?`).
+    compact_disallowed: bool,
 }
 impl Default for EmptyMethod {
     fn default() -> Self {
         Self {
             max: Some(120),
             expanded: false,
+            compact_disallowed: false,
         }
     }
 }
@@ -48,6 +52,7 @@ impl Cop for EmptyMethod {
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max: companions.line_length_limit,
+            compact_disallowed: companions.single_line_methods_disallow_empty,
             ..*self
         }))
     }
@@ -79,7 +84,7 @@ impl Cop for EmptyMethod {
             }
             return;
         }
-        if single_line {
+        if single_line || self.compact_disallowed {
             return;
         }
         let args = arguments(&def);
@@ -270,6 +275,8 @@ mod tests {
             let cop = EmptyMethod {
                 max,
                 expanded: case["toml"]["Style/EmptyMethod"]["enforced_style"] == "expanded",
+                compact_disallowed: case["toml"]["Style/SingleLineMethods"]["enabled"] != false
+                    && case["toml"]["Style/SingleLineMethods"]["allow_if_method_is_empty"] == false,
             };
             let found = crate::cops::testing::correction_offenses(&cop, before);
             let positions: Vec<_> = found.iter().map(|o| vec![o.line, o.col]).collect();
@@ -381,5 +388,34 @@ mod expanded_tests {
         ] {
             assert!(correction_offenses(&cop, accepted).is_empty(), "{accepted}");
         }
+    }
+
+    #[test]
+    fn single_line_methods_can_disallow_the_compact_style() {
+        let found = |toml: &str, source: &str| {
+            let registry = crate::cops::Registry::new();
+            let config = crate::config::ResolvedConfig::resolve(
+                toml::from_str(toml).unwrap(),
+                None,
+                &registry,
+            )
+            .unwrap();
+            let cops =
+                crate::cops::select_active(&registry, &config, &["Style/EmptyMethod".into()], &[]);
+            crate::pipeline::lint_str_with(&cops, source).len()
+        };
+        let table = "[cops.\"Style/SingleLineMethods\"]\nallow_if_method_is_empty = false\n";
+        // `compact_style_disallowed?`: nothing to report.
+        assert_eq!(found(table, "def foo\nend\n"), 0);
+        // Only while SingleLineMethods is enabled.
+        assert_eq!(
+            found(&format!("{table}enabled = false\n"), "def foo\nend\n"),
+            1
+        );
+        assert_eq!(found("", "def foo\nend\n"), 1);
+        // The expanded style is not affected.
+        let expanded =
+            format!("{table}[cops.\"Style/EmptyMethod\"]\nenforced_style = \"expanded\"\n");
+        assert_eq!(found(&expanded, "def foo; end\n"), 1);
     }
 }

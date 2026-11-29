@@ -725,7 +725,9 @@ module Oracle
     "Lint/AssignmentInCondition" => { "allow_safe_assignment" => %w[Style/ParenthesesAroundCondition] },
     "Style/EndlessMethod" => { "enforced_style" => %w[Style/SingleLineMethods] },
     "Naming/BlockForwarding" => { "enforced_style" => %w[Style/ArgumentsForwarding] },
-    "Layout/LineLength" => { "max" => :all },
+    "Layout/LineLength" => { "max" => :all, "allowed_patterns" => %w[Style/IfUnlessModifier] },
+    "Style/SingleLineMethods" => { "allow_if_method_is_empty" => %w[Style/EmptyMethod] },
+    "Style/ParenthesesAroundCondition" => { "allow_in_multiline_conditions" => %w[Style/RedundantParentheses] },
     "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
     "Style/CommentAnnotation" => { "keywords" => %w[Style/Documentation Style/DocumentationMethod] },
     "Style/PercentLiteralDelimiters" => { "preferred_delimiters" => %w[Style/RegexpLiteral] },
@@ -996,6 +998,15 @@ module Oracle
           # canonical corrections. Both enable states are representable; styles
           # other than the fixed allow_single_line remain genuine config skips.
           if cop == 'Style/SingleLineMethods' && section == 'Style/EndlessMethod' &&
+             [true, false].include?(values['Enabled'])
+            toml[section] = (toml[section] || {}).merge('enabled' => values['Enabled'])
+            values = values.reject { |key, _| key == 'Enabled' }
+          end
+          # These read another cop's settings through `for_enabled_cop` or
+          # its enablement through `cop_enabled?`, even under --only.
+          if [%w[Style/EmptyMethod Style/SingleLineMethods],
+              %w[Style/RedundantParentheses Style/ParenthesesAroundCondition],
+              %w[Style/SafeNavigation Lint/SafeNavigationChain]].include?([cop, section]) &&
              [true, false].include?(values['Enabled'])
             toml[section] = (toml[section] || {}).merge('enabled' => values['Enabled'])
             values = values.reject { |key, _| key == 'Enabled' }

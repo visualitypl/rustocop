@@ -360,7 +360,8 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   the parentheses of `if (a = b)`, as does Lint/AssignmentInCondition's
   `allow_safe_assignment` while that cop is enabled, as in RuboCop;
   `allow_in_multiline_conditions` (`false`) keeps those of a condition over
-  several lines.
+  several lines, and while this cop is enabled `Style/RedundantParentheses`
+  keeps those around a logical expression over several lines, as in RuboCop.
 - `Style/SoleNestedConditional`: `allow_modifier` (`false`) accepts a nested
   conditional when either level is a modifier `if` or `unless`.
 - `Style/StringLiterals`: `consistent_quotes_in_multiline` (`false`) checks
@@ -391,7 +392,9 @@ call, and no value is omitted in a hash that hash rockets are enforced for.
 `min_digits` characters (5); `strict = true` also rejects a short last group
 (`10_000_00`), and `allowed_patterns` (regular expressions matched against
 the whole integer part) exempts numbers. `Style/SingleLineMethods` reports an
-empty one-line method too with `allow_if_method_is_empty = false`.
+empty one-line method too with `allow_if_method_is_empty = false`; while that
+cop is enabled, `Style/EmptyMethod`'s `compact` style then reports nothing,
+as in RuboCop.
 
 ### `enforced_hash_rocket_style`, `enforced_colon_style` and `enforced_last_argument_hash_style`
 
@@ -601,7 +604,8 @@ and a line longer than `max` is accepted when one of them matches it. The
 syntax is that of Rust's [`regex`](https://docs.rs/regex/latest/regex/#syntax)
 crate, which has no lookaround and no backreferences; a pattern that it cannot
 read is an error. `\d`, `\w` and `\s` also match non-ASCII characters, which
-they do not in Ruby.
+they do not in Ruby. As in RuboCop, `Style/IfUnlessModifier` accepts a long
+modifier line that one of them matches.
 
 ## Cop selection
 

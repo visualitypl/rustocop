@@ -470,6 +470,25 @@ impl ResolvedConfig {
                         .and_then(|values| values.choice("enforced_style")),
                     Some("require_parentheses" | "require_parentheses_when_complex")
                 ),
+            // `for_enabled_cop('Style/SingleLineMethods')['AllowIfMethodIsEmpty'] == false`.
+            single_line_methods_disallow_empty: enabled("Style/SingleLineMethods")
+                && settings
+                    .get("Style/SingleLineMethods")
+                    .and_then(|values| values.flag("allow_if_method_is_empty"))
+                    == Some(false),
+            // `for_enabled_cop('Style/ParenthesesAroundCondition')['AllowInMultilineConditions']`.
+            multiline_conditions_allowed: enabled("Style/ParenthesesAroundCondition")
+                && settings
+                    .get("Style/ParenthesesAroundCondition")
+                    .and_then(|values| values.flag("allow_in_multiline_conditions"))
+                    == Some(true),
+            // `cop_enabled?('Lint/SafeNavigationChain')`.
+            safe_navigation_chain: enabled("Lint/SafeNavigationChain"),
+            // `for_cop('Layout/LineLength')['AllowedPatterns']`.
+            line_length_allowed_patterns: settings
+                .get("Layout/LineLength")
+                .and_then(|values| values.patterns("allowed_patterns"))
+                .map(|patterns| patterns.iter().map(|p| p.as_str().to_owned()).collect()),
         };
         for cop in registry.cops() {
             let base = configured

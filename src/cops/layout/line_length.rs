@@ -246,12 +246,22 @@ pub(crate) fn display_width(text: &[u8]) -> usize {
     Measured::new(text).width()
 }
 
-/// Existing modifier lines use StatementModifier's URI/directive exemptions,
-/// not LineLength's additional qualified-name exemption or heredoc-body rules.
-pub(crate) fn modifier_line_acceptable(file: &SourceFile, line: u32, max: usize) -> bool {
+/// Existing modifier lines use StatementModifier's pattern, URI and directive
+/// exemptions (`acceptable_line_length?`), not LineLength's additional
+/// qualified-name exemption or heredoc-body rules. `allowed` are LineLength's
+/// `allowed_patterns`.
+pub(crate) fn modifier_line_acceptable(
+    file: &SourceFile,
+    line: u32,
+    max: usize,
+    allowed: &[regex::bytes::Regex],
+) -> bool {
     let text = file.line_text(line);
     let measured = Measured::new(text);
     if measured.width() <= max || !file.line_length_enabled(line) {
+        return true;
+    }
+    if allowed.iter().any(|pattern| pattern.is_match(text)) {
         return true;
     }
     if has_directive_comment(file, line, text.len()) {

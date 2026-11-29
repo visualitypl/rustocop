@@ -337,6 +337,17 @@ pub struct Companions {
     /// Style/CollectionMethods' `preferred_methods` entry for `map`,
     /// enabled or not, for MapIntoArray.
     pub collection_map_method: Option<String>,
+    /// Style/SingleLineMethods is enabled with `allow_if_method_is_empty =
+    /// false`: EmptyMethod's `compact` style reports nothing.
+    pub single_line_methods_disallow_empty: bool,
+    /// Style/ParenthesesAroundCondition is enabled and allows parentheses
+    /// around multi-line conditions, for RedundantParentheses.
+    pub multiline_conditions_allowed: bool,
+    /// Lint/SafeNavigationChain is enabled, for SafeNavigation.
+    pub safe_navigation_chain: bool,
+    /// Layout/LineLength's `allowed_patterns`, enabled or not, by source:
+    /// IfUnlessModifier accepts a long line that one matches.
+    pub line_length_allowed_patterns: Option<std::sync::Arc<[String]>>,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.
@@ -651,7 +662,7 @@ impl Registry {
                 Box::new(style::RedundantInitialize),
                 Box::new(style::RedundantSelf),
                 Box::new(style::RedundantFetchBlock),
-                Box::new(style::SafeNavigation),
+                Box::new(style::SafeNavigation::default()),
                 Box::new(style::SafeNavigationChainLength),
                 Box::new(style::IpAddresses),
                 Box::new(style::SingleArgumentDig::default()),

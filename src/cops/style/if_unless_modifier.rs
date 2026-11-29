@@ -13,10 +13,16 @@ use std::collections::{HashMap, HashSet};
 
 pub struct IfUnlessModifier {
     max: Option<usize>,
+    /// Layout/LineLength's `allowed_patterns`: a long modifier line that
+    /// one matches is acceptable.
+    allowed: Vec<regex::bytes::Regex>,
 }
 impl Default for IfUnlessModifier {
     fn default() -> Self {
-        Self { max: Some(120) }
+        Self {
+            max: Some(120),
+            allowed: Vec::new(),
+        }
     }
 }
 impl Cop for IfUnlessModifier {
@@ -32,6 +38,13 @@ impl Cop for IfUnlessModifier {
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max: companions.line_length_limit,
+            // Patterns that compiled for LineLength compile again.
+            allowed: companions
+                .line_length_allowed_patterns
+                .iter()
+                .flat_map(|patterns| patterns.iter())
+                .filter_map(|pattern| regex::bytes::Regex::new(pattern).ok())
+                .collect(),
         }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -113,6 +126,7 @@ impl Cop for IfUnlessModifier {
                     file,
                     file.line_of(node.location().start_offset()),
                     max,
+                    &self.allowed,
                 )
             })
             && !following_statement(cx, node, index)
@@ -1035,7 +1049,10 @@ mod tests {
                 &format!("x = (1 {keyword} ready)\n"),
             );
             assert_correction(
-                &IfUnlessModifier { max: Some(15) },
+                &IfUnlessModifier {
+                    max: Some(15),
+                    ..Default::default()
+                },
                 &format!("  work {keyword} long_condition\n"),
                 &format!("  {keyword} long_condition\n    work\n  end\n"),
             );
@@ -1084,7 +1101,10 @@ mod tests {
             assert_correction(&cop, before, after);
         }
         assert_correction(
-            &IfUnlessModifier { max: Some(30) },
+            &IfUnlessModifier {
+                max: Some(30),
+                ..Default::default()
+            },
             "work if ready # a very very very long ordinary comment\n",
             "# a very very very long ordinary comment\nwork if ready\n",
         );
@@ -1158,7 +1178,45 @@ mod tests {
                 .is_none(),
             "{source}"
         );
-        crate::pipeline::lint_str_with(&[&IfUnlessModifier { max }], source)
+        crate::pipeline::lint_str_with(
+            &[&IfUnlessModifier {
+                max,
+                ..Default::default()
+            }],
+            source,
+        )
+    }
+    #[test]
+    fn line_length_allowed_patterns_accept_a_long_modifier_line() {
+        let source = "puts 'a very long line of output text that goes on' if condition\n";
+        let found = |toml: &str| {
+            let registry = crate::cops::Registry::new();
+            let config = crate::config::ResolvedConfig::resolve(
+                toml::from_str(toml).unwrap(),
+                None,
+                &registry,
+            )
+            .unwrap();
+            let cops = crate::cops::select_active(
+                &registry,
+                &config,
+                &["Style/IfUnlessModifier".into()],
+                &[],
+            );
+            crate::pipeline::lint_str_with(&cops, source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect::<Vec<_>>()
+        };
+        let long = "[cops.\"Layout/LineLength\"]\nmax = 40\n";
+        assert_eq!(
+            found(long),
+            ["Modifier form of `if` makes the line too long."]
+        );
+        let allowed = format!("{long}allowed_patterns = ['^\\s*puts']\n");
+        assert_eq!(found(&allowed), Vec::<String>::new());
+        let other = format!("{long}allowed_patterns = ['^\\s*warn']\n");
+        assert_eq!(found(&other).len(), 1);
     }
     #[test]
     fn precedence_and_branch_return_values() {

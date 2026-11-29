@@ -332,7 +332,7 @@ class RemainingRedundancyPolicyTest < Minitest::Test
       corrections[Oracle.recorder.expectations.last.object_id] = source
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [['EmptyMethod', 'empty_method', 33, 13, 2, 0],
+    [['EmptyMethod', 'empty_method', 35, 14, 0, 0],
      ['RedundantConstantBase', 'redundant_constant_base', 7, 5, 1, 3],
      ['RedundantFetchBlock', 'redundant_fetch_block', 21, 9, 1, 0]].each do |name, snake, calls, fixes, skips, groups|
       cop = "Style/#{name}"
@@ -348,7 +348,7 @@ class RemainingRedundancyPolicyTest < Minitest::Test
       skipped.each do |e|
         assert_nil e.skip
         reasons = Oracle.config_mismatch(cop, e.config, defaults, e.source).first
-        assert reasons.all? { |r| r.include?('EnforcedStyle="expanded"') || r == 'Style/SingleLineMethods AllowIfMethodIsEmpty=false' || r == 'Lint/ConstantResolution Enabled=true' || r == 'Style/RedundantFetchBlock SafeForConstants=true' }, reasons.inspect
+        assert reasons.all? { |r| r.include?('EnforcedStyle="expanded"') || r == 'Lint/ConstantResolution Enabled=true' || r == 'Style/RedundantFetchBlock SafeForConstants=true' }, reasons.inspect
       end
       expected = matching.map do |e|
         _, toml = Oracle.config_mismatch(cop, e.config, defaults, e.source)
@@ -2864,9 +2864,9 @@ class SplitSpecEvaluationTest < Minitest::Test
     assert_empty recorder.skipped
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
     matching, skipped = recorder.expectations.partition { |e| !e.skip && !Oracle.config_mismatch(cop, e.config, defaults, e.source).first }
-    assert_equal 162, matching.size
-    assert_equal 157, matching.uniq { |e| Oracle.case_id(cop, e, {}) }.size
-    assert_equal 6, skipped.size # Unsupported URI/pattern/directive/tab-width options.
+    assert_equal 163, matching.size
+    assert_equal 158, matching.uniq { |e| Oracle.case_id(cop, e, {}) }.size
+    assert_equal 5, skipped.size # Unsupported URI/directive/tab-width options.
     assert_equal 83, matching.count { |e| corrections[e.object_id] }
     assert_equal 7, matching.count { |e| no_corrections[e.object_id] }
     expected = matching.map do |e|

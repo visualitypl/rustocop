@@ -19,13 +19,23 @@ thread_local! {
     static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub struct SafeNavigation;
+#[derive(Default)]
+pub struct SafeNavigation {
+    /// Lint/SafeNavigationChain is disabled: upstream's `unsafe_method_used?`
+    /// then holds as soon as the guarded call has a `send` ancestor.
+    chain_disabled: bool,
+}
 impl Cop for SafeNavigation {
     fn name(&self) -> &'static str {
         "Style/SafeNavigation"
     }
     fn unsafe_fixes(&self) -> bool {
         true
+    }
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(SafeNavigation {
+            chain_disabled: !companions.safe_navigation_chain,
+        }))
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_and_node().is_some()
@@ -56,6 +66,9 @@ impl Cop for SafeNavigation {
         }) else {
             return;
         };
+        if self.chain_disabled && (sends_in_chain(&calls) || send_ancestor(node, cx.ancestors())) {
+            return;
+        }
         let start = node.location().start_offset();
         let end = node.location().end_offset();
         let (line, col) = file.line_col(start);
@@ -88,6 +101,7 @@ impl SafeNavigation {
             stack: Vec::new(),
             blocks: 0,
             ands: Vec::new(),
+            chain_disabled: self.chain_disabled,
         };
         walk(&mut collector, root);
         let ands = collector.ands;
@@ -126,6 +140,9 @@ impl SafeNavigation {
                 let Some(calls) = candidate_call(&lhs, &body, false, file, &|| enclosing) else {
                     continue;
                 };
+                if self.chain_disabled && (sends_in_chain(&calls) || ands[right.and].send_above) {
+                    continue;
+                }
                 let start = lhs.location().start_offset();
                 let end = rhs.location().end_offset();
                 if reported.insert((start, end)) {
@@ -190,6 +207,9 @@ struct Conjunction<'pr> {
     /// Whether an enclosing send makes a call guarded here unsafe, for the
     /// RHS shapes whose upstream ancestor scan runs past the clause.
     unsafe_enclosing: bool,
+    /// Whether the conjunction has a `send` ancestor, for a disabled
+    /// Lint/SafeNavigationChain.
+    send_above: bool,
     /// `and_parts`.
     parts: Vec<Item>,
 }
@@ -200,6 +220,8 @@ struct Conjunctions<'a, 'pr> {
     /// The `block` nodes (in parser's tree) on the stack.
     blocks: usize,
     ands: Vec<Conjunction<'pr>>,
+    /// Lint/SafeNavigationChain is disabled: look for `send` ancestors.
+    chain_disabled: bool,
 }
 impl<'pr> NodeVisitor<'pr> for Conjunctions<'_, 'pr> {
     fn enter(&mut self, node: Node<'pr>) {
@@ -226,7 +248,12 @@ impl<'pr> NodeVisitor<'pr> for Conjunctions<'_, 'pr> {
                 start: node.location().start_offset(),
                 end: node.location().end_offset(),
                 block_above: self.outer_block || self.blocks > 0,
-                unsafe_enclosing: unsafe_enclosing_send(&node, ancestors, false),
+                unsafe_enclosing: unsafe_enclosing_send(
+                    &node,
+                    self.stack.iter().rev().chain(self.outer.iter().copied()),
+                    false,
+                ),
+                send_above: self.chain_disabled && send_ancestor(&node, ancestors),
                 parts,
                 node: and,
             });
@@ -648,6 +675,36 @@ fn unsafe_enclosing_send<'a, 'pr: 'a>(
     }
     false
 }
+/// The guarded calls after the first (`calls` runs from the outermost call
+/// down to the one on the checked receiver) hold a `send`: a call without
+/// `&.`, which is a `send` ancestor of the first call in parser's tree.
+fn sends_in_chain(calls: &[CallNode<'_>]) -> bool {
+    calls[..calls.len() - 1]
+        .iter()
+        .any(|call| !call.is_safe_navigation())
+}
+
+/// Whether `node` has a `send` ancestor in parser's tree: a call without
+/// `&.`, unless reached from the call's literal block, which wraps the call
+/// there. `ancestors` are the node's, innermost first.
+fn send_ancestor<'a, 'pr: 'a>(
+    node: &'a Node<'pr>,
+    ancestors: impl Iterator<Item = &'a Node<'pr>>,
+) -> bool {
+    let mut child = node;
+    for parent in ancestors {
+        if parent
+            .as_call_node()
+            .is_some_and(|call| !call.is_safe_navigation())
+            && child.as_block_node().is_none()
+        {
+            return true;
+        }
+        child = parent;
+    }
+    false
+}
+
 // Fixed Ruby 3.4 NilClass public methods, plus to_d and the pinned
 // AllowedMethods. Only subsequent ordinary calls read this set; the first
 // guarded call may itself be a nil method (e.g. x && x.to_i).
@@ -731,7 +788,7 @@ mod tests {
     use super::*;
     use crate::pipeline::lint_str;
     fn fix(source: &str) -> String {
-        crate::cops::testing::fix_until_stable(&SafeNavigation, source)
+        crate::cops::testing::fix_until_stable(&SafeNavigation::default(), source)
     }
     #[test]
     fn conjunctions_in_blocks_and_one_correction_per_conjunction_as_rubocop_does() {
@@ -780,7 +837,7 @@ mod tests {
                 invalid_yields += 1;
                 source = format!("def f\n{source}end\n");
             }
-            let found = correction_offenses(&SafeNavigation, &source);
+            let found = correction_offenses(&SafeNavigation::default(), &source);
             let mut actual: Vec<_> = found.iter().map(|o| (o.line, o.col)).collect();
             let mut expected: Vec<_> = case["positions"]
                 .as_array()
@@ -802,14 +859,52 @@ mod tests {
     #[test]
     fn ruby_23_minimum_is_explicit_and_active_at_fixed_34() {
         use crate::cops::policy::{DEFAULT_RUBY_VERSION, RubyVersion};
-        let versions = SafeNavigation.ruby_versions();
+        let cop = SafeNavigation::default();
+        let versions = cop.ruby_versions();
         assert_eq!(versions.minimum, Some(RubyVersion(2, 3)));
         assert!(!versions.supports(RubyVersion(2, 2)));
         assert!(versions.supports(RubyVersion(2, 3)));
         assert!(versions.supports(DEFAULT_RUBY_VERSION));
-        assert!(!SafeNavigation.safe_fixes());
-        assert!(SafeNavigation.unsafe_fixes());
-        assert!(SafeNavigation.default_enabled());
+        assert!(!cop.safe_fixes());
+        assert!(cop.unsafe_fixes());
+        assert!(cop.default_enabled());
+    }
+    #[test]
+    fn a_disabled_safe_navigation_chain_leaves_calls_under_a_send() {
+        let disabled = SafeNavigation {
+            chain_disabled: true,
+        };
+        let found = |cop: &SafeNavigation, source: &str| {
+            crate::cops::testing::correction_offenses(cop, source).len()
+        };
+        // Verified against RuboCop 1.92.0, with Lint/SafeNavigationChain
+        // enabled and disabled.
+        for (source, enabled, without_chain) in [
+            // Nothing above the guarded call: still reported.
+            ("x && x.foo\n", 1, 1),
+            ("x.foo if x\n", 1, 1),
+            ("foo { x && x.bar }\n", 1, 1),
+            // A further call in the chain is a `send` ancestor.
+            ("x && x.foo.bar\n", 1, 0),
+            ("x.foo.bar if x\n", 1, 0),
+            // `&.` is a `csend`, not a `send`.
+            ("x && x.foo&.bar\n", 1, 1),
+            // An enclosing call (one without a dot is unsafe either way).
+            ("foo.bar(x && x.baz)\n", 1, 0),
+            ("foo.bar((x.baz if x))\n", 1, 0),
+            ("puts(x && x.foo)\n", 0, 0),
+            ("y = (x.foo if x)\n", 1, 1),
+            // A literal block wraps its call: the call is not an ancestor.
+            ("foo.bar { x && x.baz }\n", 1, 1),
+            ("x && x.foo { |a| a }.bar\n", 1, 0),
+        ] {
+            assert_eq!(
+                found(&SafeNavigation::default(), source),
+                enabled,
+                "{source}"
+            );
+            assert_eq!(found(&disabled, source), without_chain, "{source}");
+        }
     }
     #[test]
     fn receiver_structure_arguments_binding_and_scopes_are_not_name_only() {
@@ -907,15 +1002,21 @@ mod tests {
                     .join(",\n")
             );
             STEPS.set(0);
-            assert_eq!(correction_offenses(&SafeNavigation, &source).len(), count);
+            assert_eq!(
+                correction_offenses(&SafeNavigation::default(), &source).len(),
+                count
+            );
             assert!(STEPS.get() < count * 30, "{} steps", STEPS.get());
             let args = std::iter::repeat_n("1", count)
                 .collect::<Vec<_>>()
                 .join(", ");
             CALL_ARGUMENT_VISITS.set(0);
             assert_eq!(
-                correction_offenses(&SafeNavigation, &format!("foo({args}) && foo({args}).bar"))
-                    .len(),
+                correction_offenses(
+                    &SafeNavigation::default(),
+                    &format!("foo({args}) && foo({args}).bar")
+                )
+                .len(),
                 1
             );
             assert!(CALL_ARGUMENT_VISITS.get() <= count * 4);

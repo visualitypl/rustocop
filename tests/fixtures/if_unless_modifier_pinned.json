@@ -654,6 +654,19 @@
     "toml": "[cops.\"Layout/LineLength\"]\nmax = 80\n"
   },
   {
+    "spec_line": 66,
+    "source": "if condition_with_a_rather_long_name_taking_up_space\n  puts 'a long message that would not fit within the configured maximum'\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "no_correction": false,
+    "toml": "[cops.\"Layout/LineLength\"]\nallowed_patterns = [\"^\\\\s*puts\"]\nmax = 80\n"
+  },
+  {
     "spec_line": 84,
     "source": "def f\n  # Comment 1\n  puts '                                                           ' if condition # Comment 2\nend\n",
     "positions": [

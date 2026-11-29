@@ -611,5 +611,50 @@
         "max": 20
       }
     }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 371,
+    "source": "def foo\nend\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "compact"
+      },
+      "Style/SingleLineMethods": {
+        "enabled": true,
+        "allow_if_method_is_empty": false
+      }
+    }
+  },
+  {
+    "cop": "Style/EmptyMethod",
+    "spec_line": 382,
+    "source": "def foo; end\n",
+    "positions": [
+      [
+        1,
+        1
+      ]
+    ],
+    "messages": [
+      "Put the `end` of empty method definitions on the next line."
+    ],
+    "correction": "def foo\nend\n",
+    "toml": {
+      "Style/EmptyMethod": {
+        "enforced_style": "expanded"
+      },
+      "Style/SingleLineMethods": {
+        "enabled": true,
+        "allow_if_method_is_empty": false
+      }
+    }
   }
 ]

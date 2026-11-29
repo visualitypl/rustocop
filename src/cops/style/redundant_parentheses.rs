@@ -24,9 +24,10 @@
 //!
 //! As in RuboCop, parentheses on a ternary are accepted while
 //! `Style/TernaryParentheses` is enabled and requires them
-//! (`require_parentheses` or `require_parentheses_when_complex`). The
-//! `Style/ParenthesesAroundCondition` setting RuboCop reads is fixed to its
-//! default (`AllowInMultilineConditions: false`).
+//! (`require_parentheses` or `require_parentheses_when_complex`), and those
+//! around a multi-line logical expression while
+//! `Style/ParenthesesAroundCondition` is enabled with
+//! `allow_in_multiline_conditions`.
 //!
 //! Deviation: RuboCop skips verification for code over 64 KiB outside any
 //! method or class (reporting its candidates unverified); rustocop always
@@ -52,6 +53,8 @@ use crate::{
 pub struct RedundantParentheses {
     /// RuboCop's `ternary_parentheses_required?`.
     ternary_required: bool,
+    /// RuboCop's `allow_in_multiline_conditions?`.
+    multiline_conditions: bool,
 }
 
 /// RuboCop's message for parentheses directly around a block's body.
@@ -69,6 +72,7 @@ impl Cop for RedundantParentheses {
     fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(RedundantParentheses {
             ternary_required: companions.ternary_parentheses_required,
+            multiline_conditions: companions.multiline_conditions_allowed,
         }))
     }
 
@@ -87,6 +91,7 @@ impl Cop for RedundantParentheses {
         let mut finder = Finder {
             file,
             ternary_required: self.ternary_required,
+            multiline_conditions: self.multiline_conditions,
             stack: Vec::new(),
             candidates: BTreeMap::new(),
             pins: Vec::new(),
@@ -165,6 +170,7 @@ struct Edit {
 struct Finder<'a, 'pr> {
     file: &'a SourceFile,
     ternary_required: bool,
+    multiline_conditions: bool,
     stack: Vec<Node<'pr>>,
     /// Candidates by the offset of their `(`; a later rule's message wins,
     /// as RuboCop keys its pending offenses by node.
@@ -216,6 +222,7 @@ impl<'pr> Finder<'_, 'pr> {
         let context = Context {
             file: self.file,
             ternary_required: self.ternary_required,
+            multiline_conditions: self.multiline_conditions,
             stack: &self.stack,
             paren,
             chain: &chain,
@@ -437,6 +444,7 @@ fn span(node: &Node<'_>) -> (usize, usize) {
 struct Context<'c, 'pr> {
     file: &'c SourceFile,
     ternary_required: bool,
+    multiline_conditions: bool,
     stack: &'c [Node<'pr>],
     paren: &'c Node<'pr>,
     chain: &'c [Parent<'c, 'pr>],
@@ -659,6 +667,12 @@ impl<'pr> Context<'_, 'pr> {
         }
         if matches!(node, Node::AndNode { .. } | Node::OrNode { .. }) {
             if is_keyword_logical_operator(node) && self.parent().is_some() {
+                return None;
+            }
+            if self.multiline_conditions
+                && self.file.line_of(node.location().start_offset())
+                    != self.file.last_line_of(node.location())
+            {
                 return None;
             }
             let allowed_parent = self.parent_node().is_some_and(|parent| match parent {
@@ -2306,6 +2320,7 @@ mod tests {
         assert_eq!(found(&RedundantParentheses::default()).len(), 1);
         let required = RedundantParentheses {
             ternary_required: true,
+            ..Default::default()
         };
         assert!(found(&required).is_empty());
         let registry = crate::cops::Registry::new();
@@ -2335,5 +2350,32 @@ mod tests {
                 "{table}"
             );
         }
+    }
+
+    #[test]
+    fn multiline_conditions_that_parentheses_around_condition_allows_are_accepted() {
+        let registry = crate::cops::Registry::new();
+        let found = |table: &str, source: &str| {
+            let raw = toml::from_str(&format!(
+                "[cops.\"Style/ParenthesesAroundCondition\"]\n{table}\n"
+            ))
+            .unwrap();
+            let config = crate::config::ResolvedConfig::resolve(raw, None, &registry).unwrap();
+            let active = crate::cops::select_active(
+                &registry,
+                &config,
+                &["Style/RedundantParentheses".into()],
+                &[],
+            );
+            crate::pipeline::lint_str_with(&active, source).len()
+        };
+        let multiline = "x = (a &&\n  b)\n";
+        let single = "x = (a && b)\n";
+        let allowed = "allow_in_multiline_conditions = true";
+        assert_eq!(found(allowed, multiline), 0);
+        assert_eq!(found(allowed, single), 1);
+        assert_eq!(found("allow_in_multiline_conditions = false", multiline), 1);
+        // `for_enabled_cop`: a disabled ParenthesesAroundCondition allows nothing.
+        assert_eq!(found(&format!("{allowed}\nenabled = false"), multiline), 1);
     }
 }
