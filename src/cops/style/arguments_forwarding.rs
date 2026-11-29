@@ -121,13 +121,14 @@ impl Cop for ArgumentsForwarding {
             if classifications.iter().all(Option::is_none) {
                 continue;
             }
-            let forward_all = classifications.iter().flatten().all(|c| c.all)
-                && !calls.nodes.iter().zip(&classifications).any(
-                    |((call, _), classification)| {
-                        classification.is_none()
-                            && arguments(call).iter().any(anonymous_rest_or_keywords)
-                    },
-                );
+            let forward_all =
+                classifications.iter().flatten().all(|c| c.all)
+                    && !calls.nodes.iter().zip(&classifications).any(
+                        |((call, _), classification)| {
+                            classification.is_none()
+                                && arguments(call).iter().any(anonymous_rest_or_keywords)
+                        },
+                    );
             // `register_forward_block_arg_offense` returns when the block
             // argument must keep its name. From Ruby 3.2 on, complete
             // forwarding needs the rest and keyword rest, so only partial
@@ -1866,8 +1867,7 @@ mod tests {
                 &["Style/ArgumentsForwarding".into()],
                 &[],
             );
-            crate::pipeline::lint_str_with(&cop, "def foo(&block)\n  bar(&block)\nend\n")
-                .is_empty()
+            crate::pipeline::lint_str_with(&cop, "def foo(&block)\n  bar(&block)\nend\n").is_empty()
         };
         let style = "[cops.\"Naming/BlockForwarding\"]\nenforced_style = \"explicit\"\n";
         assert!(explicit(style));
