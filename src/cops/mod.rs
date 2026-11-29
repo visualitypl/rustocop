@@ -260,6 +260,9 @@ pub struct Companions {
     /// Style/EndlessMethod is enabled and does not disallow endless methods:
     /// SingleLineMethods may correct to them.
     pub endless_method: bool,
+    /// Naming/BlockForwarding is enabled with the `explicit` style:
+    /// ArgumentsForwarding keeps block arguments named.
+    pub block_forwarding_explicit: bool,
     /// Style/FetchEnvVar: HashLookupMethod leaves `ENV` lookups to it.
     pub fetch_env_var: bool,
     /// Style/BitwisePredicate: NumericPredicate leaves bitwise comparisons to it.

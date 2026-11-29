@@ -724,6 +724,7 @@ module Oracle
   READ_BY_OTHER_COPS = {
     "Lint/AssignmentInCondition" => { "allow_safe_assignment" => %w[Style/ParenthesesAroundCondition] },
     "Style/EndlessMethod" => { "enforced_style" => %w[Style/SingleLineMethods] },
+    "Naming/BlockForwarding" => { "enforced_style" => %w[Style/ArgumentsForwarding] },
     "Layout/LineLength" => { "max" => :all },
     "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
     "Style/CommentAnnotation" => { "keywords" => %w[Style/Documentation Style/DocumentationMethod] },
@@ -1041,6 +1042,18 @@ module Oracle
             toml[section] = (toml[section] || {}).merge('enabled' => values['Enabled'])
             values = values.reject { |key, _| key == 'Enabled' }
           end
+          # A pending cop whose settings the cop under test reads counts as
+          # enabled there (`!!'pending'`), as it does in rustocop: `true` and
+          # `pending` are its default, and rustocop.toml says `false`.
+          if values.key?('Enabled') && read_by?(section, cop) && defaults.dig(section, 'Enabled') == 'pending'
+            enabled = values['Enabled']
+            if [true, 'pending'].include?(enabled)
+              values = values.reject { |key, _| key == 'Enabled' }
+            elsif enabled == false
+              toml[section] = (toml[section] || {}).merge('enabled' => false)
+              values = values.reject { |key, _| key == 'Enabled' }
+            end
+          end
           # Another cop's settings that the cop under test reads.
           compare_section(section, values, defaults.fetch(section, {}), source,
                           strict: false, mismatches: mismatches, toml: toml,
@@ -1051,6 +1064,11 @@ module Oracle
     end
 
     private
+
+    # Whether `cop` reads any setting of the cop `section`.
+    def read_by?(section, cop)
+      READ_BY_OTHER_COPS.fetch(section, {}).values.any? { |readers| readers == :all || readers.include?(cop) }
+    end
 
     # Compare one config section with rustocop's. `strict`: every key
     # counts, and those the spec's config leaves out read as the cop would

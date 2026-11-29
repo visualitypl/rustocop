@@ -376,6 +376,13 @@ impl ResolvedConfig {
                     .get("Style/EndlessMethod")
                     .and_then(|values| values.choice("enforced_style"))
                     != Some("disallow"),
+            // `for_enabled_cop('Naming/BlockForwarding')['EnforcedStyle']`:
+            // a pending cop counts as enabled there.
+            block_forwarding_explicit: enabled("Naming/BlockForwarding")
+                && settings
+                    .get("Naming/BlockForwarding")
+                    .and_then(|values| values.choice("enforced_style"))
+                    == Some("explicit"),
             fetch_env_var: enabled("Style/FetchEnvVar"),
             bitwise_predicate: enabled("Style/BitwisePredicate"),
             guard_clause: enabled("Style/GuardClause"),

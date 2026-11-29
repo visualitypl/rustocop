@@ -1,6 +1,7 @@
 //! `Style/ArgumentsForwarding`: Ruby 3.4 detection and atomic safe fixes.
 //! `use_anonymous_forwarding = false` leaves out the anonymous `*`, `**` and
 //! `&` forwarding that RuboCop suggests from Ruby 3.2 on, keeping `...`.
+//! Naming/BlockForwarding's `explicit` style leaves out the anonymous `&`.
 
 use std::collections::HashSet;
 
@@ -20,6 +21,9 @@ use crate::{
 pub struct ArgumentsForwarding {
     /// `UseAnonymousForwarding: false`.
     no_anonymous: bool,
+    /// Naming/BlockForwarding is enabled with `EnforcedStyle: explicit`
+    /// (upstream's `explicit_block_name?`).
+    explicit_block: bool,
 }
 const ALL: &str = "Use shorthand syntax `...` for arguments forwarding.";
 const PARTIAL: [&str; 3] = [
@@ -50,6 +54,14 @@ impl Cop for ArgumentsForwarding {
             no_anonymous: values
                 .flag("use_anonymous_forwarding")
                 .map_or(self.no_anonymous, |anonymous| !anonymous),
+            ..*self
+        }))
+    }
+
+    fn with_companions(&self, companions: &crate::cops::Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(ArgumentsForwarding {
+            explicit_block: companions.block_forwarding_explicit,
+            ..*self
         }))
     }
 
@@ -101,23 +113,31 @@ impl Cop for ArgumentsForwarding {
                 .enumerate()
                 .map(|(kind, node)| Parameter::new(node, kind, scope, &analysis, &calls))
                 .collect();
-            let classifications: Vec<_> = calls
+            let mut classifications: Vec<_> = calls
                 .nodes
                 .iter()
                 .map(|(call, in_block)| classify(call, *in_block, &def, &params))
                 .collect();
-            let classified: Vec<_> = classifications.iter().flatten().collect();
-            if classified.is_empty() {
+            if classifications.iter().all(Option::is_none) {
                 continue;
             }
-            let forward_all =
-                classified.iter().all(|c| c.all)
-                    && !calls.nodes.iter().zip(&classifications).any(
-                        |((call, _), classification)| {
-                            classification.is_none()
-                                && arguments(call).iter().any(anonymous_rest_or_keywords)
-                        },
-                    );
+            let forward_all = classifications.iter().flatten().all(|c| c.all)
+                && !calls.nodes.iter().zip(&classifications).any(
+                    |((call, _), classification)| {
+                        classification.is_none()
+                            && arguments(call).iter().any(anonymous_rest_or_keywords)
+                    },
+                );
+            // `register_forward_block_arg_offense` returns when the block
+            // argument must keep its name. From Ruby 3.2 on, complete
+            // forwarding needs the rest and keyword rest, so only partial
+            // forwarding reaches it.
+            if !forward_all && self.explicit_block {
+                for c in classifications.iter_mut().flatten() {
+                    c.forwards[2] = None;
+                }
+            }
+            let classified: Vec<_> = classifications.iter().flatten().collect();
             let first_offense = out.len();
             if forward_all {
                 for c in &classified {
@@ -1779,7 +1799,10 @@ mod tests {
             found(super::ArgumentsForwarding::default(), anonymous).len(),
             2
         );
-        let cop = || super::ArgumentsForwarding { no_anonymous: true };
+        let cop = || super::ArgumentsForwarding {
+            no_anonymous: true,
+            ..Default::default()
+        };
         assert_eq!(found(cop(), anonymous), Vec::<String>::new());
         // `...` is still suggested.
         let all = "def foo(*args, **kwargs, &block)\n  bar(*args, **kwargs, &block)\nend\n";
@@ -1787,5 +1810,73 @@ mod tests {
             found(cop(), all),
             ["Use shorthand syntax `...` for arguments forwarding."; 2]
         );
+    }
+
+    #[test]
+    fn explicit_block_forwarding_keeps_block_arguments_named() {
+        use crate::cops::testing::{assert_correction, correction_offenses};
+        let cop = || super::ArgumentsForwarding {
+            explicit_block: true,
+            ..Default::default()
+        };
+        let messages = |source: &str| -> Vec<String> {
+            correction_offenses(&cop(), source)
+                .into_iter()
+                .map(|o| o.message)
+                .collect()
+        };
+        // Only the block is forwarded: nothing to report.
+        assert_eq!(
+            messages("def foo(&block)\n  bar(&block)\nend\n"),
+            Vec::<String>::new()
+        );
+        // The rest is still made anonymous, the block keeps its name.
+        assert_eq!(
+            messages("def foo(*args, &block)\n  bar(*args, &block)\nend\n"),
+            ["Use anonymous positional arguments forwarding (`*`)."; 2]
+        );
+        assert_correction(
+            &cop(),
+            "def foo(*args, &block)\n  bar(*args, &block)\nend\n",
+            "def foo(*, &block)\n  bar(*, &block)\nend\n",
+        );
+        assert_correction(
+            &cop(),
+            "def foo *args, &block\n  bar *args, &block if baz\nend\n",
+            "def foo(*, &block)\n  bar(*, &block) if baz\nend\n",
+        );
+        // Complete forwarding is not about the block alone.
+        assert_correction(
+            &cop(),
+            "def foo(*args, **kwargs, &block)\n  bar(*args, **kwargs, &block)\nend\n",
+            "def foo(...)\n  bar(...)\nend\n",
+        );
+    }
+
+    #[test]
+    fn naming_block_forwarding_decides_the_explicit_block() {
+        use crate::{config::ResolvedConfig, cops::Registry};
+        let explicit = |toml: &str| {
+            let registry = Registry::new();
+            let config =
+                ResolvedConfig::resolve(toml::from_str(toml).unwrap(), None, &registry).unwrap();
+            let cop = crate::cops::select_active(
+                &registry,
+                &config,
+                &["Style/ArgumentsForwarding".into()],
+                &[],
+            );
+            crate::pipeline::lint_str_with(&cop, "def foo(&block)\n  bar(&block)\nend\n")
+                .is_empty()
+        };
+        let style = "[cops.\"Naming/BlockForwarding\"]\nenforced_style = \"explicit\"\n";
+        assert!(explicit(style));
+        // A pending cop counts as enabled (`!!'pending'`), as in RuboCop.
+        assert!(explicit(&format!("new_cops = \"disable\"\n{style}")));
+        assert!(!explicit(&format!("{style}enabled = false\n")));
+        assert!(!explicit(
+            "[cops.\"Naming/BlockForwarding\"]\nenforced_style = \"anonymous\"\n"
+        ));
+        assert!(!explicit(""));
     }
 }

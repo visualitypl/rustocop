@@ -184,7 +184,9 @@ The `EnforcedStyle` of the same cop in RuboCop.
 - `Style/EmptyMethod`: `"compact"` (the default) puts an empty method on one
   line (`def foo; end`); `"expanded"` puts its `end` on the next line.
 - `Naming/BlockForwarding`: `"anonymous"` (the default) or `"explicit"`,
-  which names an anonymous `&` parameter and its forwards `&block`.
+  which names an anonymous `&` parameter and its forwards `&block`. While
+  this cop is enabled, `"explicit"` also stops `Style/ArgumentsForwarding`
+  from making a block argument anonymous, as in RuboCop.
 - `Style/AndOr`: `"conditionals"` (the default), which reports `and` and `or`
   in conditions, or `"always"`.
 - `Style/CommandLiteral`: `"backticks"` (the default), `"percent_x"` or
