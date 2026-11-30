@@ -394,7 +394,9 @@ fn opaque_alias_and_atomic_readonly_peer_failure_retain_all_detection() {
     symlink("a.gemspec", d.path().join("gems.locked")).unwrap();
     let old = fs::metadata(&path).unwrap();
     for paths in [["a.gemspec", "gems.locked"], ["gems.locked", "a.gemspec"]] {
-        let out = cli(
+        // `--force-exclusion` would leave out the lock file named, as in
+        // RuboCop.
+        let out = crate::support::cli::run_unforced(
             d.path(),
             &[
                 "--only",
@@ -403,7 +405,6 @@ fn opaque_alias_and_atomic_readonly_peer_failure_retain_all_detection() {
                 paths[0],
                 paths[1],
             ],
-            None,
         );
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(count(&out), 3);

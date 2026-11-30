@@ -37,10 +37,20 @@ pub fn with_test_config(config: impl AsRef<str>) -> String {
     toml::to_string(&base).unwrap()
 }
 
+/// A temporary folder that is not hidden. In one that is, such as the
+/// default `.tmpXXXXXX`, RuboCop takes every Ruby file, whatever the
+/// excludes, and rustocop does too.
+pub fn tempdir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("project")
+        .tempdir()
+        .unwrap()
+}
+
 /// A temporary project root: a `.git` marker and a `rustocop.toml` with
 /// [`TEST_CONFIG`].
 pub fn project() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::write(dir.path().join("rustocop.toml"), TEST_CONFIG).unwrap();
     dir
@@ -49,7 +59,7 @@ pub fn project() -> tempfile::TempDir {
 /// A temporary project root with a `.git` marker and only `files`, and so
 /// RuboCop's defaults unless they hold a config.
 pub fn bare_project(files: &[(&str, &str)]) -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempdir();
     fs::create_dir(tmp.path().join(".git")).unwrap();
     for (name, source) in files {
         let path = tmp.path().join(name);
@@ -68,8 +78,9 @@ pub fn project_with_lib() -> tempfile::TempDir {
 
 /// The rustocop binary with `--force-exclusion`: the config's excludes
 /// apply to the files a test names and to `--stdin`, as they do to a
-/// folder's files and as editors run RuboCop. Without it, rustocop lints a
-/// file that is named, excluded or not, as RuboCop does.
+/// folder's files and as editors run RuboCop, and of the files named only
+/// the Ruby files are linted. Without it, rustocop lints a file that is
+/// named, excluded or not and whatever its name, as RuboCop does.
 pub fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
     command.arg("--force-exclusion");
@@ -79,6 +90,16 @@ pub fn command() -> Command {
 /// Run rustocop in `root` with `args`, stdin inherited.
 pub fn run(root: &Path, args: &[&str]) -> Output {
     command().current_dir(root).args(args).output().unwrap()
+}
+
+/// [`run`] without `--force-exclusion`, which takes only the Ruby files
+/// named: a file such as `view.erb` or `Gemfile.lock` is linted when named.
+pub fn run_unforced(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 /// The number of text-format offenses `out` reports for `cop`.

@@ -119,9 +119,10 @@ When a `rustocop.toml` already exists, the run uses it and the baseline is
 added to it: a cop that has a table there is switched off or gets more
 `exclude` paths in that table, and any other cop gets a new table at the end
 of the file. Everything else in the file stays as it is, comments included.
-A run that reads a `.rubocop.yml` stops with an error instead: the
-`rustocop.toml` it would write takes the place of the `.rubocop.yml`, so
-[import](#importing-rubocopyml) the settings first.
+A run that reads a `.rubocop.yml`, also the one of a folder such as `spec/`,
+stops with an error instead: the `rustocop.toml` it would write takes the
+place of the `.rubocop.yml`, so [import](#importing-rubocopyml) the settings
+first.
 
 File errors, such as syntax errors, are listed and stay errors, because no
 config silences them. The option cannot be combined with `-a`, `-A`,

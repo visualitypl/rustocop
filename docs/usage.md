@@ -38,16 +38,31 @@ rustocop --import-rubocop-config   # write a rustocop.toml from .rubocop.yml
 
 Directories are searched for the files of RuboCop's default `AllCops: Include`:
 `.rb`, `.rake`, `.ru`, `.gemspec`, `.jbuilder` and the other Ruby extensions,
-`Gemfile`, `Rakefile` and the other Ruby file names, plus `Gemfile.lock` and
-`gems.locked`, or of the config's `AllCops: Include`. As RuboCop's does, the
-search skips hidden directories and hidden files other than `.irbrc`, `.pryrc`
-and `.simplecov`, and the config's excludes: by default RuboCop's,
-`node_modules/**/*`, `tmp/**/*`, `vendor/**/*` and `.git/**/*`, relative to
-the current directory. `.gitignore` plays no part, as in RuboCop. Other files,
-such as `bin/` scripts, are linted when named explicitly: `rustocop lib
-bin/setup`. A file named on the command line or given to `--stdin` is linted
-even when the config excludes it, unless `--force-exclusion` is given, as in
-RuboCop; a cop's own excludes always apply.
+`Gemfile`, `Rakefile` and the other Ruby file names, or of the config's
+`AllCops: Include`. The search skips the config's excludes: by default
+RuboCop's, `node_modules/**/*`, `tmp/**/*`, `vendor/**/*` and `.git/**/*`,
+relative to the current directory. A directory named runs with its own
+`.rubocop.yml` when it has one. Hidden files, and the files of hidden
+directories, are taken when `AllCops: Include` matches them: `**/.irbrc`
+matches `.irbrc`, and `**/*.rb` matches `lib/.a.rb` but not `.a.rb` or
+`.a/b.rb`. A hidden directory that is searched itself, such as `rustocop
+.config`, or `rustocop` run in one, yields every Ruby file in it, and of the
+excludes only those ending in `/**/*` apply. `.gitignore` plays no part. In
+all of this rustocop does as RuboCop does, but that it:
+
+- also searches for `Gemfile.lock` and `gems.locked`, which RuboCop lints only
+  when they are named;
+- does not enter a symlinked directory, which RuboCop follows;
+- skips a file without an extension, which RuboCop takes when its first line
+  is a Ruby shebang, such as `bin/setup`. Name it to lint it: `rustocop lib
+  bin/setup`.
+
+A file named on the command line or given to `--stdin` is linted even when the
+config excludes it. With `--force-exclusion`, a file named is linted only when
+it is a Ruby file, by the extensions and names of `AllCops: Include`, a Ruby
+shebang or a match of `AllCops: Include`, and the config of the current
+directory does not exclude it; `--stdin` is linted unless excluded. Both are
+as in RuboCop. A cop's own excludes always apply.
 
 ## Exit codes and severities
 

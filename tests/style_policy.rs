@@ -8,11 +8,33 @@ use std::{
 };
 
 fn cli(root: &std::path::Path, cwd: &str, args: &[&str], stdin: Option<&str>) -> Output {
-    run_cli(root, cwd, args, stdin, false)
+    run_cli(
+        crate::support::cli::command(),
+        root,
+        cwd,
+        args,
+        stdin,
+        false,
+    )
+}
+
+/// [`cli`] without `--force-exclusion`, which takes only the Ruby files
+/// named, as in RuboCop: a file such as `testCase` is linted when named only
+/// without it.
+fn unforced(root: &std::path::Path, args: &[&str]) -> Output {
+    let command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+    run_cli(command, root, "", args, None, false)
 }
 
 fn rejecting_stdin(root: &std::path::Path, args: &[&str], source: &str) -> Output {
-    let output = run_cli(root, "", args, Some(source), true);
+    let output = run_cli(
+        crate::support::cli::command(),
+        root,
+        "",
+        args,
+        Some(source),
+        true,
+    );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     // Usage, selector and config rejections all print one `error:` diagnostic.
@@ -28,13 +50,13 @@ fn rejecting_stdin(root: &std::path::Path, args: &[&str], source: &str) -> Outpu
 }
 
 fn run_cli(
+    mut command: Command,
     root: &std::path::Path,
     cwd: &str,
     args: &[&str],
     stdin: Option<&str>,
     expect_early_error: bool,
 ) -> Output {
-    let mut command = crate::support::cli::command();
     command.current_dir(root.join(cwd)).args(args);
     if let Some(source) = stdin {
         let mut child = command
@@ -1758,7 +1780,7 @@ fn ns10_supplied_symlink_names_not_targets_and_permission_bits_are_not_shebangs(
     ] {
         fs::write(path, source).unwrap();
         let before = fs::metadata(path).unwrap();
-        let run = cli(dir.path(), "", &["--only", FILE_NAME, "--fix", input], None);
+        let run = unforced(dir.path(), &["--only", FILE_NAME, "--fix", input]);
         assert_eq!(
             run.status.code(),
             Some(i32::from(flagged)),
@@ -3247,7 +3269,7 @@ fn assert_ns02_calls_preserve_bytes_and_mtime(calls: &[serde_json::Value]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, source).unwrap();
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-        let run = cli(dir.path(), "", &["--only", cop, "--fix", display], None);
+        let run = unforced(dir.path(), &["--only", cop, "--fix", display]);
         let expected = call["positions"].as_array().unwrap();
         assert_eq!(
             run.status.code(),

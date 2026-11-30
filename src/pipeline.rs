@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
 use crate::{
-    config::ResolvedConfig,
+    config::{FolderConfigs, ResolvedConfig},
     cops::{Registry, run_cops_with_corrections, select_active},
     discovery::collect_files,
     isolation::{CaughtPanic, QuietPanics, catch},
@@ -71,6 +71,9 @@ pub struct RunReport {
     pub internal_errors: Vec<InternalError>,
     /// The warnings of the configs of folders that have their own.
     pub config_warnings: Vec<String>,
+    /// The `.rubocop.yml` of the folders that have their own, which the run
+    /// used besides its config.
+    pub folder_configs: Vec<PathBuf>,
 }
 
 /// Offenses for one file.
@@ -241,13 +244,11 @@ pub fn run(
     let active = CopSelection::new(registry, config, &options.only, &options.except);
 
     let cwd = config.cwd()?;
-    let selection = crate::discovery::Selection {
-        root: &config.root,
-        cwd: &cwd,
-        excludes: &config.global_excludes,
-        include: config.include.as_ref(),
-        force_exclusion: options.force_exclusion,
-    };
+    let selection = crate::discovery::Selection::of(config, &cwd, options.force_exclusion);
+    // RuboCop's `ConfigStore`: a folder walked, and a file, run with the
+    // `.rubocop.yml` of their folder, the nearest one, when that is not the
+    // run's.
+    let mut folders = FolderConfigs::new(config, registry, &cwd);
     let targets: Vec<(PathBuf, PathBuf, Option<Vec<u8>>)> = if let Some(stdin_path) = &options.stdin
     {
         let mut bytes = Vec::new();
@@ -261,7 +262,7 @@ pub fn run(
             vec![(stdin_path.clone(), display_path, Some(bytes))]
         }
     } else {
-        collect_files(paths, &selection)?
+        collect_files(paths, &selection, &mut folders)?
             .into_iter()
             .map(|read_path| {
                 let display_path = crate::discovery::display_path(&read_path, &config.root);
@@ -270,38 +271,12 @@ pub fn run(
             .collect()
     };
 
-    // RuboCop's `ConfigStore#for_file`: a file runs with the `.rubocop.yml`
-    // of its folder, the nearest one, when that is not the run's.
-    let mut folder_configs: Vec<ResolvedConfig> = Vec::new();
-    let mut config_of: Vec<Option<usize>> = vec![None; targets.len()];
-    if config.per_folder {
-        let mut by_dir: HashMap<PathBuf, Option<usize>> = HashMap::new();
-        let mut by_file: HashMap<PathBuf, usize> = HashMap::new();
-        for (index, (path, _, _)) in targets.iter().enumerate() {
-            let dir = path.parent().unwrap_or(path).to_path_buf();
-            let slot = match by_dir.get(&dir) {
-                Some(slot) => *slot,
-                None => {
-                    let slot = match config.folder_config_file(path, &cwd) {
-                        None => None,
-                        Some(file) => Some(match by_file.get(&file) {
-                            Some(&slot) => slot,
-                            None => {
-                                let folder =
-                                    ResolvedConfig::from_rubocop(&file, &cwd, registry, true)?;
-                                folder_configs.push(folder);
-                                by_file.insert(file, folder_configs.len() - 1);
-                                folder_configs.len() - 1
-                            }
-                        }),
-                    };
-                    by_dir.insert(dir, slot);
-                    slot
-                }
-            };
-            config_of[index] = slot;
-        }
-    }
+    let config_of = targets
+        .iter()
+        .map(|(path, _, _)| folders.slot_of_file(path))
+        .collect::<Result<Vec<_>>>()?;
+    let (folder_files, folder_configs): (Vec<PathBuf>, Vec<ResolvedConfig>) =
+        folders.into_configs().into_iter().unzip();
     let selections: Vec<CopSelection<'_>> = folder_configs
         .iter()
         .map(|folder| CopSelection::new(registry, folder, &options.only, &options.except))
@@ -429,6 +404,7 @@ pub fn run(
         errors,
         internal_errors,
         config_warnings,
+        folder_configs: folder_files,
     })
 }
 

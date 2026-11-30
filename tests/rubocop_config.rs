@@ -411,3 +411,120 @@ fn write_baseline_leaves_a_rubocop_yml_alone() {
     );
     assert!(!dir.path().join("rustocop.toml").exists());
 }
+
+#[test]
+fn a_folder_named_is_walked_with_its_own_config() {
+    let dir = bare_project(&[
+        (".rubocop.yml", ""),
+        (
+            "sub/.rubocop.yml",
+            "inherit_from: ../.rubocop.yml\nAllCops:\n  Exclude:\n    - 'gen/**/*'\n    - skip.rb\n",
+        ),
+        ("sub/gen/a.rb", SOURCE),
+        ("sub/skip.rb", SOURCE),
+        ("sub/b.rb", SOURCE),
+    ]);
+    let out = lint(dir.path(), &["sub"], None);
+    assert_eq!(reported(&out, "Lint/Debugger"), ["sub/b.rb"], "{out:?}");
+    // The current directory's config takes all three, and a file named is
+    // checked against it, also with `--force-exclusion`.
+    assert_eq!(
+        reported(&lint(dir.path(), &[], None), "Lint/Debugger"),
+        ["sub/b.rb", "sub/gen/a.rb", "sub/skip.rb"]
+    );
+    let named = ["--force-exclusion", "sub", "sub/skip.rb"];
+    assert_eq!(
+        reported(&lint(dir.path(), &named, None), "Lint/Debugger"),
+        ["sub/b.rb", "sub/skip.rb"]
+    );
+}
+
+#[test]
+fn force_exclusion_keeps_only_the_ruby_files_named() {
+    let dir = bare_project(&[
+        ("a.rb", SOURCE),
+        ("notes.txt", SOURCE),
+        ("AppFastfile", SOURCE),
+        ("script", "#!/usr/bin/env ruby\nbinding.pry\n"),
+        ("shell", "#!/bin/sh\nbinding.pry\n"),
+    ]);
+    let named = ["a.rb", "notes.txt", "AppFastfile", "script", "shell"];
+    assert_eq!(
+        reported(&lint(dir.path(), &named, None), "Lint/Debugger"),
+        ["AppFastfile", "a.rb", "notes.txt", "script", "shell"]
+    );
+    let forced: Vec<&str> = std::iter::once("--force-exclusion").chain(named).collect();
+    assert_eq!(
+        reported(&lint(dir.path(), &forced, None), "Lint/Debugger"),
+        ["AppFastfile", "a.rb", "script"]
+    );
+    // What `--stdin` reads is a Ruby file whatever its name.
+    let stdin = ["--force-exclusion", "--stdin", "notes.txt"];
+    assert_eq!(
+        count(&lint(dir.path(), &stdin, Some(SOURCE)), "Lint/Debugger"),
+        1
+    );
+}
+
+#[test]
+fn a_hidden_folder_yields_its_ruby_files_whatever_the_excludes() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "AllCops:\n  Exclude:\n    - .hid/skip.rb\n    - '.hid/gen/**/*'\n",
+        ),
+        (".hid/skip.rb", SOURCE),
+        (".hid/ok.rb", SOURCE),
+        (".hid/.deep/x.rb", SOURCE),
+        (".hid/gen/a.rb", SOURCE),
+        (".hid/notes.txt", SOURCE),
+    ]);
+    let out = lint(dir.path(), &[".hid"], None);
+    assert_eq!(
+        reported(&out, "Lint/Debugger"),
+        [".hid/.deep/x.rb", ".hid/ok.rb", ".hid/skip.rb"],
+        "{out:?}"
+    );
+    // So is `.` when the current directory is hidden.
+    let out = lint(&dir.path().join(".hid"), &[], None);
+    assert_eq!(count(&out, "Lint/Debugger"), 3, "{out:?}");
+}
+
+#[test]
+fn an_include_of_the_config_takes_files_in_hidden_folders() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "AllCops:\n  Include:\n    - 'lib/{.a,b}/*.rb'\n",
+        ),
+        ("lib/.a/x.rb", SOURCE),
+        ("lib/b/y.rb", SOURCE),
+        ("lib/c.rb", SOURCE),
+    ]);
+    let out = lint(dir.path(), &[], None);
+    assert_eq!(
+        reported(&out, "Lint/Debugger"),
+        ["lib/.a/x.rb", "lib/b/y.rb"],
+        "{out:?}"
+    );
+}
+
+#[test]
+fn write_baseline_stops_when_a_folder_has_its_own_rubocop_yml() {
+    let dir = bare_project(&[
+        ("a.rb", SOURCE),
+        ("sub/.rubocop.yml", "Lint/Debugger:\n  Enabled: false\n"),
+        ("sub/b.rb", SOURCE),
+    ]);
+    let out = lint(dir.path(), &["--write-baseline"], None);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(stderr(&out).contains("sub/.rubocop.yml"), "{out:?}");
+    assert!(!dir.path().join("rustocop.toml").exists());
+}
+
+#[test]
+fn a_file_named_under_two_spellings_is_one_target() {
+    let dir = bare_project(&[("lib/a.rb", SOURCE)]);
+    let out = lint(dir.path(), &["lib/a.rb", "lib/../lib/a.rb"], None);
+    assert_eq!(reported(&out, "Lint/Debugger"), ["lib/a.rb"], "{out:?}");
+}

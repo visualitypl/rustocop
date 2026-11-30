@@ -1,16 +1,22 @@
 //! Target-file discovery, as RuboCop's `TargetFinder` finds files.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::BufRead as _,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 use anyhow::{Result, bail};
 use ignore::WalkBuilder;
 
 use crate::config::{
+    FolderConfigs, ResolvedConfig,
     path_match::{expand_path, fnmatch},
     patterns::{FilePath, Pattern, Patterns},
 };
 
-/// What decides the files of a run.
+/// What decides the files of a run, by the config of a folder: the current
+/// directory's for the files named, or the walked folder's.
 pub struct Selection<'a> {
     /// The folder of the config, which shown paths are relative to.
     pub root: &'a Path,
@@ -20,11 +26,23 @@ pub struct Selection<'a> {
     pub excludes: &'a Patterns,
     /// RuboCop's `AllCops: Include`, when a `.rubocop.yml` changes it.
     pub include: Option<&'a Patterns>,
-    /// `--force-exclusion`: the excludes apply to the files named too.
+    /// `--force-exclusion`: the excludes apply to the files named too, and
+    /// only Ruby files are taken of them.
     pub force_exclusion: bool,
 }
 
-impl Selection<'_> {
+impl<'a> Selection<'a> {
+    /// The selection of `config`.
+    pub fn of(config: &'a ResolvedConfig, cwd: &'a Path, force_exclusion: bool) -> Self {
+        Selection {
+            root: &config.root,
+            cwd,
+            excludes: &config.global_excludes,
+            include: config.include.as_ref(),
+            force_exclusion,
+        }
+    }
+
     /// `path` as patterns see it.
     fn file(&self, path: &Path) -> FilePath {
         FilePath::new(path, &display_path(path, self.root), self.root, self.cwd)
@@ -34,93 +52,248 @@ impl Selection<'_> {
     pub fn excluded(&self, path: &Path) -> bool {
         self.excludes.excludes_file(&self.file(path), self.cwd)
     }
+
+    /// RuboCop's `Config#file_to_include?`.
+    fn included(&self, path: &Path) -> bool {
+        match self.include {
+            Some(include) => include.includes_file(&self.file(path), self.cwd),
+            // Of the default patterns, `**/*.rb`, `**/Gemfile` and so on,
+            // only those whose last part matches the name can match.
+            None => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                (name.ends_with("Fastfile")
+                    || RUBY_FILE_NAMES.contains(&&*name)
+                    || name
+                        .rsplit_once('.')
+                        .is_some_and(|(_, ext)| RUBY_EXTENSIONS.contains(&ext)))
+                    && DEFAULT_INCLUDE.includes_file(&self.file(path), self.cwd)
+            }
+        }
+    }
+
+    /// RuboCop's `ruby_extension?` or `ruby_filename?`: whether the
+    /// extension or the name of `path` is one of a pattern of `AllCops:
+    /// Include` that has no other part, as `**/*.rb` or `**/Gemfile`.
+    fn ruby_name(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let extension = extname(&name);
+        let Some(include) = self.include else {
+            return RUBY_FILE_NAMES.contains(&&*name)
+                || extension
+                    .strip_prefix('.')
+                    .is_some_and(|ext| RUBY_EXTENSIONS.contains(&ext));
+        };
+        include.iter().any(|pattern| match pattern {
+            Pattern::Path(pattern) => match pattern.strip_prefix("**/*") {
+                Some(own) if own.starts_with('.') => own == extension,
+                _ => pattern.replacen("**/", "", 1) == name,
+            },
+            Pattern::Glob(_) | Pattern::Regexp(_) => false,
+        })
+    }
+
+    /// RuboCop's `included_file?`, which a file named must be with
+    /// `--force-exclusion`: a Ruby file (`ruby_file?`) or one that `AllCops:
+    /// Include` lists.
+    fn included_file(&self, path: &Path) -> bool {
+        self.ruby_name(path) || ruby_executable(path) || self.included(path)
+    }
 }
 
-/// Collect Ruby inputs and the two opaque gem lock filenames to inspect.
+/// RuboCop's default `AllCops: Include`.
+static DEFAULT_INCLUDE: LazyLock<Patterns> = LazyLock::new(|| {
+    let mut include = Patterns::default();
+    for ext in RUBY_EXTENSIONS {
+        include.push(Pattern::Path(format!("**/*.{ext}")));
+    }
+    for name in RUBY_FILE_NAMES {
+        include.push(Pattern::Path(format!("**/{name}")));
+    }
+    include.push(Pattern::Path("**/*Fastfile".to_owned()));
+    include
+});
+
+/// Ruby's `File.extname` of a file name: from its last dot, but for the
+/// dots it starts with, or empty.
+fn extname(name: &str) -> &str {
+    let name = name.trim_start_matches('.');
+    name.rfind('.').map_or("", |dot| &name[dot..])
+}
+
+/// RuboCop's `ruby_executable?` with its default `RubyInterpreters`: a file
+/// without an extension whose first line names `ruby`, `rake` or `jruby`
+/// after a `#!`. Ruby fails to match a line that is not UTF-8, and so it is
+/// not one.
+fn ruby_executable(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if !extname(&name).is_empty() {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut line = Vec::new();
+    if std::io::BufReader::new(file)
+        .read_until(b'\n', &mut line)
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(line) = std::str::from_utf8(&line) else {
+        return false;
+    };
+    line.find("#!").is_some_and(|start| {
+        let rest = &line[start..];
+        ["ruby", "rake", "jruby"]
+            .iter()
+            .any(|interpreter| rest.contains(interpreter))
+    })
+}
+
+/// Collect Ruby inputs and the two opaque gem lock filenames to inspect, as
+/// RuboCop's `TargetFinder#find` does.
 ///
 /// Explicit file paths are kept whatever their name or extension, and
-/// excluded ones too unless `--force-exclusion` is given, as in RuboCop.
-/// Directories are walked and yield the files of RuboCop's `AllCops: Include`
-/// (by default [`RUBY_EXTENSIONS`], [`RUBY_FILE_NAMES`] and `*Fastfile`),
-/// plus `Gemfile.lock` and `gems.locked`, that are not excluded. As in
-/// RuboCop's globs, hidden directories are skipped, and of the hidden files
-/// only `.irbrc`, `.pryrc` and `.simplecov` are kept. Other extensionless
-/// files such as `LICENSE` or `bin/` scripts are skipped. As in RuboCop,
-/// `.gitignore` plays no part, and a folder that an `Exclude` ending in
-/// `/**/*` covers is not entered.
-pub fn collect_files(paths: &[PathBuf], selection: &Selection) -> Result<Vec<PathBuf>> {
+/// excluded ones too, unless `--force-exclusion` is given: then only the
+/// Ruby files of them that the config of the current directory does not
+/// exclude. A directory is walked by its own config (see [`FolderConfigs`]):
+/// it yields the files of RuboCop's `AllCops: Include` (by default
+/// [`RUBY_EXTENSIONS`], [`RUBY_FILE_NAMES`] and `*Fastfile`), plus
+/// `Gemfile.lock` and `gems.locked`, that are not excluded. As in RuboCop's
+/// globs, hidden directories are skipped unless `AllCops: Include` is the
+/// config's own, and hidden files are kept only as the patterns match them.
+/// A hidden directory itself, by its expanded name, yields every Ruby file
+/// in it whatever the excludes. Other extensionless files such as `LICENSE`
+/// or `bin/` scripts are skipped. As in RuboCop, `.gitignore` plays no
+/// part, and a folder that an `Exclude` ending in `/**/*` covers is not
+/// entered.
+pub fn collect_files(
+    paths: &[PathBuf],
+    selection: &Selection,
+    folders: &mut FolderConfigs,
+) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for path in paths {
         if path.is_file() {
-            if !selection.force_exclusion || !selection.excluded(path) {
+            // RuboCop's `process_explicit_path` and `without_excluded`.
+            if !selection.force_exclusion
+                || (selection.included_file(path) && !selection.excluded(path))
+            {
                 out.push(path.clone());
             }
         } else if path.is_dir() {
-            // RuboCop's `hidden_dir?`: in a hidden directory that is named,
-            // every Ruby file counts, hidden or not.
-            let hidden_root = path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with('.'));
-            let walk_hidden = hidden_root || selection.include.is_some_and(possibly_include_hidden);
-            let pruned = pruned_folders(path, selection);
-            let cwd = selection.cwd.to_path_buf();
-            let walker = WalkBuilder::new(path)
-                .standard_filters(false)
-                .filter_entry(move |entry| {
-                    if entry.depth() == 0 || !entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                        return true;
-                    }
-                    if !walk_hidden && entry.file_name().to_string_lossy().starts_with('.') {
-                        return false;
-                    }
-                    let dir = format!("{}/", expand_path(&entry.path().to_string_lossy(), &cwd));
-                    !pruned.iter().any(|pattern| fnmatch(pattern, &dir, true))
-                })
-                .build();
-            for entry in walker.flatten() {
-                if entry.file_type().is_some_and(|ft| ft.is_file())
-                    && is_supported_input(entry.path(), path, hidden_root, selection)
-                    && !selection.excluded(entry.path())
-                {
-                    out.push(entry.path().to_path_buf());
-                }
-            }
+            walk(path, selection, folders, &mut out)?;
         } else {
             bail!("path `{}` does not exist", path.display());
         }
     }
-    out.sort();
     // One file reached under two spellings (`./a.rb` from walking `.`, and
-    // `a.rb` given) is one target, as RuboCop's expanded paths are. Symlinks
-    // are not resolved, so a link stays a separate target there too.
-    let mut seen = std::collections::HashSet::new();
-    out.retain(|path| seen.insert(std::path::absolute(path).unwrap_or_else(|_| path.clone())));
+    // `a.rb` or `lib/../a.rb` given) is one target, as RuboCop's expanded
+    // paths are; the spelling with the fewest parts stays. Symlinks are not
+    // resolved, so a link stays a separate target there too.
+    let mut keyed: Vec<(PathBuf, PathBuf)> = out
+        .into_iter()
+        .map(|path| {
+            let key = match path.to_str() {
+                Some(text) => PathBuf::from(expand_path(text, selection.cwd)),
+                None => std::path::absolute(&path).unwrap_or_else(|_| path.clone()),
+            };
+            (key, path)
+        })
+        .collect();
+    keyed.sort_by(|(a_key, a), (b_key, b)| {
+        (a_key, a.components().count(), a).cmp(&(b_key, b.components().count(), b))
+    });
+    keyed.dedup_by(|later, kept| later.0 == kept.0);
+    let mut out: Vec<PathBuf> = keyed.into_iter().map(|(_, path)| path).collect();
+    out.sort();
     Ok(out)
 }
 
-/// RuboCop's `combined_exclude_glob_patterns`: the `Exclude` patterns ending
-/// in `/**/*` inside the walked folder, which a folder there matches whole.
-fn pruned_folders(dir: &Path, selection: &Selection) -> Vec<String> {
-    let base = format!("{}/", expand_path(&dir.to_string_lossy(), selection.cwd));
-    selection
-        .excludes
-        .iter()
-        .filter_map(|pattern| match pattern {
-            Pattern::Path(path) if path.ends_with("/**/*") && path.starts_with(&base) => {
-                Some(path.clone())
+/// RuboCop's `target_files_in_dir`: the files to inspect in the folder
+/// `dir`, by its config, and by the Ruby names of `selection`, the config of
+/// the current directory.
+fn walk(
+    dir: &Path,
+    selection: &Selection,
+    folders: &mut FolderConfigs,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let base_dir = PathBuf::from(expand_path(&dir.to_string_lossy(), selection.cwd));
+    // RuboCop's `hidden_dir?`, by the folder's expanded name: `.` is one
+    // when the current directory is.
+    let hidden_root = base_dir
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+    let slot = folders.slot(&base_dir)?;
+    let base = Selection::of(folders.get(slot), selection.cwd, selection.force_exclusion);
+    // RuboCop's glob walks hidden folders too, but only the patterns of an
+    // `AllCops: Include` of the config's own can take a file in one.
+    let walk_hidden = hidden_root || base.include.is_some();
+    let pruned = pruned_folders(&base_dir, &base);
+    let cwd = selection.cwd.to_path_buf();
+    let walker = WalkBuilder::new(dir)
+        .standard_filters(false)
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 || !entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                return true;
             }
-            _ => None,
+            if !walk_hidden && entry.file_name().to_string_lossy().starts_with('.') {
+                return false;
+            }
+            let dir = format!("{}/", expand_path(&entry.path().to_string_lossy(), &cwd));
+            !pruned.iter().any(|pattern| fnmatch(pattern, &dir, true))
         })
-        .collect()
+        .build();
+    for entry in walker.flatten() {
+        let path = entry.path();
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let take = if hidden_root {
+            // In a hidden folder, every Ruby file, whatever the excludes.
+            is_filename_only(path) || selection.ruby_name(path)
+        } else {
+            to_inspect(path, dir, &base, selection)
+        };
+        if take {
+            out.push(path.to_path_buf());
+        }
+    }
+    Ok(())
 }
 
-/// RuboCop's `possibly_include_hidden?` for `AllCops: Include`.
-fn possibly_include_hidden(include: &Patterns) -> bool {
-    include.iter().any(|pattern| match pattern {
-        Pattern::Regexp(_) => true,
-        Pattern::Path(path) => path.starts_with('.') || path.contains("/."),
-        Pattern::Glob(_) => false,
-    })
+/// RuboCop's `to_inspect?` for `path`, found in the walk of `dir`: not
+/// excluded by the folder's config, `base`, and a Ruby file by the names of
+/// the current directory's, `selection`, unless hidden in the folder, or
+/// else included by the folder's config.
+fn to_inspect(path: &Path, dir: &Path, base: &Selection, selection: &Selection) -> bool {
+    // The names first: most files of a folder are not Ruby files.
+    let relative = path.strip_prefix(dir).unwrap_or(path).to_string_lossy();
+    let hidden = relative.starts_with('.') || relative.contains("/.");
+    ((!hidden && (is_filename_only(path) || selection.ruby_name(path))) || base.included(path))
+        && !base.excluded(path)
+}
+
+/// RuboCop's `combined_exclude_glob_patterns`: the `Exclude` patterns ending
+/// in `/**/*` inside the walked folder `base_dir`, an expanded path, which a
+/// folder there matches whole. The `exclude` globs of a `rustocop.toml`
+/// count too, made absolute.
+fn pruned_folders(base_dir: &Path, base: &Selection) -> Vec<String> {
+    let prefix = format!("{}/", base_dir.to_string_lossy());
+    base.excludes
+        .iter()
+        .filter_map(|pattern| match pattern {
+            Pattern::Path(path) => Some(path.clone()),
+            Pattern::Glob(glob) => {
+                let glob = glob.glob().glob();
+                let path = format!("{}/{glob}", base.root.to_string_lossy());
+                Some(expand_path(&path, base.cwd))
+            }
+            Pattern::Regexp(_) => None,
+        })
+        .filter(|path| path.ends_with("/**/*") && path.starts_with(&prefix))
+        .collect()
 }
 
 /// Closed, case-sensitive supplied gem lock names. These are never Ruby source,
@@ -184,67 +357,6 @@ pub const RUBY_FILE_NAMES: &[&str] = &[
     "Thorfile",
     "Vagrantfile",
 ];
-
-/// Whether a file found in the walk of `base` is an input: RuboCop's
-/// `ruby_file?` by extension or name, or else a match of the `Include`
-/// globs, which match no hidden file but the listed ones (and `*Fastfile`).
-/// In a hidden directory that is named, `ruby_file?` alone.
-fn is_supported_input(path: &Path, base: &Path, hidden_root: bool, selection: &Selection) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    if let Some(include) = selection.include {
-        return is_filename_only(path)
-            || included(path, name, base, hidden_root, include, selection);
-    }
-    let ruby_file = RUBY_FILE_NAMES.contains(&name)
-        || path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| RUBY_EXTENSIONS.contains(&ext));
-    if hidden_root {
-        return is_filename_only(path) || ruby_file;
-    }
-    if name.starts_with('.') {
-        return RUBY_FILE_NAMES.contains(&name);
-    }
-    is_filename_only(path) || ruby_file || name.ends_with("Fastfile")
-}
-
-/// RuboCop's `to_inspect?` with an `AllCops: Include` of a `.rubocop.yml`:
-/// a Ruby file by the extensions and names it lists (`ruby_file?`), unless
-/// hidden in the walked folder, or else a match of the list.
-fn included(
-    path: &Path,
-    name: &str,
-    base: &Path,
-    hidden_root: bool,
-    include: &Patterns,
-    selection: &Selection,
-) -> bool {
-    // Ruby's `File.extname`, which a dotfile without another dot lacks.
-    let extension = Path::new(name)
-        .extension()
-        .filter(|_| !name.starts_with('.') || name[1..].contains('.'))
-        .map(|ext| ext.to_string_lossy().into_owned());
-    let ruby_file = include.iter().any(|pattern| match pattern {
-        Pattern::Path(pattern) => match pattern.strip_prefix("**/*.") {
-            Some(ext) => extension.as_deref() == Some(ext),
-            None => pattern.replacen("**/", "", 1) == name,
-        },
-        _ => false,
-    });
-    if hidden_root {
-        return ruby_file;
-    }
-    let relative = path.strip_prefix(base).unwrap_or(path).to_string_lossy();
-    let relative = relative.trim_start_matches("./");
-    let hidden = relative.starts_with('.') || relative.contains("/.");
-    if !hidden && ruby_file {
-        return true;
-    }
-    include.includes_file(&selection.file(path), selection.cwd)
-}
 
 /// The path to report for a file: relative to the config root when possible,
 /// without a leading `./`. Only the display name changes, not the disk path;
@@ -319,7 +431,7 @@ fn directory_identity(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::compile_globs;
+    use crate::{config::compile_globs, cops::Registry};
 
     /// A selection with `root` as the config's folder and the current
     /// directory.
@@ -333,9 +445,23 @@ mod tests {
         }
     }
 
+    /// [`collect_files`] for a run whose config is the one of `selection`.
+    fn collect(paths: &[PathBuf], selection: &Selection) -> Result<Vec<PathBuf>> {
+        static REGISTRY: LazyLock<Registry> = LazyLock::new(Registry::new);
+        let config = ResolvedConfig {
+            root: selection.root.to_path_buf(),
+            cwd: selection.cwd.to_path_buf(),
+            global_excludes: selection.excludes.clone(),
+            include: selection.include.cloned(),
+            ..ResolvedConfig::default()
+        };
+        let mut folders = FolderConfigs::new(&config, &REGISTRY, selection.cwd);
+        collect_files(paths, selection, &mut folders)
+    }
+
     fn setup(tree: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
         // Not the default `.tmp` prefix: a hidden directory is walked as
-        // RuboCop walks one (see `is_supported_input`).
+        // RuboCop walks one (see `walk`).
         let tmp = tempfile::Builder::new().prefix("tree").tempdir().unwrap();
         for (path, contents) in tree {
             let full = tmp.path().join(path);
@@ -455,7 +581,7 @@ mod tests {
         let excludes = compile_globs(&["lib/a.rb".to_string()], "test").unwrap();
         for path in ["alias/lib/a.rb", "alias", "parent_alias/project/lib"] {
             let supplied = base.join(path);
-            let files = collect_files(
+            let files = collect(
                 std::slice::from_ref(&supplied),
                 &selection(&root, &Patterns::default()),
             )
@@ -464,11 +590,11 @@ mod tests {
             let excludes = Patterns::globs(excludes.clone());
             let mut forced = selection(&root, &excludes);
             forced.force_exclusion = true;
-            let files = collect_files(std::slice::from_ref(&supplied), &forced).unwrap();
+            let files = collect(std::slice::from_ref(&supplied), &forced).unwrap();
             assert!(files.is_empty(), "{path}: {files:?}");
             // A file named is linted, excluded or not, without
             // `--force-exclusion`; a folder's files are not.
-            let files = collect_files(&[supplied], &selection(&root, &excludes)).unwrap();
+            let files = collect(&[supplied], &selection(&root, &excludes)).unwrap();
             assert_eq!(
                 files.len(),
                 usize::from(path.ends_with(".rb")),
@@ -485,7 +611,7 @@ mod tests {
             ("app/assets/style.css", "body {}"),
             ("notes.txt", "not ruby"),
         ]);
-        let files = collect_files(
+        let files = collect(
             std::slice::from_ref(&root),
             &selection(&root, &Patterns::default()),
         )
@@ -509,7 +635,7 @@ mod tests {
             ("lib/irb/lc/help-message", "Usage: irb.rb [options]\n"),
             ("lib/gem.rb", "module Gem; end\n"),
         ]);
-        let files = collect_files(
+        let files = collect(
             std::slice::from_ref(&root),
             &selection(&root, &Patterns::default()),
         )
@@ -539,7 +665,7 @@ mod tests {
             ("lib/backup.rb.orig", "1"),
             ("lib/x.rb", "1"),
         ]);
-        let files = collect_files(
+        let files = collect(
             std::slice::from_ref(&root),
             &selection(&root, &Patterns::default()),
         )
@@ -566,7 +692,7 @@ mod tests {
     #[test]
     fn directory_walk_keeps_only_the_included_hidden_files() {
         let shown = |dir: &Path, root: &Path| {
-            collect_files(&[dir.to_path_buf()], &selection(root, &Patterns::default()))
+            collect(&[dir.to_path_buf()], &selection(root, &Patterns::default()))
                 .unwrap()
                 .iter()
                 .map(|p| display_path(p, root))
@@ -580,10 +706,19 @@ mod tests {
             (".config/x.rb", "1"),
             (".config/.irbrc", "1"),
             ("lib/x.rb", "1"),
+            ("lib/.bar.rb", "1"),
         ]);
+        // `**/*.rb` matches a hidden file in a folder that is not hidden,
+        // RuboCop's `hidden_file_in_not_hidden_dir?`.
         assert_files(
             &shown(&root, &root),
-            &[".irbrc", ".simplecov", "lib/.pryrc", "lib/x.rb"],
+            &[
+                ".irbrc",
+                ".simplecov",
+                "lib/.bar.rb",
+                "lib/.pryrc",
+                "lib/x.rb",
+            ],
         );
         // In a hidden directory that is named, every Ruby file counts.
         let (_tmp, root) = setup(&[
@@ -606,6 +741,25 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_directory_keeps_only_the_folder_excludes_of_a_rustocop_toml() {
+        let (_tmp, root) = setup(&[
+            (".hid/gen/a.rb", "1"),
+            (".hid/skip.rb", "1"),
+            (".hid/ok.rb", "1"),
+        ]);
+        let globs = [".hid/gen/**/*".to_string(), ".hid/skip.rb".to_string()];
+        let excludes = Patterns::globs(compile_globs(&globs, "test").unwrap());
+        let files = collect(&[root.join(".hid")], &selection(&root, &excludes)).unwrap();
+        assert_files(
+            &files
+                .iter()
+                .map(|p| display_path(p, &root))
+                .collect::<Vec<_>>(),
+            &[".hid/ok.rb", ".hid/skip.rb"],
+        );
+    }
+
+    #[test]
     fn directory_walk_includes_supplied_gem_inputs_only() {
         let (_tmp, root) = setup(&[
             ("Gemfile", "binding.pry"),
@@ -622,8 +776,7 @@ mod tests {
             ("vendor/Gemfile", "excluded"),
         ]);
         let excludes = crate::config::builtin_excludes(&root);
-        let files =
-            collect_files(std::slice::from_ref(&root), &selection(&root, &excludes)).unwrap();
+        let files = collect(std::slice::from_ref(&root), &selection(&root, &excludes)).unwrap();
         assert_files(
             &files
                 .iter()
@@ -651,8 +804,7 @@ mod tests {
         excludes.extend(Patterns::globs(
             compile_globs(&["vendor/**".to_string()], "test").unwrap(),
         ));
-        let files =
-            collect_files(std::slice::from_ref(&root), &selection(&root, &excludes)).unwrap();
+        let files = collect(std::slice::from_ref(&root), &selection(&root, &excludes)).unwrap();
         assert_files(
             &files
                 .iter()
@@ -666,7 +818,7 @@ mod tests {
     fn keeps_explicit_non_rb_files() {
         let (_tmp, root) = setup(&[("Rakefile", "task :default")]);
         let rakefile = root.join("Rakefile");
-        let files = collect_files(
+        let files = collect(
             std::slice::from_ref(&rakefile),
             &selection(&root, &Patterns::default()),
         )
@@ -682,7 +834,7 @@ mod tests {
         ]);
         let rake = root.join("lib/tasks/build.rake");
         let gemspec = root.join("gem.gemspec");
-        let files = collect_files(
+        let files = collect(
             &[rake.clone(), gemspec.clone()],
             &selection(&root, &Patterns::default()),
         )
@@ -698,7 +850,7 @@ mod tests {
             ("lib/x.rb", "1"),
             ("lib/README", "docs"),
         ]);
-        let files = collect_files(
+        let files = collect(
             &[root.join("lib"), root.join("Rakefile")],
             &selection(&root, &Patterns::default()),
         )
@@ -715,16 +867,18 @@ mod tests {
     #[test]
     fn a_file_named_twice_is_collected_once() {
         let (_tmp, root) = setup(&[("lib/x.rb", "1")]);
-        let files = collect_files(
+        let files = collect(
             &[
                 root.join("."),
+                root.join("lib/../lib/x.rb"),
                 root.join("lib/x.rb"),
                 root.join("lib/./x.rb"),
             ],
             &selection(&root, &Patterns::default()),
         )
         .unwrap();
-        assert_eq!(files.len(), 1, "{files:?}");
+        // The spelling with the fewest parts stays.
+        assert_eq!(files, [root.join("lib/x.rb")]);
     }
 
     #[test]
@@ -732,16 +886,16 @@ mod tests {
         let (_tmp, root) = setup(&[("vendor/tasks/x.rake", "task :x")]);
         let excludes = crate::config::builtin_excludes(&root);
         let named = [root.join("vendor/tasks/x.rake")];
-        let files = collect_files(&named, &selection(&root, &excludes)).unwrap();
+        let files = collect(&named, &selection(&root, &excludes)).unwrap();
         assert_eq!(files.len(), 1, "{files:?}");
         let mut forced = selection(&root, &excludes);
         forced.force_exclusion = true;
-        assert!(collect_files(&named, &forced).unwrap().is_empty());
+        assert!(collect(&named, &forced).unwrap().is_empty());
     }
 
     #[test]
     fn errors_on_missing_path() {
-        let err = collect_files(
+        let err = collect(
             &[PathBuf::from("/no/such/path/here")],
             &selection(Path::new(""), &Patterns::default()),
         )

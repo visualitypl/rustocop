@@ -13,7 +13,7 @@
 //!   (`Cop::settings`), such as `max` for `Layout/LineLength`.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
 };
@@ -127,6 +127,83 @@ pub struct ResolvedConfig {
     /// named in `--only` as running. The pipeline's cop selection uses it.
     /// `None` when that changes nothing.
     pub hash_lookup_with_fetch_env_var: Option<Box<dyn Cop>>,
+}
+
+/// RuboCop's `ConfigStore`: the config of each folder of a run, the run's
+/// own unless the folder has a `.rubocop.yml` of its own (see
+/// [`ResolvedConfig::folder_config_file`]), each loaded once.
+pub struct FolderConfigs<'a> {
+    run: &'a ResolvedConfig,
+    registry: &'a Registry,
+    cwd: PathBuf,
+    /// The slot in `configs` of each folder asked about, by expanded path.
+    by_dir: HashMap<PathBuf, Option<usize>>,
+    /// The slot in `configs` of each `.rubocop.yml` loaded.
+    by_file: HashMap<PathBuf, usize>,
+    /// The configs of the folders that have their own, with their files.
+    configs: Vec<(PathBuf, ResolvedConfig)>,
+}
+
+impl<'a> FolderConfigs<'a> {
+    /// The folder configs of a run with the config `run` in `cwd`.
+    pub fn new(run: &'a ResolvedConfig, registry: &'a Registry, cwd: &Path) -> Self {
+        FolderConfigs {
+            run,
+            registry,
+            cwd: cwd.to_path_buf(),
+            by_dir: HashMap::new(),
+            by_file: HashMap::new(),
+            configs: Vec::new(),
+        }
+    }
+
+    /// RuboCop's `ConfigStore#for_dir`: the slot of the config that the
+    /// files of the folder `dir` run with, `None` for the run's.
+    pub fn slot(&mut self, dir: &Path) -> Result<Option<usize>> {
+        if !self.run.per_folder {
+            return Ok(None);
+        }
+        let dir = PathBuf::from(path_match::expand_path(&dir.to_string_lossy(), &self.cwd));
+        if let Some(&slot) = self.by_dir.get(&dir) {
+            return Ok(slot);
+        }
+        let slot = match self.run.folder_config_file(&dir, &self.cwd) {
+            None => None,
+            Some(file) => Some(match self.by_file.get(&file) {
+                Some(&slot) => slot,
+                None => {
+                    let config =
+                        ResolvedConfig::from_rubocop(&file, &self.cwd, self.registry, true)?;
+                    self.by_file.insert(file.clone(), self.configs.len());
+                    self.configs.push((file, config));
+                    self.configs.len() - 1
+                }
+            }),
+        };
+        self.by_dir.insert(dir, slot);
+        Ok(slot)
+    }
+
+    /// RuboCop's `ConfigStore#for_file`: the slot of the config that the
+    /// file `path` runs with, `None` for the run's.
+    pub fn slot_of_file(&mut self, path: &Path) -> Result<Option<usize>> {
+        if !self.run.per_folder {
+            return Ok(None);
+        }
+        let path = PathBuf::from(path_match::expand_path(&path.to_string_lossy(), &self.cwd));
+        self.slot(path.parent().unwrap_or(&path))
+    }
+
+    /// The config of `slot`.
+    pub fn get(&self, slot: Option<usize>) -> &ResolvedConfig {
+        slot.map_or(self.run, |slot| &self.configs[slot].1)
+    }
+
+    /// The configs of the folders that have their own, with the
+    /// `.rubocop.yml` each is read from, by slot.
+    pub fn into_configs(self) -> Vec<(PathBuf, ResolvedConfig)> {
+        self.configs
+    }
 }
 
 /// Where the Ruby version of a run comes from.
@@ -257,15 +334,14 @@ impl ResolvedConfig {
         self
     }
 
-    /// RuboCop's `ConfigStore#for_file`: the `.rubocop.yml` that the file
-    /// `path` runs with, when that is not this config's, for a config that
-    /// lets other folders have theirs.
-    pub fn folder_config_file(&self, path: &Path, cwd: &Path) -> Option<PathBuf> {
+    /// RuboCop's `ConfigStore#for_dir`: the `.rubocop.yml` that the files of
+    /// the folder `dir`, an expanded path, run with, when that is not this
+    /// config's, for a config that lets other folders have theirs.
+    pub fn folder_config_file(&self, dir: &Path, cwd: &Path) -> Option<PathBuf> {
         if !self.per_folder {
             return None;
         }
-        let absolute = PathBuf::from(path_match::expand_path(&path.to_string_lossy(), cwd));
-        let file = rubocop::find(absolute.parent()?, cwd);
+        let file = rubocop::find(dir, cwd);
         (file != self.rubocop_file).then_some(file).flatten()
     }
 

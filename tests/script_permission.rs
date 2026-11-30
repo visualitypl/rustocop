@@ -8,7 +8,7 @@ use std::{
     io::Write,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::Path,
-    process::{Output, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 const COP: &str = "Lint/ScriptPermission";
@@ -22,7 +22,23 @@ fn fixture(root: &Path, name: &str, source: &[u8], mode: u32) -> fs::Metadata {
 }
 
 fn cli(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
-    let mut child = crate::support::cli::command()
+    spawn(crate::support::cli::command(), root, args, stdin)
+}
+
+/// [`cli`] without `--force-exclusion`, which takes only the Ruby files
+/// named, as in RuboCop: a file without an extension whose first line is
+/// not a Ruby shebang is linted when named only without it.
+fn unforced(root: &Path, args: &[&str]) -> Output {
+    spawn(
+        Command::new(env!("CARGO_BIN_EXE_rustocop")),
+        root,
+        args,
+        None,
+    )
+}
+
+fn spawn(mut command: Command, root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
+    let mut child = command
         .current_dir(root)
         .args(args)
         .stdin(if stdin.is_some() {
@@ -182,7 +198,8 @@ fn executable_empty_noninitial_and_encoded_sources_obey_first_byte_gate() {
             (b"# ordinary\n#!/usr/bin/ruby\n", false),
             (b"\xef\xbb\xbf#!/usr/bin/ruby\n", false),
         ] {
-            // Explicit names have no Include/Exclude or extension restriction.
+            // Without `--force-exclusion`, names have no Include/Exclude or
+            // extension restriction.
             for name in ["script.rb", "script.jb", "bin-script"] {
                 let before = fixture(dir.path(), name, source, mode);
                 for fix in [false, true] {
@@ -191,7 +208,7 @@ fn executable_empty_noninitial_and_encoded_sources_obey_first_byte_gate() {
                         args.push("--fix");
                     }
                     assert_eq!(
-                        findings(&cli(dir.path(), &args, None)).len(),
+                        findings(&unforced(dir.path(), &args)).len(),
                         usize::from(expected && mode == 0o644),
                         "{name} {mode:o} {source:?}"
                     );

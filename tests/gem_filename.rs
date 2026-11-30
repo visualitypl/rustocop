@@ -15,7 +15,20 @@ use std::{
 };
 const COP: &str = "Bundler/GemFilename";
 fn cli(root: &Path, args: &[&str], bytes: Option<&[u8]>) -> Output {
-    let mut child = crate::support::cli::command()
+    spawn(crate::support::cli::command(), root, args, bytes)
+}
+/// [`cli`] without `--force-exclusion`, which takes only the Ruby files
+/// named, as in RuboCop: a lock file is linted when named only without it.
+fn unforced(root: &Path, args: &[&str], bytes: Option<&[u8]>) -> Output {
+    spawn(
+        Command::new(env!("CARGO_BIN_EXE_rustocop")),
+        root,
+        args,
+        bytes,
+    )
+}
+fn spawn(mut command: Command, root: &Path, args: &[&str], bytes: Option<&[u8]>) -> Output {
+    let mut child = command
         .current_dir(root)
         .args(args)
         .stdin(if bytes.is_some() {
@@ -372,7 +385,11 @@ fn disk_no_write_no_companion_lookup_or_rename_and_old_cop_correction() {
                 args.push("--fix");
             }
             let count = usize::from(name == "gems.rb" || name == "gems.locked");
-            check(&cli(d.path(), &args, None), i32::from(count != 0), count);
+            check(
+                &unforced(d.path(), &args, None),
+                i32::from(count != 0),
+                count,
+            );
             unchanged(&path, bytes, &old);
         }
     }
@@ -511,7 +528,7 @@ fn symlink_lexical_names_and_opaque_alias_veto_remain() {
     symlink("target.rb", d.path().join("gems.rb")).unwrap();
     symlink("target.rb", d.path().join("gems.locked")).unwrap();
     let old = fs::metadata(&target).unwrap();
-    let out = cli(
+    let out = unforced(
         d.path(),
         &[
             "--fix",

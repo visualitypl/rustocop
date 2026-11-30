@@ -10,7 +10,20 @@ use std::{
 };
 
 fn cli(root: &Path, args: &[&str], source: Option<&[u8]>) -> Output {
-    let mut child = crate::support::cli::command()
+    spawn(crate::support::cli::command(), root, args, source)
+}
+/// [`cli`] without `--force-exclusion`, which takes only the Ruby files
+/// named, as in RuboCop: a lock file is linted when named only without it.
+fn unforced(root: &Path, args: &[&str], source: Option<&[u8]>) -> Output {
+    spawn(
+        Command::new(env!("CARGO_BIN_EXE_rustocop")),
+        root,
+        args,
+        source,
+    )
+}
+fn spawn(mut command: Command, root: &Path, args: &[&str], source: Option<&[u8]>) -> Output {
+    let mut child = command
         .current_dir(root)
         .args(args)
         .stdin(if source.is_some() {
@@ -97,8 +110,11 @@ fn directory_discovery_keeps_ignore_hidden_config_root_and_explicit_file_policie
         );
     }
     for name in [".hidden/Gemfile", "other.lock", "lookalike/Gemfile.backup"] {
-        // Explicit files retain the existing extension/hidden/gitignore bypass.
-        status(&cli(d.path(), &["--only", "Lint/Debugger", name], None), 1);
+        // A file named is linted whatever its name, without `--force-exclusion`.
+        status(
+            &unforced(d.path(), &["--only", "Lint/Debugger", name], None),
+            1,
+        );
     }
     for name in ["vendor/Gemfile", "excluded/Gemfile"] {
         let out = cli(d.path(), &["--only", "Lint/Debugger", name], None);
@@ -133,7 +149,7 @@ fn opaque_locks_are_clean_except_filename_cop_with_exact_output_and_never_writte
                     if fix {
                         args.push("--fix");
                     }
-                    let out = cli(d.path(), &args, None);
+                    let out = unforced(d.path(), &args, None);
                     status(&out, 0);
                     let expected = match (format, fix) {
                         ("text", false) => "\n1 file inspected, no offenses detected\n",
@@ -192,7 +208,7 @@ fn ruby_gem_inputs_keep_fatal_syntax_encoding_resource_and_status_contracts() {
                 if fix {
                     args.push("--fix");
                 }
-                let out = cli(d.path(), &args, None);
+                let out = unforced(d.path(), &args, None);
                 status(&out, 2);
                 let text = String::from_utf8(out.stdout).unwrap();
                 assert!(text.contains(&format!("{name}: error:")), "{text}");
@@ -293,7 +309,7 @@ fn known_opaque_symlink_alias_vetoes_all_source_writes_but_keeps_ruby_findings()
     symlink("gems.rb", d.path().join("gems.locked")).unwrap();
     let old = fs::metadata(&path).unwrap();
     for order in [["gems.rb", "gems.locked"], ["gems.locked", "gems.rb"]] {
-        let out = cli(
+        let out = unforced(
             d.path(),
             &[
                 "--fix",
@@ -317,7 +333,7 @@ fn known_opaque_symlink_alias_vetoes_all_source_writes_but_keeps_ruby_findings()
         );
     }
     // Supplied names, not canonical targets, govern Ruby/opaque classification.
-    let out = cli(
+    let out = unforced(
         d.path(),
         &["--only", "Layout/SpaceAroundOperators", "gems.locked"],
         None,

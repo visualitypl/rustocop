@@ -1,6 +1,6 @@
 //! Real CLI/pipeline and authored native correction-safety controls.
 //! RuboCop examples: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
-use crate::support::cli::{project_with_lib, run};
+use crate::support::cli::{project_with_lib, run, run_unforced};
 use std::{
     fs,
     io::Write,
@@ -198,6 +198,12 @@ fn supplied_paths_stdin_provenance_and_stdin_fix_rejection() {
         let p = dir.path().join(path);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, ORDINARY).unwrap();
+        // `--force-exclusion` takes only the Ruby files named, as in RuboCop.
+        let run = if path == "view.erb" {
+            run_unforced
+        } else {
+            run
+        };
         let n = usize::from(!path.starts_with("vendor/") && path != "tmp/schema.rb");
         assert_eq!(count(&run(dir.path(), &["--only", COP, path])), n, "{path}");
         let mut child = crate::support::cli::command()

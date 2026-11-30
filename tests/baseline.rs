@@ -6,7 +6,7 @@ use std::{path::Path, process::Output};
 /// A scratch project holding `files`, with a `.git` entry so that config
 /// discovery stops there.
 pub(super) fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::support::cli::tempdir();
     std::fs::create_dir(tmp.path().join(".git")).unwrap();
     for (name, source) in files {
         let path = tmp.path().join(name);

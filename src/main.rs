@@ -169,6 +169,23 @@ fn write_baseline(
             file.display()
         );
     }
+    // With a rustocop.toml, the `.rubocop.yml` of a folder plays no part.
+    if !report.folder_configs.is_empty() {
+        let files: Vec<String> = report
+            .folder_configs
+            .iter()
+            .map(|file| {
+                rustocop::discovery::display_path(file, &config.root)
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        anyhow::bail!(
+            "--write-baseline writes a {}, with which rustocop would not read {}",
+            config::CONFIG_FILE_NAME,
+            files.join(", ")
+        );
+    }
     let path = &config.root.join(config::CONFIG_FILE_NAME);
     let existing = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),

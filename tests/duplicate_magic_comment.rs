@@ -1,6 +1,6 @@
 //! Actual CLI, source-only reference replay and authored native proofs.
 //! RuboCop examples: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
-use crate::support::cli::{project_with_lib, run};
+use crate::support::cli::{project_with_lib, run, run_unforced};
 use std::{
     fs,
     io::Write,
@@ -138,6 +138,12 @@ fn supplied_file_stdin_paths_built_in_exclusions_and_stdin_fix_rejection() {
         let p = dir.path().join(path);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, HELD).unwrap();
+        // `--force-exclusion` takes only the Ruby files named, as in RuboCop.
+        let run = if path == "view.erb" {
+            run_unforced
+        } else {
+            run
+        };
         let n = usize::from(!path.starts_with("vendor/") && path != "tmp/schema.rb");
         assert_eq!(count(&run(dir.path(), &["--only", COP, path])), n);
         let mut child = crate::support::cli::command()
