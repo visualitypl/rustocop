@@ -1,7 +1,7 @@
 //! A RuboCop config, `.rubocop.yml`, read as RuboCop 1.92 reads it: found
 //! as `ConfigFinder` finds it, loaded with its inheritance as
 //! `ConfigLoader.load_file` and `ConfigLoaderResolver` load it, and laid over
-//! RuboCop's defaults as `merge_with_default` lays it ([`resolve`]).
+//! RuboCop's defaults as `merge_with_default` lays it ([`resolve()`]).
 
 use std::{
     collections::HashMap,
