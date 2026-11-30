@@ -246,8 +246,12 @@ fn escaped(
     {
         return None;
     }
+    // A name that is all ASCII is a US-ASCII symbol, which `inspect` escapes
+    // byte by byte (`\x01`), as it does a binary one; other names are UTF-8
+    // (`\u0001`), which RuboCop makes of every file but a binary one.
     let content = if upper {
-        String::from_utf8(super::correction::escape_string(value, file)).ok()?
+        let bytewise = value.is_ascii() || file.match_pattern_binary();
+        String::from_utf8(super::correction::escape_string_as(value, file, bytewise)).ok()?
     } else {
         std::str::from_utf8(value).ok()?.to_owned()
     };
@@ -724,5 +728,24 @@ mod tests {
             "z = [:\"a\\#{b\", :c]\n",
             "z = %I[a\\#{b c]\n",
         );
+    }
+
+    #[test]
+    fn names_are_inspected_in_their_encoding() {
+        // An all-ASCII name is a US-ASCII symbol: `\x01`, not `\u0001`.
+        // With Prism, RuboCop's parser for Ruby 3.3 and later, a binary
+        // file's names are binary, even one a Unicode escape forces.
+        for (source, expected) in [
+            ("v=[:\"\\x01\", :a]\n", "v=%I[\\x01 a]\n"),
+            ("v=[:\"\\x7f\", :b]\n", "v=%I[\\x7F b]\n"),
+            ("v=[:\"a\\u0000\", :e]\n", "v=%I[a\\x00 e]\n"),
+            ("v=[:\"é\\x01\", :d]\n", "v=%I[é\\u0001 d]\n"),
+            (
+                "# encoding: binary\nx=[:\"\\u4e2d\",:two]\n",
+                "# encoding: binary\nx=%I[\\xE4\\xB8\\xAD two]\n",
+            ),
+        ] {
+            assert_correction(&SymbolArray::default(), source, expected);
+        }
     }
 }

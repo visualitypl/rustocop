@@ -203,4 +203,67 @@ RSpec.describe RuboCop::Cop::Style::SymbolArray, :config do
       RUBY
     end
   end
+
+  context 'with names in their encodings' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '[]', '%I' => '[]', '%w' => '[]', '%W' => '[]' } } }
+    end
+
+    it 'escapes an all-ASCII name as US-ASCII' do
+      expect_offense(<<~'RUBY')
+        v = [:"\x01", :a]
+            ^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = %I[\x01 a]
+      RUBY
+    end
+
+    it 'escapes DEL in an all-ASCII name as US-ASCII' do
+      expect_offense(<<~'RUBY')
+        v = [:"\x7f", :b]
+            ^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = %I[\x7F b]
+      RUBY
+    end
+
+    it 'escapes NUL from a Unicode escape as US-ASCII' do
+      expect_offense(<<~'RUBY')
+        v = [:"a\u0000", :e]
+            ^^^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = %I[a\x00 e]
+      RUBY
+    end
+
+    it 'escapes a control in a UTF-8 name as UTF-8' do
+      expect_offense(<<~'RUBY')
+        v = [:"é\x01", :d]
+            ^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = %I[é\u0001 d]
+      RUBY
+    end
+
+    it 'escapes a Unicode escape in a binary file byte by byte' do
+      expect_offense(<<~'RUBY')
+        # encoding: binary
+        x = [:"\u4e2d", :two]
+            ^^^^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        # encoding: binary
+        x = %I[\xE4\xB8\xAD two]
+      RUBY
+    end
+  end
 end

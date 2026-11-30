@@ -168,4 +168,36 @@ RSpec.describe RuboCop::Cop::Style::WordArray, :config do
       RUBY
     end
   end
+
+  context 'in a binary file' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '[]', '%I' => '[]', '%w' => '[]', '%W' => '[]' } } }
+    end
+
+    it 'escapes a word byte by byte' do
+      expect_offense(<<~'RUBY')
+        # encoding: binary
+        v = ["é", "a"]
+            ^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        # encoding: binary
+        v = %W[\xC3\xA9 a]
+      RUBY
+    end
+
+    it 'escapes a Unicode escape byte by byte' do
+      expect_offense(<<~'RUBY')
+        # encoding: binary
+        v = ["\u00e9", "b"]
+            ^^^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        # encoding: binary
+        v = %W[\xC3\xA9 b]
+      RUBY
+    end
+  end
 end

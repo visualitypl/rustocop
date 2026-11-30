@@ -103,8 +103,14 @@ pub(crate) fn to_string_literal(value: &[u8], file: &SourceFile) -> Option<Strin
 /// RuboCop's `Util#escape_string`: `inspect` without its quotes, with `"`
 /// unescaped.
 pub(crate) fn escape_string(value: &[u8], file: &SourceFile) -> Vec<u8> {
+    escape_string_as(value, file, file.match_pattern_binary())
+}
+
+/// `escape_string` of a value that is binary or US-ASCII (`bytewise`), as a
+/// symbol that is all ASCII is, or else UTF-8.
+pub(crate) fn escape_string_as(value: &[u8], file: &SourceFile, bytewise: bool) -> Vec<u8> {
     let mut inspected = Vec::new();
-    crate::cops::lint::duplicate_match_pattern::inspect_source(value, file, &mut inspected);
+    crate::cops::lint::duplicate_match_pattern::inspect_as(value, file, bytewise, &mut inspected);
     replace(&inspected[1..inspected.len() - 1], b"\\\"", b"\"")
 }
 

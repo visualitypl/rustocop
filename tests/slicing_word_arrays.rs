@@ -386,12 +386,17 @@ fn legacy_buffer_projection_binary_ascii_and_forced_utf8_profiles() {
             0,
         ),
         (b"# encoding: EUC-JP\n[\"\\xa4\\xa2\", 'two']\n", 0),
-        (b"# encoding: binary\n['\xc3\xa9', 'two']\n", 1),
         (b"# encoding: binary\n['\xe9', 'two']\n", 0),
         (b"# encoding: US-ASCII\n[\"\\u4e2d\",'two']\n", 1),
     ] {
         unchanged(d.path(), source, &["--only", WORD, "--fix", "a.rb"], count);
     }
+    // A binary file is not recoded: as upstream, its words are written as
+    // `inspect` escapes them.
+    assert_eq!(
+        fixed("# encoding: binary\n['é', 'two']\n", WORD),
+        "# encoding: binary\n%W[\\xC3\\xA9 two]\n"
+    );
     for encoding in [
         "US-ASCII",
         "binary",

@@ -182,9 +182,13 @@ impl Cop for WordArray {
         let (line, col) = file.line_col(loc.start_offset());
         let correction = if cx.corrections_requested() {
             replacement.and_then(|replacement| {
-                // No transcoding: non-UTF8 interiors/forced binary literals stay
-                // reported. Dynamic percent words retain all interpolation code.
+                // RuboCop corrects a file in another encoding after recoding
+                // all of it to UTF-8, which rustocop does not do: words that
+                // are not ASCII are left as they are there. A binary file is
+                // not recoded. Dynamic percent words retain all interpolation
+                // code.
                 if !file.is_utf8()
+                    && !file.match_pattern_binary()
                     && array.elements().iter().any(|n| {
                         n.as_string_node()
                             .is_some_and(|s| !s.unescaped().is_ascii())
@@ -756,8 +760,10 @@ mod tests {
                 let after = crate::corrections::apply(s.as_bytes(), &found)
                     .unwrap()
                     .bytes;
+                // As upstream, a binary file's words are written as `inspect`
+                // escapes them, so a Unicode escape's word becomes binary.
                 if magic.starts_with("# encoding") && values(&s).iter().any(|v| !v.0.is_ascii()) {
-                    assert_eq!(s.as_bytes(), after);
+                    assert!(after.ends_with(br"%W[\xE4\xB8\xAD two]"), "{s}");
                     continue;
                 }
                 assert_ne!(s.as_bytes(), after, "{s}");
@@ -1032,6 +1038,22 @@ mod tests {
             ("x = [\"\\u00e9\\n\", \"a\"]\n", "x = %W[é\\n a]\n"),
         ] {
             crate::cops::testing::assert_correction(&WordArray::default(), source, corrected);
+        }
+    }
+
+    #[test]
+    fn a_binary_file_is_corrected_as_inspect_escapes_its_words() {
+        for (source, expected) in [
+            (
+                "# encoding: binary\nv=[\"é\", \"a\"]\n",
+                "# encoding: binary\nv=%W[\\xC3\\xA9 a]\n",
+            ),
+            (
+                "# encoding: binary\nv=[\"\\u00e9\", \"b\"]\n",
+                "# encoding: binary\nv=%W[\\xC3\\xA9 b]\n",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&WordArray::default(), source, expected);
         }
     }
 }

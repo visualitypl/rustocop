@@ -126,13 +126,19 @@ fn normalized_newlines(source: &[u8]) -> Cow<'_, [u8]> {
 }
 
 pub(crate) fn inspect_source(source: &[u8], file: &SourceFile, out: &mut Vec<u8>) {
+    inspect_as(source, file, file.match_pattern_binary(), out);
+}
+
+/// `String#inspect` of a value that is binary or US-ASCII (`bytewise`:
+/// every byte outside printable ASCII is written `\xNN`), or else UTF-8.
+pub(crate) fn inspect_as(source: &[u8], file: &SourceFile, bytewise: bool, out: &mut Vec<u8>) {
     out.push(b'"');
     let mut i = 0;
     while i < source.len() {
         let b = source[i];
         // These are projected bytes, not bytes in the file's original encoding.
         // Binary buffers deliberately retain their byte-oriented inspection.
-        let width = if file.match_pattern_binary() {
+        let width = if bytewise {
             1
         } else {
             match b {
@@ -163,7 +169,7 @@ pub(crate) fn inspect_source(source: &[u8], file: &SourceFile, out: &mut Vec<u8>
                 b"\\#"
             }
             _ => {
-                if file.match_pattern_binary() && !(0x20..0x7f).contains(&b) {
+                if bytewise && !(0x20..0x7f).contains(&b) {
                     out.extend_from_slice(format!("\\x{b:02X}").as_bytes());
                 } else if let Some(code) = file.inspection_nonprint(character) {
                     let escaped = if code <= 0xffff {
