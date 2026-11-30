@@ -1,7 +1,7 @@
 # Performance
 
 Linting RuboCop's own source (revision `97f30c4`: 1,793 Ruby files, about
-390,000 lines) with the default cops:
+390,000 lines) with rustocop 1.0.0's cops (see Method):
 
 | Command                               | Mean ± σ        |
 | ------------------------------------- | --------------- |

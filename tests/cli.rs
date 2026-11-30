@@ -4261,34 +4261,27 @@ fn hash_lookup_method_leaves_env_to_a_fetch_env_var_that_runs() {
     // RuboCop asks `registry.enabled?`: the pending Style/FetchEnvVar runs
     // with `new_cops = "enable"`, its own `enabled = true`, or its name in
     // `--only`.
-    let lookups = |config: Option<&str>, only: &str| {
-        let mut files = vec![("a.rb", "x = ENV.fetch(key)\n")];
-        files.extend(config.map(|config| ("rustocop.toml", config)));
-        let dir = bare_project(&files);
-        let output = rustocop(dir.path(), &["--only", only, "a.rb"], "");
-        String::from_utf8_lossy(&output.stdout)
-            .matches("(Style/HashLookupMethod)")
-            .count()
-    };
-    let lookup = "Style/HashLookupMethod";
-    let both = "Style/HashLookupMethod,Style/FetchEnvVar";
-    assert_eq!(lookups(None, lookup), 1);
-    assert_eq!(lookups(None, both), 0);
-    assert_eq!(lookups(None, "Style/HashLookupMethod,Style"), 1);
-    assert_eq!(lookups(Some("new_cops = \"enable\"\n"), lookup), 0);
-    let own = "[cops.\"Style/FetchEnvVar\"]\nenabled = true\n";
-    assert_eq!(lookups(Some(own), lookup), 0);
-    // `--except` does not count; the config's say does.
     let run = |config: Option<&str>, args: &[&str], source: &str| {
         let mut files = vec![("a.rb", source)];
         files.extend(config.map(|config| ("rustocop.toml", config)));
         let dir = bare_project(&files);
-        let output = rustocop(dir.path(), &[args, &["a.rb"]].concat(), "");
-        String::from_utf8_lossy(&output.stdout)
-            .matches("(Style/HashLookupMethod)")
-            .count()
+        let out = crate::support::cli::run(dir.path(), &[args, &["a.rb"]].concat());
+        crate::support::cli::count(&out, "Style/HashLookupMethod")
     };
     let env = "x = ENV.fetch(key)\n";
+    let lookup = "Style/HashLookupMethod";
+    let both = "Style/HashLookupMethod,Style/FetchEnvVar";
+    assert_eq!(run(None, &["--only", lookup], env), 1);
+    assert_eq!(run(None, &["--only", both], env), 0);
+    assert_eq!(
+        run(None, &["--only", "Style/HashLookupMethod,Style"], env),
+        1
+    );
+    let new_cops = "new_cops = \"enable\"\n";
+    assert_eq!(run(Some(new_cops), &["--only", lookup], env), 0);
+    let own = "[cops.\"Style/FetchEnvVar\"]\nenabled = true\n";
+    assert_eq!(run(Some(own), &["--only", lookup], env), 0);
+    // `--except` does not count; the config's say does.
     let except = ["--only", both, "--except", "Style/FetchEnvVar"];
     assert_eq!(run(None, &except, env), 0);
     let off = "[cops.\"Style/FetchEnvVar\"]\nenabled = false\n";
@@ -4297,5 +4290,6 @@ fn hash_lookup_method_leaves_env_to_a_fetch_env_var_that_runs() {
     let enable = "# rubocop:enable Style/HashLookupMethod\nx = ENV.fetch(key)\n";
     assert_eq!(run(None, &[], enable), 1);
     assert_eq!(run(None, &["--only", "Style"], enable), 1);
+    assert_eq!(run(None, &["--only", "Style,Style/FetchEnvVar"], enable), 0);
     assert_eq!(run(None, &["--except", "Style/FetchEnvVar"], enable), 1);
 }
