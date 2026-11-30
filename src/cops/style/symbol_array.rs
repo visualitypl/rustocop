@@ -223,10 +223,12 @@ fn complex(array: &ArrayNode<'_>, file: &SourceFile) -> bool {
     }
     false
 }
+/// `PercentLiteralCorrector#fix_escaped_content`: the name, escaped as by
+/// `escape_string` (Ruby's `inspect`) when any symbol needs it, then its
+/// delimiters.
 fn escaped(
     n: &Node<'_>,
     file: &SourceFile,
-    percent: bool,
     upper: bool,
     (open, close): (u8, u8),
 ) -> Option<String> {
@@ -237,67 +239,61 @@ fn escaped(
         return None;
     }
     let text = std::str::from_utf8(s.unescaped()).ok()?;
-    if percent && text.is_empty() {
+    if text.is_empty() {
         return None;
     }
-    let (open, close) = (open as char, close as char);
-    // `substitute_escaped_delimiters`. The reference detector strips
-    // parenthesis pairs too: `([)` is simple there, but its square bracket is
-    // still syntax to a `%i[...]`. Only leave two different delimiters raw
-    // when every prefix is balanced and the final depth is zero. Otherwise
-    // escape ALL of them, including paired ones, so each word is
-    // independently safe inside the outer percent delimiter. The same
-    // delimiter twice is escaped twice, as upstream.
-    let escape_delimiters = percent
-        && (open == close
-            || text.chars().try_fold(0usize, |depth, c| match c {
-                c if c == open => Some(depth + 1),
-                c if c == close => depth.checked_sub(1),
-                _ => Some(depth),
-            }) != Some(0));
-    let mut out = String::new();
-    // A non-ASCII Unicode escape preserves the actual forced-UTF8 flag (an
-    // ASCII-only escape does not). Prefer one wherever it occurs in the name.
-    // Otherwise keep balanced delimiter pairs visible to the percent lexer:
-    // escaping just one side would unbalance it. All-delimiter names escape
-    // every side.
-    let utf8_marker = text.chars().position(|c| !c.is_ascii()).or_else(|| {
-        if percent {
-            text.chars().position(|c| c != open && c != close)
-        } else {
-            Some(0)
-        }
-    });
-    for (i, c) in text.chars().enumerate() {
-        // A Unicode escape forces the payload to UTF-8, not the source file.
-        // In a legacy envelope EVERY non-ASCII glyph must stay escaped; one
-        // marker alone would leak raw UTF-8 bytes into the native encoding.
-        if upper
-            && s.is_forced_utf8_encoding()
+    if !upper {
+        let content = text.chars().map(|c| (c, false)).collect();
+        return Some(super::word_array::substitute_escaped_delimiters(
+            content,
+            (open, close),
+        ));
+    }
+    let (open_char, close_char) = (open as char, close as char);
+    // rustocop's own Unicode escapes, which keep a forced UTF-8 symbol's
+    // encoding: one non-ASCII escape preserves the flag (an ASCII-only one
+    // does not), so prefer one wherever it occurs in the name. Otherwise
+    // keep balanced delimiter pairs visible to the percent lexer: escaping
+    // just one side would unbalance it. All-delimiter names escape every
+    // side. A Unicode escape forces the payload to UTF-8, not the source
+    // file: in a legacy envelope EVERY non-ASCII glyph must stay escaped.
+    let utf8_marker = text
+        .chars()
+        .position(|c| !c.is_ascii())
+        .or_else(|| text.chars().position(|c| c != open_char && c != close_char));
+    let marked = |i: usize, c: char| {
+        s.is_forced_utf8_encoding()
             && (utf8_marker == Some(i)
                 || utf8_marker.is_none()
                 || (!file.is_utf8() && !c.is_ascii()))
-        {
-            out.push_str(&format!("\\u{{{:x}}}", c as u32));
-            continue;
-        }
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\\' => out.push_str("\\\\"),
-            '"' if !percent => out.push_str("\\\""),
-            '#' if upper => out.push_str("\\#"),
-            ' ' if percent => out.push_str("\\ "),
-            c if escape_delimiters && (c == open || c == close) => {
-                out.push_str(if open == close { "\\\\" } else { "\\" });
-                out.push(c);
-            }
-            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
-            c => out.push(c),
+    };
+    // Everything else goes through `escape_string`, run by run.
+    let mut content = Vec::new();
+    let mut run = String::new();
+    let flush = |run: &mut String, content: &mut Vec<(char, bool)>| -> Option<()> {
+        let escaped = super::correction::escape_string(run.as_bytes(), file);
+        content.extend(
+            std::str::from_utf8(&escaped)
+                .ok()?
+                .chars()
+                .map(|c| (c, false)),
+        );
+        run.clear();
+        Some(())
+    };
+    for (i, c) in text.chars().enumerate() {
+        if marked(i, c) {
+            flush(&mut run, &mut content)?;
+            content.extend(format!("\\u{{{:x}}}", c as u32).chars().map(|c| (c, true)));
+        } else {
+            run.push(c);
         }
     }
-    Some(out)
+    flush(&mut run, &mut content)?;
+    Some(super::word_array::substitute_escaped_delimiters(
+        content,
+        (open, close),
+    ))
 }
 fn physical_lines(raw: &[u8], out: &mut String) {
     for line in raw.split_inclusive(|b| *b == b'\n') {
@@ -317,11 +313,11 @@ fn words(
 ) -> Option<String> {
     #[cfg(test)]
     WORD_BUILDS.set(WORD_BUILDS.get() + 1);
+    // `escape_words?`: a symbol whose `inspect` needs double quotes (or, for
+    // rustocop's Unicode escapes, a forced UTF-8 one).
     let upper = array.elements().iter().any(|n| {
         n.as_symbol_node().is_some_and(|s| {
-            s.is_forced_utf8_encoding()
-                || s.unescaped().iter().any(|b| b.is_ascii_control())
-                || std::str::from_utf8(s.unescaped()).is_ok_and(|s| s.chars().any(char::is_control))
+            s.is_forced_utf8_encoding() || super::correction::needs_escaping(s.unescaped(), file)
         })
     });
     let kind = if upper { "%I" } else { "%i" };
@@ -341,7 +337,7 @@ fn words(
         } else {
             out.push_str(&gap)
         }
-        out.push_str(&escaped(&n, file, true, upper, pair)?);
+        out.push_str(&escaped(&n, file, upper, pair)?);
         physical_lines(n.location().as_slice(), &mut out);
         cursor = n.location().end_offset();
     }
@@ -530,11 +526,12 @@ mod tests {
     }
     #[test]
     fn raw_unicode_controls_require_interpreted_percent_syntax() {
+        // As `inspect` writes them.
         for c in ['\u{85}', '\u{9f}'] {
             assert_correction(
                 &SymbolArray::default(),
                 &format!("[:\"{c}\",:two]"),
-                &format!("%I[\\u{{{:x}}} two]", c as u32),
+                &format!("%I[\\u{:04X} two]", c as u32),
             );
         }
     }
@@ -544,7 +541,6 @@ mod tests {
             ("([)", r"(\[)"),
             ("(])", r"(\])"),
             ("([[)", r"(\[\[)"),
-            ("(][)", r"(\]\[)"),
             ("([x)", r"(\[x)"),
             ("([[])", r"(\[\[\])"),
             ("([])([)", r"(\[\])(\[)"),
@@ -557,6 +553,12 @@ mod tests {
             assert_correction(&SymbolArray::default(), &source, &expected);
             assert!(offenses(&expected).is_empty(), "{expected}");
         }
+        // As many of each: none is escaped, as upstream, though the edit
+        // does not parse.
+        let source = "[:\"(][)\",:two]";
+        let found = correction_offenses(&SymbolArray::default(), source);
+        let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
+        assert_eq!(applied.bytes, b"%i[(][) two]");
     }
     #[test]
     fn forced_utf8_marker_preserves_balanced_percent_delimiters() {
@@ -697,5 +699,47 @@ mod tests {
         ] {
             assert_correction(&cop, source, corrected);
         }
+    }
+
+    #[test]
+    fn delimiters_are_escaped_as_upstream_even_where_that_changes_the_code() {
+        let with = |entries: &[(&str, [char; 2])]| SymbolArray {
+            delimiters: crate::cops::style::PercentDelimiters::new(entries),
+            ..SymbolArray::default()
+        };
+        // As many of each delimiter: none is escaped, so the rest of the
+        // line becomes a comment, as with RuboCop.
+        assert_correction(
+            &SymbolArray::default(),
+            "x = [:\"(]#[)\", :b]\n",
+            "x = %i[(]#[) b]\n",
+        );
+        assert_correction(
+            &with(&[("%i", ['<', '>'])]),
+            "y = [:\"a>#<b\", :c]\n",
+            "y = %i<a>#<b c>\n",
+        );
+        // The same delimiter twice is escaped twice, even where the edit
+        // does not parse.
+        let source = "[:\"a|b\", :c]\n";
+        let found = correction_offenses(&with(&[("%i", ['|', '|'])]), source);
+        let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
+        assert_eq!(applied.bytes, b"%i|a\\\\|b c|\n");
+    }
+
+    #[test]
+    fn percent_capital_i_escapes_as_inspect_does() {
+        // `inspect` escapes `#` only before `{`, `$` and `@`.
+        assert_correction(
+            &SymbolArray::default(),
+            "z = [:\"\\ta#b\", :c]\n",
+            "z = %I[\\ta#b c]\n",
+        );
+        // A symbol that `inspect` escapes so makes every symbol `%I`.
+        assert_correction(
+            &SymbolArray::default(),
+            "z = [:\"a\\#{b\", :c]\n",
+            "z = %I[a\\#{b c]\n",
+        );
     }
 }

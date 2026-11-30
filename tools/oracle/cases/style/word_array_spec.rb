@@ -65,6 +65,42 @@ RSpec.describe RuboCop::Cop::Style::WordArray, :config do
     end
   end
 
+  context 'with a delimiter that a Ruby replacement string reads' do
+    let(:cop_config) { { 'WordRegex' => /\A[\w+]+\z/ } }
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%w' => '++' } } }
+    end
+
+    it 'replaces it as `gsub` does' do
+      expect_offense(<<~RUBY)
+        ['a+b', 'c']
+        ^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~RUBY)
+        %w+ab c+
+      RUBY
+    end
+  end
+
+  context 'with the same delimiter twice' do
+    let(:cop_config) { { 'WordRegex' => /\A[\w|]+\z/ } }
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%w' => '||' } } }
+    end
+
+    it 'escapes it twice' do
+      expect_offense(<<~RUBY)
+        ['a|b', 'c']
+        ^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        %w|a\\|b c|
+      RUBY
+    end
+  end
+
   context 'with words that hold a delimiter' do
     let(:cop_config) { { 'WordRegex' => /\A[\w()]+\z/ } }
     let(:other_cops) do

@@ -53,6 +53,79 @@ RSpec.describe RuboCop::Cop::Style::SymbolArray, :config do
     end
   end
 
+  context "with RuboCop's default delimiters" do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '[]', '%I' => '[]' } } }
+    end
+
+    it 'leaves as many of each delimiter unescaped, even where a comment follows' do
+      expect_offense(<<~RUBY)
+        x = [:"(]#[)", :b]
+            ^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~RUBY)
+        x = %i[(]#[) b]
+      RUBY
+    end
+
+    it 'escapes `#` for %I only as `inspect` does' do
+      expect_offense(<<~'RUBY')
+        z = [:"\ta#b", :c]
+            ^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        z = %I[\ta#b c]
+      RUBY
+    end
+
+    it 'writes %I for a symbol that `inspect` escapes' do
+      expect_offense(<<~'RUBY')
+        z = [:"a\#{b", :c]
+            ^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        z = %I[a\#{b c]
+      RUBY
+    end
+  end
+
+  context 'with angle brackets' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '<>' } } }
+    end
+
+    it 'leaves as many of each delimiter unescaped' do
+      expect_offense(<<~RUBY)
+        y = [:"a>#<b", :c]
+            ^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~RUBY)
+        y = %i<a>#<b c>
+      RUBY
+    end
+  end
+
+  context 'with the same delimiter twice' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '||' } } }
+    end
+
+    it 'escapes it twice' do
+      expect_offense(<<~RUBY)
+        [:"a|b", :c]
+        ^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        %i|a\\|b c|
+      RUBY
+    end
+  end
+
   context 'with parentheses' do
     let(:other_cops) do
       { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()' } } }
