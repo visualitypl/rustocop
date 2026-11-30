@@ -662,47 +662,5 @@
     ],
     "correction": "# frozen_string_literal: false\ntest = ''\n",
     "frozen_comment": true
-  },
-  {
-    "spec_line": 397,
-    "source": "test = String.new\n",
-    "positions": [
-      [
-        1,
-        8
-      ]
-    ],
-    "messages": [
-      "Use string literal `''` instead of `String.new`."
-    ],
-    "correction": "test = ''\n",
-    "frozen_comment": false
-  },
-  {
-    "spec_line": 410,
-    "source": "# frozen_string_literal: true\n  test = String.new\n",
-    "positions": [
-
-    ],
-    "messages": [
-
-    ],
-    "correction": null,
-    "frozen_comment": false
-  },
-  {
-    "spec_line": 419,
-    "source": "# frozen_string_literal: false\ntest = String.new\n",
-    "positions": [
-      [
-        2,
-        8
-      ]
-    ],
-    "messages": [
-      "Use string literal `''` instead of `String.new`."
-    ],
-    "correction": "# frozen_string_literal: false\ntest = ''\n",
-    "frozen_comment": false
   }
 ]

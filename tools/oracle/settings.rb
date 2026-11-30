@@ -936,6 +936,12 @@ module Oracle
                           strict: true, mismatches: mismatches, toml: toml)
         elsif section == "AllCops"
           values = values.reject { |key, _| INERT_ALL_COPS_KEYS.include?(key) }
+          # EmptyLiteral tells an unset StringLiteralsFrozenByDefault from
+          # `false` (`string_literals_frozen_by_default?.nil?`); rustocop has
+          # it unset, and the comparison below takes `false` for unset.
+          if cop == 'Style/EmptyLiteral' && values['StringLiteralsFrozenByDefault'] == false
+            mismatches << 'AllCops StringLiteralsFrozenByDefault=false'
+          end
           if cop == 'Style/HashLookupMethod' && config.dig('Style/FetchEnvVar', 'Enabled') == 'pending'
             values = values.reject { |key, _| key == 'NewCops' && values[key] == 'enable' }
           end

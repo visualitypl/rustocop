@@ -388,7 +388,7 @@ class EmptyConstructorsFixtureTest < Minitest::Test
       corrections[Oracle.recorder.expectations.last.object_id] = source
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [['EmptyLiteral', 'empty_literal', 51, 28, 3],
+    [['EmptyLiteral', 'empty_literal', 48, 26, 6],
      ['EmptyClassDefinition', 'empty_class_definition', 33, 6, 20]].each do |name, snake, calls, fixes, skips|
       cop = "Style/#{name}"
       recorder = Oracle::Recorder.new
@@ -403,7 +403,8 @@ class EmptyConstructorsFixtureTest < Minitest::Test
         assert_nil e.skip
         reasons = Oracle.config_mismatch(cop, e.config, defaults, e.source).first
         if name == 'EmptyLiteral'
-          assert_equal ['AllCops StringLiteralsFrozenByDefault=true'], reasons
+          assert_includes [['AllCops StringLiteralsFrozenByDefault=true'],
+                           ['AllCops StringLiteralsFrozenByDefault=false']], reasons
         else
           assert reasons.all? { |r| r.include?('AllowedParentClasses=') || r.include?('EnforcedStyle="class_new"') }, reasons.inspect
         end
