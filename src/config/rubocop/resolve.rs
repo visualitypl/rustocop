@@ -29,6 +29,7 @@ use crate::{
 /// The `AllCops` keys that rustocop follows, or that are about output,
 /// caching or other tools.
 const ALL_COPS_KEYS: &[&str] = &[
+    "ActiveSupportExtensionsEnabled",
     "AllowSymlinksInCacheRootDirectory",
     "CacheRootDirectory",
     "DefaultFormatter",
@@ -51,6 +52,7 @@ const ALL_COPS_KEYS: &[&str] = &[
     "ProjectIndexIncludesGems",
     "RubyInterpreters",
     "StyleGuideBaseURL",
+    "StringLiteralsFrozenByDefault",
     "StyleGuideCopsOnly",
     "SuggestExtensions",
     "TargetRailsVersion",
@@ -138,6 +140,11 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             let declared = format!("{version:?}");
             let supported =
                 ruby_version::supported(&declared).unwrap_or(policy::DEFAULT_RUBY_VERSION);
+            if version < 3.4 {
+                warnings.push(format!(
+                    "Warning: rustocop checks Ruby 3.4 or newer; TargetRubyVersion {declared} (in {shown}) is checked as {supported}, and its corrections may not run on Ruby {declared}."
+                ));
+            }
             (
                 supported,
                 RubyVersionSource::RubocopConfig {
@@ -228,6 +235,8 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         };
         match get(&options, "Enabled") {
             Some(Node::Bool(true)) => own.enabled = Some(true),
+            // `enabled_preview_cop?`.
+            Some(Node::Str(value)) if value == "preview" => own.enabled = Some(preview),
             Some(Node::Str(value)) if value == "pending" => {
                 own.pending = true;
                 own.new_cops = Some(enabled_new_cop(&options, department, &all_cops));
@@ -263,6 +272,12 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
                 .filter_map(|(key, _)| key.as_str())
                 .find(|key| setting.is_rubocop_key(key));
             let mut value = key.and_then(|key| get(&badge, key)).cloned();
+            // RuboCop reads a list parameter through `Array()`.
+            if matches!(setting.kind, Kind::Strings | Kind::Patterns)
+                && let Some(scalar @ (Node::Str(_) | Node::Sym(_) | Node::Regexp { .. })) = &value
+            {
+                value = Some(Node::Seq(vec![scalar.clone()]));
+            }
             match setting.name {
                 "allowed_methods" => value = allowed_methods(&badge, value),
                 "allowed_patterns" => value = allowed_patterns(&badge, value),
@@ -275,9 +290,16 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
                 continue;
             }
             let key = key.unwrap_or(setting.name);
-            match to_toml(&value, setting.kind, &shown, name, key, &mut warnings) {
-                Some(toml) => values = values.with(setting.name, setting.parse(name, &toml)?),
-                None => warnings.push(unsupported(&shown, name, key)),
+            // A value RuboCop takes that rustocop's setting does not is left
+            // out with a warning.
+            match to_toml(&value, setting.kind, &shown, name, key, &mut warnings)
+                .map(|toml| setting.parse(name, &toml))
+            {
+                Some(Ok(parsed)) => values = values.with(setting.name, parsed),
+                _ => warnings.push(format!(
+                    "Warning: rustocop does not support {name}: {key}: {} (in {shown}); it is ignored.",
+                    to_s(&value)
+                )),
             }
         }
         if !values.is_empty() {
@@ -310,7 +332,10 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             // A parameter that RuboCop's defaults lack has its warning from
             // RuboCop's own check.
             let unknown = get(&default, key).is_none() && !safety && !deprecated;
-            if followed || unknown || get(&badge, key) == get(&default, key) {
+            // A nil removes the key, which a nil default does not change.
+            let unchanged = get(&badge, key).filter(|v| !v.is_null())
+                == get(&default, key).filter(|v| !v.is_null());
+            if followed || unknown || unchanged {
                 continue;
             }
             warnings.push(unsupported(&shown, name, key));
@@ -325,7 +350,14 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             "ActiveSupportExtensionsEnabled" | "StringLiteralsFrozenByDefault"
         ) && get(&core_all_cops, key) != Some(value)
         {
-            warnings.push(unsupported(&shown, "AllCops", key));
+            let own = get(&hash, "AllCops").and_then(|all_cops| all_cops.get(key));
+            warnings.push(if own.is_some() {
+                unsupported(&shown, "AllCops", key)
+            } else {
+                format!(
+                    "Warning: rustocop does not support AllCops: {key}, which an extension's defaults set; it is ignored."
+                )
+            });
         }
     }
 

@@ -392,7 +392,7 @@ pub fn run(
             results.push(file.result);
         });
 
-    results.sort_by(|a, b| a.path.cmp(&b.path));
+    // The files stay in the order of the run's targets, as in RuboCop.
     errors.sort_by(|a, b| a.path.cmp(&b.path));
     internal_errors.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -404,7 +404,11 @@ pub fn run(
         errors,
         internal_errors,
         config_warnings,
-        folder_configs: folder_files,
+        // RuboCop's defaults, for a folder without a config, have no file.
+        folder_configs: folder_files
+            .into_iter()
+            .filter(|file| !file.as_os_str().is_empty())
+            .collect(),
     })
 }
 

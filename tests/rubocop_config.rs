@@ -132,7 +132,7 @@ fn a_file_named_or_given_on_stdin_is_excluded_only_with_force_exclusion() {
     let named = ["gen/a.rb", "c.rb"];
     assert_eq!(
         reported(&lint(dir.path(), &named, None), "Lint/Debugger"),
-        ["c.rb", "gen/a.rb"]
+        ["gen/a.rb", "c.rb"]
     );
     let forced = ["--force-exclusion", "gen/a.rb", "c.rb"];
     assert_eq!(
@@ -289,6 +289,97 @@ fn old_target_ruby_versions_are_accepted() {
                 .display()
         )
     );
+    // Its corrections may not run on the older Ruby, so the run says so.
+    let out = lint(dir.path(), &[], None);
+    assert!(
+        stderr(&out).starts_with(
+            "Warning: rustocop checks Ruby 3.4 or newer; TargetRubyVersion 2.6 (in .rubocop.yml) is checked as 3.4"
+        ),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn values_rubocop_takes_and_rustocop_does_not_are_warnings() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "Layout/LineLength:\n  Max: 0\nStyle/SymbolProc:\n  AllowedMethods: map\nLayout/IndentationWidth:\n  Width: 2\nNaming/FileName:\n  Regex: ~\n",
+        ),
+        ("a.rb", "[1].map { |x| x.respond_to }\n"),
+    ]);
+    let out = lint(dir.path(), &[], None);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    // A scalar is a list of one, as RuboCop's `Array()` makes it.
+    assert_eq!(count(&out, "Style/SymbolProc"), 0, "{out:?}");
+    assert_eq!(
+        stderr(&out),
+        "Warning: rustocop does not support Layout/LineLength: Max: 0 (in .rubocop.yml); it is ignored.\n"
+    );
+}
+
+#[test]
+fn an_ambiguous_short_name_is_an_error() {
+    let dir = bare_project(&[
+        (".rubocop.yml", "MultipleComparison:\n  Enabled: false\n"),
+        ("a.rb", SOURCE),
+    ]);
+    let out = lint(dir.path(), &[], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains(
+            "needs department qualifier. Did you mean Lint/MultipleComparison or Style/MultipleComparison?"
+        ),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_folder_without_a_config_runs_with_rubocops_defaults() {
+    let dir = bare_project(&[
+        ("Gemfile", ""),
+        ("proj/.rubocop.yml", "Lint/Debugger:\n  Enabled: false\n"),
+        ("proj/a.rb", SOURCE),
+        ("other/x.rb", SOURCE),
+    ]);
+    let out = lint(&dir.path().join("proj"), &[".", "../other"], None);
+    assert_eq!(
+        reported(&out, "Lint/Debugger"),
+        ["../other/x.rb"],
+        "{out:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn files_come_in_rubocops_order_and_symlinked_files_count() {
+    let dir = bare_project(&[
+        ("z.rb", SOURCE),
+        ("lib/a/x.rb", SOURCE),
+        ("lib/a-b/x.rb", SOURCE),
+        ("lib/foo/bar.rb", SOURCE),
+        ("lib/foo.rb", SOURCE),
+    ]);
+    std::os::unix::fs::symlink("foo.rb", dir.path().join("lib/link.rb")).unwrap();
+    let out = lint(dir.path(), &["z.rb", "lib"], None);
+    assert_eq!(
+        reported(&out, "Lint/Debugger"),
+        [
+            "z.rb",
+            "lib/a-b/x.rb",
+            "lib/a/x.rb",
+            "lib/foo.rb",
+            "lib/foo/bar.rb",
+            "lib/link.rb"
+        ]
+    );
+}
+
+#[test]
+fn a_hidden_folder_that_holds_the_current_one_is_walked() {
+    let dir = bare_project(&[(".hid/x.rb", SOURCE), ("a.rb", SOURCE)]);
+    let out = lint(&dir.path().join(".hid"), &[".."], None);
+    assert_eq!(count(&out, "Lint/Debugger"), 2, "{out:?}");
 }
 
 /// A command that runs rustocop in `dir`, where `gems/` holds installed
@@ -366,17 +457,20 @@ fn a_plugins_defaults_join_rubocops() {
     let mut files: Vec<(String, String)> = vec![
         (
             ".rubocop.yml".into(),
-            "plugins:\n  - rubocop-fake\nFake/Cop:\n  Enabled: false\n".into(),
+            "plugins:\n  - rubocop-fake\nFake/Cop:\n  Enabled: false\nFake/SafeNavigation:\n  Enabled: false\n".into(),
         ),
         ("bin/setup.rb".into(), SOURCE.into()),
         ("app/a.rb".into(), SOURCE.into()),
         ("lib/b.rb".into(), SOURCE.into()),
+        ("lib/c.rb".into(), "foo && foo.bar\n".into()),
     ];
+    // The plugin's cop of the same short name as a core one keeps its
+    // name, as RuboCop has loaded the plugin's cops.
     files.extend(gem(
         "rubocop-fake",
         &[(
             "config/default.yml",
-            "AllCops:\n  Exclude:\n    - bin/*\nFake/Cop:\n  Enabled: true\nLint/Debugger:\n  Exclude:\n    - app/**/*\n",
+            "AllCops:\n  Exclude:\n    - bin/*\nFake/Cop:\n  Enabled: true\nFake/SafeNavigation:\n  Enabled: true\nLint/Debugger:\n  Exclude:\n    - app/**/*\n",
         )],
     ));
     let files: Vec<(&str, &str)> = files
@@ -390,6 +484,7 @@ fn a_plugins_defaults_join_rubocops() {
     let out = command.output().unwrap();
     assert_eq!(stderr(&out), "");
     assert_eq!(reported(&out, "Lint/Debugger"), ["lib/b.rb"], "{out:?}");
+    assert_eq!(reported(&out, "Style/SafeNavigation"), ["lib/c.rb"]);
     // With the plugin's cops known, an unknown name is an error again.
     std::fs::write(
         dir.path().join(".rubocop.yml"),
@@ -451,12 +546,12 @@ fn force_exclusion_keeps_only_the_ruby_files_named() {
     let named = ["a.rb", "notes.txt", "AppFastfile", "script", "shell"];
     assert_eq!(
         reported(&lint(dir.path(), &named, None), "Lint/Debugger"),
-        ["AppFastfile", "a.rb", "notes.txt", "script", "shell"]
+        ["a.rb", "notes.txt", "AppFastfile", "script", "shell"]
     );
     let forced: Vec<&str> = std::iter::once("--force-exclusion").chain(named).collect();
     assert_eq!(
         reported(&lint(dir.path(), &forced, None), "Lint/Debugger"),
-        ["AppFastfile", "a.rb", "script"]
+        ["a.rb", "AppFastfile", "script"]
     );
     // What `--stdin` reads is a Ruby file whatever its name.
     let stdin = ["--force-exclusion", "--stdin", "notes.txt"];

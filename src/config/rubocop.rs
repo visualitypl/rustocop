@@ -262,7 +262,11 @@ impl Loader<'_> {
         self.loading.pop();
         resolved?;
         remove(&mut hash, "inherit_from");
-        self.add_missing_namespaces(path, &mut hash);
+        // An extension's own config names its cops, which RuboCop has
+        // loaded by then.
+        if check {
+            self.add_missing_namespaces(path, &mut hash)?;
+        }
         self.deprecation_check(path, &mut hash);
         if check {
             let checks = validate::Checks {
@@ -517,27 +521,28 @@ impl Loader<'_> {
 
     /// `add_missing_namespaces`: a cop named without its department, or
     /// with the wrong core department, is given its own.
-    fn add_missing_namespaces(&mut self, path: &Path, hash: &mut Map) {
+    fn add_missing_namespaces(&mut self, path: &Path, hash: &mut Map) -> Result<()> {
         let keys: Vec<String> = hash
             .iter()
             .filter_map(|(key, _)| key.as_str().map(str::to_owned))
             .collect();
         for key in keys {
-            let Some(qualified) = self.qualified_cop_name(&key, path) else {
+            let Some(qualified) = self.qualified_cop_name(&key, path)? else {
                 continue;
             };
             if let Some(value) = remove(hash, &key) {
                 set(hash, &qualified, value);
             }
         }
+        Ok(())
     }
 
     /// RuboCop's `Registry.qualified_cop_name`, when it names another cop.
     /// The cops are those of RuboCop's and the extensions' defaults.
-    fn qualified_cop_name(&mut self, name: &str, path: &Path) -> Option<String> {
+    fn qualified_cop_name(&mut self, name: &str, path: &Path) -> Result<Option<String>> {
         let registered = get(&self.defaults, name).is_some() && name.contains('/');
         if obsoletion::deprecated_cop_name(name) || registered || self.registry.has_cop(name) {
-            return None;
+            return Ok(None);
         }
         let (department, cop) = match name.rsplit_once('/') {
             Some((department, cop)) => (Some(department), cop),
@@ -549,7 +554,7 @@ impl Loader<'_> {
             && department
                 .is_some_and(|department| crate::offense::Department::parse(department).is_none())
         {
-            return None;
+            return Ok(None);
         }
         let found: Vec<String> = self
             .defaults
@@ -558,20 +563,26 @@ impl Loader<'_> {
             .filter(|key| key.rsplit_once('/').is_some_and(|(_, c)| c == cop))
             .map(str::to_owned)
             .collect();
-        let [real] = found.as_slice() else {
-            return None;
-        };
-        let real = real.clone();
-        let path = self.smart_path(path);
-        match department {
-            None => self
-                .warnings
-                .push(format!("{path}: Warning: no department given for {name}.")),
-            Some(_) => self.warnings.push(format!(
-                "{path}: Warning: {name} has the wrong namespace - replace it with {real}"
-            )),
+        let shown = self.smart_path(path);
+        if department.is_none() && !found.is_empty() {
+            self.warnings
+                .push(format!("{shown}: Warning: no department given for {name}."));
         }
-        Some(real)
+        let real = match found.as_slice() {
+            [] => return Ok(None),
+            [real] => real.clone(),
+            several => bail!(
+                "Ambiguous cop name `{name}` used in {} needs department qualifier. Did you mean {}?",
+                path.display(),
+                several.join(" or ")
+            ),
+        };
+        if department.is_some() {
+            self.warnings.push(format!(
+                "{shown}: Warning: {name} has the wrong namespace - replace it with {real}"
+            ));
+        }
+        Ok(Some(real))
     }
 
     /// `Config#deprecation_check`: `AllCops: Excludes` and `Includes` are

@@ -122,7 +122,8 @@ of the file. Everything else in the file stays as it is, comments included.
 A run that reads a `.rubocop.yml`, also the one of a folder such as `spec/`,
 stops with an error instead: the `rustocop.toml` it would write takes the
 place of the `.rubocop.yml`, so [import](#importing-rubocopyml) the settings
-first.
+first. The `.rubocop.yml` of a folder that the run does not lint is not read,
+and it loses its place to the `rustocop.toml` too.
 
 File errors, such as syntax errors, are listed and stay errors, because no
 config silences them. The option cannot be combined with `-a`, `-A`,

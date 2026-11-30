@@ -569,7 +569,7 @@ fn run_keeps_global_only_results_and_fix_revalidation_retains_them() {
     );
     assert_eq!(
         crate::output::render_text(&run),
-        "gems.locked: C: Expected a `Gemfile.lock` with `Gemfile` but found `gems.locked` file (file path: gems.locked). (Bundler/GemFilename)\ngems.rb: C: `gems.rb` file was found but `Gemfile` is required (file path: gems.rb). (Bundler/GemFilename)\n\n2 files inspected, 1 correction applied, 2 offenses remaining\n"
+        "gems.rb: C: `gems.rb` file was found but `Gemfile` is required (file path: gems.rb). (Bundler/GemFilename)\ngems.locked: C: Expected a `Gemfile.lock` with `Gemfile` but found `gems.locked` file (file path: gems.locked). (Bundler/GemFilename)\n\n2 files inspected, 1 correction applied, 2 offenses remaining\n"
     );
 }
 

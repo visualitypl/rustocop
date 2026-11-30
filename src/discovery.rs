@@ -189,25 +189,34 @@ pub fn collect_files(
     }
     // One file reached under two spellings (`./a.rb` from walking `.`, and
     // `a.rb` or `lib/../a.rb` given) is one target, as RuboCop's expanded
-    // paths are; the spelling with the fewest parts stays. Symlinks are not
-    // resolved, so a link stays a separate target there too.
-    let mut keyed: Vec<(PathBuf, PathBuf)> = out
-        .into_iter()
-        .map(|path| {
-            let key = match path.to_str() {
-                Some(text) => PathBuf::from(expand_path(text, selection.cwd)),
-                None => std::path::absolute(&path).unwrap_or_else(|_| path.clone()),
-            };
-            (key, path)
-        })
-        .collect();
-    keyed.sort_by(|(a_key, a), (b_key, b)| {
-        (a_key, a.components().count(), a).cmp(&(b_key, b.components().count(), b))
-    });
-    keyed.dedup_by(|later, kept| later.0 == kept.0);
-    let mut out: Vec<PathBuf> = keyed.into_iter().map(|(_, path)| path).collect();
-    out.sort();
-    Ok(out)
+    // paths are, in the place of the first; the spelling with the fewest
+    // parts stays. Symlinks are not resolved, so a link stays a separate
+    // target there too.
+    let mut first: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for path in out {
+        let key = expanded(&path, selection.cwd);
+        match first.get(&key) {
+            Some(&index) => {
+                if path.components().count() < targets[index].components().count() {
+                    targets[index] = path;
+                }
+            }
+            None => {
+                first.insert(key, targets.len());
+                targets.push(path);
+            }
+        }
+    }
+    Ok(targets)
+}
+
+/// `path` expanded against `cwd`, as RuboCop's `File.expand_path`.
+fn expanded(path: &Path, cwd: &Path) -> PathBuf {
+    match path.to_str() {
+        Some(text) => PathBuf::from(expand_path(text, cwd)),
+        None => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+    }
 }
 
 /// RuboCop's `target_files_in_dir`: the files to inspect in the folder
@@ -232,22 +241,34 @@ fn walk(
     let walk_hidden = hidden_root || base.include.is_some();
     let pruned = pruned_folders(&base_dir, &base);
     let cwd = selection.cwd.to_path_buf();
+    // A hidden folder that holds the config's folder can hold included
+    // files: `Include` is relative to the config's folder.
+    let root = expanded(base.root, selection.cwd);
     let walker = WalkBuilder::new(dir)
         .standard_filters(false)
         .filter_entry(move |entry| {
             if entry.depth() == 0 || !entry.file_type().is_some_and(|ft| ft.is_dir()) {
                 return true;
             }
-            if !walk_hidden && entry.file_name().to_string_lossy().starts_with('.') {
+            let dir = expand_path(&entry.path().to_string_lossy(), &cwd);
+            if !walk_hidden
+                && entry.file_name().to_string_lossy().starts_with('.')
+                && !root.starts_with(&dir)
+            {
                 return false;
             }
-            let dir = format!("{}/", expand_path(&entry.path().to_string_lossy(), &cwd));
+            let dir = format!("{dir}/");
             !pruned.iter().any(|pattern| fnmatch(pattern, &dir, true))
         })
         .build();
+    let mut found = Vec::new();
     for entry in walker.flatten() {
         let path = entry.path();
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+        // `FileTest.file?` follows a symlink.
+        let file = entry
+            .file_type()
+            .is_some_and(|ft| ft.is_file() || (ft.is_symlink() && path.is_file()));
+        if !file {
             continue;
         }
         let take = if hidden_root {
@@ -257,9 +278,12 @@ fn walk(
             to_inspect(path, dir, &base, selection)
         };
         if take {
-            out.push(path.to_path_buf());
+            found.push((expanded(path, selection.cwd), path.to_path_buf()));
         }
     }
+    // RuboCop sorts a folder's files by their expanded paths, as strings.
+    found.sort_by(|(a, _), (b, _)| a.as_os_str().cmp(b.as_os_str()));
+    out.extend(found.into_iter().map(|(_, path)| path));
     Ok(())
 }
 
@@ -839,7 +863,8 @@ mod tests {
             &selection(&root, &Patterns::default()),
         )
         .unwrap();
-        assert_eq!(files, vec![gemspec, rake]);
+        // In the order named, as in RuboCop.
+        assert_eq!(files, vec![rake, gemspec]);
     }
 
     #[test]
@@ -860,7 +885,7 @@ mod tests {
                 .iter()
                 .map(|p| display_path(p, &root))
                 .collect::<Vec<_>>(),
-            &["Rakefile", "lib/x.rb"],
+            &["lib/x.rb", "Rakefile"],
         );
     }
 

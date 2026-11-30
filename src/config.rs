@@ -130,8 +130,8 @@ pub struct ResolvedConfig {
 }
 
 /// RuboCop's `ConfigStore`: the config of each folder of a run, the run's
-/// own unless the folder has a `.rubocop.yml` of its own (see
-/// [`ResolvedConfig::folder_config_file`]), each loaded once.
+/// own unless another applies to the folder (its own `.rubocop.yml`, or
+/// RuboCop's defaults when none does), each loaded once.
 pub struct FolderConfigs<'a> {
     run: &'a ResolvedConfig,
     registry: &'a Registry,
@@ -167,18 +167,27 @@ impl<'a> FolderConfigs<'a> {
         if let Some(&slot) = self.by_dir.get(&dir) {
             return Ok(slot);
         }
-        let slot = match self.run.folder_config_file(&dir, &self.cwd) {
-            None => None,
-            Some(file) => Some(match self.by_file.get(&file) {
+        // RuboCop's `ConfigFinder.find_config_path`: the nearest config, or
+        // RuboCop's defaults, the empty path here, when there is none.
+        let file = rubocop::find(&dir, &self.cwd);
+        let slot = if file == self.run.rubocop_file {
+            None
+        } else {
+            let key = file.clone().unwrap_or_default();
+            Some(match self.by_file.get(&key) {
                 Some(&slot) => slot,
                 None => {
-                    let config =
-                        ResolvedConfig::from_rubocop(&file, &self.cwd, self.registry, true)?;
-                    self.by_file.insert(file.clone(), self.configs.len());
-                    self.configs.push((file, config));
+                    let config = match &file {
+                        Some(file) => {
+                            ResolvedConfig::from_rubocop(file, &self.cwd, self.registry, true)?
+                        }
+                        None => ResolvedConfig::defaults(self.registry)?,
+                    };
+                    self.by_file.insert(key.clone(), self.configs.len());
+                    self.configs.push((key, config));
                     self.configs.len() - 1
                 }
-            }),
+            })
         };
         self.by_dir.insert(dir, slot);
         Ok(slot)
@@ -292,15 +301,19 @@ impl ResolvedConfig {
                     Some(path) => ResolvedConfig::from_rubocop(&path, &cwd, registry, true),
                     // No config file means what an empty one means: the
                     // same resolution, rooted at the current directory.
-                    None => {
-                        let config = ResolvedConfig::resolve(RawConfig::default(), None, registry)?;
-                        let mut config = config.with_detected_version(false);
-                        config.per_folder = true;
-                        Ok(config)
-                    }
+                    None => ResolvedConfig::defaults(registry),
                 },
             },
         }
+    }
+
+    /// RuboCop's defaults, rooted at the current directory, which let a
+    /// folder with a `.rubocop.yml` of its own run with it.
+    pub fn defaults(registry: &Registry) -> Result<ResolvedConfig> {
+        let config = ResolvedConfig::resolve(RawConfig::default(), None, registry)?;
+        let mut config = config.with_detected_version(false);
+        config.per_folder = true;
+        Ok(config)
     }
 
     /// The config of the `.rubocop.yml` at `path`, as RuboCop reads one that
@@ -332,17 +345,6 @@ impl ResolvedConfig {
             };
         }
         self
-    }
-
-    /// RuboCop's `ConfigStore#for_dir`: the `.rubocop.yml` that the files of
-    /// the folder `dir`, an expanded path, run with, when that is not this
-    /// config's, for a config that lets other folders have theirs.
-    pub fn folder_config_file(&self, dir: &Path, cwd: &Path) -> Option<PathBuf> {
-        if !self.per_folder {
-            return None;
-        }
-        let file = rubocop::find(dir, cwd);
-        (file != self.rubocop_file).then_some(file).flatten()
     }
 
     /// The current directory of the run, as the config has it.

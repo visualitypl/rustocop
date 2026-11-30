@@ -1176,12 +1176,14 @@ fn alias_fixes_merge_path_eligibility_in_one_pass_and_relint_every_path() {
             fs::read(dir.path().join("x.rb")).unwrap(),
             b"after; longer; unfixable\n"
         );
-        assert_eq!(report.results[0].path, Path::new("a.rb"));
-        assert_eq!(report.results[0].offenses.len(), 1);
-        assert_eq!(report.results[0].offenses[0].cop, "Style/Deferred");
-        assert_eq!(report.results[1].path, Path::new("x.rb"));
-        assert_eq!(report.results[1].offenses[1].cop, "Lint/Unfixable");
-        assert_eq!(report.results[1].offenses[1].col, 16);
+        // The files come in the order named, as in RuboCop.
+        let (alias, real) = if reverse { (1, 0) } else { (0, 1) };
+        assert_eq!(report.results[alias].path, Path::new("a.rb"));
+        assert_eq!(report.results[alias].offenses.len(), 1);
+        assert_eq!(report.results[alias].offenses[0].cop, "Style/Deferred");
+        assert_eq!(report.results[real].path, Path::new("x.rb"));
+        assert_eq!(report.results[real].offenses[1].cop, "Lint/Unfixable");
+        assert_eq!(report.results[real].offenses[1].col, 16);
     }
 }
 

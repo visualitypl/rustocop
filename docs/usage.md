@@ -42,7 +42,9 @@ Directories are searched for the files of RuboCop's default `AllCops: Include`:
 `AllCops: Include`. The search skips the config's excludes: by default
 RuboCop's, `node_modules/**/*`, `tmp/**/*`, `vendor/**/*` and `.git/**/*`,
 relative to the current directory. A directory named runs with its own
-`.rubocop.yml` when it has one. Hidden files, and the files of hidden
+`.rubocop.yml` when it has one, and with RuboCop's defaults when no config
+applies to it. As in RuboCop, files come in the order they are named, each
+directory's sorted by path, and a symlinked file counts as a file. Hidden files, and the files of hidden
 directories, are taken when `AllCops: Include` matches them: `**/.irbrc`
 matches `.irbrc`, and `**/*.rb` matches `lib/.a.rb` but not `.a.rb` or
 `.a/b.rb`. A hidden directory that is searched itself, such as `rustocop
@@ -50,12 +52,16 @@ matches `.irbrc`, and `**/*.rb` matches `lib/.a.rb` but not `.a.rb` or
 excludes only those ending in `/**/*` apply. `.gitignore` plays no part. In
 all of this rustocop does as RuboCop does, but that it:
 
-- also searches for `Gemfile.lock` and `gems.locked`, which RuboCop lints only
-  when they are named;
+- also searches for `Gemfile.lock` and `gems.locked`, which RuboCop takes only
+  when they are named, and then lints as Ruby; rustocop lints them with the
+  Bundler cops that read lock files only;
 - does not enter a symlinked directory, which RuboCop follows;
 - skips a file without an extension, which RuboCop takes when its first line
   is a Ruby shebang, such as `bin/setup`. Name it to lint it: `rustocop lib
-  bin/setup`.
+  bin/setup`;
+- takes a quoted glob as a path, which RuboCop expands (`rubocop 'lib/*.rb'`);
+- reads a Ruby shebang of a file named with `--force-exclusion` by RuboCop's
+  default `RubyInterpreters`, not the config's.
 
 A file named on the command line or given to `--stdin` is linted even when the
 config excludes it. With `--force-exclusion`, a file named is linted only when

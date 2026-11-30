@@ -93,11 +93,12 @@ pub(crate) fn validate(
             ),
         }
     }
+    // RuboCop's default target is Ruby 2.7.
     let target_ruby = match get(hash, "AllCops").and_then(|a| a.get("TargetRubyVersion")) {
         Some(Node::Float(version)) => Some(*version),
         Some(Node::Int(version)) => Some(*version as f64),
         Some(Node::Str(version)) => version.parse().ok(),
-        _ => None,
+        _ => Some(2.7),
     };
     let (errors, obsolete) = obsoletion::check(hash, shown, checks.extensions, target_ruby);
     if !errors.is_empty() {
@@ -208,7 +209,10 @@ pub(crate) fn validate(
             let Some(param) = param.as_str() else {
                 continue;
             };
-            if COMMON_PARAMS.contains(&param) || get(defaults, param).is_some() {
+            if COMMON_PARAMS.contains(&param)
+                || get(defaults, param).is_some()
+                || (param == "NewCops" && department(name, checks))
+            {
                 continue;
             }
             let supported: Vec<&str> = defaults

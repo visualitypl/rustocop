@@ -57,7 +57,7 @@ struct Cli {
     #[arg(long, value_name = "PATH")]
     stdin: Option<PathBuf>,
 
-    /// Skip the files named and --stdin when the config excludes them, as a folder's files are.
+    /// Skip the files named and --stdin when the config excludes them, and named files that are not Ruby.
     #[arg(long, overrides_with = "force_exclusion")]
     force_exclusion: bool,
 
