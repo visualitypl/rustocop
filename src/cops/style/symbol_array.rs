@@ -396,10 +396,16 @@ fn brackets(array: &ArrayNode<'_>, file: &SourceFile) -> Option<String> {
         .map(|n| {
             if let Some(s) = n.as_symbol_node() {
                 let value = s.unescaped();
+                // `to_string_literal(c.value.to_s)`: a name that is all ASCII
+                // is a US-ASCII symbol's, inspected byte by byte (`\x01`).
+                let bytewise = value.is_ascii() || file.match_pattern_binary();
                 Some(if bare_symbol(value) {
                     format!(":{}", std::str::from_utf8(value).ok()?)
                 } else {
-                    format!(":{}", super::correction::to_string_literal(value, file)?)
+                    format!(
+                        ":{}",
+                        super::correction::to_string_literal_as(value, file, bytewise)?
+                    )
                 })
             } else {
                 let literal = super::correction::to_string_literal(n.location().as_slice(), file)?;
@@ -747,5 +753,35 @@ mod tests {
         ] {
             assert_correction(&SymbolArray::default(), source, expected);
         }
+    }
+
+    #[test]
+    fn brackets_quote_names_in_their_encoding() {
+        // `to_string_literal(c.value.to_s)`: an all-ASCII name is a
+        // US-ASCII symbol's, inspected byte by byte.
+        let brackets = SymbolArray {
+            brackets: true,
+            ..SymbolArray::default()
+        };
+        for (source, expected) in [
+            ("v = %I[\\x01 a]\n", "v = [:\"\\x01\", :a]\n"),
+            ("v = %I[\\x7f a]\n", "v = [:\"\\x7F\", :a]\n"),
+            ("v = %I[a\\x00 b]\n", "v = [:\"a\\x00\", :b]\n"),
+            (
+                "v = %I[\\x01é \\x02]\n",
+                "v = [:\"\\u0001é\", :\"\\x02\"]\n",
+            ),
+            (
+                "# encoding: US-ASCII\nv = %I[\\x01 a]\n",
+                "# encoding: US-ASCII\nv = [:\"\\x01\", :a]\n",
+            ),
+        ] {
+            assert_correction(&brackets, source, expected);
+        }
+        let found = correction_offenses(&brackets, "v = %I[a\\x00 b]\n");
+        assert_eq!(
+            found[0].message,
+            "Use `[:\"a\\x00\", :b]` for an array of symbols."
+        );
     }
 }

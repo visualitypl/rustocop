@@ -87,9 +87,25 @@ pub(crate) fn whole_lines(file: &SourceFile, r: std::ops::Range<usize>) -> std::
 /// RuboCop's `Util#to_string_literal`: single quotes, unless the value
 /// needs an escape that only double quotes can spell (`inspect` then).
 pub(crate) fn to_string_literal(value: &[u8], file: &SourceFile) -> Option<String> {
-    let text = if needs_escaping(value, file) && std::str::from_utf8(value).is_ok() {
+    to_string_literal_as(value, file, file.match_pattern_binary())
+}
+
+/// `to_string_literal` of a value that is binary or US-ASCII (`bytewise`),
+/// as a symbol that is all ASCII is, or else UTF-8.
+pub(crate) fn to_string_literal_as(
+    value: &[u8],
+    file: &SourceFile,
+    bytewise: bool,
+) -> Option<String> {
+    let escapes = double_quotes_required(&escape_string_as(value, file, bytewise));
+    let text = if escapes && std::str::from_utf8(value).is_ok() {
         let mut inspected = Vec::new();
-        crate::cops::lint::duplicate_match_pattern::inspect_source(value, file, &mut inspected);
+        crate::cops::lint::duplicate_match_pattern::inspect_as(
+            value,
+            file,
+            bytewise,
+            &mut inspected,
+        );
         inspected
     } else {
         let mut text = vec![b'\''];

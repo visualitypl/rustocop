@@ -266,4 +266,68 @@ RSpec.describe RuboCop::Cop::Style::SymbolArray, :config do
       RUBY
     end
   end
+
+  context 'with the brackets style and names in their encodings' do
+    let(:cop_config) { { 'EnforcedStyle' => 'brackets' } }
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '[]', '%I' => '[]', '%w' => '[]', '%W' => '[]' } } }
+    end
+
+    it 'quotes an all-ASCII name byte by byte' do
+      expect_offense(<<~'RUBY')
+        v = %I[\x01 a]
+            ^^^^^^^^^^ Use `[:"\x01", :a]` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = [:"\x01", :a]
+      RUBY
+    end
+
+    it 'quotes DEL byte by byte' do
+      expect_offense(<<~'RUBY')
+        v = %I[\x7f a]
+            ^^^^^^^^^^ Use `[:"\x7F", :a]` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = [:"\x7F", :a]
+      RUBY
+    end
+
+    it 'quotes NUL byte by byte' do
+      expect_offense(<<~'RUBY')
+        v = %I[a\x00 b]
+            ^^^^^^^^^^^ Use `[:"a\x00", :b]` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = [:"a\x00", :b]
+      RUBY
+    end
+
+    it 'quotes a UTF-8 name as UTF-8' do
+      expect_offense(<<~'RUBY')
+        v = %I[\x01é \x02]
+            ^^^^^^^^^^^^^^ Use `[:"\u0001é", :"\x02"]` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = [:"\u0001é", :"\x02"]
+      RUBY
+    end
+
+    it 'quotes an all-ASCII name byte by byte in a US-ASCII file' do
+      expect_offense(<<~'RUBY')
+        # encoding: US-ASCII
+        v = %I[\x01 a]
+            ^^^^^^^^^^ Use `[:"\x01", :a]` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        # encoding: US-ASCII
+        v = [:"\x01", :a]
+      RUBY
+    end
+  end
 end

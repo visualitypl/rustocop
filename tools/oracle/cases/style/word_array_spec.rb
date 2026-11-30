@@ -200,4 +200,35 @@ RSpec.describe RuboCop::Cop::Style::WordArray, :config do
       RUBY
     end
   end
+
+  context 'with the brackets style and words in their encodings' do
+    let(:cop_config) { { 'EnforcedStyle' => 'brackets' } }
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '[]', '%I' => '[]', '%w' => '[]', '%W' => '[]' } } }
+    end
+
+    it 'quotes a word as UTF-8' do
+      expect_offense(<<~'RUBY')
+        v = %W[\x01 a]
+            ^^^^^^^^^^ Use `["\u0001", 'a']` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        v = ["\u0001", 'a']
+      RUBY
+    end
+
+    it 'quotes a word byte by byte in a binary file' do
+      expect_offense(<<~'RUBY')
+        # encoding: binary
+        v = %W[\x01 a]
+            ^^^^^^^^^^ Use `["\x01", 'a']` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        # encoding: binary
+        v = ["\x01", 'a']
+      RUBY
+    end
+  end
 end
