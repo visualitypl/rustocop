@@ -21,10 +21,11 @@ aarch64 in the `Dockerfile.test` image: a `--release` build of rustocop 1.0.0
 with Rust 1.99.1, and RuboCop 1.92.0 on Ruby 3.2.3 with `NewCops: enable` and
 no extensions.
 
-The RuboCop rows are for scale, not a like-for-like race. With the defaults
-and pending cops on, RuboCop reports 5,970 offenses on this code. rustocop
-reports the same ones and 335 more, from cops for Ruby versions newer than the
-2.7 that RuboCop takes from the gemspec; rustocop checks Ruby 3.4 or newer.
+The RuboCop rows are for scale, not a like-for-like race. With the default
+cops and the pending ones on (`NewCops: enable`, `new_cops = "enable"`),
+RuboCop reports 5,970 offenses on this code. rustocop 1.8 reports the same
+ones and 335 more, from cops for Ruby versions newer than the 2.7 that RuboCop
+takes from the gemspec; rustocop checks Ruby 3.4 or newer.
 
 To reproduce the rustocop rows, build with `cargo build --release` and run
 `hyperfine --runs 50 'rustocop .'` in a checkout of RuboCop at the

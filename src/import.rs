@@ -484,7 +484,7 @@ mod tests {
         let import = import_files(&[(
             ".rubocop.yml",
             "require:\n  - rubocop-rails\n\
-             AllCops:\n  NewCops: enable\n  TargetRubyVersion: 4.0\n  Exclude:\n    - 'bin/**/*'\n    - ./tmp/*\n    - !ruby/regexp /_pb\\.rb$/\n\
+             AllCops:\n  NewCops: enable\n  TargetRubyVersion: 4.0\n  Exclude:\n    - 'bin/**/*'\n    - ./gen/*\n    - !ruby/regexp /_pb\\.rb$/\n\
              Style:\n  Enabled: false\n  Exclude: ['a.rb']\n\
              Style/StringLiterals:\n  Enabled: true\n  EnforcedStyle: single_quotes\n\
              Style/HashSyntax:\n  EnforcedStyle: hash_rockets\n  UseHashRocketsWithSymbolValues: true\n  AutoCorrect: contextual\n\
@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(
             import.toml,
             "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n\
-             exclude = [\n  \"bin/**/*\",\n  \"tmp/*\",\n]\n\
+             exclude = [\n  \"bin/**/*\",\n  \"gen/*\",\n]\n\
              new_cops = \"enable\"\n\
              ruby_version = \"4.0\"\n\
              \n\
@@ -535,7 +535,7 @@ mod tests {
         // The config is one that rustocop accepts.
         let raw: RawConfig = toml::from_str(&import.toml).unwrap();
         let config = ResolvedConfig::resolve(raw, None, &Registry::new()).unwrap();
-        assert!(matches_any(&config.global_excludes, Path::new("tmp/x.rb")));
+        assert!(matches_any(&config.global_excludes, Path::new("gen/x.rb")));
         assert_eq!(config.settings["Layout/LineLength"].count("max"), Some(100));
         assert!(config.new_cops);
         assert!(!config.autocorrects("Layout/LineLength"));

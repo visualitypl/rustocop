@@ -65,7 +65,8 @@ settings that it does not carry over.
 
 The import carries over:
 
-- `AllCops: Exclude`, as the top-level `exclude`;
+- `AllCops: Exclude`, as the top-level `exclude`, which adds to the built-in
+  excludes where RuboCop's replaces its defaults;
 - `AllCops: TargetRubyVersion` when it is 3.4 or 4.0, as `ruby_version`;
 - `AllCops: NewCops` when it is `enable`, `disable` or `pending`, as
   [`new_cops`](configuration.md#new-cops);

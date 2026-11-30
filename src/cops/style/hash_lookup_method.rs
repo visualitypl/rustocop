@@ -12,10 +12,11 @@ use std::collections::HashSet;
 pub struct HashLookupMethod {
     fetch_env_enabled: bool,
 }
+/// Style/FetchEnvVar, pending in RuboCop, is held back by default.
 impl Default for HashLookupMethod {
     fn default() -> Self {
         Self {
-            fetch_env_enabled: true,
+            fetch_env_enabled: false,
         }
     }
 }
@@ -182,8 +183,21 @@ mod tests {
     //! Ported from RuboCop hash_lookup_method_spec.rb (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
     use crate::pipeline::lint_str_with;
+    /// With Style/FetchEnvVar running, as with `new_cops = "enable"`.
+    const WITH_FETCH_ENV_VAR: HashLookupMethod = HashLookupMethod {
+        fetch_env_enabled: true,
+    };
+
+    #[test]
+    fn env_is_left_to_fetch_env_var_only_while_it_runs() {
+        let found = |cop: &HashLookupMethod| lint_str_with(&[cop], "ENV.fetch(key)\n").len();
+        // Style/FetchEnvVar is pending: by default it does not run.
+        assert_eq!(found(&HashLookupMethod::default()), 1);
+        assert_eq!(found(&WITH_FETCH_ENV_VAR), 0);
+    }
+
     fn offenses(s: &str) -> Vec<Offense> {
-        lint_str_with(&[&HashLookupMethod::default()], s)
+        lint_str_with(&[&WITH_FETCH_ENV_VAR], s)
     }
     #[test]
     fn exact_selectors_and_chained_receivers() {

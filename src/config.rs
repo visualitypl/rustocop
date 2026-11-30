@@ -157,17 +157,10 @@ impl ResolvedConfig {
                     version_is_set,
                 )
             }
+            // No config file means what an empty one means: the same
+            // resolution, rooted at the current directory.
             None => (
-                ResolvedConfig {
-                    root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-                    ruby_version: DEFAULT_RUBY_VERSION,
-                    new_cops: false,
-                    ruby_version_source: RubyVersionSource::Default,
-                    global_excludes: compile_globs(BUILTIN_EXCLUDES, "builtin excludes")?,
-                    cop_settings: BTreeMap::new(),
-                    settings: BTreeMap::new(),
-                    configured: BTreeMap::new(),
-                },
+                ResolvedConfig::resolve(RawConfig::default(), None, registry)?,
                 false,
             ),
         };
@@ -386,7 +379,12 @@ impl ResolvedConfig {
                     .get("Naming/BlockForwarding")
                     .and_then(|values| values.choice("enforced_style"))
                     == Some("explicit"),
-            fetch_env_var: enabled("Style/FetchEnvVar"),
+            // `registry.enabled?(Style::FetchEnvVar, config)`: unlike
+            // `cop_enabled?`, a pending cop runs only with `new_cops`.
+            fetch_env_var: enabled("Style/FetchEnvVar")
+                && (new_cops
+                    || !crate::cops::policy::pending("Style/FetchEnvVar")
+                    || own("Style/FetchEnvVar") == Some(true)),
             bitwise_predicate: enabled("Style/BitwisePredicate"),
             guard_clause: enabled("Style/GuardClause"),
             unless_else: enabled("Style/UnlessElse"),

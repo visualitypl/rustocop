@@ -41,8 +41,11 @@ Directories are searched for the files of RuboCop's default `AllCops: Include`:
 `gems.locked`. The search honours `.gitignore` and, as RuboCop's does, skips
 hidden directories and hidden files other than `.irbrc`, `.pryrc` and
 `.simplecov`. Other files, such as `bin/` scripts, are linted when named
-explicitly: `rustocop lib bin/setup`. As in RuboCop, `node_modules/**`,
-`tmp/**`, `vendor/**` and `.git/**` are excluded by default.
+explicitly: `rustocop lib bin/setup`. RuboCop's default excludes,
+`node_modules/**`, `tmp/**`, `vendor/**` and `.git/**`, apply too. Unlike in
+RuboCop, they and the config's `exclude` also skip a file named on the command
+line or given to `--stdin`, a config's `exclude` adds to them instead of
+replacing them, and `.gitignore` is honoured.
 
 ## Exit codes and severities
 

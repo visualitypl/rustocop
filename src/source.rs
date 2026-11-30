@@ -1127,6 +1127,7 @@ mod tests {
             Cop, run_cops,
             style::{HashFetchChain, HashLookupMethod},
         };
+        // By default Style/FetchEnvVar, pending, does not run: facts slot 0.
         let lookup = HashLookupMethod::default();
         let cops: [&dyn Cop; 2] = [&HashFetchChain, &lookup];
         let clean = SourceFile::new("x.rb".into(), b"h[key]\n".to_vec());
@@ -1158,12 +1159,12 @@ mod tests {
             .unwrap();
         assert_eq!(fetch.links, 49 * 6000);
         assert!(fetch.visits <= 6000 * 330 + 2, "{}", fetch.visits);
-        let lookup = crate::cops::style::hash_lookup_method::HASH_LOOKUP_FACTS[1]
+        let lookup = crate::cops::style::hash_lookup_method::HASH_LOOKUP_FACTS[0]
             .peek(&file)
             .unwrap();
         assert_eq!(fetch.visits, lookup.visits);
         assert!(
-            crate::cops::style::hash_lookup_method::HASH_LOOKUP_FACTS[0]
+            crate::cops::style::hash_lookup_method::HASH_LOOKUP_FACTS[1]
                 .peek(&file)
                 .is_none()
         );
@@ -1171,7 +1172,7 @@ mod tests {
             assert!(std::ptr::eq(fetch, file.hash_fetch_facts(&parsed.node())));
             assert!(std::ptr::eq(
                 lookup,
-                file.hash_lookup_facts(&parsed.node(), true)
+                file.hash_lookup_facts(&parsed.node(), false)
             ));
         }
         assert!(

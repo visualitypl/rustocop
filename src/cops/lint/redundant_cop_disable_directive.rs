@@ -416,9 +416,14 @@ mod tests {
                 crate::cops::InvestigatedCop {
                     name,
                     configured_enabled: !disabled.contains(&name),
+                    // A cop the config makes pending runs only with
+                    // `NewCops: enable` (the oracle's rows say so in
+                    // `pending`, the pinned ones in their `config`).
                     pending_held_back: row["pending"]
                         .as_array()
-                        .is_some_and(|pending| pending.iter().any(|p| p == name)),
+                        .is_some_and(|pending| pending.iter().any(|p| p == name))
+                        || (row["config"][name]["Enabled"] == "pending"
+                            && row["config"]["AllCops"]["NewCops"] != "enable"),
                     available: row["unavailable"].as_str() != Some(name),
                     investigated: row["unrun"].as_str() != Some(name),
                     completed: row["failed"].as_str() != Some(name)
@@ -473,9 +478,9 @@ mod tests {
             if dynamic.is_some() {
                 continue;
             }
-            // No public Preview mode; pending cops are enabled.
+            // No public Preview mode.
             let expected = match line {
-                104 | 129 => vec![(1, 1)],
+                104 => vec![(1, 1)],
                 _ => row["positions"]
                     .as_array()
                     .unwrap()
@@ -488,7 +493,7 @@ mod tests {
                 expected,
                 "{row}"
             );
-            if !matches!(line, 104 | 129) {
+            if line != 104 {
                 assert_eq!(
                     found.iter().map(|o| o.message.as_str()).collect::<Vec<_>>(),
                     row["messages"]
