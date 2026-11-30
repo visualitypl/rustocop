@@ -497,6 +497,32 @@ impl<'a> CopSelection<'a> {
             name_slots,
         }
     }
+    /// RuboCop's HashLookupMethod leaves `ENV` to Style/FetchEnvVar when
+    /// `registry.enabled?` says it runs, which counts the cop named in the
+    /// run's `--only`, for the cops a source `enable` switches on too.
+    fn with_named_fetch_env_var(
+        cops: Vec<&'a dyn crate::cops::Cop>,
+        config: &'a ResolvedConfig,
+        only: &[String],
+    ) -> Vec<&'a dyn crate::cops::Cop> {
+        let Some(named) = config
+            .hash_lookup_with_fetch_env_var
+            .as_deref()
+            .filter(|_| only.iter().any(|entry| entry == "Style/FetchEnvVar"))
+        else {
+            return cops;
+        };
+        cops.into_iter()
+            .map(|cop| {
+                if cop.name() == "Style/HashLookupMethod" {
+                    named
+                } else {
+                    cop
+                }
+            })
+            .collect()
+    }
+
     fn configured_disabled(registry: &Registry, config: &ResolvedConfig) -> Vec<String> {
         registry
             .cops()
@@ -538,6 +564,8 @@ impl<'a> CopSelection<'a> {
                 .collect()
         };
         let directive_disabled = Self::configured_disabled(registry, config);
+        let enabled = Self::with_named_fetch_env_var(enabled, config, only);
+        let disabled = Self::with_named_fetch_env_var(disabled, config, only);
         Self::assemble(
             enabled,
             disabled,

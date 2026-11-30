@@ -126,9 +126,11 @@ pub trait Cop: Send + Sync {
     }
 
     /// A copy of this cop for what the configuration says about the cops it
-    /// follows (RuboCop's `config.cop_enabled?` and `for_cop`), never their
-    /// CLI selection. Config resolution calls it on the copy that
-    /// [`Cop::configure`] built, if any. `None` for a cop that follows none.
+    /// follows (RuboCop's `config.cop_enabled?` and `for_cop`), not their CLI
+    /// selection; the one read that counts `--only`, HashLookupMethod's of
+    /// Style/FetchEnvVar, is settled in the pipeline's cop selection. Config
+    /// resolution calls it on the copy that [`Cop::configure`] built, if any.
+    /// `None` for a cop that follows none.
     fn with_companions(&self, _companions: &Companions) -> Option<Box<dyn Cop>> {
         None
     }

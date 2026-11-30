@@ -101,6 +101,11 @@ pub struct ResolvedConfig {
     /// cop name. `cops::select_active` runs these instead of the
     /// registry's.
     pub configured: BTreeMap<String, Box<dyn Cop>>,
+    /// Style/HashLookupMethod as it runs when `--only` names
+    /// Style/FetchEnvVar: RuboCop asks `registry.enabled?`, which counts a cop
+    /// named in `--only` as running. The pipeline's cop selection uses it.
+    /// `None` when that changes nothing.
+    pub hash_lookup_with_fetch_env_var: Option<Box<dyn Cop>>,
 }
 
 /// Where the Ruby version of a run comes from.
@@ -140,6 +145,7 @@ impl Default for ResolvedConfig {
             cop_settings: BTreeMap::new(),
             settings: BTreeMap::new(),
             configured: BTreeMap::new(),
+            hash_lookup_with_fetch_env_var: None,
         }
     }
 }
@@ -521,6 +527,18 @@ impl ResolvedConfig {
                 .and_then(|values| values.choices("enforced_hash_rocket_style"))
                 .is_some_and(|styles| styles.contains(&"table")),
         };
+        let hash_lookup_with_fetch_env_var = (!companions.fetch_env_var)
+            .then(|| {
+                let base = configured.get("Style/HashLookupMethod").map_or_else(
+                    || registry.cop("Style/HashLookupMethod"),
+                    |configured| Some(configured.as_ref()),
+                )?;
+                base.with_companions(&crate::cops::Companions {
+                    fetch_env_var: true,
+                    ..companions.clone()
+                })
+            })
+            .flatten();
         for cop in registry.cops() {
             let base = configured
                 .get(cop.name())
@@ -542,6 +560,7 @@ impl ResolvedConfig {
             cop_settings,
             settings,
             configured,
+            hash_lookup_with_fetch_env_var,
         })
     }
 }
