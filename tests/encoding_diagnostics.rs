@@ -2,7 +2,6 @@
 use crate::support::cli::project;
 use std::{
     fs,
-    io::Write,
     path::Path,
     process::{Command, Stdio},
 };
@@ -23,7 +22,13 @@ fn cli(root: &Path, args: &[&str], stdin: &[u8], status: i32) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    // A run without `--stdin` may exit before reading what it is sent.
+    crate::support::stdin::write_stdin(
+        child.stdin.take().unwrap(),
+        stdin,
+        !args.contains(&"--stdin"),
+    )
+    .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
     assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
