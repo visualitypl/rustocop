@@ -56,7 +56,7 @@ fn run_cli(
 }
 
 #[test]
-fn existing_opt_in_is_default_off_and_only_or_per_cop_enabled() {
+fn frozen_string_literal_comment_is_on_by_default_and_follows_only_and_config() {
     let dir = project_with_lib();
     // Keep the broad --only Style check clean for opt-in Copyright, while
     // still omitting the frozen-string header under test.
@@ -65,8 +65,13 @@ fn existing_opt_in_is_default_off_and_only_or_per_cop_enabled() {
         "# Copyright 2026 Test\nputs 1\n",
     )
     .unwrap();
+    // On by default, as in RuboCop.
+    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
     let run = cli(dir.path(), "", &["lib/a.rb"], None);
-    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(run.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&run.stdout).contains("Style/FrozenStringLiteralComment"));
+    // TEST_CONFIG switches it off; `--only` with its name, or its own
+    // `enabled = true` under a disabled department, runs it.
     for config in [
         "",
         "[cops.Style]\nenabled = false\n[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = true\n",

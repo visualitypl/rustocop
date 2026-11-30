@@ -237,6 +237,7 @@ fn exact_live_metadata_default_opt_in_and_no_new_capabilities() {
         .collect();
     assert_eq!(lint.len(), 160);
     assert_eq!(lint.iter().filter(|c| c.default_enabled()).count(), 155);
+    // The test seam: the defaults with the pending cops on.
     let config = rustocop::config::ResolvedConfig::default();
     // Three version-inactive and four genuinely absent-index prerequisites;
     // registration/configuration is not the default-effective count (148).

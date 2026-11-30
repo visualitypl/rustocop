@@ -341,9 +341,9 @@ fn supplied_file_paths_stdin_provenance_excludes_and_rejected_stdin_fix() {
         assert!(String::from_utf8_lossy(&out.stdout).contains(":4:4: W:"));
         assert_eq!(fs::read(dir.path().join(path)).unwrap(), SOURCE);
     }
-    for directory in ["vendor", "node_modules", "db"] {
+    for directory in ["vendor", "node_modules", "tmp"] {
         fs::create_dir(dir.path().join(directory)).unwrap();
-        let path = dir.path().join(directory).join(if directory == "db" {
+        let path = dir.path().join(directory).join(if directory == "tmp" {
             "schema.rb"
         } else {
             "a.rb"

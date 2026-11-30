@@ -416,7 +416,9 @@ mod tests {
                 crate::cops::InvestigatedCop {
                     name,
                     configured_enabled: !disabled.contains(&name),
-                    pending_held_back: false,
+                    pending_held_back: row["pending"]
+                        .as_array()
+                        .is_some_and(|pending| pending.iter().any(|p| p == name)),
                     available: row["unavailable"].as_str() != Some(name),
                     investigated: row["unrun"].as_str() != Some(name),
                     completed: row["failed"].as_str() != Some(name)

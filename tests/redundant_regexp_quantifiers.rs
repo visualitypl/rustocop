@@ -191,14 +191,14 @@ fn supplied_paths_stdin_provenance_and_stdin_fix_rejection() {
         "lib/a.rb",
         "a.jb",
         "view.erb",
-        "db/schema.rb",
+        "tmp/schema.rb",
         "vendor/a.rb",
         ".hidden.rb",
     ] {
         let p = dir.path().join(path);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, ORDINARY).unwrap();
-        let n = usize::from(!path.starts_with("vendor/") && path != "db/schema.rb");
+        let n = usize::from(!path.starts_with("vendor/") && path != "tmp/schema.rb");
         assert_eq!(count(&run(dir.path(), &["--only", COP, path])), n, "{path}");
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())

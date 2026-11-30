@@ -10,7 +10,7 @@ use rustocop::{baseline, config, cops::Registry, import, output, pipeline};
 #[command(
     name = "rustocop",
     version,
-    about = "A blazing-fast, opinionated Ruby linter",
+    about = "A fast Ruby linter and autocorrector, compatible with RuboCop",
     after_help = "No config file is required; add rustocop.toml to customize.",
     group = clap::ArgGroup::new("fixing").multiple(true)
 )]

@@ -35,8 +35,9 @@ use crate::{
 /// The config file name.
 pub const CONFIG_FILE_NAME: &str = "rustocop.toml";
 
-/// Excludes that always apply, on top of `.gitignore` handling.
-pub const BUILTIN_EXCLUDES: &[&str] = &["db/schema.rb", "vendor/**", "node_modules/**"];
+/// Excludes that always apply, on top of `.gitignore` handling: RuboCop's
+/// default `AllCops: Exclude`.
+pub const BUILTIN_EXCLUDES: &[&str] = &["node_modules/**", "tmp/**", "vendor/**", ".git/**"];
 
 /// The raw, deserialized config file.
 #[derive(Deserialize, Debug, Default)]
@@ -71,8 +72,7 @@ pub struct RawCopSettings {
     pub autocorrect: Option<bool>,
     /// Every other key: the cop's own settings, such as `max`. A key is
     /// valid when the cop declares it (`Cop::settings`), which `resolve`
-    /// checks. A `max` on a cop that is off by default also switches the
-    /// cop on.
+    /// checks.
     #[serde(flatten)]
     pub settings: BTreeMap<String, toml::Value>,
 }

@@ -138,7 +138,9 @@ fn the_ruby_version_comes_from_project_files_unless_the_config_sets_it() {
     let accepts_ruby_4 = |files: &[(&str, &str)], cwd: &str| {
         let mut all = vec![("app/a.rb", "foo\n  && bar\n")];
         all.extend_from_slice(files);
-        let dir = project(&all);
+        // Without a config unless `files` has one: version detection reads
+        // from the current directory when there is none.
+        let dir = bare_project(&all);
         let output = rustocop(&dir.path().join(cwd), &["--only", "Lint/Debugger"], "");
         let stdout = String::from_utf8(output.stdout).unwrap();
         match output.status.code() {
@@ -199,7 +201,9 @@ fn show_ruby_version_prints_the_version_and_its_source_without_linting() {
     let show = |files: &[(&str, &str)], cwd: &str| {
         let mut all = vec![("app/a.rb", "def (\n")];
         all.extend_from_slice(files);
-        let dir = project(&all);
+        // Without a config unless `files` has one: version detection reads
+        // from the current directory when there is none.
+        let dir = bare_project(&all);
         let root = dir.path().canonicalize().unwrap();
         let output = rustocop(&root.join(cwd), &["--show-ruby-version"], "");
         assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -3936,7 +3940,8 @@ fn valid_selectors_force_enable_and_except_still_wins() {
         }
     }
 
-    // Off-by-default cops and selectors excluded by --only are still known.
+    // Cops the config switches off and selectors excluded by --only are
+    // still known.
     let output = rustocop(
         dir.path(),
         &[
@@ -4084,16 +4089,18 @@ fn explicitly_named_non_rb_files_are_still_linted() {
 #[test]
 fn new_cops_disable_holds_back_rubocops_pending_cops() {
     // Style/MapJoin is pending in RuboCop 1.92; Style/StringLiterals is not.
-    let source = "x = foo.map(&:to_s).join + 'a'\n";
+    // At the real defaults: only what each config says.
+    let source = "x = foo.map(&:to_s).join + \"a\"\n";
     let found = |config: &str, args: &[&str]| {
-        let dir = project(&[("rustocop.toml", config), ("a.rb", source)]);
+        let dir = bare_project(&[("rustocop.toml", config), ("a.rb", source)]);
         let output = rustocop(dir.path(), &[args, &["a.rb"]].concat(), "");
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         let count = |cop: &str| text.matches(&format!("({cop})")).count();
         (count("Style/MapJoin"), count("Style/StringLiterals"))
     };
     let disable = "new_cops = \"disable\"\n";
-    assert_eq!(found("", &[]), (1, 1));
+    // Without `new_cops`, as without `NewCops`, the pending cops do not run.
+    assert_eq!(found("", &[]), (0, 1));
     assert_eq!(found("new_cops = \"enable\"\n", &[]), (1, 1));
     assert_eq!(found(disable, &[]), (0, 1));
     assert_eq!(found("new_cops = \"pending\"\n", &[]), (0, 1));
@@ -4115,16 +4122,20 @@ fn new_cops_disable_holds_back_rubocops_pending_cops() {
 
     // RuboCop does not judge the directives of a pending cop it does not run.
     let directive = |config: &str| {
-        let dir = project(&[
+        let dir = bare_project(&[
             ("rustocop.toml", config),
-            ("a.rb", "puts 1 # rubocop:disable Style/MapJoin\n"),
+            (
+                "a.rb",
+                "# frozen_string_literal: true\n\nputs 1 # rubocop:disable Style/MapJoin\n",
+            ),
         ]);
         let output = rustocop(dir.path(), &["a.rb"], "");
         String::from_utf8_lossy(&output.stdout)
             .matches("(Lint/RedundantCopDisableDirective)")
             .count()
     };
-    assert_eq!(directive(""), 1);
+    assert_eq!(directive("new_cops = \"enable\"\n"), 1);
+    assert_eq!(directive(""), 0);
     assert_eq!(directive(disable), 0);
 
     let dir = project(&[("rustocop.toml", "new_cops = \"yes\"\n"), ("a.rb", source)]);
@@ -4205,4 +4216,42 @@ fn the_defaults_are_rubocops() {
     }
     let text = cops(Some("new_cops = \"enable\"\n"));
     assert!(text.contains("Lint/AmbiguousAssignment"), "{text}");
+
+    // With no config file the cops keep their built-in defaults, and the
+    // settings they take from other cops are never computed: those defaults
+    // must be what an empty config gives, for the report and the fixes.
+    let source = "x = String.new\ny = \"foo\".split(/f/)\nz = <<~E\nE\n\
+                  w = :\"a b\"\nv = \"#{\"a\"}\"\nu = \"a\"\n";
+    let run = |config: Option<&str>| {
+        let mut files = vec![("a.rb", source)];
+        files.extend(config.map(|config| ("rustocop.toml", config)));
+        let dir = bare_project(&files);
+        // Some of them are pending: named, they run in both.
+        let only = "Style/EmptyLiteral,Style/RedundantRegexpArgument,Style/EmptyHeredoc,\
+                    Style/QuotedSymbols,Style/StringLiteralsInInterpolation,Style/StringLiterals";
+        let json = rustocop(
+            dir.path(),
+            &["--format", "json", "--only", only, "a.rb"],
+            "",
+        )
+        .stdout;
+        rustocop(dir.path(), &["-A", "--only", only, "a.rb"], "");
+        (
+            json,
+            std::fs::read_to_string(dir.path().join("a.rb")).unwrap(),
+        )
+    };
+    let (json, fixed) = run(None);
+    assert_eq!((json.clone(), fixed.clone()), run(Some("")));
+    for cop in [
+        "Style/RedundantRegexpArgument",
+        "Style/EmptyHeredoc",
+        "Style/QuotedSymbols",
+        "Style/StringLiteralsInInterpolation",
+        "Style/StringLiterals",
+    ] {
+        assert!(String::from_utf8_lossy(&json).contains(cop), "{cop}");
+    }
+    assert!(fixed.contains("split('f')"), "{fixed}");
+    assert!(fixed.contains(":'a b'"), "{fixed}");
 }

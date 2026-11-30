@@ -2126,6 +2126,7 @@ mod tests {
                 .filter(|name| name.starts_with("Style/"))
                 .collect()
         };
+        // The test seam: the defaults with the pending cops on.
         let defaults = names(&ResolvedConfig::default());
         assert_eq!(defaults.len(), 265, "{defaults:?}");
         assert!(defaults.contains(&"Style/SafeNavigation"));

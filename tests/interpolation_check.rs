@@ -245,7 +245,7 @@ fn stdin_virtual_paths_have_no_fixed_path_gate_and_never_write() {
         "virtual.rb",
         "lib/template.jb",
         "vendor/virtual.rb",
-        "db/schema.rb",
+        "tmp/schema.rb",
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
@@ -259,7 +259,7 @@ fn stdin_virtual_paths_have_no_fixed_path_gate_and_never_write() {
         let out = child.wait_with_output().unwrap();
         // Built-in source path exclusions remain mandatory even with --only;
         // this cop adds no Include/Exclude policy of its own.
-        let excluded = path.starts_with("vendor/") || path == "db/schema.rb";
+        let excluded = path.starts_with("vendor/") || path == "tmp/schema.rb";
         assert_eq!(
             out.status.code(),
             Some(i32::from(!excluded)),

@@ -92,7 +92,7 @@ pub(super) fn empty_string(single_quotes: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's style/empty_heredoc_spec.rb (MIT, Copyright
-    //! (c) 2012-26 Bozhidar Batsov). Fixed double-quote policy.
+    //! (c) 2012-26 Bozhidar Batsov), with double quotes.
     use super::*;
     use crate::cops::testing::{assert_correction, correction_offenses};
     #[test]

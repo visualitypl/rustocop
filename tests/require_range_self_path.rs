@@ -220,7 +220,7 @@ fn defaults_selectors_strict_toml_department_exclusions_and_version_policy() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        for path in ["vendor/foo.rb", "db/schema.rb"] {
+        for path in ["vendor/foo.rb", "tmp/schema.rb"] {
             let file = dir.path().join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, source).unwrap();

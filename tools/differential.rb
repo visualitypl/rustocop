@@ -64,7 +64,8 @@ module Differential
           FileUtils.cp(path, File.join(tmp, staged))
           [staged, path]
         end
-        File.write(File.join(tmp, "rustocop.toml"), "")
+        # The pending cops run in both, as `NewCops: enable` says for RuboCop.
+        File.write(File.join(tmp, "rustocop.toml"), "new_cops = \"enable\"\n")
         checksums = mapping.keys.to_h { |path| [path, Digest::SHA256.file(File.join(tmp, path)).hexdigest] }
         results = cops.to_h do |cop|
           # Force only the cop under test, including explicit upstream opt-ins.

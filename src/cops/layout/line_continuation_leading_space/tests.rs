@@ -310,6 +310,25 @@ fn string_literals_composition_converges_without_undoing_the_move() {
         assert_eq!(crate::parser::parse(source.as_bytes()).errors().count(), 0);
     }
     assert_eq!(source, "x = 'a ' \\\n  'b'\n");
+    // The same with double quotes.
+    let double = crate::cops::style::StringLiterals
+        .configure(&crate::cops::settings::Values::default().with(
+            "enforced_style",
+            crate::cops::settings::Value::Choice("double_quotes"),
+        ))
+        .unwrap();
+    let both: [&dyn Cop; 2] = [&LineContinuationLeadingSpace, double.as_ref()];
+    let mut source = "x = 'a' \\\n  ' b'\n".to_owned();
+    for _ in 0..4 {
+        let found = crate::pipeline::lint_str_with_corrections(&both, &source);
+        let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
+        if applied.count == 0 {
+            break;
+        }
+        source = String::from_utf8(applied.bytes).unwrap();
+        assert_eq!(crate::parser::parse(source.as_bytes()).errors().count(), 0);
+    }
+    assert_eq!(source, "x = \"a \" \\\n  \"b\"\n");
 }
 
 #[test]

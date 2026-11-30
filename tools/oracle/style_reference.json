@@ -6729,9 +6729,7 @@
       "specs": [
         "spec/rubocop/cop/style/string_literals_spec.rb"
       ],
-      "fixed_option_overrides": {
-        "EnforcedStyle": "double_quotes"
-      }
+      "fixed_option_overrides": {}
     },
     {
       "name": "Style/StringLiteralsInInterpolation",
@@ -6760,9 +6758,7 @@
       "specs": [
         "spec/rubocop/cop/style/string_literals_in_interpolation_spec.rb"
       ],
-      "fixed_option_overrides": {
-        "EnforcedStyle": "double_quotes"
-      }
+      "fixed_option_overrides": {}
     },
     {
       "name": "Style/StringMethods",

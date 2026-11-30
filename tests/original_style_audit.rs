@@ -122,6 +122,8 @@ fn every_original_has_selective_cli_positions_and_config_precedence() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
+        // TEST_CONFIG switches Style/FrozenStringLiteralComment off; its real
+        // default is checked in `cli::the_defaults_are_rubocops`.
         let default = lint(dir.path(), &["lib/a.rb"]);
         assert_eq!(
             String::from_utf8_lossy(&default.stdout).contains(&format!("({})", case.cop)),

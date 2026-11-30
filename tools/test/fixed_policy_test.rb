@@ -10,12 +10,11 @@ class FixedPolicyTest < Minitest::Test
     assert_equal 299, records.size
     records.each do |record|
       name = record.fetch("name")
-      expected = record.fetch("upstream_enabled") != false &&
-                 !%w[Style/Documentation Style/FrozenStringLiteralComment].include?(name)
+      expected = record.fetch("upstream_enabled") != false
       assert_equal expected, FixedPolicy.default_enabled(name), name
     end
-    assert_equal 264, records.count { |r| FixedPolicy.default_enabled(r.fetch("name")) }
-    refute FixedPolicy.default_enabled('Metrics/AbcSize')
+    assert_equal 266, records.count { |r| FixedPolicy.default_enabled(r.fetch("name")) }
+    assert FixedPolicy.default_enabled('Metrics/AbcSize')
     refute FixedPolicy.default_enabled('Naming/InclusiveLanguage')
     assert FixedPolicy.default_enabled('Naming/PredicateMethod')
   end
@@ -29,13 +28,13 @@ class FixedPolicyTest < Minitest::Test
                   Style/RedundantReturn Style/Semicolon Style/RedundantParentheses
                   Style/SignalException Style/FrozenStringLiteralComment]
     assert_empty existing - style
-    assert_equal "double_quotes", config.dig("Style/StringLiterals", "EnforcedStyle")
-    assert_equal "double_quotes", config.dig("Style/StringLiteralsInInterpolation", "EnforcedStyle")
+    assert_nil config.dig("Style/StringLiterals", "EnforcedStyle")
+    assert_nil config.dig("Style/StringLiteralsInInterpolation", "EnforcedStyle")
     assert_equal "ruby19", config.dig("Style/HashSyntax", "EnforcedStyle")
     assert_equal "either", config.dig("Style/HashSyntax", "EnforcedShorthandSyntax")
     assert_equal "only_raise", config.dig("Style/SignalException", "EnforcedStyle")
     assert_equal "always", config.dig("Style/FrozenStringLiteralComment", "EnforcedStyle")
-    assert_equal false, config.dig("Style/FrozenStringLiteralComment", "Enabled")
+    assert_equal true, config.dig("Style/FrozenStringLiteralComment", "Enabled")
     assert_equal false, config.dig("Style/RedundantReturn", "AllowMultipleReturnValues")
     assert_equal false, config.dig("Style/Semicolon", "AllowAsExpressionSeparator")
     assert_equal true, config.dig("Style/RedundantParentheses", "Enabled")

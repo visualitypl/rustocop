@@ -7,13 +7,16 @@ module Oracle
     def self.check(result, recorder, tmp)
       raise 'missing lifecycle examples' unless recorder.expectations.size == 67 && recorder.errors.empty? && recorder.skipped.empty?
       rows = recorder.expectations.map do |e|
-        # Preview is not a project setting; pending is always enabled. Preserve
-        # original source and explicitly adapt only these two expected results.
-        if [104, 129].include?(e.spec_line)
-          e.offenses = [ExpectedOffense.new(1, 1, 0, 'fixed policy: preview absent / pending enabled')]
+        # Preview is not a project setting. Preserve original source and
+        # explicitly adapt only this expected result.
+        if e.spec_line == 104
+          e.offenses = [ExpectedOffense.new(1, 1, 0, 'fixed policy: preview absent')]
         end
+        new_cops = e.config.dig('AllCops', 'NewCops') == 'enable'
         { source: e.source, spec_line: e.spec_line,
           disabled: e.config.filter_map { |n, c| n if c.is_a?(Hash) && c['Enabled'] == false },
+          # A cop the config makes pending runs only with `NewCops: enable`.
+          pending: e.config.filter_map { |n, c| n if c.is_a?(Hash) && c['Enabled'] == 'pending' && !new_cops },
           lifecycle: e.lifecycle }
       end
       path = File.join(tmp, 'redundant-disable-lifecycle.json')

@@ -162,7 +162,7 @@ fn preferred(raw: &[u8], single_quotes: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop redundant_regexp_argument_spec.rb (MIT, Copyright
-    //! (c) 2012-26 Bozhidar Batsov), with fixed double-quote policy.
+    //! (c) 2012-26 Bozhidar Batsov), with double quotes.
     use super::*;
     use crate::cops::testing::{assert_correction, correction_offenses};
     #[test]

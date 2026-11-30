@@ -420,9 +420,8 @@ class EmptyConstructorsFixtureTest < Minitest::Test
     [true, false].each do |enabled|
       reason, toml = Oracle.config_mismatch('Style/EmptyLiteral', {'Style/FrozenStringLiteralComment' => {'Enabled' => enabled}}, defaults, 'String.new')
       assert_nil reason
-      # EmptyLiteral writes RuboCop's default quotes, which rustocop's differ from.
-      assert_equal({'Style/FrozenStringLiteralComment' => {'enabled' => enabled},
-                    'Style/StringLiterals' => {'enforced_style' => 'single_quotes'}}, toml)
+      # EmptyLiteral writes RuboCop's default quotes, which are rustocop's.
+      assert_equal({'Style/FrozenStringLiteralComment' => {'enabled' => enabled}}, toml)
     end
     assert_nil Oracle.config_mismatch('Style/EmptyClassDefinition', {'Style/EmptyClassDefinition' => {'EnforcedStyle' => 'class_definition'}}, defaults, 'Foo = Class.new(StandardError)').first
   ensure
@@ -3144,8 +3143,12 @@ class ConfigMismatchTest < Minitest::Test
     assert_equal [nil, { "Style/QuotedSymbols" => { "enforced_style" => "same_as_string_literals" },
                          "Style/StringLiterals" => { "enforced_style" => "single_quotes" } }],
                  mismatch("Style/QuotedSymbols", symbols)
-    assert_equal ['Style/StringLiterals EnforcedStyle="single_quotes"'],
-                 mismatch("Lint/Debugger", single.merge("Lint/Debugger" => DEFAULTS["Lint/Debugger"])).first
+    # For a cop that does not read it, a value other than rustocop's is a
+    # mismatch; rustocop's own (RuboCop's default) is none.
+    double = { "Style/StringLiterals" => { "EnforcedStyle" => "double_quotes" } }
+    assert_equal ['Style/StringLiterals EnforcedStyle="double_quotes"'],
+                 mismatch("Lint/Debugger", double.merge("Lint/Debugger" => DEFAULTS["Lint/Debugger"])).first
+    assert_nil mismatch("Lint/Debugger", single.merge("Lint/Debugger" => DEFAULTS["Lint/Debugger"])).first
     assert_equal '[cops."Layout/LineLength"]' "\n" 'allowed_patterns = ["^\\\\s*#"]' "\n",
                  Oracle.toml_text("Layout/LineLength" => { "allowed_patterns" => ['^\s*#'] })
   end

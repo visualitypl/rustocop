@@ -87,7 +87,7 @@ fn defaults_selectors_strict_config_paths_and_supplied_provenance() {
         crate::support::cli::TEST_CONFIG,
     )
     .unwrap();
-    for path in ["vendor/foo.rb", "db/schema.rb", "node_modules/foo.rb"] {
+    for path in ["vendor/foo.rb", "tmp/schema.rb", "node_modules/foo.rb"] {
         let file = dir.path().join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, BEFORE).unwrap();

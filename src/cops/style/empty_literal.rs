@@ -239,7 +239,7 @@ fn correction(
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop empty_literal_spec.rb (MIT License,
-    //! Copyright (c) 2012-26 Bozhidar Batsov). Fixed double quotes.
+    //! Copyright (c) 2012-26 Bozhidar Batsov), with double quotes.
     use super::*;
     /// Double quotes and Style/FrozenStringLiteralComment disabled.
     const LEGACY: EmptyLiteral = EmptyLiteral {

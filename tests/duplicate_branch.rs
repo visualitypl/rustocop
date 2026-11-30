@@ -245,9 +245,9 @@ fn supplied_paths_empty_fixed_path_policy_stdin_provenance_and_rejected_stdin_fi
         assert!(String::from_utf8_lossy(&out.stdout).contains(&format!("{path}:3:1")));
         assert_eq!(fs::read(dir.path().join(path)).unwrap(), SOURCE);
     }
-    for directory in ["vendor", "node_modules", "db"] {
+    for directory in ["vendor", "node_modules", "tmp"] {
         fs::create_dir(dir.path().join(directory)).unwrap();
-        let file = if directory == "db" {
+        let file = if directory == "tmp" {
             "schema.rb"
         } else {
             "a.rb"

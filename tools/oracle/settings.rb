@@ -797,11 +797,6 @@ module Oracle
       if cop == "Style/ParenthesesAroundCondition" && !config.key?("Lint/AssignmentInCondition")
         toml["Lint/AssignmentInCondition"] = { "enabled" => false }
       end
-      # In the same way `cop_enabled?` reads Style/FrozenStringLiteralComment
-      # as disabled, which rustocop has on by default as RuboCop does.
-      if cop == "Style/EmptyLiteral" && !config.key?("Style/FrozenStringLiteralComment")
-        toml["Style/FrozenStringLiteralComment"] = { "enabled" => false }
-      end
       run = FixedPolicy.run_ruby(target)
       toml["ruby_version"] = run.to_s unless run == FixedPolicy::TARGET_RUBY
       sections = { cop => {} }.merge(config)
@@ -956,8 +951,8 @@ module Oracle
             values = values.reject { |key, _| key == 'Enabled' }
           end
           # HashLookupMethod's ENV exemption follows configured enablement.
-          # The reference's pending/NewCops states project to our boolean policy;
-          # this is test translation, not a public NewCops option.
+          # The reference's pending/NewCops states project to our boolean
+          # policy, as `new_cops` would.
           if cop == 'Style/HashLookupMethod' && section == 'Style/FetchEnvVar'
             enabled = values['Enabled']
             enabled = config.dig('AllCops', 'NewCops') == 'enable' if enabled == 'pending'

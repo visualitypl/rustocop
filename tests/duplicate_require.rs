@@ -646,9 +646,9 @@ fn supplied_paths_stdin_no_filesystem_resolution_and_no_stdin_fix() {
         assert_eq!(count(&out), 1);
         assert_eq!(fs::read(dir.path().join(path)).unwrap(), SOURCE);
     }
-    for directory in ["vendor", "node_modules", "db"] {
+    for directory in ["vendor", "node_modules", "tmp"] {
         fs::create_dir(dir.path().join(directory)).unwrap();
-        let path = dir.path().join(directory).join(if directory == "db" {
+        let path = dir.path().join(directory).join(if directory == "tmp" {
             "schema.rb"
         } else {
             "a.rb"

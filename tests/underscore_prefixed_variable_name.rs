@@ -322,7 +322,7 @@ fn supplied_file_stdin_path_provenance_and_no_writes() {
             ("lib/.hidden.rb", 1),
             ("lib/a_spec.rb", 1),
             ("vendor/a.rb", 0),
-            ("db/schema.rb", 0),
+            ("tmp/schema.rb", 0),
         ] {
             let file = dir.path().join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();

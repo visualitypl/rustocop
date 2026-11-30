@@ -7,7 +7,7 @@ use std::fmt;
 pub enum Department {
     /// Safety checks that flag likely bugs.
     Lint,
-    /// Idiomatic Ruby style, with opinionated defaults.
+    /// Idiomatic Ruby style.
     Style,
     /// Naming conventions.
     Naming,

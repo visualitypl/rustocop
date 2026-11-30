@@ -108,7 +108,8 @@ fn opt_in_selectors_and_explicit_config_enablement_work_without_writes() {
     let dir = project();
     let path = dir.path().join("lib/a.rb");
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    // The cop is opt-in: a run without a selector or config does not report.
+    // TEST_CONFIG switches the cop off, so a run without a selector does
+    // not report; it is on by default (`cli::the_defaults_are_rubocops`).
     cli(dir.path(), &["lib/a.rb"], 0);
     fs::write(
         dir.path().join("rustocop.toml"),

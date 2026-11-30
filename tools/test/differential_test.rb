@@ -75,8 +75,9 @@ class DifferentialTest < Minitest::Test
     assert calls.all? { |call| call.fetch("paths").size == 2 }
     rc = calls.find { |call| call["tool"] == "rubocop" }
     config = rc.fetch("config")
-    assert_equal "double_quotes", config.dig("Style/StringLiterals", "EnforcedStyle")
-    assert_equal "double_quotes", config.dig("Style/StringLiteralsInInterpolation", "EnforcedStyle")
+    # rustocop's quotes are RuboCop's default, so the reference leaves them.
+    assert_nil config.dig("Style/StringLiterals", "EnforcedStyle")
+    assert_nil config.dig("Style/StringLiteralsInInterpolation", "EnforcedStyle")
     assert_equal "ruby19", config.dig("Style/HashSyntax", "EnforcedStyle")
     assert_equal "either", config.dig("Style/HashSyntax", "EnforcedShorthandSyntax")
     assert_equal "only_raise", config.dig("Style/SignalException", "EnforcedStyle")
@@ -87,7 +88,7 @@ class DifferentialTest < Minitest::Test
     assert_equal "parser_prism", config.dig("AllCops", "ParserEngine")
     assert_equal 3.4, config.dig("AllCops", "TargetRubyVersion")
     assert_includes rc.fetch("args"), "--cache"
-    assert_equal "", calls.find { |call| call["tool"] == "rustocop" }.fetch("toml")
+    assert_equal "new_cops = \"enable\"\n", calls.find { |call| call["tool"] == "rustocop" }.fetch("toml")
     refute File.exist?(rc.fetch("cwd")), "temporary corpus should be removed"
   end
 
@@ -113,9 +114,8 @@ class DifferentialTest < Minitest::Test
       assert_equal true, call.fetch("config").dig(selected, "Enabled"), selected
       unimplemented = "Style/ReverseFind"
       refute call.fetch("config").key?(unimplemented) unless expected.include?(unimplemented)
-      unless selected == "Style/FrozenStringLiteralComment"
-        assert_equal false, call.fetch("config").dig("Style/FrozenStringLiteralComment", "Enabled")
-      end
+      # On by default in rustocop, as in RuboCop.
+      assert_equal true, call.fetch("config").dig("Style/FrozenStringLiteralComment", "Enabled")
     end
   end
 
@@ -214,7 +214,7 @@ class DifferentialTest < Minitest::Test
     assert_equal [[fp, 2, 3]], result.fetch("false_positives")
     assert_equal [[matched, 2, 3]], result.fetch("matches")
     assert_equal({ "rubocop" => { rejected => "bad syntax" }, "rustocop" => {} }, evidence.fetch("rejections"))
-    assert_equal "double_quotes", evidence.dig("reference_config", "Style/StringLiterals", "EnforcedStyle")
+    assert_equal true, evidence.dig("reference_config", "Style/StringLiterals", "Enabled")
   end
 
   def test_json_report_cannot_overwrite_corpus_files_even_through_a_directory_symlink

@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn applies_global_excludes() {
         let (_tmp, root) = setup(&[
-            ("db/schema.rb", "create_table"),
+            ("tmp/schema.rb", "create_table"),
             ("app/models/user.rb", "class User; end"),
             ("vendor/gem/lib/x.rb", "1"),
         ]);
