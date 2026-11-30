@@ -171,9 +171,10 @@ fn stdin_does_not_write_display_file() {
     }
 }
 #[test]
-fn forced_utf8_balanced_brackets_do_not_abort_sibling_corrections() {
+fn unicode_escapes_become_characters_and_do_not_reach_sibling_arrays() {
     let source = "x = [:\"[\\u4e2d]\", :two]\ny = [:three, :four]\n";
-    let expected = "x = %I[[\\u{4e2d}] \\u{74}wo]\ny = %I[\\u{74}hree \\u{66}our]\n";
+    // As upstream: no encoding to keep in a UTF-8 file.
+    let expected = "x = %i[[\u{4e2d}] two]\ny = %i[three four]\n";
     let d = project();
     fs::write(d.path().join("a.rb"), source).unwrap();
     let o = cli(d.path(), &["--only", SYMBOL, "--fix", "a.rb"], 0);
@@ -214,19 +215,38 @@ fn cross_delimiter_and_multiglyph_edits_commit_independent_lf_crlf_siblings() {
                     format!("# encoding: {encoding}{nl}x={literal}{nl}y=[:three,:four]{nl}");
                 let d = project();
                 fs::write(d.path().join("a.rb"), &source).unwrap();
-                let o = cli(d.path(), &["--only", SYMBOL, "--fix", "a.rb"], 0);
-                assert!(String::from_utf8_lossy(&o.stdout).contains("2 corrections"));
+                // RuboCop's `(][)` edit does not parse: no correction of the
+                // cop is written, and the run reports it.
+                if literal == r#"[:"(][)",:two]"# {
+                    let o = cli(d.path(), &["--only", SYMBOL, "--fix", "a.rb"], 2);
+                    assert!(
+                        String::from_utf8_lossy(&o.stdout).contains("failed validation"),
+                        "{o:?}"
+                    );
+                    assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), source.as_bytes());
+                    continue;
+                }
+                // A name that is not ASCII is left as it is in a file of
+                // another encoding, which RuboCop recodes to UTF-8 as a whole.
+                let x = !literal.contains('\\') || matches!(encoding, "UTF-8" | "binary");
+                let code = if x { 0 } else { 1 };
+                let o = cli(d.path(), &["--only", SYMBOL, "--fix", "a.rb"], code);
+                let corrections = if x { "2 corrections" } else { "1 correction" };
+                assert!(
+                    String::from_utf8_lossy(&o.stdout).contains(corrections),
+                    "{source}: {o:?}"
+                );
                 let after = fs::read(d.path().join("a.rb")).unwrap();
                 assert_ne!(after, source.as_bytes());
                 let after_text = String::from_utf8(after.clone()).unwrap();
-                assert!(after_text.contains("x=%"), "{after_text}");
-                assert!(after_text.contains("y=%"), "{after_text}");
+                assert_eq!(after_text.contains("x=%"), x, "{after_text}");
+                assert!(after_text.contains("y=%i[three four]"), "{after_text}");
                 assert_eq!(after_text.matches('\n').count(), 3);
                 assert!(!after_text.contains('\r'));
                 if encoding != "UTF-8" {
                     assert!(after.is_ascii(), "{after_text}");
                 }
-                unchanged(d.path(), &after, &["--only", SYMBOL, "--fix", "a.rb"], 0);
+                unchanged(d.path(), &after, &["--only", SYMBOL, "--fix", "a.rb"], code);
             }
         }
     }
@@ -297,14 +317,11 @@ fn encoded_symbol_delimiters_use_character_heads_and_uncertain_encoding_edits_ar
         }
     }
     let s = "# encoding: binary\nx=[:\"\\u4e2d\",:two]\np x.map { |s| [s.to_s.bytes,s.encoding.name] }\n";
-    let after = fixed(s, SYMBOL);
-    assert_ne!(s, after);
-    for ruby in runtimes() {
-        assert_eq!(
-            observe(&ruby, s.as_bytes()),
-            observe(&ruby, after.as_bytes())
-        );
-    }
+    // As upstream, though the symbol is then binary, not UTF-8.
+    assert_eq!(
+        fixed(s, SYMBOL),
+        s.replace(r#"[:"\u4e2d",:two]"#, r"%I[\xE4\xB8\xAD two]")
+    );
 }
 #[test]
 fn controlled_sample_corrections_preserve_default_rng_following_draws_and_identity() {

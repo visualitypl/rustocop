@@ -129,4 +129,43 @@ RSpec.describe RuboCop::Cop::Style::WordArray, :config do
       RUBY
     end
   end
+
+  context 'with Unicode escapes' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '[]', '%I' => '[]', '%w' => '[]', '%W' => '[]' } } }
+    end
+
+    it 'writes a Unicode escape as its character' do
+      expect_offense(<<~'RUBY')
+        x = ["\u00e9", "a"]
+            ^^^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %w[é a]
+      RUBY
+    end
+
+    it 'writes a character as it is' do
+      expect_offense(<<~'RUBY')
+        x = ["é", "a"]
+            ^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %w[é a]
+      RUBY
+    end
+
+    it 'escapes a Unicode escape that needs %W as inspect does' do
+      expect_offense(<<~'RUBY')
+        x = ["\u00e9\n", "a"]
+            ^^^^^^^^^^^^^^^^^ Use `%w` or `%W` for an array of words.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %W[é\n a]
+      RUBY
+    end
+  end
 end

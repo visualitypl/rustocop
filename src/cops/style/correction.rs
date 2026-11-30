@@ -113,6 +113,20 @@ pub(crate) fn needs_escaping(value: &[u8], file: &SourceFile) -> bool {
     double_quotes_required(&escape_string(value, file))
 }
 
+/// RuboCop's `Util#needs_escaping?` given a Symbol, as `escape_words?` gives
+/// it a symbol's value: `escape_string` takes `Symbol#inspect` without its
+/// first and last characters, so a name that inspects unquoted (`:$'`)
+/// loses its own last character.
+pub(crate) fn symbol_needs_escaping(value: &[u8], file: &SourceFile, binary: bool) -> bool {
+    let inspected = crate::cops::lint::symbol_conversion::inspect_symbol(value, file, binary);
+    let inner = &inspected[1..];
+    let last = std::str::from_utf8(inner)
+        .ok()
+        .and_then(|s| s.char_indices().last())
+        .map_or(inner.len().saturating_sub(1), |(i, _)| i);
+    double_quotes_required(&replace(&inner[..last], b"\\\"", b"\""))
+}
+
 /// RuboCop's `trim_string_interpolation_escape_character`: `\#{x}` becomes
 /// `#{x}`.
 pub(crate) fn trim_interpolation_escape(text: &str) -> String {

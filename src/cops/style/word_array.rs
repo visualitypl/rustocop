@@ -500,71 +500,48 @@ fn escaped(
     if s.is_forced_binary_encoding() {
         return None;
     }
-    let mut rest = std::str::from_utf8(s.unescaped()).ok()?;
-    // The Unicode escape that keeps a forced UTF-8 word's encoding is not
-    // part of the content whose delimiters are counted and escaped.
-    let mut content = Vec::new();
-    if upper {
-        if s.is_forced_utf8_encoding()
-            && let Some(c) = rest.chars().next()
-        {
-            content.extend(format!("\\u{{{:x}}}", c as u32).chars().map(|c| (c, true)));
-            rest = &rest[c.len_utf8()..];
-        }
-        let escaped = super::correction::escape_string(rest.as_bytes(), file);
-        content.extend(
-            std::str::from_utf8(&escaped)
-                .ok()?
-                .chars()
-                .map(|c| (c, false)),
-        );
+    let content = if upper {
+        String::from_utf8(super::correction::escape_string(s.unescaped(), file)).ok()?
     } else {
-        content.extend(rest.chars().map(|c| (c, false)));
-    }
-    Some(substitute_escaped_delimiters(content, delimiters))
-}
-/// `PercentLiteralCorrector#substitute_escaped_delimiters` on a word's
-/// content, whose characters marked `true` are rustocop's own Unicode
-/// escapes, never counted or replaced: two different delimiters that occur
-/// as often as each other stay raw; otherwise each is replaced in turn as
-/// `content.gsub!(delimiter, "\\#{delimiter}")` replaces it.
-pub(super) fn substitute_escaped_delimiters(
-    mut content: Vec<(char, bool)>,
-    (open, close): (u8, u8),
-) -> String {
-    let (open, close) = (open as char, close as char);
-    let count = |content: &[(char, bool)], delimiter: char| {
-        content
-            .iter()
-            .filter(|&&(c, own)| c == delimiter && !own)
-            .count()
+        std::str::from_utf8(s.unescaped()).ok()?.to_owned()
     };
+    Some(substitute_escaped_delimiters(&content, delimiters))
+}
+/// `PercentLiteralCorrector#substitute_escaped_delimiters`: two different
+/// delimiters that occur as often as each other stay raw; otherwise each is
+/// replaced in turn as `content.gsub!(delimiter, "\\#{delimiter}")`
+/// replaces it.
+pub(super) fn substitute_escaped_delimiters(content: &str, (open, close): (u8, u8)) -> String {
+    let (open, close) = (open as char, close as char);
+    let mut content: Vec<char> = content.chars().collect();
+    let count =
+        |content: &[char], delimiter: char| content.iter().filter(|&&c| c == delimiter).count();
     if open == close || count(&content, open) != count(&content, close) {
         for delimiter in [open, close] {
             content = gsub_escaped(&content, delimiter);
         }
     }
-    content.into_iter().map(|(c, _)| c).collect()
+    content.into_iter().collect()
 }
 /// Ruby's `gsub!(delimiter, "\\#{delimiter}")`, whose replacement is a Ruby
 /// replacement string: `\&` and `\0` are the match itself, `` \` `` the text
 /// before it and `\'` the text after it (both of the string before this
 /// replacement), `\+` and `\1` to `\9` a group that is not there (nothing),
 /// `\\` one backslash, and a backslash before anything else stays.
-fn gsub_escaped(content: &[(char, bool)], delimiter: char) -> Vec<(char, bool)> {
+fn gsub_escaped(content: &[char], delimiter: char) -> Vec<char> {
     let mut out = Vec::with_capacity(content.len() + 4);
-    for (i, &(c, own)) in content.iter().enumerate() {
-        if c != delimiter || own {
-            out.push((c, own));
+    for (i, &c) in content.iter().enumerate() {
+        if c != delimiter {
+            out.push(c);
             continue;
         }
         match delimiter {
-            '&' | '0' => out.push((c, false)),
+            '&' | '0' => out.push(c),
             '`' => out.extend_from_slice(&content[..i]),
             '\'' => out.extend_from_slice(&content[i + 1..]),
             '+' | '1'..='9' => {}
-            '\\' => out.push(('\\', false)),
-            _ => out.extend([('\\', false), (c, false)]),
+            '\\' => out.push('\\'),
+            _ => out.extend(['\\', c]),
         }
     }
     out
@@ -604,9 +581,10 @@ fn words(
         .iter()
         .map(|n| n.as_string_node())
         .collect::<Option<_>>()?;
-    let upper = elements.iter().any(|s| {
-        s.is_forced_utf8_encoding() || super::correction::needs_escaping(s.unescaped(), file)
-    });
+    // `escape_words?`.
+    let upper = elements
+        .iter()
+        .any(|s| super::correction::needs_escaping(s.unescaped(), file));
     let open = array.opening_loc()?;
     let close = array.closing_loc()?;
     let kind = if upper { "%W" } else { "%w" };
@@ -783,9 +761,17 @@ mod tests {
                     continue;
                 }
                 assert_ne!(s.as_bytes(), after, "{s}");
+                // As upstream, a Unicode escape becomes its character, so its
+                // forced UTF-8 flag goes: in a UTF-8 file that changes nothing.
+                let unforced = |s: &str| {
+                    values(s)
+                        .into_iter()
+                        .map(|(value, _, binary, frozen, mutable)| (value, binary, frozen, mutable))
+                        .collect::<Vec<_>>()
+                };
                 assert_eq!(
-                    values(&s),
-                    values(std::str::from_utf8(&after).unwrap()),
+                    unforced(&s),
+                    unforced(std::str::from_utf8(&after).unwrap()),
                     "{s}"
                 );
             }
@@ -1023,12 +1009,7 @@ mod tests {
 
     #[test]
     fn the_same_delimiter_twice_is_escaped_twice() {
-        let substitute = |content: &str, delimiters: (u8, u8)| {
-            super::substitute_escaped_delimiters(
-                content.chars().map(|c| (c, false)).collect(),
-                delimiters,
-            )
-        };
+        let substitute = super::substitute_escaped_delimiters;
         assert_eq!(substitute("a|b", (b'|', b'|')), "a\\\\|b");
         assert_eq!(substitute("a)(b", (b'(', b')')), "a)(b");
         assert_eq!(substitute("a((b)", (b'(', b')')), "a\\(\\(b\\)");
@@ -1039,12 +1020,18 @@ mod tests {
         assert_eq!(substitute("x`y`z", (b'`', b'`')), "xxyxxxyxyz");
         assert_eq!(substitute("x'y'z", (b'\'', b'\'')), "xyzyzzzyzz");
         assert_eq!(substitute("a\\b", (b'\\', b'\\')), "a\\b");
-        // rustocop's own Unicode escape is neither counted nor replaced.
-        let mut content: Vec<_> = "\\u{4e2d}".chars().map(|c| (c, true)).collect();
-        content.extend("a{b".chars().map(|c| (c, false)));
-        assert_eq!(
-            super::substitute_escaped_delimiters(content, (b'{', b'}')),
-            "\\u{4e2d}a\\{b"
-        );
+    }
+
+    #[test]
+    fn a_unicode_escape_is_written_as_its_character() {
+        // No encoding to keep in a UTF-8 file: as upstream, `%w` and the
+        // character, `%W` only when a word needs escaping.
+        for (source, corrected) in [
+            ("x = [\"\\u00e9\", \"a\"]\n", "x = %w[é a]\n"),
+            ("x = [\"é\", \"a\"]\n", "x = %w[é a]\n"),
+            ("x = [\"\\u00e9\\n\", \"a\"]\n", "x = %W[é\\n a]\n"),
+        ] {
+            crate::cops::testing::assert_correction(&WordArray::default(), source, corrected);
+        }
     }
 }

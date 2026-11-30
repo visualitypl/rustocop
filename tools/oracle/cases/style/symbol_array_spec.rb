@@ -142,4 +142,65 @@ RSpec.describe RuboCop::Cop::Style::SymbolArray, :config do
       RUBY
     end
   end
+
+  context 'with Unicode escapes and Symbol#inspect' do
+    let(:other_cops) do
+      { 'Style/PercentLiteralDelimiters' => { 'PreferredDelimiters' => { 'default' => '()', '%i' => '[]', '%I' => '[]', '%w' => '[]', '%W' => '[]' } } }
+    end
+
+    it 'writes a Unicode escape as its character' do
+      expect_offense(<<~'RUBY')
+        x = [:"\u00e9", :a]
+            ^^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %i[é a]
+      RUBY
+    end
+
+    it 'writes a bracketed Unicode escape as its character' do
+      expect_offense(<<~'RUBY')
+        x = [:"[\u4e2d]", :two]
+            ^^^^^^^^^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %i[[中] two]
+      RUBY
+    end
+
+    it 'writes a character as it is' do
+      expect_offense(<<~'RUBY')
+        x = [:"é", :a]
+            ^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %i[é a]
+      RUBY
+    end
+
+    it 'decides %I by Symbol#inspect, which leaves a special global unquoted' do
+      expect_offense(<<~'RUBY')
+        x = [:$', :a]
+            ^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %i[$' a]
+      RUBY
+    end
+
+    it 'decides %I by Symbol#inspect for the same name quoted' do
+      expect_offense(<<~'RUBY')
+        x = [:"$'", :a]
+            ^^^^^^^^^^^ Use `%i` or `%I` for an array of symbols.
+      RUBY
+
+      expect_correction(<<~'RUBY')
+        x = %i[$' a]
+      RUBY
+    end
+  end
 end

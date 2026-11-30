@@ -233,65 +233,26 @@ fn escaped(
     (open, close): (u8, u8),
 ) -> Option<String> {
     let s = n.as_symbol_node()?;
-    if (!file.is_utf8() && !s.is_forced_utf8_encoding() && !s.unescaped().is_ascii())
-        || (s.is_forced_binary_encoding() && !s.unescaped().is_ascii())
+    let value = s.unescaped();
+    if value.is_empty() {
+        return None;
+    }
+    // RuboCop corrects a file in another encoding after recoding all of it
+    // to UTF-8, which rustocop does not do: a name that is not ASCII is left
+    // as it is there. A binary file's names are written as `inspect`
+    // escapes them, as upstream.
+    if !value.is_ascii()
+        && ((!file.is_utf8() && !file.match_pattern_binary()) || s.is_forced_binary_encoding())
     {
         return None;
     }
-    let text = std::str::from_utf8(s.unescaped()).ok()?;
-    if text.is_empty() {
-        return None;
-    }
-    if !upper {
-        let content = text.chars().map(|c| (c, false)).collect();
-        return Some(super::word_array::substitute_escaped_delimiters(
-            content,
-            (open, close),
-        ));
-    }
-    let (open_char, close_char) = (open as char, close as char);
-    // rustocop's own Unicode escapes, which keep a forced UTF-8 symbol's
-    // encoding: one non-ASCII escape preserves the flag (an ASCII-only one
-    // does not), so prefer one wherever it occurs in the name. Otherwise
-    // keep balanced delimiter pairs visible to the percent lexer: escaping
-    // just one side would unbalance it. All-delimiter names escape every
-    // side. A Unicode escape forces the payload to UTF-8, not the source
-    // file: in a legacy envelope EVERY non-ASCII glyph must stay escaped.
-    let utf8_marker = text
-        .chars()
-        .position(|c| !c.is_ascii())
-        .or_else(|| text.chars().position(|c| c != open_char && c != close_char));
-    let marked = |i: usize, c: char| {
-        s.is_forced_utf8_encoding()
-            && (utf8_marker == Some(i)
-                || utf8_marker.is_none()
-                || (!file.is_utf8() && !c.is_ascii()))
+    let content = if upper {
+        String::from_utf8(super::correction::escape_string(value, file)).ok()?
+    } else {
+        std::str::from_utf8(value).ok()?.to_owned()
     };
-    // Everything else goes through `escape_string`, run by run.
-    let mut content = Vec::new();
-    let mut run = String::new();
-    let flush = |run: &mut String, content: &mut Vec<(char, bool)>| -> Option<()> {
-        let escaped = super::correction::escape_string(run.as_bytes(), file);
-        content.extend(
-            std::str::from_utf8(&escaped)
-                .ok()?
-                .chars()
-                .map(|c| (c, false)),
-        );
-        run.clear();
-        Some(())
-    };
-    for (i, c) in text.chars().enumerate() {
-        if marked(i, c) {
-            flush(&mut run, &mut content)?;
-            content.extend(format!("\\u{{{:x}}}", c as u32).chars().map(|c| (c, true)));
-        } else {
-            run.push(c);
-        }
-    }
-    flush(&mut run, &mut content)?;
     Some(super::word_array::substitute_escaped_delimiters(
-        content,
+        &content,
         (open, close),
     ))
 }
@@ -313,11 +274,14 @@ fn words(
 ) -> Option<String> {
     #[cfg(test)]
     WORD_BUILDS.set(WORD_BUILDS.get() + 1);
-    // `escape_words?`: a symbol whose `inspect` needs double quotes (or, for
-    // rustocop's Unicode escapes, a forced UTF-8 one).
+    // `escape_words?`: a symbol whose `Symbol#inspect` needs double quotes.
     let upper = array.elements().iter().any(|n| {
         n.as_symbol_node().is_some_and(|s| {
-            s.is_forced_utf8_encoding() || super::correction::needs_escaping(s.unescaped(), file)
+            super::correction::symbol_needs_escaping(
+                s.unescaped(),
+                file,
+                s.is_forced_binary_encoding(),
+            )
         })
     });
     let kind = if upper { "%I" } else { "%i" };
@@ -525,15 +489,20 @@ mod tests {
         assert_eq!(offenses("[:foo,:\"(\u{a0})\"]").len(), 1);
     }
     #[test]
-    fn raw_unicode_controls_require_interpreted_percent_syntax() {
-        // As `inspect` writes them.
-        for c in ['\u{85}', '\u{9f}'] {
-            assert_correction(
-                &SymbolArray::default(),
-                &format!("[:\"{c}\",:two]"),
-                &format!("%I[\\u{:04X} two]", c as u32),
-            );
-        }
+    fn raw_unicode_controls_follow_symbol_inspect() {
+        // `Symbol#inspect` prints U+0085 as it is, so `%i` and the raw
+        // character; U+009F as `String#inspect` escapes it, so `%I`.
+        let next_line = '\u{85}';
+        assert_correction(
+            &SymbolArray::default(),
+            &format!("[:\"{next_line}\",:two]"),
+            &format!("%i[{next_line} two]"),
+        );
+        assert_correction(
+            &SymbolArray::default(),
+            "[:\"\u{9f}\",:two]",
+            "%I[\\u009F two]",
+        );
     }
     #[test]
     fn parenthesis_pairs_can_hide_unbalanced_square_delimiters() {
@@ -561,16 +530,30 @@ mod tests {
         assert_eq!(applied.bytes, b"%i[(][) two]");
     }
     #[test]
-    fn forced_utf8_marker_preserves_balanced_percent_delimiters() {
+    fn a_unicode_escape_is_written_as_its_character() {
+        // No encoding to keep in a UTF-8 file: as upstream, `%i` and the
+        // character, `%I` only when a symbol needs escaping.
         for (source, expected) in [
-            (r#"[:"[\u4e2d]", :two]"#, r"%I[[\u{4e2d}] \u{74}wo]"),
-            (r#"[:"[]\u4e2d[]", :two]"#, r"%I[[]\u{4e2d}[] \u{74}wo]"),
-            (r#"[:"\u4e2d", :"[]"]"#, r"%I[\u{4e2d} []]"),
-            // An ASCII prefix must not steal the non-ASCII UTF-8 marker.
-            (r#"[:"A\u4e2d\u6587", :two]"#, r"%I[A\u{4e2d}文 \u{74}wo]"),
+            (r#"[:"[\u4e2d]", :two]"#, "%i[[\u{4e2d}] two]"),
+            (r#"[:"[]\u4e2d[]", :two]"#, "%i[[]\u{4e2d}[] two]"),
+            (r#"[:"\u4e2d", :"[]"]"#, "%i[\u{4e2d} []]"),
+            (r#"[:"A\u4e2d\u6587", :two]"#, "%i[A\u{4e2d}\u{6587} two]"),
+            ("[:\"\u{e9}\", :a]", "%i[\u{e9} a]"),
+            (r#"[:"\u00e9\n", :a]"#, "%I[\u{e9}\\n a]"),
         ] {
             assert_correction(&SymbolArray::default(), source, expected);
             assert!(offenses(expected).is_empty());
+        }
+    }
+    #[test]
+    fn upper_case_follows_symbol_inspect() {
+        // `:$'` inspects unquoted, and `[1..-2]` cuts its `'` off.
+        for (source, expected) in [
+            ("x = [:$', :a]\n", "x = %i[$' a]\n"),
+            ("x = [:\"$'\", :a]\n", "x = %i[$' a]\n"),
+            ("x = [:\"a'\", :b]\n", "x = %I[a' b]\n"),
+        ] {
+            assert_correction(&SymbolArray::default(), source, expected);
         }
     }
     #[test]
