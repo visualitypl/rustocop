@@ -21,6 +21,7 @@ use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobMatcher};
 use serde::Deserialize;
 
+pub mod path_match;
 mod ruby_version;
 
 use crate::{
