@@ -55,12 +55,6 @@ impl Cop for FirstArrayElementLineBreak {
         true
     }
 
-    /// Opt-in as upstream: only its exact name in `--only` or its own
-    /// `enabled = true` runs it, never a department selection.
-    fn department_selection_enables(&self) -> bool {
-        false
-    }
-
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_array_node().is_some()
     }

@@ -158,9 +158,16 @@ fn defaults_config_department_only_except_exclusions_and_strict_errors() {
             vec![],
             0,
         ),
+        // A department in `--only` does not run a cop that the
+        // configuration disables; the cop's own name does.
         (
             format!("[cops.\"{COP}\"]\nenabled=false\n"),
             vec!["--only", "Metrics"],
+            0,
+        ),
+        (
+            format!("[cops.\"{COP}\"]\nenabled=false\n"),
+            vec!["--only", COP],
             1,
         ),
         ("exclude=['lib/a.rb']\n".into(), vec!["--only", COP], 0),

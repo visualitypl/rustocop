@@ -282,7 +282,6 @@ fn messages_follow_the_opening_parenthesis() {
 fn metadata_is_fixed_and_default_on() {
     assert_eq!(MultilineMethodCallBraceLayout.name(), COP);
     assert!(MultilineMethodCallBraceLayout.default_enabled());
-    assert!(MultilineMethodCallBraceLayout.department_selection_enables());
     assert!(MultilineMethodCallBraceLayout.safe_fixes());
     assert_eq!(
         MultilineMethodCallBraceLayout.autocorrect_incompatible_with(),

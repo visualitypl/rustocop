@@ -3900,7 +3900,14 @@ fn valid_selectors_force_enable_and_except_still_wins() {
         ("rustocop.toml", "[cops.\"Lint\"]\nenabled = false\n"),
         ("x.rb", "binding.pry\n"),
     ]);
-    for selection in ["Lint", "Lint/Debugger", "Lint,Security/Open"] {
+    // A cop named in `--only` runs although its department is disabled; the
+    // department itself selects none of its disabled cops, as in RuboCop.
+    for selection in ["Lint", "Lint,Security/Open"] {
+        let output = rustocop(dir.path(), &["--only", selection], "");
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    for selection in ["Lint/Debugger", "Lint/Debugger,Security/Open"] {
         let output = rustocop(dir.path(), &["--only", selection], "");
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");

@@ -80,6 +80,17 @@ pub(crate) fn default_enabled(name: &str) -> bool {
     !OPT_IN.contains(&name)
 }
 
+/// rustocop's own opt-ins, which RuboCop runs by default: selecting their
+/// department (`enabled = true`, or the department in `--only`) runs them,
+/// as it does in RuboCop.
+pub(crate) fn rustocop_opt_in(name: &str) -> bool {
+    name.starts_with("Metrics/")
+        || matches!(
+            name,
+            "Style/Documentation" | "Style/FrozenStringLiteralComment"
+        )
+}
+
 /// The cops whose `Enabled` is `pending` in RuboCop's config/default.yml,
 /// sorted: RuboCop runs them only with `AllCops: NewCops: enable` or their
 /// own `Enabled: true`. rustocop runs them unless `new_cops` says otherwise.

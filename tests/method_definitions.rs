@@ -540,8 +540,9 @@ fn style_layout_composition_is_order_independent_and_stabilizes_without_hidden_p
     assert!(current.contains("def g(a, b)"));
     assert!(current.contains("raise \"oops\""));
     assert!(!current.contains("return"));
-    // The real department selectors keep their normal opt-in behavior and
-    // coexist with the now-default SingleLineMethods, without cycling.
+    // The real department selectors run their cops that are on (not the
+    // opt-in MethodCallWithArgsParentheses, as in RuboCop) and coexist with
+    // the now-default SingleLineMethods, without cycling.
     let mut stable = false;
     for _ in 0..4 {
         let next = fix(&current, "Style,Layout", "");
@@ -558,6 +559,6 @@ fn style_layout_composition_is_order_independent_and_stabilizes_without_hidden_p
     );
     assert_eq!(
         current,
-        "def f(a) = [\"x\", { key: a }]\n\ndef g(a, b)\n  raise(\"oops\")\nend\n"
+        "def f(a) = [\"x\", { key: a }]\n\ndef g(a, b)\n  raise \"oops\"\nend\n"
     );
 }

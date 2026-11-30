@@ -108,7 +108,6 @@ fn metadata_defaults_selectors_and_strict_toml() {
         assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
         assert!(found.path_policy().is_none() && found.max_setting().is_none());
         assert_eq!(found.autocorrect_incompatible_with(), incompatible(cop));
-        assert!(found.department_selection_enables());
         assert_eq!(found.ruby_versions(), Default::default());
         for (config, selectors, n) in [
             (String::new(), vec![], 2),

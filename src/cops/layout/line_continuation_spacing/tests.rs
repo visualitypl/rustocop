@@ -135,7 +135,6 @@ fn pinned_examples_match_the_fixed_replay() {
 #[test]
 fn metadata() {
     assert!(LineContinuationSpacing.default_enabled());
-    assert!(LineContinuationSpacing.department_selection_enables());
     assert!(LineContinuationSpacing.safe_fixes());
     assert!(
         LineContinuationSpacing

@@ -218,27 +218,6 @@ fn exactly_the_authorized_layout_cops_ship_enabled_with_safe_fixes() {
                 | "Layout/ClassStructure"
         );
         assert_eq!(cop.default_enabled(), !opt_in, "{}", cop.name());
-        assert_eq!(
-            cop.department_selection_enables(),
-            !matches!(
-                cop.name(),
-                "Layout/MultilineAssignmentLayout"
-                    | "Layout/EmptyLineAfterMultilineCondition"
-                    | "Layout/FirstArrayElementLineBreak"
-                    | "Layout/FirstHashElementLineBreak"
-                    | "Layout/FirstMethodArgumentLineBreak"
-                    | "Layout/FirstMethodParameterLineBreak"
-                    | "Layout/MultilineArrayLineBreaks"
-                    | "Layout/MultilineHashKeyLineBreaks"
-                    | "Layout/MultilineMethodArgumentLineBreaks"
-                    | "Layout/MultilineMethodParameterLineBreaks"
-                    | "Layout/SingleLineBlockChain"
-                    | "Layout/RedundantLineBreak"
-                    | "Layout/ClassStructure"
-            ),
-            "{}",
-            cop.name()
-        );
         // EndOfLine is detection-only upstream; the ClassStructure reorder
         // is unsafe upstream.
         assert_eq!(
@@ -308,6 +287,9 @@ fn all_twenty_layout_cops_and_style_run_together_through_the_cli() {
     // The empty-class layout fixture now also has its independent Lint finding.
     assert!(text.contains("(Lint/EmptyClass)"));
     summary(&plain, "21 files inspected, 35 offenses detected");
+    // A department in `--only` selects only its cops that are on, so the
+    // opt-in cops this composition covers are named.
+    const ONLY: &str = "Layout,Style,Style/TopLevelMethodDefinition,Style/MissingElse";
     let mut seen = HashSet::new();
     let paths: Vec<_> = CANONICAL
         .iter()
@@ -325,7 +307,7 @@ fn all_twenty_layout_cops_and_style_run_together_through_the_cli() {
             &[
                 "--fix",
                 "--only",
-                "Layout,Style",
+                ONLY,
                 "--except",
                 // This v0.3 correction gate excludes the new detection-only cop.
                 "Style/FrozenStringLiteralComment,Style/IfUnlessModifier",
@@ -339,8 +321,8 @@ fn all_twenty_layout_cops_and_style_run_together_through_the_cli() {
             .map(|path| std::fs::read(path).unwrap())
             .collect();
         if after == snapshot {
-            // Style intentionally selects opt-in TopLevelMethodDefinition
-            // and MissingElse (fixed EmptyElse=both gives it no edit). Stable
+            // The selection names the opt-in TopLevelMethodDefinition and
+            // MissingElse (fixed EmptyElse=both gives it no edit). Stable
             // detection-only findings are not correction cycles.
             let report = String::from_utf8_lossy(&fixed.stdout);
             let findings: Vec<_> = report
@@ -371,7 +353,7 @@ fn all_twenty_layout_cops_and_style_run_together_through_the_cli() {
         &[
             "--fix",
             "--only",
-            "Layout,Style",
+            ONLY,
             "--except",
             "Style/FrozenStringLiteralComment,Style/IfUnlessModifier",
             ".",
@@ -412,11 +394,12 @@ fn mixed_selection_config_and_count_contract() {
             "puts \"x\"  \n",
             1,
         ),
+        // A department in `--only` selects only its cops that are on.
         (
             "[cops.\"Layout\"]\nenabled = false\n",
             vec!["--only", "Layout,Style/StringLiterals"],
-            "puts \"x\"\n",
-            2,
+            "puts \"x\"  \n",
+            1,
         ),
         (
             "[cops.\"Style\"]\nenabled = false\n",

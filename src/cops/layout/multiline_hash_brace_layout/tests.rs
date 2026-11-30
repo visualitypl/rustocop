@@ -278,7 +278,6 @@ fn messages_follow_the_opening_brace() {
 fn metadata_is_fixed_and_default_on() {
     assert_eq!(MultilineHashBraceLayout.name(), COP);
     assert!(MultilineHashBraceLayout.default_enabled());
-    assert!(MultilineHashBraceLayout.department_selection_enables());
     assert!(MultilineHashBraceLayout.safe_fixes());
     assert!(
         MultilineHashBraceLayout

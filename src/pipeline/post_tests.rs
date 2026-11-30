@@ -207,7 +207,24 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             false,
             false,
         ),
-        ("binding.pry\n", vec!["Lint"], vec![], true, true),
+        // A department in `--only` runs only its cops that the configuration
+        // enables, though a source `enable` can still switch the others on;
+        // the cop's own name runs it regardless.
+        ("binding.pry\n", vec!["Lint"], vec![], true, false),
+        (
+            "# rubocop:enable Debugger\nbinding.pry\n",
+            vec!["Lint"],
+            vec![],
+            true,
+            true,
+        ),
+        (
+            "binding.pry\n",
+            vec!["Lint/Debugger", "Lint/PostProbe"],
+            vec![],
+            true,
+            true,
+        ),
     ] {
         let snapshot = selected_snapshot(source, settings, &only, &except, "supplied.rb");
         let cop = snapshot

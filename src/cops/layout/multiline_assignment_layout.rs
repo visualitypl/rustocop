@@ -28,13 +28,6 @@ impl Cop for MultilineAssignmentLayout {
         true
     }
 
-    /// Opt-in as upstream: neither `--only Layout` nor `[cops.Layout] enabled =
-    /// true` runs it (RuboCop enables an `Enabled: false` cop only through its
-    /// own name), so the accepted department compositions keep their results.
-    fn department_selection_enables(&self) -> bool {
-        false
-    }
-
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

@@ -312,12 +312,16 @@ impl ResolvedConfig {
         // RuboCop's `cop_enabled?` sees it through `enable_cop?`: its own
         // setting, else false when its department says `enabled = false`,
         // else its default, where a pending cop counts as enabled. A
-        // department's `enabled = true` switches nothing on.
+        // department's `enabled = true` switches on only rustocop's own
+        // opt-ins, which RuboCop runs, as cop selection does.
         let own = |name: &str| cop_settings.get(name).and_then(|s| s.enabled);
         let enabled = |name: &str| {
-            own(name).unwrap_or_else(|| {
-                own(name.split('/').next().unwrap_or(name)) != Some(false)
-                    && crate::cops::policy::default_enabled(name)
+            own(name).unwrap_or_else(|| match own(name.split('/').next().unwrap_or(name)) {
+                Some(false) => false,
+                department => {
+                    crate::cops::policy::default_enabled(name)
+                        || (department == Some(true) && crate::cops::policy::rustocop_opt_in(name))
+                }
             })
         };
         let style = |cop: &str| settings.get(cop)?.choice("enforced_style");

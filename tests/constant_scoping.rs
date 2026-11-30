@@ -265,7 +265,12 @@ fn selectors_config_precedence_strict_toml_exclusions_and_explicit_paths() {
         for (config, select, expected) in [
             (String::new(), vec![], usize::from(cop == SCOPING)),
             (String::new(), vec!["--only", cop], 1),
-            (String::new(), vec!["--only", "Lint"], 1),
+            // A department selects its cops that are on, as in RuboCop.
+            (
+                String::new(),
+                vec!["--only", "Lint"],
+                usize::from(cop == SCOPING),
+            ),
             (String::new(), vec!["--only", cop, "--except", cop], 0),
             (String::new(), vec!["--only", cop, "--except", "Lint"], 0),
             ("[cops.Lint]\nenabled = false\n".into(), vec![], 0),
@@ -579,7 +584,8 @@ fn redundant_constant_base_follows_configured_resolution_not_selectors() {
     for (config, expected) in [
         (String::new(), 1),
         (format!("[cops.\"{RESOLUTION}\"]\nenabled = true\n"), 0),
-        ("[cops.Lint]\nenabled = true\n".into(), 0),
+        // The department does not switch on the opt-in ConstantResolution.
+        ("[cops.Lint]\nenabled = true\n".into(), 1),
         (
             format!("[cops.Lint]\nenabled = true\n[cops.\"{RESOLUTION}\"]\nenabled = false\n"),
             1,

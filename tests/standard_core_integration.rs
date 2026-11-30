@@ -140,11 +140,22 @@ fn each_department_honors_defaults_selection_strict_toml_and_directives() {
         // Default-on versus explicit opt-in.
         let out = cli(dir.path(), &[file]);
         assert_eq!(reports(&out, cop, line), default_on, "{cop}: {out:?}");
-        // `--only` force-enables the cop and the department; `--except` wins.
-        for only in [cop, department] {
+        // `--only` with the cop runs it; with the department, the cops that
+        // are on, as in RuboCop (the Metrics cops, which only rustocop has
+        // off, included). `--except` wins.
+        for (only, expected) in [
+            (cop, true),
+            (department, default_on || department == "Metrics"),
+        ] {
             let out = cli(dir.path(), &["--only", only, file]);
-            assert!(reports(&out, cop, line), "{cop}: --only {only}: {out:?}");
-            assert_eq!(out.status.code(), Some(1), "{cop}: {out:?}");
+            assert_eq!(
+                reports(&out, cop, line),
+                expected,
+                "{cop}: --only {only}: {out:?}"
+            );
+            if expected {
+                assert_eq!(out.status.code(), Some(1), "{cop}: {out:?}");
+            }
         }
         let out = cli(dir.path(), &["--only", cop, "--except", cop, file]);
         assert!(!reports(&out, cop, line), "{cop}: {out:?}");

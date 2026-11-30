@@ -39,7 +39,6 @@ fn fixed(source: &str) -> String {
 fn metadata_is_fixed_and_opt_in() {
     assert_eq!(FirstHashElementLineBreak::default().name(), COP);
     assert!(!FirstHashElementLineBreak::default().default_enabled());
-    assert!(!FirstHashElementLineBreak::default().department_selection_enables());
     assert!(FirstHashElementLineBreak::default().safe_fixes());
     assert!(
         FirstHashElementLineBreak::default()

@@ -184,7 +184,12 @@ fn defaults_selectors_toml_department_and_path_precedence() {
         for (config, mut args, n) in [
             (String::new(), vec![], usize::from(cop == COPS[1])),
             (String::new(), vec!["--only", cop], 1),
-            (String::new(), vec!["--only", "Lint"], 1),
+            // A department selects its cops that are on, as in RuboCop.
+            (
+                String::new(),
+                vec!["--only", "Lint"],
+                usize::from(cop == COPS[1]),
+            ),
             (String::new(), vec!["--only", "Lint", "--except", cop], 0),
             (String::new(), vec!["--only", cop, "--except", "Lint"], 0),
             ("[cops.Lint]\nenabled = false\n".into(), vec![], 0),

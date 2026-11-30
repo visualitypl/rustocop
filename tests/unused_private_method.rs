@@ -102,10 +102,16 @@ fn actual_opt_in_metadata_and_selection_are_separate_from_missing_index() {
     for (text, only, except, selected) in [
         (String::new(), vec![], vec![], false),
         (String::new(), vec![COP], vec![], true),
-        (String::new(), vec!["Lint"], vec![], true),
+        // As in RuboCop, the department switches on none of its opt-in cops.
+        (String::new(), vec!["Lint"], vec![], false),
         (String::new(), vec![COP], vec![COP], false),
         (String::new(), vec!["Lint"], vec![COP], false),
-        ("[cops.Lint]\nenabled = true\n".into(), vec![], vec![], true),
+        (
+            "[cops.Lint]\nenabled = true\n".into(),
+            vec![],
+            vec![],
+            false,
+        ),
         (
             "[cops.Lint]\nenabled = false\n".into(),
             vec![],

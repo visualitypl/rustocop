@@ -123,7 +123,6 @@ fn opt_in_metadata_selectors_and_strict_toml() {
     let registry = rustocop::cops::Registry::new();
     let found = registry.cops().iter().find(|c| c.name() == COP).unwrap();
     assert!(!found.default_enabled());
-    assert!(!found.department_selection_enables());
     assert!(found.safe_fixes());
     assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
     assert!(found.path_policy().is_none() && found.max_setting().is_none());

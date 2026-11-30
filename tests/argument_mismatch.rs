@@ -163,10 +163,8 @@ fn default_selectors_strict_toml_and_metadata() {
             0,
         ),
     ] {
-        // Department forcing now genuinely opts into ConstantResolution;
-        // its Report read must not be mistaken for an indexed argument finding.
-        let resolution_active =
-            select.contains(&"Lint") || config.contains("[cops.Lint]\nenabled = true\n");
+        // As in RuboCop, neither `--only Lint` nor `[cops.Lint] enabled =
+        // true` switches on the opt-in ConstantResolution.
         fs::write(dir.path().join("rustocop.toml"), config).unwrap();
         let mut args = select;
         args.push("lib/a.rb");
@@ -174,12 +172,9 @@ fn default_selectors_strict_toml_and_metadata() {
             dir.path(),
             SOURCE.as_bytes(),
             &args,
-            i32::from(expected > 0 || resolution_active),
+            i32::from(expected > 0),
         );
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).contains("(Lint/ConstantResolution)"),
-            resolution_active,
-        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("(Lint/ConstantResolution)"));
         assert_eq!(count(&out), expected, "{out:?}");
     }
     for key in [

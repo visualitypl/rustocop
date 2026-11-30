@@ -627,16 +627,20 @@ modifier line that one of them matches.
 Precedence, highest first:
 
 1. `--except`
-2. `--only`, which also force-enables opt-in cops
+2. a cop named in `--only`, which runs even when it is off
 3. per-cop `enabled`
-4. department `enabled`
+4. department `enabled = false`
 5. the cop's default
 
-A department in `--only`, or `enabled = true` on a department, also enables
-its opt-in cops, including ones that hold competing opinions. As in RuboCop,
-13 opt-in Layout cops (all but `Layout/HeredocArgumentClosingParenthesis`)
-are enabled only by their own name. Unknown selectors are errors with a
-did-you-mean suggestion where possible.
+As in RuboCop, a department only narrows: `enabled = false` on a department
+turns its cops off, but `enabled = true` turns on none of the cops that
+RuboCop has off by default, and a department in `--only` selects those of its
+cops that are on. Such a cop runs only through its own name: its own
+`enabled = true`, or the cop named in `--only`. The cops that only rustocop
+has off (the Metrics cops, `Style/Documentation` and
+`Style/FrozenStringLiteralComment`) do run when their department is selected,
+as they do in RuboCop. Unknown selectors are errors with a did-you-mean
+suggestion where possible.
 
 The opt-in cops are listed in the
 [migration guide](migrating-from-rubocop.md#opt-in-cops). While one of them is

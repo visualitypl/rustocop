@@ -512,18 +512,30 @@ impl<'a> CopSelection<'a> {
         except: &[String],
     ) -> Self {
         let enabled = select_active(registry, config, only, except);
-        let disabled = if only.is_empty() {
-            let all: Vec<_> = registry
-                .cops()
-                .iter()
-                .map(|c| c.name().to_owned())
-                .collect();
-            select_active(registry, config, &all, except)
+        // The cops that a source `enable` can still switch on (RuboCop's
+        // `cop_opted_in?` among the cops it mobilizes): all of them without
+        // `--only`, else those that `--only` names or whose department it
+        // names.
+        let candidates: Vec<_> = registry
+            .cops()
+            .iter()
+            .map(|c| c.name())
+            .filter(|name| {
+                let department = name.split('/').next().unwrap_or(name);
+                only.is_empty()
+                    || only
+                        .iter()
+                        .any(|entry| entry == name || entry == department)
+            })
+            .map(str::to_owned)
+            .collect();
+        let disabled = if candidates.is_empty() {
+            Vec::new()
+        } else {
+            select_active(registry, config, &candidates, except)
                 .into_iter()
                 .filter(|c| !enabled.iter().any(|e| e.name() == c.name()))
                 .collect()
-        } else {
-            Vec::new()
         };
         let directive_disabled = Self::configured_disabled(registry, config);
         Self::assemble(

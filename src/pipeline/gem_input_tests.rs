@@ -403,13 +403,17 @@ fn disabled_global_cops_need_real_opt_in_and_selectors_cannot_bypass_versions() 
         .is_empty()
     );
     for path in ["gems.rb", "gems.locked"] {
-        assert_eq!(
-            selected(&registry, path, b"", &config, &["Bundler"], &[])
-                .result
-                .global_offenses
-                .len(),
-            1
-        );
+        // Only its own name runs an opt-in cop, not its department.
+        for (only, found) in [("Bundler", 0), ("Bundler/GemFilename", 1)] {
+            assert_eq!(
+                selected(&registry, path, b"", &config, &[only], &[])
+                    .result
+                    .global_offenses
+                    .len(),
+                found,
+                "{path} {only}"
+            );
+        }
     }
     for prefix in ["rubocop", "rustocop"] {
         // An enable on line1 closes the initial disabled range inclusively;

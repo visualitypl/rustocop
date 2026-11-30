@@ -263,7 +263,7 @@ fn audited_identities_match_the_inventory_registry_and_fixed_policies() {
             .unwrap_or_else(|| panic!("{name} is not registered"));
         let live = &record["fixed_policy"]["live_metadata"];
         assert_eq!(cop.default_enabled(), live["default_enabled"], "{name}");
-        assert!(cop.default_enabled() && cop.department_selection_enables());
+        assert!(cop.default_enabled(), "{name}");
         assert_eq!(cop.safe_fixes(), live["safe_fixes"], "{name}");
         assert!(cop.safe_fixes(), "{name}");
         assert_eq!(cop.severity(), Severity::for_cop(name), "{name}");

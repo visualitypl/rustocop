@@ -56,12 +56,6 @@ impl Cop for FirstMethodParameterLineBreak {
         true
     }
 
-    /// Opt-in as upstream: only its exact name in `--only` or its own
-    /// `enabled = true` runs it, never a department selection.
-    fn department_selection_enables(&self) -> bool {
-        false
-    }
-
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

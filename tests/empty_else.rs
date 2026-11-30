@@ -143,7 +143,7 @@ fn actual_missing_else_configuration_and_selection_are_both_honored() {
     let d = project();
     for cfg in [
         "[cops.\"Style/MissingElse\"]\nenabled = true\n",
-        "[cops.Style]\nenabled = true\n",
+        "[cops.Style]\nenabled = true\n[cops.\"Style/MissingElse\"]\nenabled = true\n",
     ] {
         fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
         // Configured enablement matters even when --only/--except hide MissingElse.
@@ -173,14 +173,17 @@ fn actual_missing_else_configuration_and_selection_are_both_honored() {
             1,
         );
     }
-    fs::write(
-        d.path().join("rustocop.toml"),
+    // As in RuboCop, the department's `enabled = true` leaves the opt-in
+    // MissingElse off, so EmptyElse corrects.
+    for cfg in [
+        "[cops.Style]\nenabled = true\n",
         "[cops.Style]\nenabled = true\n[cops.\"Style/MissingElse\"]\nenabled = false\n",
-    )
-    .unwrap();
-    fs::write(d.path().join("a.rb"), BAD).unwrap();
-    assert_eq!(count(&cli(d.path(), &["--only", COP, "--fix", "a.rb"])), 0);
-    assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), GOOD);
+    ] {
+        fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+        fs::write(d.path().join("a.rb"), BAD).unwrap();
+        assert_eq!(count(&cli(d.path(), &["--only", COP, "--fix", "a.rb"])), 0);
+        assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), GOOD);
+    }
 }
 fn rubies() -> Vec<String> {
     let mut r = vec!["ruby".into()];

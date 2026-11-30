@@ -117,7 +117,6 @@ fn pinned_examples_replay_the_fixed_results() {
 fn metadata_is_fixed_and_opt_in() {
     assert_eq!(FirstMethodParameterLineBreak::default().name(), COP);
     assert!(!FirstMethodParameterLineBreak::default().default_enabled());
-    assert!(!FirstMethodParameterLineBreak::default().department_selection_enables());
     assert!(FirstMethodParameterLineBreak::default().safe_fixes());
     // Upstream's pass-ordering incompatibility with the default-on
     // Style/MethodDefParentheses is not declared (it would withhold every

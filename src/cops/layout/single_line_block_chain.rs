@@ -157,11 +157,6 @@ impl Cop for SingleLineBlockChain {
         false
     }
 
-    /// Opt-in as upstream: only its exact name enables it.
-    fn department_selection_enables(&self) -> bool {
-        false
-    }
-
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

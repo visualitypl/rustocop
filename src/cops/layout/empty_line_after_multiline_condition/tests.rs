@@ -289,7 +289,6 @@ fn condition_shapes() {
 fn metadata_is_opt_in_and_never_selected_by_department() {
     let cop = EmptyLineAfterMultilineCondition;
     assert!(!cop.default_enabled() && cop.safe_fixes());
-    assert!(!cop.department_selection_enables());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());

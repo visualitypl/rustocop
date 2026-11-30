@@ -122,7 +122,12 @@ fn cli_defaults_selectors_config_and_no_write_without_fix() {
         for (config, args, expected) in [
             ("", vec!["lib/a.rb"], usize::from(default)),
             ("", vec!["--only", cop, "lib/a.rb"], 1),
-            ("", vec!["--only", "Style", "lib/a.rb"], 1),
+            // A department selects its cops that are on, as in RuboCop.
+            (
+                "",
+                vec!["--only", "Style", "lib/a.rb"],
+                usize::from(default),
+            ),
             ("", vec!["--except", cop, "lib/a.rb"], 0),
             ("", vec!["--only", cop, "--except", cop, "lib/a.rb"], 0),
             ("", vec!["--only", cop, "--except", "Style", "lib/a.rb"], 0),

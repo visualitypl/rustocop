@@ -79,7 +79,6 @@ fn pinned_examples_match_the_fixed_replay() {
 #[test]
 fn metadata() {
     assert!(SpaceAfterMethodName.default_enabled());
-    assert!(SpaceAfterMethodName.department_selection_enables());
     assert!(SpaceAfterMethodName.safe_fixes());
     assert!(
         SpaceAfterMethodName

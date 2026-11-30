@@ -138,7 +138,6 @@ fn pinned_examples_replay_the_fixed_results() {
 fn metadata_is_fixed_and_opt_in() {
     assert_eq!(MultilineMethodParameterLineBreaks::default().name(), COP);
     assert!(!MultilineMethodParameterLineBreaks::default().default_enabled());
-    assert!(!MultilineMethodParameterLineBreaks::default().department_selection_enables());
     assert!(MultilineMethodParameterLineBreaks::default().safe_fixes());
     assert!(
         MultilineMethodParameterLineBreaks::default()

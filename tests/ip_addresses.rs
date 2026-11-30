@@ -47,9 +47,22 @@ fn defaults_opt_in_selectors_and_config_work_through_the_real_registry() {
     ] {
         unchanged(dir.path(), SOURCE.as_bytes(), &args, 1);
     }
+    // As in RuboCop, `[cops.Style] enabled = true` leaves the opt-in cop off.
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        "[cops.Style]\nenabled = true\n",
+    )
+    .unwrap();
+    unchanged(dir.path(), SOURCE.as_bytes(), &["a.rb"], 0);
+    unchanged(
+        dir.path(),
+        SOURCE.as_bytes(),
+        &["--only", "Style", "a.rb"],
+        0,
+    );
     for config in [
         format!("[cops.\"{COP}\"]\nenabled = true\n"),
-        "[cops.Style]\nenabled = true\n".into(),
+        format!("[cops.Style]\nenabled = true\n[cops.\"{COP}\"]\nenabled = true\n"),
         format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
     ] {
         fs::write(dir.path().join("rustocop.toml"), config).unwrap();

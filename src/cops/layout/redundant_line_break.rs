@@ -86,11 +86,6 @@ impl Cop for RedundantLineBreak {
         false
     }
 
-    /// Opt-in as upstream: only its exact name enables it.
-    fn department_selection_enables(&self) -> bool {
-        false
-    }
-
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max_line_length: companions.line_length_limit,

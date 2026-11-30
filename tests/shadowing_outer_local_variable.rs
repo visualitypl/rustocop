@@ -176,7 +176,9 @@ fn defaults_selectors_toml_department_and_path_precedence() {
         );
         for (config, mut args, n) in [
             (String::new(), vec![], 0),
-            ("[cops.Lint]\nenabled = true\n".into(), vec![], 1),
+            // As in RuboCop, the department switches on none of its opt-in cops.
+            ("[cops.Lint]\nenabled = true\n".into(), vec![], 0),
+            (String::new(), vec!["--only", "Lint"], 0),
             (String::new(), vec!["--only", cop], 1),
             (String::new(), vec!["--only", "Lint", "--except", cop], 0),
             (String::new(), vec!["--only", cop, "--except", "Lint"], 0),

@@ -182,7 +182,6 @@ fn pinned_examples_match_the_fixed_replay() {
 #[test]
 fn metadata() {
     assert!(LineContinuationLeadingSpace.default_enabled());
-    assert!(LineContinuationLeadingSpace.department_selection_enables());
     assert!(LineContinuationLeadingSpace.safe_fixes());
     // The upstream Style/StringLiterals ordering edge is resolved by overlap
     // selection, not declared (see the module documentation).

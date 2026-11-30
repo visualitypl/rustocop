@@ -124,7 +124,6 @@ fn pinned_examples_match_the_fixed_replay() {
 #[test]
 fn opt_in_metadata() {
     assert!(!SingleLineBlockChain.default_enabled());
-    assert!(!SingleLineBlockChain.department_selection_enables());
     assert!(SingleLineBlockChain.safe_fixes());
     // Upstream's pass-ordering peers are default-on and not declared.
     assert!(

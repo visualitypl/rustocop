@@ -53,7 +53,6 @@ fn opt_in_by_exact_name_only_with_strict_toml() {
     let registry = rustocop::cops::Registry::new();
     let found = registry.cops().iter().find(|c| c.name() == COP).unwrap();
     assert!(!found.default_enabled() && !found.safe_fixes());
-    assert!(!found.department_selection_enables());
     assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
     assert!(found.path_policy().is_none() && found.max_setting().is_none());
     assert!(found.autocorrect_incompatible_with().is_empty());

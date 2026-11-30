@@ -136,7 +136,6 @@ fn pinned_examples_replay_the_fixed_results() {
 fn metadata_is_fixed_and_opt_in() {
     assert_eq!(FirstMethodArgumentLineBreak::default().name(), COP);
     assert!(!FirstMethodArgumentLineBreak::default().default_enabled());
-    assert!(!FirstMethodArgumentLineBreak::default().department_selection_enables());
     assert!(FirstMethodArgumentLineBreak::default().safe_fixes());
     assert_eq!(
         FirstMethodArgumentLineBreak::default().autocorrect_incompatible_with(),

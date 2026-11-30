@@ -81,7 +81,6 @@ fn pinned_examples_match_the_fixed_replay() {
 #[test]
 fn metadata() {
     assert!(SpaceAfterNot.default_enabled());
-    assert!(SpaceAfterNot.department_selection_enables());
     assert!(SpaceAfterNot.safe_fixes());
     assert!(SpaceAfterNot.autocorrect_incompatible_with().is_empty());
 }

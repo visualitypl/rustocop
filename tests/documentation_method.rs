@@ -117,12 +117,17 @@ fn opt_in_selectors_config_precedence_and_no_write() {
                 0,
             );
         }
-        let output = cli(dir.path(), &["--only", "Style", "lib/a.rb"], 1);
-        assert!(String::from_utf8_lossy(&output.stdout).contains(COP));
+        // A department selects only its cops that are on, as in RuboCop.
+        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            .current_dir(dir.path())
+            .args(["--only", "Style", "lib/a.rb"])
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(COP));
     }
     for config in [
         "[cops.Style]\nenabled = false\n[cops.\"Style/DocumentationMethod\"]\nenabled = true\n",
-        "[cops.Style]\nenabled = true\n[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = false\n[cops.\"Style/Copyright\"]\nenabled = false\n",
+        "[cops.Style]\nenabled = true\n[cops.\"Style/DocumentationMethod\"]\nenabled = true\n[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = false\n",
     ] {
         fs::write(dir.path().join("rustocop.toml"), config).unwrap();
         let output = cli(dir.path(), &["--fix", "lib/a.rb"], 1);

@@ -113,7 +113,6 @@ fn pinned_examples_replay_the_fixed_results() {
 fn metadata_is_fixed_and_opt_in() {
     assert_eq!(MultilineHashKeyLineBreaks::default().name(), COP);
     assert!(!MultilineHashKeyLineBreaks::default().default_enabled());
-    assert!(!MultilineHashKeyLineBreaks::default().department_selection_enables());
     assert!(MultilineHashKeyLineBreaks::default().safe_fixes());
     assert!(
         MultilineHashKeyLineBreaks::default()

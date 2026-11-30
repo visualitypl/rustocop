@@ -216,9 +216,15 @@ fn supplied_paths_selectors_config_and_directives_cannot_bypass_gates() {
             2,
         ),
         ("[cops.Bundler]\nenabled=false\n", vec![], 0),
+        // A department in `--only` selects only its cops that are on.
         (
             "[cops.Bundler]\nenabled=false\n",
             vec!["--only", "Bundler"],
+            0,
+        ),
+        (
+            "[cops.Bundler]\nenabled=false\n",
+            vec!["--only", "Bundler/DuplicatedGem,Bundler/DuplicatedGroup"],
             2,
         ),
         (
@@ -373,16 +379,17 @@ fn opt_in_comment_and_version_cops_run_only_when_selected_or_enabled() {
     };
     assert_eq!(run(&[]), (0, 0));
     assert_eq!(run(&["--except", "Bundler/DuplicatedGem"]), (0, 0));
-    assert_eq!(run(&["--only", "Bundler"]), (1, 1));
+    // As in RuboCop, only an opt-in cop's own name runs it.
+    assert_eq!(run(&["--only", "Bundler"]), (0, 0));
     assert_eq!(run(&["--only", comment]), (1, 0));
     assert_eq!(run(&["--only", version]), (0, 1));
-    assert_eq!(run(&["--only", "Bundler", "--except", comment]), (0, 1));
+    assert_eq!(run(&["--only", &format!("{comment},{version}")]), (1, 1));
+    assert_eq!(run(&["--only", "Bundler", "--except", comment]), (0, 0));
     for (config, expected) in [
         (format!("[cops.\"{comment}\"]\nenabled=true\n"), (1, 0)),
         (format!("[cops.\"{version}\"]\nenabled=true\n"), (0, 1)),
-        // Existing department policy: an explicit department enable
-        // includes its opt-in cops.
-        ("[cops.Bundler]\nenabled=true\n".to_owned(), (1, 1)),
+        // A department's `enabled = true` switches on none of them.
+        ("[cops.Bundler]\nenabled=true\n".to_owned(), (0, 0)),
         (
             format!(
                 "[cops.\"{comment}\"]\nenabled=true\nexclude=['Gemfile']\n[cops.\"{version}\"]\nenabled=true\n"

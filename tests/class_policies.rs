@@ -114,7 +114,20 @@ fn cli_defaults_only_except_and_config_precedence_never_write() {
         for (config, args, count) in [
             ("", vec!["lib/a.rb"], usize::from(default)),
             ("", vec!["--only", cop, "lib/a.rb"], 1),
-            ("", vec!["--only", "Style", "lib/a.rb"], 1),
+            // A department selects its cops that are on, as in RuboCop
+            // (Style/FrozenStringLiteralComment, which only rustocop has off,
+            // runs with it and is left out here).
+            (
+                "",
+                vec![
+                    "--only",
+                    "Style",
+                    "--except",
+                    "Style/FrozenStringLiteralComment",
+                    "lib/a.rb",
+                ],
+                usize::from(default),
+            ),
             ("", vec!["--except", cop, "lib/a.rb"], 0),
             ("", vec!["--only", cop, "--except", cop, "lib/a.rb"], 0),
             ("", vec!["--only", cop, "--except", "Style", "lib/a.rb"], 0),

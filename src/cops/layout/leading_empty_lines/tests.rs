@@ -152,7 +152,6 @@ fn shebang_and_encoding_lines_never_move_into_the_header() {
 fn metadata_is_fixed() {
     let cop = LeadingEmptyLines;
     assert!(cop.default_enabled() && cop.safe_fixes());
-    assert!(cop.department_selection_enables());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());

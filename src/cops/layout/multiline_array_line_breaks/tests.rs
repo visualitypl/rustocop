@@ -89,7 +89,6 @@ fn pinned_examples_replay_the_fixed_results() {
 fn metadata_is_fixed_and_opt_in() {
     assert_eq!(MultilineArrayLineBreaks::default().name(), COP);
     assert!(!MultilineArrayLineBreaks::default().default_enabled());
-    assert!(!MultilineArrayLineBreaks::default().department_selection_enables());
     assert!(MultilineArrayLineBreaks::default().safe_fixes());
     assert!(
         MultilineArrayLineBreaks::default()

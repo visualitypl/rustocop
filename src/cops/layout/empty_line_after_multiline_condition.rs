@@ -43,11 +43,6 @@ impl Cop for EmptyLineAfterMultilineCondition {
         true
     }
 
-    /// Opt-in as upstream: a department selection does not enable it.
-    fn department_selection_enables(&self) -> bool {
-        false
-    }
-
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

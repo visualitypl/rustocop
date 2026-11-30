@@ -275,7 +275,6 @@ fn followers_and_lookalikes() {
 fn metadata_is_default_on_and_safe() {
     let cop = EmptyLinesAfterModuleInclusion;
     assert!(cop.default_enabled() && cop.safe_fixes());
-    assert!(cop.department_selection_enables());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());

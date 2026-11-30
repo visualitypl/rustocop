@@ -42,7 +42,6 @@ fn fixed(source: &str) -> String {
 fn metadata_is_fixed_and_opt_in() {
     assert_eq!(FirstArrayElementLineBreak::default().name(), COP);
     assert!(!FirstArrayElementLineBreak::default().default_enabled());
-    assert!(!FirstArrayElementLineBreak::default().department_selection_enables());
     assert!(FirstArrayElementLineBreak::default().safe_fixes());
     assert!(
         FirstArrayElementLineBreak::default()

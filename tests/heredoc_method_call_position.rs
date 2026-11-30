@@ -103,9 +103,10 @@ fn opt_in_metadata_selectors_toml_path_and_stdin_provenance() {
     for (config, selection, want) in [
         (String::new(), vec![], 0),
         (String::new(), vec!["--only", COP], 1),
-        (String::new(), vec!["--only", "Lint"], 1),
+        // As in RuboCop, the department switches on none of its opt-in cops.
+        (String::new(), vec!["--only", "Lint"], 0),
         (String::new(), vec!["--only", COP, "--except", "Lint"], 0),
-        ("[cops.Lint]\nenabled = true\n".into(), vec![], 1),
+        ("[cops.Lint]\nenabled = true\n".into(), vec![], 0),
         (
             format!("[cops.Lint]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
             vec![],

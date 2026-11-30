@@ -101,7 +101,6 @@ fn metadata_defaults_selectors_and_strict_toml() {
     for (cop, before, _, position) in CASES {
         let found = registry.cops().iter().find(|c| c.name() == cop).unwrap();
         assert!(!found.default_enabled(), "{cop}");
-        assert!(!found.department_selection_enables(), "{cop}");
         assert!(found.safe_fixes(), "{cop}");
         assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
         assert!(found.path_policy().is_none() && found.max_setting().is_none());

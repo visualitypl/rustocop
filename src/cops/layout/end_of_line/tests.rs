@@ -163,7 +163,6 @@ fn lines_after_the_last_token_are_not_checked() {
 fn metadata_is_fixed_and_detection_only() {
     let cop = EndOfLine::default();
     assert!(cop.default_enabled() && !cop.safe_fixes());
-    assert!(cop.department_selection_enables());
     assert_eq!(cop.severity(), Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());

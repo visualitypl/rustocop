@@ -106,7 +106,13 @@ fn method_call_parentheses_is_opt_in_and_except_wins() {
     fs::write(&path, original).unwrap();
     let run = cli(dir.path(), "", &["lib/a.rb"], None);
     assert_eq!(run.status.code(), Some(0), "{run:?}");
-    for selector in [cop, "Style"] {
+    // As in RuboCop, `--only Style` leaves the opt-in cop off.
+    let run = cli(dir.path(), "", &["--only", "Style", "lib/a.rb"], None);
+    assert!(
+        !String::from_utf8_lossy(&run.stdout).contains(cop),
+        "{run:?}"
+    );
+    for selector in [cop, &format!("Style,{cop}")] {
         let run = cli(dir.path(), "", &["--only", selector, "lib/a.rb"], None);
         assert_eq!(run.status.code(), Some(1), "{run:?}");
         let output = String::from_utf8_lossy(&run.stdout);
@@ -1754,7 +1760,8 @@ fn ns09_opt_in_selectors_config_and_real_metadata() {
     for (config, selectors, expected) in [
         (String::new(), vec![], false),
         (String::new(), vec!["--only", INCLUSIVE_LANGUAGE], true),
-        (String::new(), vec!["--only", "Naming"], true),
+        // As in RuboCop, the department switches on none of its opt-in cops.
+        (String::new(), vec!["--only", "Naming"], false),
         (
             String::new(),
             vec!["--only", INCLUSIVE_LANGUAGE, "--except", INCLUSIVE_LANGUAGE],
@@ -1770,7 +1777,7 @@ fn ns09_opt_in_selectors_config_and_real_metadata() {
             vec!["--only", INCLUSIVE_LANGUAGE],
             true,
         ),
-        ("[cops.Naming]\nenabled = true\n".into(), vec![], true),
+        ("[cops.Naming]\nenabled = true\n".into(), vec![], false),
         (
             format!(
                 "[cops.Naming]\nenabled = true\n[cops.\"{INCLUSIVE_LANGUAGE}\"]\nenabled = false\n"

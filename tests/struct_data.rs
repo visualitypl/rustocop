@@ -110,7 +110,6 @@ fn cli_selection_config_directives_and_exclusions_never_write() {
         for (config, args, count) in [
             ("", vec!["lib/a.rb"], usize::from(default)),
             ("", vec!["--only", cop, "lib/a.rb"], 1),
-            ("", vec!["--only", "Style", "lib/a.rb"], 1),
             ("", vec!["--except", cop, "lib/a.rb"], 0),
             ("", vec!["--only", cop, "--except", cop, "lib/a.rb"], 0),
             ("", vec!["--only", cop, "--except", "Style", "lib/a.rb"], 0),
@@ -140,6 +139,17 @@ fn cli_selection_config_directives_and_exclusions_never_write() {
             );
         }
         fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        // The department selects its cops that are on, as in RuboCop; the
+        // exit is 1 either way, as Style/FrozenStringLiteralComment, which
+        // only rustocop has off, runs with it and reports these sources.
+        unchanged(
+            dir.path(),
+            cop,
+            source.as_bytes(),
+            &["--only", "Style", "lib/a.rb"],
+            usize::from(default),
+            1,
+        );
         for prefix in ["rubocop", "rustocop"] {
             for target in [cop, "Style", "all"] {
                 let source = format!("# {prefix}:disable {target}\n{source}");

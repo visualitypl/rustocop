@@ -223,11 +223,14 @@ fn selectors_strict_config_and_real_path_gates_cannot_be_bypassed() {
             3,
         ),
         ("[cops.Gemspec]\nenabled=false\n", vec![], 0),
+        // A department in `--only` selects only its cops that are on; the
+        // cops' own names run them.
         (
             "[cops.Gemspec]\nenabled=false\n",
             vec!["--only", "Gemspec"],
-            3,
+            0,
         ),
+        ("[cops.Gemspec]\nenabled=false\n", vec!["--only", BOTH], 3),
         (
             "[cops.Gemspec]\nenabled=false\n[cops.\"Gemspec/AttributeAssignment\"]\nenabled=true\n",
             vec![],

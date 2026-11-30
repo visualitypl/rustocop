@@ -86,17 +86,6 @@ pub trait Cop: Send + Sync {
         policy::default_enabled(self.name())
     }
 
-    /// Whether selecting this cop's department (`--only Layout`, or
-    /// `[cops.Layout] enabled = true`) enables it when the cop itself is not
-    /// enabled. Accepted cops keep rustocop's rule (a department selection
-    /// enables its opt-in cops); a cop answering false keeps upstream's rule
-    /// instead (RuboCop's `enabled_cop_name?` and `enable_cop?`): only its
-    /// exact name in `--only` or its own `enabled = true` enables it, while a
-    /// disabled department still disables it.
-    fn department_selection_enables(&self) -> bool {
-        true
-    }
-
     /// Fixed Ruby applicability. Selection never bypasses these bounds.
     fn ruby_versions(&self) -> policy::RubyVersions {
         policy::ruby_versions(self.name())
@@ -1162,24 +1151,33 @@ pub(crate) fn select_active_for_version<'r>(
 /// Configuration state only: independent of runtime applicability and CLI selection.
 /// Directive pairing needs this fact even for version-inactive registered cops.
 pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool {
+    configured(cop, config, false)
+}
+
+/// The cop's own setting, else its default. A department only disables
+/// (RuboCop's `enable_cop?`): its `enabled = true` switches on none of the
+/// cops that RuboCop has off by default. rustocop's own opt-ins, which
+/// RuboCop runs, follow a department's `enabled = true`, and also
+/// `department_selected` (the department in `--only`).
+fn configured(cop: &dyn Cop, config: &ResolvedConfig, department_selected: bool) -> bool {
     let name = cop.name();
-    let department = name.split('/').next().unwrap_or(name);
     if pending_held_back(name, config) {
         return false;
     }
-    // Department first, then per-cop: the more specific key wins.
+    let department = config
+        .cop_settings
+        .get(name.split('/').next().unwrap_or(name))
+        .and_then(|settings| settings.enabled);
     config
         .cop_settings
         .get(name)
         .and_then(|settings| settings.enabled)
-        .or_else(|| {
-            config
-                .cop_settings
-                .get(department)
-                .and_then(|settings| settings.enabled)
-                .filter(|&on| !on || cop.default_enabled() || cop.department_selection_enables())
+        .or_else(|| (department == Some(false)).then_some(false))
+        .unwrap_or_else(|| {
+            cop.default_enabled()
+                || ((department_selected || department == Some(true))
+                    && policy::rustocop_opt_in(name))
         })
-        .unwrap_or_else(|| cop.default_enabled())
 }
 
 /// RuboCop's `enabled_pending_cop?` without `NewCops: enable`: a cop RuboCop
@@ -1210,11 +1208,12 @@ fn select_active_at_version<'r>(
             let department = name.split('/').next().unwrap_or(name);
             let mut enabled = configured_enabled(cop.as_ref(), config);
             if !only.is_empty() {
+                // RuboCop's `enabled_cop_name?`: only a cop named in `--only`
+                // runs whatever the configuration says; a department there
+                // selects its cops that the configuration enables.
                 enabled = only.iter().any(|entry| entry == name)
                     || (only.iter().any(|entry| entry == department)
-                        && (enabled
-                            || (cop.department_selection_enables()
-                                && !pending_held_back(name, config))));
+                        && configured(cop.as_ref(), config, true));
             }
             if matches_selection(except, name, department) {
                 enabled = false;
@@ -1954,10 +1953,18 @@ mod tests {
         }
         let config = ResolvedConfig::default();
         let active = select_active(&registry, &config, &["Style".into()], &[]);
+        // A department in `--only` selects its cops that are on, and the two
+        // that only rustocop has off; the opt-in ones need their own names.
+        let on = style
+            .iter()
+            .filter(|name| {
+                registry.cop(name).unwrap().default_enabled() || policy::rustocop_opt_in(name)
+            })
+            .count();
         assert_eq!(
             active.len(),
-            style.len() - 1,
-            "--only Style force-enables all applicable cops"
+            on - 1,
+            "--only Style selects all applicable cops that are on"
         );
         assert!(!active.iter().any(|c| c.name() == "Style/ReverseFind"));
     }
@@ -2007,7 +2014,18 @@ mod tests {
             "eighteen are on by default (InclusiveLanguage opt-in): {enabled:?}"
         );
         let active = select_active(&registry, &config, &["Naming".into()], &[]);
-        assert_eq!(active.len(), 19, "--only Naming selects all nineteen");
+        assert_eq!(
+            active.len(),
+            18,
+            "--only Naming selects the eighteen that are on"
+        );
+        let active = select_active(
+            &registry,
+            &config,
+            &["Naming/InclusiveLanguage".into()],
+            &[],
+        );
+        assert_eq!(active.len(), 1, "an opt-in cop runs by its own name");
     }
 
     #[test]
@@ -2039,9 +2057,8 @@ mod tests {
                 .iter()
                 .any(|cop| cop.name() == "Layout/TrailingWhitespace")
         );
-        // Opt-in MultilineAssignmentLayout and
-        // EmptyLineAfterMultilineCondition need their exact names.
-        assert_eq!(active.len(), 87);
+        // The fourteen opt-in Layout cops need their exact names.
+        assert_eq!(active.len(), 86);
         for name in [
             "Layout/TrailingEmptyLines",
             "Layout/EmptyLines",

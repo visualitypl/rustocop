@@ -105,13 +105,16 @@ fn supplied_paths_selectors_config_and_directives_cannot_bypass_gates() {
         ("a.rb", [0, 0, 0, 0]),
         ("gemspec", [0, 0, 0, 0]),
     ] {
-        for selector in [selected.as_str(), "Gemspec"] {
-            assert_eq!(
-                run(&["--only", selector], path, GEMSPEC),
-                expected,
-                "{path} {selector}"
-            );
-        }
+        assert_eq!(
+            run(&["--only", &selected], path, GEMSPEC),
+            expected,
+            "{path} {selected}"
+        );
+        // The department selects its cops that are on: not the opt-in
+        // DependencyVersion, as in RuboCop.
+        let mut on = expected;
+        on[1] = 0;
+        assert_eq!(run(&["--only", "Gemspec"], path, GEMSPEC), on, "{path}");
     }
     for (config, flags, expected) in [
         (

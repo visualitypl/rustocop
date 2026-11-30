@@ -205,9 +205,16 @@ fn supplied_paths_selectors_config_and_directives_cannot_bypass_gates() {
         ("", vec!["--except", GEMS], (0, 1)),
         ("", vec!["--except", "Gemspec"], (1, 0)),
         ("", vec!["--only", GEMS], (1, 0)),
+        // A department in `--only` selects only its cops that are on; the
+        // cop's own name runs it.
         (
             "[cops.Bundler]\nenabled=false\n",
             vec!["--only", "Bundler"],
+            (0, 0),
+        ),
+        (
+            "[cops.Bundler]\nenabled=false\n",
+            vec!["--only", GEMS],
             (1, 0),
         ),
         ("exclude=['Gemfile']\n", vec![], (0, 1)),
