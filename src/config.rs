@@ -309,19 +309,15 @@ impl ResolvedConfig {
         // its style, and single quotes when the cop is disabled, as in
         // RuboCop.
         // Whether the configuration enables a cop that others follow, as
-        // RuboCop's `cop_enabled?` sees it: its own setting, else its
-        // default. A department only disables: `enabled = false` turns off
-        // its cops that are on by default
-        // (`override_enabled_for_disabled_departments`), while a pending cop
-        // stays pending, which counts as enabled.
+        // RuboCop's `cop_enabled?` sees it through `enable_cop?`: its own
+        // setting, else false when its department says `enabled = false`,
+        // else its default, where a pending cop counts as enabled. A
+        // department's `enabled = true` switches nothing on.
         let own = |name: &str| cop_settings.get(name).and_then(|s| s.enabled);
         let enabled = |name: &str| {
             own(name).unwrap_or_else(|| {
-                if own(name.split('/').next().unwrap_or(name)) == Some(false) {
-                    crate::cops::policy::pending(name)
-                } else {
-                    crate::cops::policy::default_enabled(name)
-                }
+                own(name.split('/').next().unwrap_or(name)) != Some(false)
+                    && crate::cops::policy::default_enabled(name)
             })
         };
         let style = |cop: &str| settings.get(cop)?.choice("enforced_style");
@@ -715,8 +711,9 @@ mod tests {
             empty_else("[cops.\"Style/MissingElse\"]\nenabled = true\n"),
             (1, 0)
         );
-        // `[cops.Naming] enabled = false` leaves a pending cop pending, which
-        // counts as enabled: Naming/BlockForwarding's `explicit` still holds.
+        // `[cops.Naming] enabled = false` disables the pending
+        // Naming/BlockForwarding too (`enable_cop?`), so its `explicit` no
+        // longer holds, as in RuboCop 1.92.
         let block = |toml: &str| {
             found(
                 toml,
@@ -729,7 +726,7 @@ mod tests {
         assert_eq!(block(explicit), 0);
         assert_eq!(
             block(&format!("[cops.Naming]\nenabled = false\n{explicit}")),
-            0
+            2
         );
         assert_eq!(block(&format!("{explicit}enabled = false\n")), 2);
     }
