@@ -69,7 +69,11 @@ fn selectors_config_enable_disable_excludes_and_strict_policy() {
     let d = project();
     let source = b"format(\"hello\")\nx + \"y\"\n";
     for cop in [FORMAT, CONCAT] {
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let out = unchanged(
             d.path(),
             source,
@@ -80,21 +84,23 @@ fn selectors_config_enable_disable_excludes_and_strict_policy() {
         assert!(!stdout.contains(&format!("({cop})")));
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         let out = unchanged(d.path(), source, &["--fix", "a.rb"], 1);
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
         fs::write(
             d.path().join("rustocop.toml"),
-            "[cops.Style]\nenabled = false\n",
+            crate::support::cli::with_test_config("[cops.Style]\nenabled = false\n"),
         )
         .unwrap();
         unchanged(d.path(), source, &["--fix", "a.rb"], 0);
         unchanged(d.path(), source, &["--only", cop, "--fix", "a.rb"], 1);
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled = false\n")),
         )
         .unwrap();
         let out = unchanged(d.path(), source, &["--fix", "a.rb"], 1);
@@ -102,18 +108,26 @@ fn selectors_config_enable_disable_excludes_and_strict_policy() {
         unchanged(d.path(), source, &["--only", cop, "--fix", "a.rb"], 1);
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nexclude = [\"a.rb\"]\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\nexclude = [\"a.rb\"]\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), source, &["--only", cop, "--fix", "a.rb"], 0);
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nMode = \"conservative\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\nMode = \"conservative\"\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), source, &["--only", cop, "--fix", "a.rb"], 2);
     }
-    fs::write(d.path().join("rustocop.toml"), "exclude = [\"a.rb\"]\n").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config("exclude = [\"a.rb\"]\n"),
+    )
+    .unwrap();
     unchanged(d.path(), source, &["--only", BOTH, "--fix", "a.rb"], 0);
 }
 #[test]

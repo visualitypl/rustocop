@@ -173,7 +173,11 @@ fn defaults_selectors_strict_toml_department_and_exclusion_precedence() {
             0,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), toml).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(toml),
+        )
+        .unwrap();
         let args = if flags {
             vec!["--only", COP, "lib/a.rb"]
         } else {
@@ -192,7 +196,11 @@ fn defaults_selectors_strict_toml_department_and_exclusion_precedence() {
         "[cops.\"Lint/InterpolationCheck\"]\nEnforcedStyle = 'double'\n",
         "[cops.\"Lint/InterpolationCheck\"]\nInclude = ['**']\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), toml).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(toml),
+        )
+        .unwrap();
         unchanged(dir.path(), SOURCE, &["--only", COP, "--fix", "lib/a.rb"], 2);
     }
 }
@@ -269,11 +277,11 @@ fn stdin_virtual_paths_have_no_fixed_path_gate_and_never_write() {
     for excluded in [false, true] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            if excluded {
+            crate::support::cli::with_test_config(if excluded {
                 "exclude = ['lib/a.rb']\n"
             } else {
                 ""
-            },
+            }),
         )
         .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))

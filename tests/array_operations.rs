@@ -67,13 +67,19 @@ fn default_only_except_configs_excludes_and_no_write_without_fix() {
             "[cops.Style]\nenabled = false\n".to_string(),
             format!("[cops.\"{name}\"]\nenabled = false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), s.as_bytes(), &["--fix", "a.rb"], 0);
             unchanged(d.path(), s.as_bytes(), &["--only", name, "a.rb"], 1);
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), s.as_bytes(), &["a.rb"], 1);
@@ -81,7 +87,11 @@ fn default_only_except_configs_excludes_and_no_write_without_fix() {
             "exclude = [\"a.rb\"]\n".to_string(),
             format!("[cops.\"{name}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 s.as_bytes(),
@@ -91,11 +101,17 @@ fn default_only_except_configs_excludes_and_no_write_without_fix() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{name}\"]\nTargetRubyVersion = 4.0\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{name}\"]\nTargetRubyVersion = 4.0\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), s.as_bytes(), &["--fix", "a.rb"], 2);
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

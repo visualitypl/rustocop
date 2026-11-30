@@ -114,7 +114,11 @@ fn selectors_config_and_single_pass_canonicals() {
                 .map(|(c, _, _)| format!("[cops.\"{c}\"]\nenabled = false\n"))
                 .collect(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, before).unwrap();
             cli(
                 dir.path(),
@@ -132,7 +136,7 @@ fn selectors_config_and_single_pass_canonicals() {
             dir.path().join("rustocop.toml"),
             // This test isolates per-Style enabling, not the heredoc delimiter cops' new default
             // meaningful-label finding for its historical EOS fixture.
-            format!("[cops.Style]\nenabled = false\n[cops.\"Style/StringLiterals\"]\nenabled = true\n[cops.Naming]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!("[cops.Style]\nenabled = false\n[cops.\"Style/StringLiterals\"]\nenabled = true\n[cops.Naming]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n")),
         )
         .unwrap();
         fs::write(&path, before).unwrap();
@@ -159,10 +163,18 @@ fn both_directive_prefixes_and_excludes_preserve_bytes_and_mtime() {
             "exclude = [\"a.rb\"]\n".to_string(),
             format!("[cops.\"{name}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(dir.path(), name, before.as_bytes(), 0);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -929,13 +941,19 @@ fn unicode_columns_and_strict_no_options_contract() {
         );
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nEnforcedStyle = \"other\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\nEnforcedStyle = \"other\"\n"
+            )),
         )
         .unwrap();
         let before = fs::read(dir.path().join("a.rb")).unwrap();
         cli(dir.path(), &["--only", cop, "--fix", "a.rb"], 2);
         assert_eq!(fs::read(dir.path().join("a.rb")).unwrap(), before);
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 

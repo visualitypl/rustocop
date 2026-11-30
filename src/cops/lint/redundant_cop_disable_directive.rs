@@ -51,18 +51,10 @@ impl Cop for RedundantCopDisableDirective {
                                 && (!(all || department) || !matches!(c.name, NAME | "Lint/Syntax"))
                         })
                     };
-                    // RuboCop has these cops on and rustocop has them opt-in.
-                    // While none of them runs, the comment is no evidence of
-                    // anything: the code may be linted by RuboCop too. The pin
-                    // treats its pending cops that do not run in the same way
-                    // (`pending_cop_not_run?`), even when `--only` runs one.
-                    let dormant = registered
-                        && targets().all(|c| {
-                            (crate::cops::policy::opt_in_here(c.name)
-                                && !c.configured_enabled
-                                && !c.investigated)
-                                || c.pending_held_back
-                        });
+                    // The pin does not judge the comments of its pending cops
+                    // that do not run (`pending_cop_not_run?`), even when
+                    // `--only` runs one.
+                    let dormant = registered && targets().all(|c| c.pending_held_back);
                     let complete = !dormant
                         && targets().all(|c| {
                             c.available
@@ -519,18 +511,11 @@ mod tests {
     }
 
     #[test]
-    fn a_disable_for_a_cop_that_only_rustocop_has_opt_in_is_kept_while_the_cop_is_off() {
-        for target in [
-            "Metrics/AbcSize",
-            "Metrics/AbcSize, Metrics/MethodLength",
-            "Metrics",
-            "Style/Documentation",
-            "Style/FrozenStringLiteralComment",
-        ] {
+    fn a_disable_for_a_cop_that_runs_by_default_is_judged() {
+        for target in ["Metrics/AbcSize", "Metrics", "Style/Documentation"] {
             let source = format!("def x # rubocop:disable {target}\nend\n");
-            assert!(offenses(&source).is_empty(), "{target}");
+            assert_eq!(offenses(&source).len(), 1, "{target}");
         }
-        // A cop that RuboCop has off as well is judged as before.
         let found = offenses("x = 1 # rubocop:disable Style/Copyright\n");
         assert_eq!(found.len(), 1, "{found:?}");
     }

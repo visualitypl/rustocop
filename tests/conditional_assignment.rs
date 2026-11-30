@@ -13,7 +13,11 @@ fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::create_dir(dir.path().join("lib")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/a.rb"), BAD).unwrap();
     dir
 }
@@ -70,7 +74,11 @@ fn default_enablement_selectors_and_config_overrides() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("lib/a.rb");
         // Other default cops may report unused variables; isolate this cop's
@@ -116,7 +124,11 @@ fn exclusions_and_both_directive_prefixes_suppress_detection_without_writes() {
         "exclude = [\"lib/a.rb\"]\n".to_owned(),
         format!("[cops.\"{COP}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         run(
             &dir.path().join("lib"),
             &["--only", COP, "--fix", "a.rb"],
@@ -125,7 +137,11 @@ fn exclusions_and_both_directive_prefixes_suppress_detection_without_writes() {
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), BAD);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for (source, count) in [
             (format!("# {prefix}:disable {COP}\n{BAD}"), 0),
@@ -222,7 +238,11 @@ fn configured_line_length_is_independent_of_cli_selection() {
         ),
         ("[cops.Layout]\nenabled = false\n", 1),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         run(
             dir.path(),
             &["--only", COP, "lib/a.rb"],
@@ -248,7 +268,11 @@ fn stdin_obeys_config_and_directives_without_touching_display_file() {
         ),
         (String::new(), format!("# rubocop:disable {COP}\n{BAD}"), 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
@@ -288,7 +312,7 @@ fn arbitrary_style_options_remain_strict_errors() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         run(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 2, 0);

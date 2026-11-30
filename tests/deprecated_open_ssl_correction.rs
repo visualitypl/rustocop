@@ -65,7 +65,11 @@ fn actual_canonical_cli_envelopes_no_write_gates_and_idempotence() {
         "exclude = ['a.rb']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['a.rb']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             SAFE.as_bytes(),
@@ -73,7 +77,11 @@ fn actual_canonical_cli_envelopes_no_write_gates_and_idempotence() {
             0,
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     unchanged(
         dir.path(),
         SAFE.as_bytes(),

@@ -81,7 +81,11 @@ fn defaults_selectors_config_and_no_implicit_writes() {
                 1,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("a.rb");
             unchanged(d.path(), cop, before.as_bytes(), &args, count);
@@ -96,7 +100,11 @@ fn excludes_directives_and_explicit_fix_respect_policy() {
             "exclude = ['a.rb']\n".to_string(),
             format!("[cops.\"{cop}\"]\nexclude = ['a.rb']\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 cop,
@@ -105,7 +113,11 @@ fn excludes_directives_and_explicit_fix_respect_policy() {
                 0,
             );
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rustocop", "rubocop"] {
             for target in [cop, "Style", "all"] {
                 let source = format!("# {prefix}:disable {target}\n{before}");

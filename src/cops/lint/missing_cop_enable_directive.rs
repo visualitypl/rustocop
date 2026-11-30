@@ -270,7 +270,7 @@ mod tests {
             "x = <<~TEXT\n# rubocop:disable Layout/LineLength\nTEXT\n",
             "__END__\n# rubocop:disable Layout/LineLength\n",
             "=begin\n# rubocop:disable Layout/LineLength\n=end\nx\n",
-            "# rubocop:disable Style/FrozenStringLiteralComment\nx\n",
+            "# rubocop:disable Style/DocumentationMethod\nx\n",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }

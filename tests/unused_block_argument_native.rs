@@ -112,7 +112,11 @@ puts 'authored VM and heap control passed'
     assert!(out.stderr.is_empty(), "{out:?}");
     // Actual rebuilt CLI output, not an invented no-op correction.
     fs::create_dir(d.path().join(".git")).unwrap();
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(d.path().join("safety.rb"), a).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
         .current_dir(d.path())

@@ -254,7 +254,11 @@ fn selectors_strict_config_and_real_path_gates_cannot_be_bypassed() {
             1,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = flags;
         args.extend(["--stdin", "a.gemspec"]);
         let out = cli(d.path(), &args, Some(SOURCE.as_bytes()));
@@ -270,7 +274,7 @@ fn selectors_strict_config_and_real_path_gates_cannot_be_bypassed() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{}\"]\n{key}\n", NAMES[0]),
+            crate::support::cli::with_test_config(format!("[cops.\"{}\"]\n{key}\n", NAMES[0])),
         )
         .unwrap();
         assert_eq!(
@@ -280,7 +284,11 @@ fn selectors_strict_config_and_real_path_gates_cannot_be_bypassed() {
             Some(2)
         );
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for unknown in ["Gemspec/Futures", "Gemspec/Future"] {
         for selector in ["--only", "--except"] {
             assert_eq!(

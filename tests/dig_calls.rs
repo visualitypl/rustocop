@@ -73,7 +73,11 @@ fn defaults_selectors_config_excludes_and_no_write() {
         .into_iter()
         .enumerate()
         {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             // Disabling DigChain alone restores SingleArgumentDig's findings.
             let code = i32::from(cop == CHAIN && index == 1);
             let o = unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], code);
@@ -87,7 +91,9 @@ fn defaults_selectors_config_excludes_and_no_write() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         let o = unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 1);
@@ -96,7 +102,11 @@ fn defaults_selectors_config_excludes_and_no_write() {
             "exclude = [\"*.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = [\"*.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -107,12 +117,16 @@ fn defaults_selectors_config_excludes_and_no_write() {
         for setting in ["EnforcedStyle = \"index\"", "TargetRubyVersion = 4.0"] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{setting}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{setting}\n")),
             )
             .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 2);
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -139,7 +153,7 @@ fn directives_config_disabled_source_enabling_clean_and_parse_errors() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled = false\n")),
         )
         .unwrap();
         unchanged(
@@ -148,7 +162,11 @@ fn directives_config_disabled_source_enabling_clean_and_parse_errors() {
             &["a.rb"],
             1,
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         unchanged(d.path(), b"nil\n", &["--only", cop, "--fix", "a.rb"], 0);
         unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
     }
@@ -175,7 +193,11 @@ fn delegation_depends_on_configuration_not_cli_selection_or_inline_suppression()
         format!("[cops.\"{CHAIN}\"]\nenabled = false\n"),
         format!("[cops.Style]\nenabled = false\n[cops.\"{SINGLE}\"]\nenabled = true\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let o = unchanged(d.path(), source, &["--only", SINGLE, "--fix", "a.rb"], 1);
         assert_eq!(
             String::from_utf8_lossy(&o.stdout)
@@ -186,7 +208,9 @@ fn delegation_depends_on_configuration_not_cli_selection_or_inline_suppression()
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{CHAIN}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{CHAIN}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), source, &["--only", SINGLE, "--fix", "a.rb"], 0);
@@ -209,7 +233,11 @@ fn every_pinned_call_and_all_16_unsafe_corrections_are_no_write() {
                     config.push_str(&format!("{key} = {value}\n"));
                 }
             }
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let cop = case["cop"].as_str().unwrap();
             let source = case["source"].as_str().unwrap();
             let code = i32::from(!case["positions"].as_array().unwrap().is_empty());

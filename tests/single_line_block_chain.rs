@@ -166,7 +166,11 @@ fn opt_in_metadata_selectors_and_strict_toml() {
                 0,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let out = unchanged(dir.path(), before.as_bytes(), &selectors, None);
             assert_eq!(count(&out, COP), n, "{selectors:?} {out:?}");
             if n == 1 {
@@ -181,7 +185,7 @@ fn opt_in_metadata_selectors_and_strict_toml() {
     for key in ["EnforcedStyle = \"x\"", "AllowedMethods = []", "max = 1"] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -305,7 +309,7 @@ fn layout_and_default_selections_converge_without_oscillation() {
     let dir = project();
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = true\n")),
     )
     .unwrap();
     for (selection, source, result) in [

@@ -79,7 +79,11 @@ fn metadata_defaults_selectors_and_strict_toml() {
             (format!("[cops.\"{cop}\"]\nenabled = false\n"), vec![], 0),
             ("[cops.Layout]\nenabled = false\n".into(), vec![], 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let out = unchanged(dir.path(), before.as_bytes(), &selectors, None);
             assert_eq!(count(&out, cop), n, "{cop} {selectors:?} {out:?}");
             if n == 1 {
@@ -100,7 +104,7 @@ fn metadata_defaults_selectors_and_strict_toml() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -272,7 +276,7 @@ fn heredoc_argument_closing_parenthesis_is_opt_in_and_yields_to_its_incompatible
     assert!(String::from_utf8_lossy(&out.stdout).contains("example.rb:4:1: C: "));
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = true\n")),
     )
     .unwrap();
     let out = unchanged(
@@ -282,7 +286,11 @@ fn heredoc_argument_closing_parenthesis_is_opt_in_and_yields_to_its_incompatible
         Some(1),
     );
     assert_eq!(count(&out, COP), 1, "{out:?}");
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     // The canonical relocation, once.
     let out = run(dir.path(), &["--only", COP, "--fix", "example.rb"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");

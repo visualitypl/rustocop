@@ -8,9 +8,10 @@ use ruby_prism::{CallNode, Node};
 
 #[derive(Default)]
 pub struct EmptyLiteral {
-    frozen_comment_enabled: bool,
-    /// The style of Style/StringLiterals is `single_quotes`.
-    single_quotes: bool,
+    /// Style/FrozenStringLiteralComment is disabled.
+    frozen_comment_disabled: bool,
+    /// Style/StringLiterals is enabled with `double_quotes`.
+    double_quotes: bool,
 }
 impl Cop for EmptyLiteral {
     fn name(&self) -> &'static str {
@@ -21,8 +22,8 @@ impl Cop for EmptyLiteral {
     }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
-            frozen_comment_enabled: companions.frozen_string_literal_comment,
-            single_quotes: companions.single_quotes,
+            frozen_comment_disabled: !companions.frozen_string_literal_comment,
+            double_quotes: companions.double_quotes,
         }))
     }
     fn check_node<'pr>(
@@ -45,12 +46,12 @@ impl Cop for EmptyLiteral {
         if matches!(kind, Kind::String)
             && file
                 .frozen_string_setting()
-                .unwrap_or(self.frozen_comment_enabled)
+                .unwrap_or(!self.frozen_comment_disabled)
         {
             return;
         }
         let current = single_line(&file.bytes[start..end]);
-        let literal = kind.literal(self.single_quotes);
+        let literal = kind.literal(!self.double_quotes);
         let message = match kind {
             Kind::String => format!("Use string literal `{literal}` instead of `String.new`."),
             _ => format!(
@@ -240,6 +241,11 @@ mod tests {
     //! Examples ported from RuboCop empty_literal_spec.rb (MIT License,
     //! Copyright (c) 2012-26 Bozhidar Batsov). Fixed double quotes.
     use super::*;
+    /// Double quotes and Style/FrozenStringLiteralComment disabled.
+    const LEGACY: EmptyLiteral = EmptyLiteral {
+        frozen_comment_disabled: true,
+        double_quotes: true,
+    };
     #[test]
     fn corrects_as_rubocop() {
         for (before, after) in [
@@ -247,12 +253,12 @@ mod tests {
             ("puts Hash.new, 1\n", "puts({}, 1)\n"),
             ("x = Hash.new\n", "x = {}\n"),
         ] {
-            crate::cops::testing::assert_correction(&EmptyLiteral::default(), before, after);
+            crate::cops::testing::assert_correction(&LEGACY, before, after);
         }
     }
     use crate::cops::testing::{assert_correction, correction_offenses};
     fn offenses(s: &str) -> Vec<Offense> {
-        crate::pipeline::lint_str(s)
+        crate::pipeline::lint_str_with(&[&LEGACY], s)
             .into_iter()
             .filter(|o| o.cop == "Style/EmptyLiteral")
             .collect()
@@ -269,7 +275,7 @@ mod tests {
                 "# encoding: binary\r\n# frozen_string_literal: false\r\n\"\"\r\n",
             ),
         ] {
-            assert_correction(&EmptyLiteral::default(), s, after);
+            assert_correction(&LEGACY, s, after);
         }
     }
     #[test]
@@ -312,11 +318,7 @@ mod tests {
                     o[0].message,
                     format!("Use {kind} literal `{literal}` instead of `{constructor}`.")
                 );
-                assert_correction(
-                    &EmptyLiteral::default(),
-                    &s,
-                    &format!("# header\n  test = {literal}\n"),
-                );
+                assert_correction(&LEGACY, &s, &format!("# header\n  test = {literal}\n"));
             }
         }
     }
@@ -332,7 +334,7 @@ mod tests {
                 "::Hash[]",
             ] {
                 let s = format!("# h\n  {getter} {op} rhs\n");
-                let o = correction_offenses(&EmptyLiteral::default(), &s);
+                let o = correction_offenses(&LEGACY, &s);
                 assert_eq!(o.len(), 1, "{s}");
                 assert_eq!((o[0].line, o[0].col, o[0].end_line), (2, 3, 2));
                 assert!(o[0].correction.is_none());
@@ -342,8 +344,8 @@ mod tests {
     #[test]
     fn single_quotes_of_string_literals_are_written_in_the_correction() {
         let cop = EmptyLiteral {
-            frozen_comment_enabled: false,
-            single_quotes: true,
+            frozen_comment_disabled: true,
+            double_quotes: false,
         };
         let header = "# encoding: binary\n# frozen_string_literal: false\n";
         crate::cops::testing::assert_correction(
@@ -377,23 +379,15 @@ mod tests {
             ),
         ] {
             let source = format!("# encoding: binary\n{directives}s = String.new\n");
-            let o = correction_offenses(&EmptyLiteral::default(), &source);
+            let o = correction_offenses(&LEGACY, &source);
             assert_eq!(o.len(), usize::from(!frozen), "{source}");
             if !frozen {
-                assert_correction(
-                    &EmptyLiteral::default(),
-                    &source,
-                    &source.replace("String.new", "\"\""),
-                );
+                assert_correction(&LEGACY, &source, &source.replace("String.new", "\"\""));
             }
         }
         // A directive after tokens is ignored, even if it is the last comment.
         let source = "# encoding: binary\n# frozen_string_literal: false\ns = String.new\n# frozen_string_literal: true\n";
-        assert_correction(
-            &EmptyLiteral::default(),
-            source,
-            &source.replace("String.new", "\"\""),
-        );
+        assert_correction(&LEGACY, source, &source.replace("String.new", "\"\""));
     }
     #[test]
     fn lookalikes_arguments_blocks_and_safe_navigation() {

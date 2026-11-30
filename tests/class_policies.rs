@@ -29,7 +29,11 @@ fn project() -> tempfile::TempDir {
     for sub in [".git", "lib", "spec", "test"] {
         fs::create_dir(dir.path().join(sub)).unwrap();
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     dir
 }
 fn cli(dir: &Path, cop: &str, args: &[&str], status: i32, count: usize) -> Output {
@@ -115,8 +119,8 @@ fn cli_defaults_only_except_and_config_precedence_never_write() {
             ("", vec!["lib/a.rb"], usize::from(default)),
             ("", vec!["--only", cop, "lib/a.rb"], 1),
             // A department selects its cops that are on, as in RuboCop
-            // (Style/FrozenStringLiteralComment, which only rustocop has off,
-            // runs with it and is left out here).
+            // (Style/FrozenStringLiteralComment, on by default, runs with it
+            // and is left out here).
             (
                 "",
                 vec![
@@ -139,7 +143,9 @@ fn cli_defaults_only_except_and_config_precedence_never_write() {
             // Isolate the historical Style precedence assertions from EmptyClass.
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("{config}\n[cops.\"Lint/EmptyClass\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "{config}\n[cops.\"Lint/EmptyClass\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             unchanged(
@@ -268,7 +274,11 @@ fn excludes_and_stdin_are_config_relative_and_never_bypass_pinned_spec_test_poli
             ("exclude = ['lib/**']\n".into(), true),
             (format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"), true),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let count = usize::from(!excluded);
             cli(
                 &dir.path().join("lib"),
@@ -315,7 +325,11 @@ fn excludes_and_stdin_are_config_relative_and_never_bypass_pinned_spec_test_poli
                 source
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for path in ["spec/a.rb", "test/a.rb"] {
             fs::write(dir.path().join(path), source).unwrap();
             let count = usize::from(cop != CASES[0].0);
@@ -395,7 +409,7 @@ fn rejects_public_style_threshold_version_and_include_knobs() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{option}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{option}\n")),
             )
             .unwrap();
             unchanged(

@@ -272,7 +272,11 @@ fn encoded_defaults_config_paths_directives_and_stdin_keep_projected_positions()
                 vec![COMPARISON],
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let out = unchanged(dir.path(), &source, &["lib/a.rb"], 1);
             assert_encoded_diagnostics(&out, &row, "lib/a.rb", &enabled);
             // Explicit non-Ruby extension, subdirectory cwd and stdin's supplied
@@ -311,7 +315,11 @@ fn encoded_defaults_config_paths_directives_and_stdin_keep_projected_positions()
                 "[cops.\"{COMPARISON}\"]\nexclude = ['lib/a.rb']\n[cops.\"{RANGE}\"]\nexclude = ['lib/a.rb']\n"
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let out = unchanged(
                 dir.path(),
                 &source,
@@ -321,7 +329,11 @@ fn encoded_defaults_config_paths_directives_and_stdin_keep_projected_positions()
             assert_eq!((count(&out, COMPARISON), count(&out, RANGE)), (0, 0));
         }
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         for body in [
             format!("# {prefix}:disable Lint\n'e\u{301}'; x == 0.1; -1e400\n"),
@@ -402,7 +414,11 @@ fn defaults_selectors_and_strict_config_precedence_preserve_bytes_even_without_f
             (1, 0),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(dir.path().join("lib/a.rb"), SOURCE).unwrap();
         let old = fs::metadata(dir.path().join("lib/a.rb")).unwrap();
         let mut args = selection;
@@ -433,7 +449,7 @@ fn defaults_selectors_and_strict_config_precedence_preserve_bytes_even_without_f
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -455,7 +471,11 @@ fn supplied_paths_exclusions_and_stdin_are_provenance_not_write_targets() {
             "[cops.\"{COMPARISON}\"]\nexclude = ['lib/a.rb']\n[cops.\"{RANGE}\"]\nexclude = ['lib/a.rb']\n"
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             SOURCE,
@@ -477,7 +497,11 @@ fn supplied_paths_exclusions_and_stdin_are_provenance_not_write_targets() {
             (1, 0),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(dir.path().join("lib/a.rb"), b"sentinel\n").unwrap();
         let old = fs::metadata(dir.path().join("lib/a.rb")).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
@@ -515,7 +539,11 @@ fn supplied_paths_exclusions_and_stdin_are_provenance_not_write_targets() {
         .code(),
         Some(2)
     );
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["lib/a.jb", "Gemfile", "lib/.hidden.rb", "lib/a_spec.rb"] {
         fs::write(dir.path().join(path), SOURCE).unwrap();
         let out = run(dir.path(), &["--only", BOTH, path]);

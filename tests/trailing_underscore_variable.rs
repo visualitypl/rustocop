@@ -54,7 +54,11 @@ fn only_except_and_per_cop_department_enabling() {
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
         "[cops.Style]\nenabled = false\n".into(),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), b"a, _ = values\np a\n", &["--fix", "lib/a.rb"], 0);
         cli(d.path(), &["--only", COP, "lib/a.rb"], 1);
         cli(
@@ -69,7 +73,9 @@ fn only_except_and_per_cop_department_enabling() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     cli(d.path(), &["--fix", "lib/a.rb"], 0);
@@ -115,7 +121,11 @@ fn config_relative_excludes_and_stdin_are_read_only() {
         "exclude = [\"lib/a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), &config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(&config),
+        )
+        .unwrap();
         let status = i32::from(config.is_empty());
         unchanged(d.path(), source, &["--only", COP, "lib/a.rb"], status);
         cli(&d.path().join("lib"), &["--only", COP, "a.rb"], status);

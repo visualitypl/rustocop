@@ -94,7 +94,11 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
         let rule = registry.cops().iter().find(|r| r.name() == cop).unwrap();
         assert!(rule.default_enabled());
         assert_eq!(rule.safe_fixes(), i != 0);
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let out = unchanged(d.path(), source.as_bytes(), &["a.rb"], 1);
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
         unchanged(d.path(), source.as_bytes(), &["--only", cop, "a.rb"], 1);
@@ -110,7 +114,11 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
             "[cops.Style]\nenabled=false\n".into(),
             format!("[cops.\"{cop}\"]\nenabled=false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             // Other default cops can still report the lookalike source.
             fs::write(d.path().join("a.rb"), source).unwrap();
             let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
@@ -125,7 +133,9 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"
+            )),
         )
         .unwrap();
         let out = unchanged(d.path(), source.as_bytes(), &["a.rb"], 1);
@@ -134,7 +144,11 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
             "exclude=[\"a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude=[\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -144,7 +158,9 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nEnforcedStyle=\"other\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\nEnforcedStyle=\"other\"\n"
+            )),
         )
         .unwrap();
         unchanged(
@@ -153,7 +169,11 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
             &["--only", cop, "--fix", "a.rb"],
             2,
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rustocop", "rubocop"] {
             for target in [cop, "Style", "all"] {
                 for s in [

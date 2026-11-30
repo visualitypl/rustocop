@@ -35,7 +35,11 @@ fn project() -> tempfile::TempDir {
     for path in [".git", "lib", "spec"] {
         fs::create_dir(dir.path().join(path)).unwrap();
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     dir
 }
 fn cli(dir: &Path, args: &[&str]) -> Output {
@@ -70,7 +74,12 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str]) -> Output {
 #[test]
 fn pipeline_defaults_opt_in_safe_capabilities_and_unbounded_ruby_paths() {
     let registry = Registry::new();
-    let config = ResolvedConfig::resolve(RawConfig::default(), None, &registry).unwrap();
+    // The pending cops run, as they do with `new_cops = "enable"`.
+    let raw = RawConfig {
+        new_cops: Some("enable".into()),
+        ..RawConfig::default()
+    };
+    let config = ResolvedConfig::resolve(raw, None, &registry).unwrap();
     for (cop, source, default, safe) in CASES {
         let implementation = registry.cops().iter().find(|c| c.name() == cop).unwrap();
         assert_eq!(implementation.default_enabled(), default);
@@ -136,7 +145,11 @@ fn cli_defaults_selectors_config_and_no_write_without_fix() {
             (disabled.as_str(), vec!["--only", cop, "lib/a.rb"], 1),
             (override_department.as_str(), vec!["lib/a.rb"], 1),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let output = unchanged(dir.path(), source.as_bytes(), &args);
             assert_eq!(count(&output, cop), expected, "{cop} {args:?}: {output:?}");
         }
@@ -162,7 +175,11 @@ fn directives_excludes_and_source_opt_in_prevent_or_enable_safe_writes() {
             "exclude = ['lib/**']\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let output = unchanged(
                 dir.path(),
                 source.as_bytes(),
@@ -170,7 +187,11 @@ fn directives_excludes_and_source_opt_in_prevent_or_enable_safe_writes() {
             );
             assert_eq!(output.status.code(), Some(0));
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     let (cop, source, _, _) = CASES[2];
     for prefix in ["rubocop", "rustocop"] {
@@ -266,11 +287,11 @@ fn stdin_uses_config_relative_paths_and_never_writes() {
         for excluded in [false, true] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                if excluded {
+                crate::support::cli::with_test_config(if excluded {
                     format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n")
                 } else {
                     String::new()
-                },
+                }),
             )
             .unwrap();
             let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))

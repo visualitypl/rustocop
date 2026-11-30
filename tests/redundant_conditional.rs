@@ -7,7 +7,11 @@ fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::create_dir(dir.path().join("lib")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/a.rb"), BAD).unwrap();
     dir
 }
@@ -55,7 +59,11 @@ fn default_enablement_selectors_and_configuration() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("lib/a.rb");
         let output = cli(dir.path(), &args);
@@ -91,7 +99,11 @@ fn safe_fixes_respect_config_relative_exclusions_and_directives() {
         "exclude = [\"lib/a.rb\"]\n".to_owned(),
         format!("[cops.\"{COP}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let output = cli(&dir.path().join("lib"), &["--only", COP, "--fix", "a.rb"]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert_eq!(count(&output), 0);
@@ -100,7 +112,11 @@ fn safe_fixes_respect_config_relative_exclusions_and_directives() {
             BAD
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for target in [COP, "Style", "all"] {
             unchanged(

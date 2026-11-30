@@ -56,7 +56,11 @@ fn default_on_exact_registration_selectors_config_and_excludes() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["a.rb"], 0);
         unchanged(
             d.path(),
@@ -67,7 +71,9 @@ fn default_on_exact_registration_selectors_config_and_excludes() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), SOURCE.as_bytes(), &["a.rb"], 1);
@@ -75,7 +81,11 @@ fn default_on_exact_registration_selectors_config_and_excludes() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SOURCE.as_bytes(),
@@ -85,7 +95,7 @@ fn default_on_exact_registration_selectors_config_and_excludes() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nEnforcedStyle=\"for\"\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nEnforcedStyle=\"for\"\n")),
     )
     .unwrap();
     unchanged(

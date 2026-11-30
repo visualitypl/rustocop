@@ -199,7 +199,11 @@ fn defaults_selectors_strict_toml_department_and_exclusion_precedence() {
         ),
         ("exclude = ['lib/a.rb']\n".into(), vec!["--only", COP], 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         args.push("lib/a.rb");
         assert_eq!(count(&unchanged(dir.path(), SOURCE, &args, None)), n);
     }
@@ -214,7 +218,7 @@ fn defaults_selectors_strict_toml_department_and_exclusion_precedence() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -226,7 +230,7 @@ fn defaults_selectors_strict_toml_department_and_exclusion_precedence() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.Lint]\nexclude = ['lib/a.rb']\n",
+        crate::support::cli::with_test_config("[cops.Lint]\nexclude = ['lib/a.rb']\n"),
     )
     .unwrap();
     unchanged(
@@ -245,7 +249,11 @@ fn supplied_file_stdin_path_provenance_and_no_writes() {
         format!("[cops.\"{COP}\"]\nexclude = ['lib/a.rb']\n"),
     ] {
         let n = usize::from(config.is_empty());
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         assert_eq!(
             count(&unchanged(
                 dir.path(),
@@ -293,7 +301,11 @@ fn supplied_file_stdin_path_provenance_and_no_writes() {
             .code(),
         Some(2)
     );
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for (path, expected) in [
         ("Gemfile", 1),
         ("lib/a.jb", 1),
@@ -370,7 +382,7 @@ fn both_directive_prefixes_multiline_next_push_and_full_block_range() {
         );
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
         )
         .unwrap();
         let text = format!("# {prefix}:enable {COP}\n{source}");
@@ -387,7 +399,11 @@ fn both_directive_prefixes_multiline_next_push_and_full_block_range() {
             )),
             0
         );
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

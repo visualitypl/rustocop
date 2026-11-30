@@ -61,10 +61,6 @@ impl Cop for FrozenStringLiteralComment {
         true
     }
 
-    fn default_enabled(&self) -> bool {
-        false
-    }
-
     fn check_source(&self, file: &SourceFile, out: &mut Vec<Offense>) {
         let Some(leading_lines) = leading_comment_lines(file) else {
             return;
@@ -434,12 +430,12 @@ mod tests {
     }
 
     #[test]
-    fn is_off_by_default() {
-        assert!(!FrozenStringLiteralComment::default().default_enabled());
+    fn is_on_by_default() {
+        assert!(FrozenStringLiteralComment::default().default_enabled());
         assert!(
             lint_str("puts 1\n")
                 .iter()
-                .all(|o| o.cop != "Style/FrozenStringLiteralComment")
+                .any(|o| o.cop == "Style/FrozenStringLiteralComment")
         );
     }
 

@@ -70,7 +70,11 @@ fn metadata_selectors_strict_toml_department_precedence_and_exclusions() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("example.rb");
         assert_eq!(count(&unchanged(dir.path(), SOURCE, &args, None)), expected);
@@ -86,7 +90,7 @@ fn metadata_selectors_strict_toml_department_precedence_and_exclusions() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -100,7 +104,11 @@ fn metadata_selectors_strict_toml_department_precedence_and_exclusions() {
         "exclude = ['example.rb']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['example.rb']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         assert_eq!(
             count(&unchanged(
                 dir.path(),
@@ -134,7 +142,11 @@ fn supplied_file_stdin_provenance_and_builtin_exclusions() {
         assert_eq!(fs::read(path).unwrap(), SOURCE);
     }
     for (config, expected) in [("", 1), ("exclude = ['virtual/**']\n", 0)] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "virtual/main.rb"])

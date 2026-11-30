@@ -58,7 +58,11 @@ fn defaults_selectors_and_config_never_implicitly_write() {
             1,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("a.rb");
         unchanged(d.path(), BEFORE.as_bytes(), &args, count);

@@ -14,7 +14,11 @@ const MAGIC_OFF: &str = "[cops.\"Layout/EmptyLineAfterMagicComment\"]\nenabled =
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), MAGIC_OFF).unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(MAGIC_OFF),
+    )
+    .unwrap();
     dir
 }
 fn run(dir: &Path, args: &[&str], status: i32, count: usize) -> Output {
@@ -83,7 +87,7 @@ fn default_opt_in_only_except_and_config_never_write() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("{config}{MAGIC_OFF}"),
+            crate::support::cli::with_test_config(format!("{config}{MAGIC_OFF}")),
         )
         .unwrap();
         unchanged(
@@ -157,7 +161,11 @@ fn config_relative_excludes_stdin_and_strict_fixed_policy() {
         "exclude = ['lib/**']\n".into(),
     ] {
         let count = usize::from(config.is_empty());
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             &dir.path().join("lib"),
             &path,
@@ -191,7 +199,7 @@ fn config_relative_excludes_stdin_and_strict_fixed_policy() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(

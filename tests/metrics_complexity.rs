@@ -107,12 +107,12 @@ fn ordered(out: &Output) -> Vec<String> {
 }
 
 #[test]
-fn registry_metadata_is_fixed_opt_in_and_detection_only() {
+fn registry_metadata_is_on_by_default_and_detection_only() {
     let registry = Registry::new();
     assert_eq!(registry.cops().len(), 613);
     for name in COPS {
         let cop = registry.cops().iter().find(|c| c.name() == name).unwrap();
-        assert!(!cop.default_enabled(), "{name}");
+        assert!(cop.default_enabled(), "{name}");
         assert!(!cop.safe_fixes(), "{name}");
         assert_eq!(cop.severity(), Severity::Refactor);
         assert_eq!(cop.ruby_versions(), Default::default());
@@ -129,12 +129,12 @@ fn registry_metadata_is_fixed_opt_in_and_detection_only() {
 #[test]
 fn enabled_runs_report_each_cop_and_fix_never_writes() {
     let d = project_with_lib();
-    // The cops are opt-in: a run without a selector or config reports none.
+    // The cops run by default, as in RuboCop.
     let out = unchanged(d.path(), COMPLEX.as_bytes(), &["lib/a.rb"], 1);
-    assert_eq!(ordered(&out), Vec::<String>::new(), "{out:?}");
+    assert_eq!(ordered(&out), expected("lib/a.rb", 1, "complex"), "{out:?}");
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.Metrics]\nenabled=true\n",
+        crate::support::cli::with_test_config("[cops.Metrics]\nenabled=true\n"),
     )
     .unwrap();
     for args in [
@@ -286,7 +286,7 @@ fn selectors_department_and_strict_config() {
         (
             "[cops.\"Metrics/AbcSize\"]\nenabled=true\n".into(),
             vec![],
-            1,
+            3,
         ),
         (
             "[cops.Metrics]\nenabled=true\n[cops.\"Metrics/AbcSize\"]\nenabled=false\n".into(),
@@ -300,7 +300,7 @@ fn selectors_department_and_strict_config() {
         ),
         ("exclude=['lib/a.rb']\n".into(), vec!["--only", "Metrics"], 0),
     ] {
-        fs::write(d.path().join("rustocop.toml"), &config).unwrap();
+        fs::write(d.path().join("rustocop.toml"), crate::support::cli::with_test_config(&config)).unwrap();
         let mut args = flags.clone();
         args.push("lib/a.rb");
         let status = if flags.contains(&"--only") || config.is_empty() {
@@ -322,7 +322,7 @@ fn selectors_department_and_strict_config() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{name}\"]\n{body}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\n{body}\n")),
             )
             .unwrap();
             let out = unchanged(

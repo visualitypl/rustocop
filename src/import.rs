@@ -26,19 +26,6 @@ use crate::{
 // directories and in `.config/`.
 pub const RUBOCOP_FILE_NAME: &str = ".rubocop.yml";
 
-/// The settings of a `rustocop.toml` whose default in RuboCop is another
-/// one: a RuboCop config that does not name the setting means this value.
-const RUBOCOP_DEFAULTS: &[(&str, &str, &str)] = &[
-    // RuboCop runs no pending cop unless asked to; rustocop runs them all.
-    ("AllCops", "NewCops", "pending"),
-    ("Style/StringLiterals", "EnforcedStyle", "single_quotes"),
-    (
-        "Style/StringLiteralsInInterpolation",
-        "EnforcedStyle",
-        "single_quotes",
-    ),
-];
-
 /// How deep `inherit_from` can nest. A file that inherits from itself ends
 /// here.
 const INHERIT_DEPTH: usize = 10;
@@ -65,17 +52,11 @@ pub struct Import {
 pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
     let mut import = Import::default();
     let mut sections = load(path, 0, &mut import)?;
-    if !import.base_unread {
-        for (cop, key, value) in RUBOCOP_DEFAULTS {
-            let section = sections.entry((*cop).to_owned()).or_default();
-            let default = || Yaml::String((*value).to_owned());
-            section.entry((*key).to_owned()).or_insert_with(default);
-        }
-    }
     let mut settings = String::new();
     let mut unknown = Vec::new();
-    // `AllCops: NewCops`, once read: whether pending cops run.
-    let mut new_cops = None;
+    // `AllCops: NewCops`, once read: whether pending cops run. Without the
+    // key they do not, unless an unread base may say otherwise.
+    let mut new_cops = (!import.base_unread).then_some(false);
     // `AllCops` first: its keys are top-level ones, which TOML wants before
     // the tables.
     let all_cops = sections.remove_entry("AllCops");
@@ -538,9 +519,6 @@ mod tests {
              \n\
              [cops.\"Style/StringLiterals\"]\n\
              enabled = true\n\
-             enforced_style = \"single_quotes\"\n\
-             \n\
-             [cops.\"Style/StringLiteralsInInterpolation\"]\n\
              enforced_style = \"single_quotes\"\n"
         );
         assert_eq!(
@@ -568,8 +546,6 @@ mod tests {
     fn new_cops_follow_rubocop_and_a_pending_cop_follows_them() {
         let toml = |yml: &str| import_files(&[(".rubocop.yml", yml)]).unwrap().toml;
         let header = "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n";
-        let quotes = "\n[cops.\"Style/StringLiterals\"]\nenforced_style = \"single_quotes\"\n\
-                      \n[cops.\"Style/StringLiteralsInInterpolation\"]\nenforced_style = \"single_quotes\"\n";
         for (setting, written) in [
             ("enable", "enable"),
             ("disable", "disable"),
@@ -577,16 +553,14 @@ mod tests {
         ] {
             assert_eq!(
                 toml(&format!("AllCops:\n  NewCops: {setting}\n")),
-                format!("{header}new_cops = \"{written}\"\n{quotes}")
+                format!("{header}new_cops = \"{written}\"\n")
             );
         }
         // RuboCop's own pending cop needs nothing; another one made pending
-        // runs as NewCops says.
+        // runs as NewCops says, which is not to run them by default.
         assert_eq!(
             toml("Style/MapJoin:\n  Enabled: pending\nStyle/Alias:\n  Enabled: pending\n"),
-            format!(
-                "{header}new_cops = \"disable\"\n\n[cops.\"Style/Alias\"]\nenabled = false\n{quotes}"
-            )
+            format!("{header}\n[cops.\"Style/Alias\"]\nenabled = false\n")
         );
         let import = import_files(&[(".rubocop.yml", "AllCops:\n  NewCops: '1.50'\n")]).unwrap();
         assert_eq!(import.dropped, ["AllCops: NewCops"]);
@@ -603,7 +577,7 @@ mod tests {
         .unwrap();
         assert!(
             import.toml.contains(
-                "[cops.\"Style/StringLiterals\"]\nenforced_style = \"single_quotes\"\n\
+                "[cops.\"Style/StringLiterals\"]\n\
                  include = [\n  \"app/**/*\",\n  \"Gemfile\",\n]\n"
             ),
             "{}",
@@ -753,18 +727,8 @@ mod tests {
                 "Style/HashSyntax: UseHashRocketsWithSymbolValues"
             ]
         );
-        // RuboCop's own defaults are single quotes; rustocop's are double.
-        assert_eq!(
-            import_files(&[(".rubocop.yml", "")]).unwrap().toml,
-            "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n\
-             new_cops = \"disable\"\n\
-             \n\
-             [cops.\"Style/StringLiterals\"]\n\
-             enforced_style = \"single_quotes\"\n\
-             \n\
-             [cops.\"Style/StringLiteralsInInterpolation\"]\n\
-             enforced_style = \"single_quotes\"\n"
-        );
+        // RuboCop's defaults are rustocop's.
+        assert_eq!(import_files(&[(".rubocop.yml", "")]).unwrap().toml, "");
 
         let error = |files| format!("{:#}", import_files(files).err().unwrap());
         assert!(

@@ -210,7 +210,11 @@ fn metadata_defaults_selectors_strict_toml_and_department_precedence() {
                 1,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("lib/a.rb");
             assert_eq!(
@@ -230,7 +234,7 @@ fn metadata_defaults_selectors_strict_toml_and_department_precedence() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -244,7 +248,11 @@ fn metadata_defaults_selectors_strict_toml_and_department_precedence() {
             "exclude = ['lib/**']\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 source.as_bytes(),
@@ -297,7 +305,9 @@ fn directive_prefixes_range_multiline_next_signed_push_and_source_activation() {
             }
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "[cops.\"{cop}\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             let s = format!("# {prefix}:enable {cop}\n{source}");
@@ -320,7 +330,11 @@ fn directive_prefixes_range_multiline_next_signed_push_and_source_activation() {
                 ),
                 0
             );
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
         }
     }
     for prefix in ["rubocop", "rustocop"] {

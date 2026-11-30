@@ -67,7 +67,7 @@ fn directory_discovery_keeps_ignore_hidden_config_root_and_explicit_file_policie
     fs::write(d.path().join(".gitignore"), "ignored/\n").unwrap();
     fs::write(
         d.path().join("rustocop.toml"),
-        "exclude = [\"excluded/**\"]\n",
+        crate::support::cli::with_test_config("exclude = [\"excluded/**\"]\n"),
     )
     .unwrap();
     for name in ["Gemfile.lock", "gems.locked"] {
@@ -424,11 +424,15 @@ fn future_selectors_config_and_stdin_fix_are_rejected_without_writes() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{name}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\nenabled = true\n")),
         )
         .unwrap();
         assert_eq!(cli(d.path(), &["gems.locked"], None).status.code(), Some(2));
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     let out = cli(
         d.path(),

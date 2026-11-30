@@ -1,4 +1,4 @@
-//! `Style/QuotedSymbols` — double quotes, or the quotes that
+//! `Style/QuotedSymbols` — single quotes, or the quotes that
 //! `enforced_style` names. Without a style of its own the cop has the style
 //! of `Style/StringLiterals`, as in RuboCop.
 use crate::{
@@ -10,11 +10,11 @@ use crate::{
     source::SourceFile,
 };
 use ruby_prism::Node;
-/// The `Style/QuotedSymbols` cop, for double quotes.
+/// The `Style/QuotedSymbols` cop, for single quotes.
 pub struct QuotedSymbols;
 
-/// The cop for single quotes.
-struct SingleQuotes;
+/// The cop for double quotes.
+struct DoubleQuotes;
 
 impl Cop for QuotedSymbols {
     fn name(&self) -> &'static str {
@@ -36,7 +36,7 @@ impl Cop for QuotedSymbols {
     /// Config resolution turns `same_as_string_literals` into the style of
     /// `Style/StringLiterals`; here it is the default.
     fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
-        super::string_literals::styled(values, SingleQuotes, QuotedSymbols)
+        super::string_literals::styled(values, QuotedSymbols, DoubleQuotes)
     }
 
     fn check_node<'pr>(
@@ -46,11 +46,11 @@ impl Cop for QuotedSymbols {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        check(self, false, node, cx, file, out);
+        check(self, true, node, cx, file, out);
     }
 }
 
-impl Cop for SingleQuotes {
+impl Cop for DoubleQuotes {
     fn name(&self) -> &'static str {
         "Style/QuotedSymbols"
     }
@@ -68,7 +68,7 @@ impl Cop for SingleQuotes {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        check(self, true, node, cx, file, out);
+        check(self, false, node, cx, file, out);
     }
 }
 
@@ -222,10 +222,10 @@ mod tests {
     //! Ported from RuboCop's style/quoted_symbols_spec.rb (MIT, Copyright
     //! (c) 2012-26 Bozhidar Batsov), matching double_quotes settings.
     use super::*;
-    use crate::{cops::testing::assert_correction, pipeline::lint_str};
+    use crate::cops::testing::assert_correction;
     #[test]
     fn pinned_diagnostic_and_all_distinct_correction_pairs() {
-        let found: Vec<_> = lint_str("# heading\n  :'a'\n")
+        let found: Vec<_> = crate::pipeline::lint_str_with(&[&DoubleQuotes], "# heading\n  :'a'\n")
             .into_iter()
             .filter(|o| o.cop == QuotedSymbols.name())
             .collect();
@@ -241,7 +241,7 @@ mod tests {
             (r":'foo\\bar'", r#":"foo\\bar""#),
             ("{ :'a' => value }", "{ :\"a\" => value }"),
         ] {
-            assert_correction(&QuotedSymbols, before, after);
+            assert_correction(&DoubleQuotes, before, after);
         }
     }
     #[test]
@@ -270,7 +270,7 @@ mod tests {
             "{ :\"a\" => value }",
         ] {
             assert!(
-                lint_str(source)
+                crate::pipeline::lint_str_with(&[&DoubleQuotes], source)
                     .iter()
                     .all(|o| o.cop != QuotedSymbols.name()),
                 "{source}"
@@ -303,7 +303,7 @@ mod tests {
             let found = crate::cops::testing::correction_offenses(cop.as_ref(), source);
             assert!(found.is_empty(), "{source}");
         }
-        // Without a style of its own the cop keeps its double quotes here;
+        // Without a style of its own the cop keeps its single quotes here;
         // config resolution gives it the style of Style/StringLiterals.
         let same = Values::default().with(
             "enforced_style",
@@ -311,7 +311,7 @@ mod tests {
         );
         let same = QuotedSymbols.configure(&same).unwrap();
         assert_eq!(
-            crate::cops::testing::correction_offenses(same.as_ref(), ":'a'").len(),
+            crate::cops::testing::correction_offenses(same.as_ref(), ":\"a\"").len(),
             1
         );
     }
@@ -323,7 +323,7 @@ mod tests {
             (r":'a\8'", r#":"a\\8""#),
             (r":'a\\\n'", r#":"a\\\\n""#),
         ] {
-            assert_correction(&QuotedSymbols, before, after);
+            assert_correction(&DoubleQuotes, before, after);
         }
     }
     #[test]
@@ -337,7 +337,7 @@ mod tests {
             (":'a\r\n'", ":\"a\r\n\""),
             (r":'a\q'", r#":"a\\q""#),
         ] {
-            assert_correction(&QuotedSymbols, before, after);
+            assert_correction(&DoubleQuotes, before, after);
         }
     }
 }

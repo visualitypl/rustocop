@@ -64,7 +64,12 @@ fn unchanged(dir: &Path, cop: &str, source: &[u8], args: &[&str], count: usize, 
 #[test]
 fn pipeline_registration_defaults_gates_and_detection_only_contract() {
     let registry = Registry::new();
-    let config = ResolvedConfig::resolve(RawConfig::default(), None, &registry).unwrap();
+    // The pending cops run, as they do with `new_cops = "enable"`.
+    let raw = RawConfig {
+        new_cops: Some("enable".into()),
+        ..RawConfig::default()
+    };
+    let config = ResolvedConfig::resolve(raw, None, &registry).unwrap();
     for (cop, source, default) in CASES {
         let found: Vec<_> = registry.cops().iter().filter(|c| c.name() == cop).collect();
         assert_eq!(found.len(), 1);
@@ -118,7 +123,11 @@ fn cli_selection_config_directives_and_exclusions_never_write() {
             (enable.as_str(), vec!["lib/a.rb"], 1),
             (department.as_str(), vec!["lib/a.rb"], 1),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 cop,
@@ -138,17 +147,19 @@ fn cli_selection_config_directives_and_exclusions_never_write() {
                 count as i32,
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
-        // The department selects its cops that are on, as in RuboCop; the
-        // exit is 1 either way, as Style/FrozenStringLiteralComment, which
-        // only rustocop has off, runs with it and reports these sources.
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
+        // The department selects its cops that are on, as in RuboCop.
         unchanged(
             dir.path(),
             cop,
             source.as_bytes(),
             &["--only", "Style", "lib/a.rb"],
             usize::from(default),
-            1,
+            i32::from(default),
         );
         for prefix in ["rubocop", "rustocop"] {
             for target in [cop, "Style", "all"] {
@@ -169,7 +180,11 @@ fn cli_selection_config_directives_and_exclusions_never_write() {
             "exclude = ['lib/**']\n".to_string(),
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 cop,
@@ -196,7 +211,11 @@ fn cli_selection_config_directives_and_exclusions_never_write() {
             assert!(output.status.success(), "{output:?}");
             assert!(output.stderr.is_empty());
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 
@@ -212,7 +231,7 @@ fn rejects_public_version_and_style_knobs() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{option}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{option}\n")),
             )
             .unwrap();
             unchanged(

@@ -215,7 +215,11 @@ fn defaults_selectors_toml_department_and_path_precedence() {
             ),
             ("exclude = ['lib/a.rb']\n".into(), vec!["--only", cop], 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             args.push("lib/a.rb");
             assert_eq!(count(&unchanged(dir.path(), source, &args, None), cop), n);
         }
@@ -233,7 +237,7 @@ fn defaults_selectors_toml_department_and_path_precedence() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -245,7 +249,7 @@ fn defaults_selectors_toml_department_and_path_precedence() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            "[cops.Lint]\nexclude = ['lib/a.rb']\n",
+            crate::support::cli::with_test_config("[cops.Lint]\nexclude = ['lib/a.rb']\n"),
         )
         .unwrap();
         unchanged(
@@ -266,7 +270,11 @@ fn supplied_file_stdin_path_provenance_and_no_writes() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/a.rb']\n"),
         ] {
             let n = usize::from(config.is_empty());
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             assert_eq!(
                 count(
                     &unchanged(
@@ -317,7 +325,11 @@ fn supplied_file_stdin_path_provenance_and_no_writes() {
                 .code(),
             Some(2)
         );
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for path in ["Gemfile", "lib/a.jb", "lib/.hidden.rb", "lib/a_spec.rb"] {
             fs::write(dir.path().join(path), source).unwrap();
             assert_eq!(count(&run(dir.path(), &["--only", cop, path]), cop), 1);

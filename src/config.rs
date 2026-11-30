@@ -85,8 +85,9 @@ pub struct ResolvedConfig {
     pub root: PathBuf,
     /// The Ruby version the run targets: the parser grammar and the cops that apply.
     pub ruby_version: RubyVersion,
-    /// Whether the cops RuboCop has pending run (`new_cops`); true without
-    /// the key.
+    /// Whether the cops RuboCop has pending run (`new_cops`); false without
+    /// the key, as in RuboCop. `ResolvedConfig::default()`, the seam of the
+    /// cop tests, runs them.
     pub new_cops: bool,
     /// Where `ruby_version` comes from.
     pub ruby_version_source: RubyVersionSource,
@@ -160,7 +161,7 @@ impl ResolvedConfig {
                 ResolvedConfig {
                     root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                     ruby_version: DEFAULT_RUBY_VERSION,
-                    new_cops: true,
+                    new_cops: false,
                     ruby_version_source: RubyVersionSource::Default,
                     global_excludes: compile_globs(BUILTIN_EXCLUDES, "builtin excludes")?,
                     cop_settings: BTreeMap::new(),
@@ -237,8 +238,8 @@ impl ResolvedConfig {
         };
 
         let new_cops = match raw.new_cops.as_deref() {
-            None | Some("enable") => true,
-            Some("disable" | "pending") => false,
+            Some("enable") => true,
+            None | Some("disable" | "pending") => false,
             Some(other) => bail!(
                 "unsupported `new_cops = \"{other}\"` in {}; use \"enable\", \"disable\" or \"pending\"",
                 config_path.map_or_else(|| CONFIG_FILE_NAME.into(), |p| p.display().to_string())
@@ -288,13 +289,10 @@ impl ResolvedConfig {
                 Some(patterns) => Some(compile_globs(patterns, &key)?),
                 None => None,
             };
-            // A limit for a cop that is off by default asks for the cop.
-            let wanted =
-                values.count("max").is_some() && !crate::cops::policy::default_enabled(&key);
             cop_settings.insert(
                 key.clone(),
                 CopSettings {
-                    enabled: raw.enabled.or(wanted.then_some(true)),
+                    enabled: raw.enabled,
                     excludes,
                     includes,
                     autocorrect_disabled: raw.autocorrect == Some(false),
@@ -312,31 +310,28 @@ impl ResolvedConfig {
         // RuboCop's `cop_enabled?` sees it through `enable_cop?`: its own
         // setting, else false when its department says `enabled = false`,
         // else its default, where a pending cop counts as enabled. A
-        // department's `enabled = true` switches on only rustocop's own
-        // opt-ins, which RuboCop runs, as cop selection does.
+        // department's `enabled = true` switches nothing on.
         let own = |name: &str| cop_settings.get(name).and_then(|s| s.enabled);
         let enabled = |name: &str| {
-            own(name).unwrap_or_else(|| match own(name.split('/').next().unwrap_or(name)) {
-                Some(false) => false,
-                department => {
-                    crate::cops::policy::default_enabled(name)
-                        || (department == Some(true) && crate::cops::policy::rustocop_opt_in(name))
-                }
+            own(name).unwrap_or_else(|| {
+                own(name.split('/').next().unwrap_or(name)) != Some(false)
+                    && crate::cops::policy::default_enabled(name)
             })
         };
         let style = |cop: &str| settings.get(cop)?.choice("enforced_style");
-        let single_quotes = !enabled("Style/StringLiterals")
-            || style("Style/StringLiterals") == Some("single_quotes");
+        // `enforce_double_quotes?`: the cop is enabled with double quotes.
+        let double_quotes = enabled("Style/StringLiterals")
+            && style("Style/StringLiterals") == Some("double_quotes");
         // Quoted symbols have them unless Style/QuotedSymbols names a style
         // of its own.
         if let None | Some("same_as_string_literals") = style("Style/QuotedSymbols")
-            && single_quotes
+            && double_quotes
             && registry.has_cop("Style/QuotedSymbols")
         {
             let own: &mut Values = settings
                 .entry("Style/QuotedSymbols".to_owned())
                 .or_default();
-            *own = std::mem::take(own).with("enforced_style", Value::Choice("single_quotes"));
+            *own = std::mem::take(own).with("enforced_style", Value::Choice("double_quotes"));
         }
 
         for (name, values) in &settings {
@@ -413,7 +408,7 @@ impl ResolvedConfig {
             // the opt-in SingleLineBlockChain, never its department.
             single_line_block_chain: own("Layout/SingleLineBlockChain").unwrap_or(false),
             space_inside_parens: enabled("Layout/SpaceInsideParens"),
-            single_quotes,
+            double_quotes,
             end_align_with: settings
                 .get("Layout/EndAlignment")
                 .and_then(|values| values.choice("enforced_style_align_with"))
@@ -948,26 +943,35 @@ enabled = false
             let found = crate::pipeline::lint_str_with(&active, source);
             found.into_iter().map(|o| o.message).collect::<Vec<_>>()
         };
-        let single = "[cops.\"Style/StringLiterals\"]\nenforced_style = \"single_quotes\"\n";
-        for (toml, q) in [("", '"'), (single, '\'')] {
+        let double = "[cops.\"Style/StringLiterals\"]\nenforced_style = \"double_quotes\"\n";
+        // EmptyLiteral leaves `String.new` alone while frozen string
+        // literals are enforced, as they are by default.
+        let unfrozen = "[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = false\n";
+        for (toml, q) in [("", '\''), (double, '"')] {
             let regexp = lint(toml, "Style/RedundantRegexpArgument", "'foo'.split(/f/)\n");
             let message = format!("Use string `{q}f{q}` as argument instead of regexp `/f/`.");
             assert_eq!(regexp, [message], "{toml}");
-            let literal = lint(toml, "Style/EmptyLiteral", "x = String.new\n");
+            let toml = format!("{toml}{unfrozen}");
+            let literal = lint(&toml, "Style/EmptyLiteral", "x = String.new\n");
             let message = format!("Use string literal `{q}{q}` instead of `String.new`.");
             assert_eq!(literal, [message], "{toml}");
         }
-        // A disabled Style/StringLiterals means single quotes, for the
-        // quoted symbols too.
-        let disabled = "[cops.\"Style/StringLiterals\"]\nenabled = false\n";
+        assert!(lint(double, "Style/EmptyLiteral", "x = String.new\n").is_empty());
+        // A disabled Style/StringLiterals means single quotes, whatever its
+        // style, for the quoted symbols too.
+        let disabled = format!("{double}enabled = false\n");
         assert_eq!(
-            lint(disabled, "Style/EmptyLiteral", "x = String.new\n"),
+            lint(
+                &format!("{disabled}{unfrozen}"),
+                "Style/EmptyLiteral",
+                "x = String.new\n"
+            ),
             ["Use string literal `''` instead of `String.new`."]
         );
         for (toml, flagged) in [
-            ("", ":'a b'\n"),
-            (single, ":\"a b\"\n"),
-            (disabled, ":\"a b\"\n"),
+            ("", ":\"a b\"\n"),
+            (double, ":'a b'\n"),
+            (&disabled, ":\"a b\"\n"),
         ] {
             assert_eq!(
                 lint(toml, "Style/QuotedSymbols", flagged).len(),
@@ -975,14 +979,10 @@ enabled = false
                 "{toml}"
             );
         }
-        let double = format!(
+        let own = format!(
             "{disabled}[cops.\"Style/QuotedSymbols\"]\nenforced_style = \"double_quotes\"\n"
         );
-        assert_eq!(lint(&double, "Style/QuotedSymbols", ":'a b'\n").len(), 1);
-        // The quotes come on top of the frozen-string policy of EmptyLiteral.
-        let frozen =
-            format!("{single}[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = true\n");
-        assert!(lint(&frozen, "Style/EmptyLiteral", "x = String.new\n").is_empty());
+        assert_eq!(lint(&own, "Style/QuotedSymbols", ":'a b'\n").len(), 1);
     }
 
     #[test]

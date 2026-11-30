@@ -50,7 +50,11 @@ fn default_selectors_config_and_no_write() {
             1,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(cfg),
+        )
+        .unwrap();
         let mut args = flags;
         args.push("a.rb");
         unchanged(d.path(), BAD.as_bytes(), &args, expected);
@@ -68,7 +72,11 @@ fn excludes_and_both_directive_prefixes_prevent_writes() {
         "exclude = [\"a.rb\"]\n",
         "[cops.\"Style/EmptyElse\"]\nexclude = [\"a.rb\"]\n",
     ] {
-        fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(cfg),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             BAD.as_bytes(),
@@ -76,7 +84,11 @@ fn excludes_and_both_directive_prefixes_prevent_writes() {
             0,
         );
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for target in [COP, "Style", "all"] {
             unchanged(
@@ -115,11 +127,11 @@ fn every_pinned_call_and_canonical_correction_through_cli() {
         let source = case["source"].as_str().unwrap();
         fs::write(
             d.path().join("rustocop.toml"),
-            if case["missing_else"] == true {
+            crate::support::cli::with_test_config(if case["missing_else"] == true {
                 "[cops.\"Style/MissingElse\"]\nenabled = true\n"
             } else {
                 ""
-            },
+            }),
         )
         .unwrap();
         let args = ["--only", COP, "--fix", "a.rb"];
@@ -145,7 +157,11 @@ fn actual_missing_else_configuration_and_selection_are_both_honored() {
         "[cops.\"Style/MissingElse\"]\nenabled = true\n",
         "[cops.Style]\nenabled = true\n[cops.\"Style/MissingElse\"]\nenabled = true\n",
     ] {
-        fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(cfg),
+        )
+        .unwrap();
         // Configured enablement matters even when --only/--except hide MissingElse.
         unchanged(
             d.path(),
@@ -161,7 +177,11 @@ fn actual_missing_else_configuration_and_selection_are_both_honored() {
             1,
         );
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for selected in [
         "Style/EmptyElse,Style/MissingElse",
         "Style/MissingElse,Style/EmptyElse",
@@ -179,7 +199,11 @@ fn actual_missing_else_configuration_and_selection_are_both_honored() {
         "[cops.Style]\nenabled = true\n",
         "[cops.Style]\nenabled = true\n[cops.\"Style/MissingElse\"]\nenabled = false\n",
     ] {
-        fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(cfg),
+        )
+        .unwrap();
         fs::write(d.path().join("a.rb"), BAD).unwrap();
         assert_eq!(count(&cli(d.path(), &["--only", COP, "--fix", "a.rb"])), 0);
         assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), GOOD);

@@ -14,7 +14,11 @@ fn offenses(
     source: &str,
     only: bool,
 ) -> Vec<(u64, u64, String)> {
-    fs::write(root.join("rustocop.toml"), toml).unwrap();
+    fs::write(
+        root.join("rustocop.toml"),
+        crate::support::cli::with_test_config(toml),
+    )
+    .unwrap();
     fs::write(root.join("example.rb"), source).unwrap();
     let mut args = vec!["--format", "json", "example.rb"];
     if only {
@@ -41,7 +45,11 @@ fn offenses(
 
 /// `example.rb` after `rustocop --only cop -a` with `toml` as the config.
 fn corrected(root: &Path, toml: &str, cop: &str, source: &str) -> String {
-    fs::write(root.join("rustocop.toml"), toml).unwrap();
+    fs::write(
+        root.join("rustocop.toml"),
+        crate::support::cli::with_test_config(toml),
+    )
+    .unwrap();
     fs::write(root.join("example.rb"), source).unwrap();
     let out = run(root, &["--only", cop, "-a", "example.rb"]);
     assert!(out.status.code().unwrap() < 2, "{toml}{source}: {out:?}");

@@ -81,7 +81,11 @@ fn config_enable_only_except_excludes_and_strict_fixed_policy() {
             "[cops.\"{COP}\"]\nenabled = false\n[cops.\"Style/RedundantFormat\"]\nenabled = false\n"
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(d.path().join("a.rb"), s).unwrap();
         cli(d.path(), &["--fix", "a.rb"], 0);
         cli(
@@ -95,7 +99,9 @@ fn config_enable_only_except_excludes_and_strict_fixed_policy() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     fs::write(d.path().join("a.rb"), s).unwrap();
@@ -108,12 +114,18 @@ fn config_enable_only_except_excludes_and_strict_fixed_policy() {
         "exclude = [\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), s, 0);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nEnforcedStyle = \"template\"\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{COP}\"]\nEnforcedStyle = \"template\"\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), s, 2);

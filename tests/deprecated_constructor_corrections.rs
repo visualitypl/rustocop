@@ -82,7 +82,11 @@ fn genuine_edits_preserve_envelopes_and_obey_config_directive_and_selection_gate
             "[cops.Lint]\nenabled = false\n".to_owned(),
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 safe.as_bytes(),
@@ -90,7 +94,11 @@ fn genuine_edits_preserve_envelopes_and_obey_config_directive_and_selection_gate
                 0,
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             safe.as_bytes(),
@@ -114,7 +122,9 @@ fn genuine_edits_preserve_envelopes_and_obey_config_directive_and_selection_gate
             }
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "[cops.\"{cop}\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             let source = safe.replace("\n[", &format!("\n# {prefix}:enable-next {cop}\n["));
@@ -130,7 +140,11 @@ fn genuine_edits_preserve_envelopes_and_obey_config_directive_and_selection_gate
                 fs::read(dir.path().join("a.rb")).unwrap(),
                 expected.as_bytes()
             );
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
         }
     }
 }

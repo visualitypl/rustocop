@@ -53,13 +53,19 @@ fn default_selectors_config_and_no_write_contract() {
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
         "[cops.Style]\nenabled=false\n".into(),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), BAD.as_bytes(), &["a.rb"], 0);
         correct(d.path(), BAD.as_bytes(), GOOD.as_bytes(), COP);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), BAD.as_bytes(), &["a.rb"], 1);
@@ -73,7 +79,11 @@ fn directives_exclusions_and_stdin_honor_the_real_pipeline() {
         "exclude=[\"a.rb\"]\n".to_owned(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             BAD.as_bytes(),
@@ -81,7 +91,11 @@ fn directives_exclusions_and_stdin_honor_the_real_pipeline() {
             0,
         );
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         for source in [
             format!("# {prefix}:disable {COP}\n{BAD}"),

@@ -33,14 +33,16 @@ pub(super) fn rustocop(dir: &Path, args: &[&str]) -> (i32, String, String) {
     (status.code().unwrap(), text(stdout), text(stderr))
 }
 
-const DEBUGGER: &str = "binding.pry\n";
+/// The magic comment that RuboCop asks for, by default, at the top of a file.
+const FROZEN: &str = "# frozen_string_literal: true\n\n";
+const DEBUGGER: &str = "# frozen_string_literal: true\n\nbinding.pry\n";
 
 #[test]
 fn offenses_format_counts_offenses_per_cop_most_first() {
     let dir = project(&[
-        ("a.rb", "puts 'a'\nputs 'b'\nbinding.pry\n"),
-        ("b.rb", "puts 'c'\n"),
-        ("clean.rb", "puts 1\n"),
+        ("a.rb", "puts \"a\"\nputs \"b\"\nbinding.pry\n"),
+        ("b.rb", "puts \"c\"\n"),
+        ("clean.rb", &format!("{FROZEN}puts 1\n")),
     ]);
     let only = "Lint/Debugger,Style/StringLiterals";
     assert_eq!(
@@ -129,9 +131,10 @@ fn a_baseline_silences_the_offenses_of_today_and_new_code_is_still_checked() {
     // StringLiterals reports in 16 files, more than the limit; Debugger in
     // two, and FileName in the one whose name is not snake case.
     let quoted: Vec<_> = (0..16).map(|n| format!("lib/q{n:02}.rb")).collect();
+    let quoted_source = format!("{FROZEN}puts \"a\"\n");
     let mut files: Vec<_> = quoted
         .iter()
-        .map(|name| (name.as_str(), "puts 'a'\n"))
+        .map(|name| (name.as_str(), quoted_source.as_str()))
         .collect();
     files.extend([("lib/debug.rb", DEBUGGER), ("lib/we[i]rd *.rb", DEBUGGER)]);
     let dir = project(&files);
@@ -177,7 +180,7 @@ fn a_baseline_silences_the_offenses_of_today_and_new_code_is_still_checked() {
     assert_eq!(code, 1);
     assert_eq!(
         stdout,
-        "lib/weird.rb:1:1: W: Remove debugger entry point `binding.pry`. (Lint/Debugger)\n\
+        "lib/weird.rb:3:1: W: Remove debugger entry point `binding.pry`. (Lint/Debugger)\n\
          \n19 files inspected, 1 offense detected\n"
     );
 
@@ -206,7 +209,10 @@ fn a_baseline_also_silences_a_cop_that_an_enable_comment_switches_on() {
     // comment switches it on again for the last line.
     let names: Vec<_> = (0..16).map(|n| format!("d{n:02}.rb")).collect();
     let mut files: Vec<_> = names.iter().map(|name| (name.as_str(), DEBUGGER)).collect();
-    files[3].1 = "binding.pry\n# rubocop:disable Lint/Debugger\nbinding.irb\n# rubocop:enable Lint/Debugger\nbinding.pry\n";
+    let enabled_again = format!(
+        "{FROZEN}binding.pry\n# rubocop:disable Lint/Debugger\nbinding.irb\n# rubocop:enable Lint/Debugger\nbinding.pry\n"
+    );
+    files[3].1 = &enabled_again;
     let dir = project(&files);
 
     let (code, stdout, _) = rustocop(dir.path(), &["--write-baseline"]);
@@ -233,7 +239,7 @@ fn a_baseline_also_silences_a_cop_that_an_enable_comment_switches_on() {
 
 #[test]
 fn no_baseline_is_written_for_clean_code_and_file_errors_stay_errors() {
-    let dir = project(&[("clean.rb", "puts 1\n")]);
+    let dir = project(&[("clean.rb", &format!("{FROZEN}puts 1\n"))]);
     assert_eq!(
         rustocop(dir.path(), &["--write-baseline"]),
         (

@@ -71,7 +71,11 @@ fn defaults_opt_in_only_except_and_config_are_executable() {
             [0, 0, 0],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let modified = fs::metadata(dir.path().join("a.rb"))
             .unwrap()
             .modified()
@@ -98,7 +102,11 @@ fn config_relative_excludes_and_both_directive_prefixes_prevent_writes() {
         (DATE, "DateTime.now\n"),
     ] {
         for prefix in ["rustocop", "rubocop"] {
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
             for source in [
                 format!("# {prefix}:disable {cop}\n{code}"),
                 format!("{} # {prefix}:disable {cop}\n", code.trim()),
@@ -118,7 +126,11 @@ fn config_relative_excludes_and_both_directive_prefixes_prevent_writes() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             run(
                 &dir.path().join("lib"),
                 &["--only", cop, "--fix", "a.rb"],
@@ -128,7 +140,11 @@ fn config_relative_excludes_and_both_directive_prefixes_prevent_writes() {
             assert_eq!(fs::read_to_string(&path).unwrap(), code);
         }
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         let source = format!("# {prefix}:enable {DATE}\nDateTime.now\n");
         fs::write(&path, &source).unwrap();

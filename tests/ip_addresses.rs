@@ -65,7 +65,11 @@ fn defaults_opt_in_selectors_and_config_work_through_the_real_registry() {
         format!("[cops.Style]\nenabled = true\n[cops.\"{COP}\"]\nenabled = true\n"),
         format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(dir.path(), SOURCE.as_bytes(), &["a.rb"], 1);
         unchanged(dir.path(), SOURCE.as_bytes(), &["--except", COP, "a.rb"], 0);
         unchanged(
@@ -77,7 +81,7 @@ fn defaults_opt_in_selectors_and_config_work_through_the_real_registry() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenabled = false\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
     )
     .unwrap();
     unchanged(dir.path(), SOURCE.as_bytes(), &["a.rb"], 0);
@@ -96,7 +100,7 @@ fn fixed_allowlist_and_numeric_or_version_knobs_cannot_be_reconfigured() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         fs::write(&path, SOURCE).unwrap();
@@ -152,7 +156,11 @@ fn user_excludes_are_config_relative_and_additive() {
         "exclude = ['lib/**']\n".to_owned(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/**']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let path = dir.path().join("lib/a.rb");
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
         run(

@@ -69,7 +69,11 @@ fn default_only_except_config_and_no_write_contract() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(&path, BEFORE).unwrap();
         let report = cli(dir.path(), &args);
         assert_eq!(

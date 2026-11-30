@@ -74,7 +74,11 @@ fn config_selectors_and_canonical_one_pass_idempotence() {
         "[cops.Style]\nenabled = false\n".to_string(),
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let source = b"p %x(not_executed)\n";
         fs::write(dir.path().join("a.rb"), source).unwrap();
         cli(dir.path(), &["--fix", "a.rb"], 0);
@@ -89,7 +93,9 @@ fn config_selectors_and_canonical_one_pass_idempotence() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     fs::write(dir.path().join("a.rb"), b"%x(not_executed)\n").unwrap();
@@ -117,7 +123,11 @@ fn directive_aliases_and_excludes_keep_bytes_and_mtime() {
         "exclude = [\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(dir.path(), b"%x(no)\n", 0);
     }
 }
@@ -135,7 +145,7 @@ fn clean_errors_inner_backticks_and_unsupported_options_never_write() {
     for key in ["EnforcedStyle", "AllowInnerBackticks"] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key} = \"other\"\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key} = \"other\"\n")),
         )
         .unwrap();
         unchanged(dir.path(), b"%x(no)\n", 2);

@@ -173,7 +173,11 @@ fn defaults_selectors_and_config_controls() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("a.rb");
         fs::write(dir.path().join("a.rb"), BAD).unwrap();
@@ -203,7 +207,11 @@ fn excludes_and_both_directive_prefixes_apply_without_writes() {
         "exclude = [\"lib/a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             &dir.path().join("lib"),
             BAD.as_bytes(),
@@ -211,7 +219,11 @@ fn excludes_and_both_directive_prefixes_apply_without_writes() {
             0,
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for source in [
             format!("# {prefix}:disable {COP}\n{BAD}"),
@@ -362,7 +374,7 @@ fn threshold_and_version_are_not_public_options() {
     for option in ["MinBranchesCount = 2", "TargetRubyVersion = 3.4", "max = 2"] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(

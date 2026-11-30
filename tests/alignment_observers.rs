@@ -48,7 +48,11 @@ fn path_alias_stream_process_readers_and_lookalikes_really_correct() {
 fn check(tails: &[&str], hold: bool) {
     let d = tempfile::tempdir().unwrap();
     fs::create_dir(d.path().join(".git")).unwrap();
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let path = d.path().join("example.rb");
     for (cop, stem, fixed, line) in [
         (

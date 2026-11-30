@@ -95,7 +95,11 @@ fn selectors_enablement_and_canonical_single_pass_fixes() {
                 .map(|(n, _, _)| format!("[cops.\"{n}\"]\nenabled = false\n"))
                 .collect(),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&p, before).unwrap();
             cli(
                 d.path(),
@@ -111,7 +115,7 @@ fn selectors_enablement_and_canonical_single_pass_fixes() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"Style/StringLiterals\"]\nenabled = true\n[cops.\"{name}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!("[cops.Style]\nenabled = false\n[cops.\"Style/StringLiterals\"]\nenabled = true\n[cops.\"{name}\"]\nenabled = true\n")),
         )
         .unwrap();
         fs::write(&p, before).unwrap();
@@ -137,7 +141,11 @@ fn quotes_follow_the_configured_string_cop_and_not_the_selection() {
             "p :'a-b'\n",
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(d.path().join("a.rb"), before).unwrap();
         cli(d.path(), &["--only", Q, "--fix", "a.rb"], 0);
         assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), after);
@@ -162,10 +170,18 @@ fn directives_excludes_stdin_and_strict_options() {
             "exclude = [\"a.rb\"]\n".into(),
             format!("[cops.\"{name}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), name, before.as_bytes(), 0);
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(d.path())
             .args(["--only", name, "--stdin", "a.rb"])
@@ -182,11 +198,17 @@ fn directives_excludes_stdin_and_strict_options() {
         assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), before);
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{name}\"]\nEnforcedStyle = \"other\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{name}\"]\nEnforcedStyle = \"other\"\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), name, before.as_bytes(), 2);
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

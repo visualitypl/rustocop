@@ -75,7 +75,11 @@ fn defaults_config_selectors_and_no_fix_never_write() {
             [0, 1],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(dir.path(), &args, SOURCE.as_bytes(), status, counts);
     }
 }
@@ -87,7 +91,11 @@ fn excludes_and_both_directive_prefixes_suppress_reports_and_edits() {
             format!("[cops.\"{cop}\"]\nexclude = ['**/**']\n"),
             "exclude = ['a.rb']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 &["--only", cop, "--fix", "a.rb"],
@@ -96,7 +104,11 @@ fn excludes_and_both_directive_prefixes_suppress_reports_and_edits() {
                 [0, 0],
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rustocop", "rubocop"] {
             for source in [
                 format!("# {prefix}:disable {cop}\n{SOURCE}"),
@@ -172,7 +184,9 @@ fn fixed_options_are_rejected_and_disabled_fixes_keep_bytes() {
     let dir = project();
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{STANDARD}\"]\nEnforcedStyle = 'implicit'\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{STANDARD}\"]\nEnforcedStyle = 'implicit'\n"
+        )),
     )
     .unwrap();
     unchanged(
@@ -184,7 +198,7 @@ fn fixed_options_are_rejected_and_disabled_fixes_keep_bytes() {
     );
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.Style]\nenabled = false\n",
+        crate::support::cli::with_test_config("[cops.Style]\nenabled = false\n"),
     )
     .unwrap();
     unchanged(dir.path(), &["--fix", "a.rb"], SOURCE.as_bytes(), 0, [0, 0]);

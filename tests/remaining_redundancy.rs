@@ -73,13 +73,19 @@ fn defaults_selectors_config_excludes_and_no_write() {
             "[cops.Style]\nenabled = false\n".into(),
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 0);
             unchanged(d.path(), source.as_bytes(), &["--only", cop, "a.rb"], 1);
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         let o = unchanged(d.path(), source.as_bytes(), &["a.rb"], 1);
@@ -94,7 +100,11 @@ fn defaults_selectors_config_excludes_and_no_write() {
             "exclude = [\"*.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = [\"*.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -109,12 +119,16 @@ fn defaults_selectors_config_excludes_and_no_write() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{setting}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{setting}\n")),
             )
             .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 2);
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -156,12 +170,16 @@ fn both_directive_prefixes_scopes_source_enabling_clean_and_error_files() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled = false\n")),
         )
         .unwrap();
         let enabled = format!("# rustocop:enable {cop}\n{source}");
         unchanged(d.path(), enabled.as_bytes(), &["a.rb"], 1);
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         unchanged(d.path(), b"nil\n", &["--only", cop, "--fix", "a.rb"], 0);
         unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
     }
@@ -197,7 +215,7 @@ fn line_length_dependency_uses_config_not_selection() {
     let source = "def long_name(a, b, c)\nend\n";
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Layout/LineLength\"]\nmax = 20\n",
+        crate::support::cli::with_test_config("[cops.\"Layout/LineLength\"]\nmax = 20\n"),
     )
     .unwrap();
     unchanged(
@@ -215,7 +233,9 @@ fn line_length_dependency_uses_config_not_selection() {
     );
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Layout/LineLength\"]\nenabled = false\nmax = 20\n",
+        crate::support::cli::with_test_config(
+            "[cops.\"Layout/LineLength\"]\nenabled = false\nmax = 20\n",
+        ),
     )
     .unwrap();
     fixed(

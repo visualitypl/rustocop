@@ -62,7 +62,11 @@ fn defaults_selectors_department_precedence_and_no_write() {
             (0, 1),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("lib/a.rb");
         let out = run(dir.path(), &args);
@@ -121,7 +125,7 @@ fn strict_toml_exclusions_and_path_provenance() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{PREC}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{PREC}\"]\n{key}\n")),
         )
         .unwrap();
         fix(dir.path(), b"a + b * c\n", b"a + b * c\n", 2);
@@ -130,12 +134,20 @@ fn strict_toml_exclusions_and_path_provenance() {
         "exclude = ['lib/a.rb']\n".into(),
         format!("[cops.\"{PREC}\"]\nexclude = ['lib/a.rb']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fix(dir.path(), b"a + b * c\n", b"a + b * c\n", 0);
         let out = run(&dir.path().join("lib"), &["--only", PREC, "--fix", "a.rb"]);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     // No upstream cop path gate: even explicit unusual extensions are eligible.
     fs::write(dir.path().join("lib/example.arb"), "a + b * c\n").unwrap();
     let out = run(dir.path(), &["--only", PREC, "lib/example.arb"]);
@@ -236,7 +248,11 @@ fn stdin_path_is_display_and_exclusion_provenance_never_a_write_target() {
         (String::new(), 1),
         (format!("[cops.\"{PREC}\"]\nexclude = ['lib/a.rb']\n"), 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", PREC, "--stdin", "lib/a.rb"])

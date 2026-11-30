@@ -107,7 +107,7 @@ fn actual_metadata_and_only_landed_metrics_names_are_admitted() {
     let registry = Registry::new();
     assert_eq!(registry.cops().len(), 613);
     let cop = registry.cops().iter().find(|c| c.name() == COP).unwrap();
-    assert!(!cop.default_enabled());
+    assert!(cop.default_enabled());
     assert!(!cop.safe_fixes());
     assert_eq!(cop.severity(), Severity::Refactor);
     assert_eq!(cop.ruby_versions(), Default::default());
@@ -141,7 +141,8 @@ fn actual_metadata_and_only_landed_metrics_names_are_admitted() {
 fn defaults_config_department_only_except_exclusions_and_strict_errors() {
     let d = project_with_lib();
     for (config, flags, expected) in [
-        (String::new(), vec![], 0),
+        // On by default, as in RuboCop.
+        (String::new(), vec![], 1),
         ("[cops.Metrics]\nenabled=true\n".into(), vec![], 1),
         (format!("[cops.\"{COP}\"]\nenabled=true\n"), vec![], 1),
         (String::new(), vec!["--only", "Metrics"], 1),
@@ -177,7 +178,11 @@ fn defaults_config_department_only_except_exclusions_and_strict_errors() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = flags;
         args.push("lib/a.rb");
         let out = unchanged(
@@ -201,7 +206,7 @@ fn defaults_config_department_only_except_exclusions_and_strict_errors() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{body}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{body}\n")),
         )
         .unwrap();
         unchanged(d.path(), SOURCE, &["--only", COP, "--fix", "lib/a.rb"], 2);
@@ -209,11 +214,15 @@ fn defaults_config_department_only_except_exclusions_and_strict_errors() {
     for name in ["Migration/Nonexistent", "Metrics/Future"] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{name}\"]\nenabled=true\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\nenabled=true\n")),
         )
         .unwrap();
         unchanged(d.path(), SOURCE, &["--only", COP, "--fix", "lib/a.rb"], 2);
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         unchanged(d.path(), SOURCE, &["--only", name, "--fix", "lib/a.rb"], 2);
     }
 }
@@ -226,7 +235,9 @@ fn supplied_nonstandard_paths_relative_exclusions_and_invalid_encoding_do_not_wr
     assert_eq!(count(&out), 1);
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nexclude=['lib/input.arb']\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{COP}\"]\nexclude=['lib/input.arb']\n"
+        )),
     )
     .unwrap();
     let out = run(
@@ -235,7 +246,11 @@ fn supplied_nonstandard_paths_relative_exclusions_and_invalid_encoding_do_not_wr
     );
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(fs::read(d.path().join("lib/input.arb")).unwrap(), SOURCE);
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for bytes in [
         b"# coding: UTF-8\ndef foo(a,b,c,d,e,f); '\xff'; end\n".as_slice(),
         b"# coding: NotAnEncoding\ndef foo(a,b,c,d,e,f); end\n",
@@ -301,7 +316,11 @@ fn stdin_paths_exclusions_encoded_buffers_and_early_fix_rejection_never_write() 
         (String::new(), 1),
         (format!("[cops.\"{COP}\"]\nexclude=['lib/a.rb']\n"), 0),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(d.path())
             .args(["--only", "Metrics", "--stdin", "lib/a.rb"])

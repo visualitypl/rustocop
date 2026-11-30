@@ -49,7 +49,11 @@ fn defaults_opt_in_selectors_and_config_never_rewrite_signatures() {
     let dir = project();
     // Isolate this historical Style toggle test from the newly landed Lint cop.
     let baseline = "[cops.\"Lint/UnusedMethodArgument\"]\nenabled = false\n";
-    fs::write(dir.path().join("rustocop.toml"), baseline).unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(baseline),
+    )
+    .unwrap();
     for (cop, source, enabled) in CASES {
         fs::write(dir.path().join("x.rb"), source).unwrap();
         let output = cli(dir.path(), &["x.rb"], i32::from(enabled));
@@ -71,7 +75,7 @@ fn defaults_opt_in_selectors_and_config_never_rewrite_signatures() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("{baseline}{config}"),
+                crate::support::cli::with_test_config(format!("{baseline}{config}")),
             )
             .unwrap();
             let output = cli(dir.path(), &["x.rb"], 0);
@@ -80,13 +84,19 @@ fn defaults_opt_in_selectors_and_config_never_rewrite_signatures() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("{baseline}[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "{baseline}[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         assert!(String::from_utf8_lossy(&cli(dir.path(), &["x.rb"], 1).stdout).contains(cop));
         cli(dir.path(), &["--except", cop, "--fix", "x.rb"], 0);
         assert_eq!(fs::read_to_string(dir.path().join("x.rb")).unwrap(), source);
-        fs::write(dir.path().join("rustocop.toml"), baseline).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(baseline),
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -147,7 +157,11 @@ fn config_relative_excludes_and_stdin_do_not_write() {
             "exclude = [\"nested/x.rb\"]\n".to_owned(),
             format!("[cops.\"{cop}\"]\nexclude = [\"nested/x.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(&nested, cop, source.as_bytes(), 0);
             let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
                 .current_dir(dir.path())
@@ -166,7 +180,11 @@ fn config_relative_excludes_and_stdin_do_not_write() {
             let output = child.wait_with_output().unwrap();
             assert_eq!(output.status.code(), Some(0), "{output:?}");
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "nested/x.rb"])

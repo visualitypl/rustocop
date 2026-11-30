@@ -105,7 +105,11 @@ fn registered_metadata_and_default_selection_do_not_supply_index() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), text).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(text),
+        )
+        .unwrap();
         let mut cli = args.clone();
         if cli.is_empty() {
             cli.extend(["--except", "Style,Naming,Layout,Security"]);
@@ -184,7 +188,7 @@ fn strict_toml_defaults_and_existing_cops_are_preserved() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -206,7 +210,11 @@ fn supplied_paths_stdin_exclusions_and_no_hidden_discovery() {
         "exclude = ['lib/*.rb']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/*.rb']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), text).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(text),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             SOURCE.as_bytes(),
@@ -227,7 +235,11 @@ fn supplied_paths_stdin_exclusions_and_no_hidden_discovery() {
         assert!(out.status.success(), "{out:?}");
         assert_eq!(count(&out), 0);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/source.arb"), SOURCE).unwrap();
     assert!(
         run(dir.path(), &["--only", COP, "lib/source.arb"])
@@ -290,7 +302,9 @@ fn both_prefixes_multiline_next_push_and_explicit_enable_never_create_an_index()
         for disabled in ["Lint", COP] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{disabled}\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "[cops.\"{disabled}\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             for directive in [
@@ -312,7 +326,11 @@ fn both_prefixes_multiline_next_push_and_explicit_enable_never_create_an_index()
                 );
             }
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

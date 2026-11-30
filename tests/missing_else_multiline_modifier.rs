@@ -55,7 +55,11 @@ fn default_opt_in_selectors_config_and_no_write_contract() {
                 1,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("a.rb");
             unchanged(d.path(), cop, source.as_bytes(), &args, count);
@@ -102,7 +106,11 @@ fn actual_guard_clause_companion_incompatibility_and_configured_exemptions() {
         ),
         ("", "unless a; work; end\n", 0),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             MISSING,
@@ -131,7 +139,11 @@ fn stdin_and_strict_config_errors_never_write() {
                 "EnforcedStyle",
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(d.path().join("a.rb"), BAD).unwrap();
             let o = cli(d.path(), &["--only", cop, "--fix", "a.rb"]);
             assert_eq!(o.status.code(), Some(2), "{o:?}");
@@ -139,7 +151,11 @@ fn stdin_and_strict_config_errors_never_write() {
             assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), BAD);
         }
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(d.path().join("a.rb"), "sentinel\n").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
         .current_dir(d.path())

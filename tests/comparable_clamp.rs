@@ -52,7 +52,11 @@ fn fixed_defaults_selectors_config_and_exclusions() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         // Isolate this cop's enablement contract from independent comparison
         // diagnostics and default-on semicolon/one-line conditional corrections.
         unchanged(
@@ -70,7 +74,9 @@ fn fixed_defaults_selectors_config_and_exclusions() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     assert!(
@@ -81,7 +87,11 @@ fn fixed_defaults_selectors_config_and_exclusions() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SOURCE.as_bytes(),
@@ -96,7 +106,7 @@ fn fixed_defaults_selectors_config_and_exclusions() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 2);

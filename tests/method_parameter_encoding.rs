@@ -12,7 +12,11 @@ const LENGTH: &str = "Method parameter must be at least 3 characters long.";
 fn check(source: &[u8], expected: &[(u32, u32, &str)]) {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let path = dir.path().join("a.rb");
     fs::write(&path, source).unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();

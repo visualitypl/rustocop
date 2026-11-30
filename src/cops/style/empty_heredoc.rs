@@ -7,8 +7,8 @@ use crate::{
 use ruby_prism::Node;
 #[derive(Default)]
 pub struct EmptyHeredoc {
-    /// The style of Style/StringLiterals is `single_quotes`.
-    single_quotes: bool,
+    /// Style/StringLiterals is enabled with `double_quotes`.
+    double_quotes: bool,
 }
 impl Cop for EmptyHeredoc {
     fn name(&self) -> &'static str {
@@ -16,7 +16,7 @@ impl Cop for EmptyHeredoc {
     }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
-            single_quotes: companions.single_quotes,
+            double_quotes: companions.double_quotes,
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -69,7 +69,7 @@ impl Cop for EmptyHeredoc {
                     std::str::from_utf8(&file.bytes[opening.end_offset()..closing_start]).ok()?;
                 Some(Correction {
                     range: start..end,
-                    replacement: format!("{}{tail}", empty_string(self.single_quotes)),
+                    replacement: format!("{}{tail}", empty_string(!self.double_quotes)),
                 })
             })
             .flatten();
@@ -94,10 +94,7 @@ mod tests {
     //! Ported from RuboCop's style/empty_heredoc_spec.rb (MIT, Copyright
     //! (c) 2012-26 Bozhidar Batsov). Fixed double-quote policy.
     use super::*;
-    use crate::{
-        cops::testing::{assert_correction, correction_offenses},
-        pipeline::lint_str,
-    };
+    use crate::cops::testing::{assert_correction, correction_offenses};
     #[test]
     fn pinned_diagnostics_and_all_corrections() {
         for op in ["<<~", "<<-", "<<"] {
@@ -107,10 +104,15 @@ mod tests {
                 ("do_something(", ", arg)", 14),
             ] {
                 let before = format!("{prefix}{op}EOS{suffix}\nEOS\n");
-                let found: Vec<_> = lint_str(&before)
-                    .into_iter()
-                    .filter(|o| o.cop == EmptyHeredoc::default().name())
-                    .collect();
+                let found: Vec<_> = crate::pipeline::lint_str_with(
+                    &[&EmptyHeredoc {
+                        double_quotes: true,
+                    }],
+                    &before,
+                )
+                .into_iter()
+                .filter(|o| o.cop == EmptyHeredoc::default().name())
+                .collect();
                 assert_eq!(found.len(), 1, "{before}");
                 assert_eq!(
                     (found[0].line, found[0].col, found[0].end_line),
@@ -121,13 +123,15 @@ mod tests {
                     "Use an empty string literal instead of heredoc."
                 );
                 assert_correction(
-                    &EmptyHeredoc::default(),
+                    &EmptyHeredoc {
+                        double_quotes: true,
+                    },
                     &before,
                     &format!("{prefix}\"\"{suffix}\n"),
                 );
                 // With the single quotes of Style/StringLiterals.
                 let single = EmptyHeredoc {
-                    single_quotes: true,
+                    double_quotes: false,
                 };
                 assert_correction(&single, &before, &format!("{prefix}''{suffix}\n"));
             }
@@ -144,7 +148,13 @@ mod tests {
             "<<~EOS\n#{''}\nEOS\n",
         ] {
             assert!(
-                correction_offenses(&EmptyHeredoc::default(), source).is_empty(),
+                correction_offenses(
+                    &EmptyHeredoc {
+                        double_quotes: true
+                    },
+                    source
+                )
+                .is_empty(),
                 "{source}"
             );
         }

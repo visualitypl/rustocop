@@ -78,11 +78,15 @@ fn defaults_opt_in_config_selectors_and_incompatibilities() {
         ),
         "[cops.Style]\nenabled=false\n[cops.Layout]\nenabled=false\n".into(),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), BEFORE.as_bytes(), &["--fix", "a.rb"], 0);
         correct(d.path(), BEFORE.as_bytes(), AFTER.as_bytes(), COP);
     }
-    fs::write(d.path().join("rustocop.toml"), format!("[cops.Style]\nenabled=false\n[cops.Layout]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n")).unwrap();
+    fs::write(d.path().join("rustocop.toml"), crate::support::cli::with_test_config(format!("[cops.Style]\nenabled=false\n[cops.Layout]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"))).unwrap();
     fs::write(d.path().join("a.rb"), BEFORE).unwrap();
     cli(d.path(), &["--fix", "a.rb"], 0);
     assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), AFTER);
@@ -187,7 +191,7 @@ fn long_modifier_expansion_preserves_observations_and_is_stable() {
     let d = project();
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Layout/LineLength\"]\nmax=30\n",
+        crate::support::cli::with_test_config("[cops.\"Layout/LineLength\"]\nmax=30\n"),
     )
     .unwrap();
     let source = "def f(condition,log)\n log << :body if (log << :condition; condition)\nend\nl=[];p [f(false,l),f(true,l),l]\n";

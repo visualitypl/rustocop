@@ -63,7 +63,11 @@ fn default_selection_config_exclusions_and_no_write_contract() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 0);
         cli(d.path(), &["--only", COP, "--fix", "a.rb"], 0);
         assert_eq!(
@@ -73,7 +77,9 @@ fn default_selection_config_exclusions_and_no_write_contract() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     fs::write(d.path().join("a.rb"), SOURCE).unwrap();
@@ -86,7 +92,11 @@ fn default_selection_config_exclusions_and_no_write_contract() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SOURCE.as_bytes(),
@@ -101,12 +111,16 @@ fn default_selection_config_exclusions_and_no_write_contract() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{knob}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{knob}\n")),
         )
         .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 2);
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for (s, code) in [("p(/a/)\n", 0), ("(\n", 2)] {
         unchanged(
             d.path(),

@@ -45,23 +45,29 @@ fn defaults_only_except_config_and_lint_without_fix_never_write() {
         run(dir.path(), &["--except", cop, "lib/a.rb"], 1, except);
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled = false\n")),
         )
         .unwrap();
         run(dir.path(), &["lib/a.rb"], 1, except);
         run(dir.path(), &["--only", cop, "lib/a.rb"], 1, only);
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         run(dir.path(), &["lib/a.rb"], 1, only);
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.Style]\nenabled = false\n",
+        crate::support::cli::with_test_config("[cops.Style]\nenabled = false\n"),
     )
     .unwrap();
     run(dir.path(), &["lib/a.rb"], 0, [0; 3]);
@@ -82,7 +88,11 @@ fn directives_and_config_relative_excludes_suppress_findings_and_writes() {
     let path = dir.path().join("lib/a.rb");
     for (cop, code) in COPS.into_iter().zip(["$custom = 1", "puts $$", "puts $1"]) {
         for prefix in ["rustocop", "rubocop"] {
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
             for source in [
                 format!("# {prefix}:disable {cop}\n{code}\n"),
                 format!("{code} # {prefix}:disable {cop}\n"),
@@ -99,7 +109,11 @@ fn directives_and_config_relative_excludes_suppress_findings_and_writes() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, code).unwrap();
             run(
                 &dir.path().join("lib"),

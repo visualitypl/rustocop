@@ -107,7 +107,7 @@ fn default_selectors_and_config_precedence_never_rewrite_namespaces() {
         // default-on multiple-top-level-definition and empty-class rules.
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("{config}\n[cops.\"Style/OneClassPerFile\"]\nenabled = false\n[cops.\"Lint/EmptyClass\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("{config}\n[cops.\"Style/OneClassPerFile\"]\nenabled = false\n[cops.\"Lint/EmptyClass\"]\nenabled = false\n")),
         )
         .unwrap();
         unchanged(
@@ -183,7 +183,11 @@ fn config_relative_excludes_and_stdin_respect_selection_without_writes() {
             0,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         cli(
             &dir.path().join("lib"),
             &["--only", COP, "--fix", "a.rb"],
@@ -280,7 +284,7 @@ fn rejects_unknown_style_values_and_keys() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(
@@ -298,7 +302,9 @@ fn the_compact_style_reports_a_nested_child() {
     let dir = project_with_lib();
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenforced_style = 'compact'\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{COP}\"]\nenforced_style = 'compact'\n"
+        )),
     )
     .unwrap();
     unchanged(

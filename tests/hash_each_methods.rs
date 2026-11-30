@@ -54,13 +54,19 @@ fn selectors_config_excludes_and_no_new_knobs() {
         "[cops.Style]\nenabled = false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), s, &["--fix", "a.rb"], 0);
         unchanged(d.path(), s, &["--only", COP, "--fix", "a.rb"], 1);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), s, &["--fix", "a.rb"], 1);
@@ -68,7 +74,11 @@ fn selectors_config_excludes_and_no_new_knobs() {
         "exclude = [\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), s, &["--only", COP, "--fix", "a.rb"], 0);
     }
     for knob in [
@@ -78,7 +88,7 @@ fn selectors_config_excludes_and_no_new_knobs() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{knob}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{knob}\n")),
         )
         .unwrap();
         unchanged(d.path(), s, &["--fix", "a.rb"], 2);

@@ -123,13 +123,19 @@ fn default_enabled_selectors_config_and_strict_fixed_options() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), source, &["--fix", "a.rb"], 0);
         unchanged(d.path(), source, &["--only", COP, "a.rb"], 1);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), source, &["a.rb"], 1);
@@ -142,7 +148,7 @@ fn default_enabled_selectors_config_and_strict_fixed_options() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(d.path(), source, &["--fix", "a.rb"], 2);
@@ -156,10 +162,18 @@ fn user_excludes_and_both_directive_prefixes() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), source, &["--only", COP, "--fix", "a.rb"], 0);
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     // No built-in spec exclusion (unlike NumericPredicate).
     fs::create_dir(d.path().join("spec")).unwrap();
     fs::write(d.path().join("spec/a.rb"), source).unwrap();

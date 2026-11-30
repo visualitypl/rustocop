@@ -62,7 +62,11 @@ fn default_on_selectors_config_and_plain_lint_do_not_write() {
                 1,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("a.rb");
             unchanged(d.path(), cop, source.as_bytes(), &args, count);
@@ -82,7 +86,11 @@ fn exclusions_and_both_directive_prefixes_hold_bytes() {
             "exclude = [\"a.rb\"]\n".to_owned(),
             format!("[cops.\"{cop}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 cop,
@@ -91,7 +99,11 @@ fn exclusions_and_both_directive_prefixes_hold_bytes() {
                 0,
             );
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rustocop", "rubocop"] {
             for target in [cop, "Style", "all"] {
                 unchanged(
@@ -512,14 +524,22 @@ fn strict_config_and_stdin_never_write() {
                 "EnforcedStyle",
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(d.path().join("a.rb"), source).unwrap();
             let o = cli(d.path(), &["--only", cop, "--fix", "a.rb"]);
             assert_eq!(o.status.code(), Some(2), "{o:?}");
             assert!(String::from_utf8_lossy(&o.stderr).contains(key), "{o:?}");
             assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         fs::write(d.path().join("a.rb"), "sentinel\n").unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(d.path())

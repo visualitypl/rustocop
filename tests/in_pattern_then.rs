@@ -65,7 +65,11 @@ fn default_pending_rules_selectors_config_and_explicit_ruby27_gates() {
                 1,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("a.rb");
             unchanged(d.path(), cop, source.as_bytes(), &args, count);
@@ -80,7 +84,11 @@ fn exclusions_and_both_directive_prefixes_preserve_bytes_and_mtime() {
             "exclude = [\"a.rb\"]\n".to_owned(),
             format!("[cops.\"{cop}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 cop,
@@ -89,7 +97,11 @@ fn exclusions_and_both_directive_prefixes_preserve_bytes_and_mtime() {
                 0,
             );
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rubocop", "rustocop"] {
             for target in [cop, "Style", "all"] {
                 let source = format!("# {prefix}:disable {target}\n{source}");

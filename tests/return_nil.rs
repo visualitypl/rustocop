@@ -92,7 +92,7 @@ fn default_opt_in_config_and_selectors_never_write_without_fix() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("{config}{GUARD_OFF}"),
+            crate::support::cli::with_test_config(format!("{config}{GUARD_OFF}")),
         )
         .unwrap();
         unchanged(dir.path(), &args, SOURCE.as_bytes(), status, counts);
@@ -109,7 +109,7 @@ fn fixed_options_are_strict_and_config_disabled_fixes_do_not_write() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(
@@ -122,7 +122,9 @@ fn fixed_options_are_strict_and_config_disabled_fixes_do_not_write() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{PREDICATE}\"]\nenabled = false\n{GUARD_OFF}"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{PREDICATE}\"]\nenabled = false\n{GUARD_OFF}"
+        )),
     )
     .unwrap();
     unchanged(dir.path(), &["--fix", "a.rb"], SOURCE.as_bytes(), 0, [0, 0]);
@@ -132,7 +134,11 @@ fn config_excludes_and_both_directive_prefixes_suppress_fixes() {
     let dir = project();
     for cop in [RETURN, PREDICATE] {
         for prefix in ["rustocop", "rubocop"] {
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
             for source in [
                 format!("# {prefix}:disable {cop}\n{SOURCE}"),
                 SOURCE.replace(
@@ -157,7 +163,11 @@ fn config_excludes_and_both_directive_prefixes_suppress_fixes() {
             format!("[cops.\"{cop}\"]\nexclude = ['a.rb']\n"),
             "exclude = ['a.rb']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 &["--only", cop, "--fix", "a.rb"],
@@ -167,7 +177,11 @@ fn config_excludes_and_both_directive_prefixes_suppress_fixes() {
             );
         }
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         let source = format!("# {prefix}:enable {RETURN}\n{SOURCE}");
         unchanged(dir.path(), &["a.rb"], source.as_bytes(), 1, [1, 1]);

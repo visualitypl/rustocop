@@ -68,12 +68,12 @@ fn expected(file: &str) -> Vec<String> {
 }
 
 #[test]
-fn registry_metadata_is_fixed_opt_in_and_detection_only() {
+fn registry_metadata_is_on_by_default_and_detection_only() {
     let registry = Registry::new();
     assert_eq!(registry.cops().len(), 613);
     for name in COPS {
         let cop = registry.cops().iter().find(|c| c.name() == name).unwrap();
-        assert!(!cop.default_enabled(), "{name}");
+        assert!(cop.default_enabled(), "{name}");
         assert!(!cop.safe_fixes(), "{name}");
         assert_eq!(cop.severity(), Severity::Refactor);
         assert_eq!(cop.ruby_versions(), Default::default());
@@ -90,12 +90,12 @@ fn registry_metadata_is_fixed_opt_in_and_detection_only() {
 fn enabled_runs_report_each_cop_at_its_node_and_fix_never_writes() {
     let d = project_with_lib();
     let bytes = source();
-    // The cops are opt-in: a run without a selector or config reports none.
+    // The cops run by default, as in RuboCop.
     let out = unchanged(d.path(), bytes.as_bytes(), &["lib/a.rb"], 1);
-    assert_eq!(found(&out), Vec::<String>::new(), "{out:?}");
+    assert_eq!(found(&out), expected("lib/a.rb"), "{out:?}");
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.Metrics]\nenabled=true\n",
+        crate::support::cli::with_test_config("[cops.Metrics]\nenabled=true\n"),
     )
     .unwrap();
     for args in [
@@ -135,7 +135,7 @@ fn selectors_department_and_strict_config() {
         (
             "[cops.\"Metrics/BlockLength\"]\nenabled=true\n".into(),
             vec![],
-            1,
+            4,
         ),
         (
             "[cops.Metrics]\nenabled=true\n[cops.\"Metrics/BlockLength\"]\nenabled=false\n".into(),
@@ -154,7 +154,11 @@ fn selectors_department_and_strict_config() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), &config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(&config),
+        )
+        .unwrap();
         let mut args = flags.clone();
         args.push("lib/a.rb");
         let status = if flags.contains(&"--only") {
@@ -177,7 +181,7 @@ fn selectors_department_and_strict_config() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{name}\"]\n{body}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\n{body}\n")),
             )
             .unwrap();
             let out = unchanged(
@@ -243,7 +247,11 @@ fn the_pinned_gemspec_exclusion_holds_even_when_forced() {
         "[cops.Metrics]\nenabled=true\n",
         "[cops.\"Metrics/BlockLength\"]\nenabled=true\n",
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for flags in [
             vec![],
             vec!["--only", "Metrics/BlockLength"],
@@ -395,18 +403,19 @@ fn correcting_peers_compose_and_the_family_keeps_its_findings() {
 }
 
 #[test]
-fn max_sets_the_limit_of_a_cop_and_switches_the_cop_on() {
+fn max_sets_the_limit_of_a_cop() {
     use super::baseline::{project, rustocop};
 
     let dir = project(&[("a.rb", "def m\n  foo\n  bar\n  baz\nend\n")]);
     let metrics = |config: &str| {
+        // RuboCop's defaults: no TEST_CONFIG here.
         fs::write(dir.path().join("rustocop.toml"), config).unwrap();
         let (_, stdout, stderr) = rustocop(dir.path(), &[]);
         assert_eq!(stderr, "");
         let found = stdout.lines().filter(|line| line.contains("Metrics/"));
         found.map(str::to_owned).collect::<Vec<_>>()
     };
-    // The Metrics cops are off until the config asks for one.
+    // The Metrics cops run by default, at RuboCop's limits.
     assert!(metrics("").is_empty());
     let method_length = "[cops.\"Metrics/MethodLength\"]\n";
     assert_eq!(
@@ -415,4 +424,11 @@ fn max_sets_the_limit_of_a_cop_and_switches_the_cop_on() {
     );
     assert!(metrics(&format!("{method_length}max = 3\n")).is_empty());
     assert!(metrics(&format!("{method_length}max = 2\nenabled = false\n")).is_empty());
+    // A limit does not switch on a cop that its department switches off.
+    assert!(
+        metrics(&format!(
+            "[cops.Metrics]\nenabled = false\n{method_length}max = 2\n"
+        ))
+        .is_empty()
+    );
 }

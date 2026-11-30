@@ -70,7 +70,11 @@ fn defaults_selectors_enabling_and_config_do_not_write_without_fix() {
                 1,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             args.push("a.rb");
             unchanged(d.path(), cop, source.as_bytes(), &args, count);
         }
@@ -176,7 +180,11 @@ fn actual_missing_else_uses_configured_unless_else_not_cli_selection() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let output = unchanged(
             d.path(),
             "Style/MissingElse",
@@ -191,7 +199,11 @@ fn actual_missing_else_uses_configured_unless_else_not_cli_selection() {
             unless
         );
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(d.path().join("a.rb"), CASES[0].1).unwrap();
     let o = cli(
         d.path(),

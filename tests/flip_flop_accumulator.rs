@@ -176,7 +176,11 @@ fn detection_only_metadata_defaults_selectors_and_strict_toml_precedence() {
             (1, 0),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selection;
         args.push("lib/a.rb");
         // No --fix: ordinary lint is also read-only, including when peers find offenses.
@@ -204,7 +208,7 @@ fn detection_only_metadata_defaults_selectors_and_strict_toml_precedence() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -234,7 +238,11 @@ fn supplied_path_exclusions_stdin_and_both_directive_prefixes_keep_provenance() 
             (0, 0),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = unchanged(
             dir.path(),
             SOURCE,
@@ -274,7 +282,11 @@ fn supplied_path_exclusions_stdin_and_both_directive_prefixes_keep_provenance() 
             .code(),
         Some(2)
     );
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["lib/a.jb", "Gemfile", "lib/.hidden.rb", "lib/a_spec.rb"] {
         fs::write(dir.path().join(path), SOURCE).unwrap();
         assert_eq!(counts(&run(dir.path(), &["--only", BOTH, path])), (1, 1));

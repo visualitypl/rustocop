@@ -80,7 +80,11 @@ fn selectors_enabling_excludes_and_version_inactivity() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{THEN}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), source, &["--fix", "a.rb"], 0);
         fs::write(d.path().join("a.rb"), source).unwrap();
         cli(d.path(), &["--only", THEN, "--fix", "a.rb"], 0);
@@ -91,7 +95,9 @@ fn selectors_enabling_excludes_and_version_inactivity() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{THEN}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{THEN}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), source, &["a.rb"], 1);
@@ -99,7 +105,11 @@ fn selectors_enabling_excludes_and_version_inactivity() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{THEN}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), source, &["--only", THEN, "--fix", "a.rb"], 0);
     }
     for name in [THEN, REVERSE] {
@@ -110,14 +120,18 @@ fn selectors_enabling_excludes_and_version_inactivity() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{name}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(d.path(), source, &["--fix", "a.rb"], 2);
         }
     }
     for config in ["".into(), format!("[cops.\"{REVERSE}\"]\nenabled=true\n")] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for args in [
             vec!["a.rb"],
             vec!["--only", REVERSE, "a.rb"],

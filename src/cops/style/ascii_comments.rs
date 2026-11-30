@@ -89,7 +89,12 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
-        assert!(lint_str("# 日本語\n").is_empty(), "opt-in by default");
+        assert!(
+            lint_str("# 日本語\n")
+                .iter()
+                .all(|o| o.cop != "Style/AsciiComments"),
+            "opt-in by default"
+        );
     }
 
     #[test]

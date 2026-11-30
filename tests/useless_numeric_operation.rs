@@ -143,7 +143,11 @@ fn defaults_selectors_strict_toml_department_precedence_and_path_stdin_provenanc
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = select.clone();
         args.push("lib/a.rb");
         assert_eq!(count(&unchanged(d.path(), SOURCE, &args, None)), want);
@@ -178,7 +182,7 @@ fn defaults_selectors_strict_toml_department_precedence_and_path_stdin_provenanc
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -188,7 +192,11 @@ fn defaults_selectors_strict_toml_department_precedence_and_path_stdin_provenanc
             Some(2),
         );
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["Gemfile", "lib/.hidden.rb", "lib/a.jb", "lib/a_spec.rb"] {
         fs::write(d.path().join(path), SOURCE).unwrap();
         assert_eq!(count(&run(d.path(), &["--only", COP, path])), 1);
@@ -207,7 +215,7 @@ fn both_prefixes_multiline_next_push_and_selection_scopes() {
     for prefix in ["rubocop", "rustocop"] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
         )
         .unwrap();
         for directive in [
@@ -228,7 +236,11 @@ fn both_prefixes_multiline_next_push_and_selection_scopes() {
                 Some(0),
             );
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for text in [
             format!("# {prefix}:disable Lint\n{source}"),
             format!("# {prefix}:push -{COP}\n{source}# {prefix}:pop\n"),

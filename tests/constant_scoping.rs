@@ -290,7 +290,11 @@ fn selectors_config_precedence_strict_toml_exclusions_and_explicit_paths() {
                 1,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = select;
             args.push("lib/a.rb");
             let out = unchanged(dir.path(), source.as_bytes(), &args);
@@ -307,7 +311,7 @@ fn selectors_config_precedence_strict_toml_exclusions_and_explicit_paths() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             assert_eq!(
@@ -325,7 +329,11 @@ fn selectors_config_precedence_strict_toml_exclusions_and_explicit_paths() {
             "exclude = ['lib/a.rb']\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = ['lib/a.rb']\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             assert_eq!(
                 unchanged(
                     dir.path(),
@@ -343,7 +351,11 @@ fn selectors_config_precedence_strict_toml_exclusions_and_explicit_paths() {
                 Some(0)
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for path in [
             "lib/source.arb",
             "lib/source.jb",
@@ -396,13 +408,17 @@ fn both_prefixes_multiline_next_push_and_opt_in_source_activation() {
             assert_eq!(count(&out, cop), 1, "{out:?}");
             fs::write(
                 dir.path().join("rustocop.toml"),
-                "[cops.Lint]\nenabled = false\n",
+                crate::support::cli::with_test_config("[cops.Lint]\nenabled = false\n"),
             )
             .unwrap();
             let decorated = format!("# {prefix}:enable {cop}\n{source}");
             let out = unchanged(dir.path(), decorated.as_bytes(), &["lib/a.rb"]);
             assert_eq!(count(&out, cop), 1, "{out:?}");
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
             let next_source = if cop == RESOLUTION {
                 format!(
                     "# {prefix}:disable {cop}\n# {prefix}:enable-next {cop}\nMyConst\nOtherConst\n"
@@ -434,7 +450,11 @@ fn stdin_path_provenance_and_fix_rejection_preserve_existing_file() {
             ("exclude = ['lib/a.rb']\n".into(), 0),
             (format!("[cops.\"{cop}\"]\nexclude = ['lib/a.rb']\n"), 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
                 .current_dir(dir.path())
                 .args(["--only", cop, "--stdin", "lib/a.rb"])
@@ -591,7 +611,11 @@ fn redundant_constant_base_follows_configured_resolution_not_selectors() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = unchanged(
             dir.path(),
             b"::Bar\n",

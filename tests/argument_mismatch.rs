@@ -100,7 +100,9 @@ fn lead_default_probe_and_source_forces_cannot_supply_an_index() {
         for disabled in ["Lint", COP] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{disabled}\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "[cops.\"{disabled}\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             let forced = source.replace("A.f\n", &format!("# {prefix}:enable-next {COP}\nA.f\n"));
@@ -118,7 +120,11 @@ fn lead_default_probe_and_source_forces_cannot_supply_an_index() {
             assert_eq!(count(&out), 0);
         }
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let out = unchanged(
         dir.path(),
         format!("{source}binding.pry\n").as_bytes(),
@@ -165,7 +171,11 @@ fn default_selectors_strict_toml_and_metadata() {
     ] {
         // As in RuboCop, neither `--only Lint` nor `[cops.Lint] enabled =
         // true` switches on the opt-in ConstantResolution.
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = select;
         args.push("lib/a.rb");
         let out = unchanged(
@@ -186,7 +196,7 @@ fn default_selectors_strict_toml_and_metadata() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -208,7 +218,11 @@ fn user_exclusions_supplied_paths_and_stdin_provenance() {
         "exclude = ['lib/*.rb']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/*.rb']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = unchanged(
             dir.path(),
             SOURCE.as_bytes(),
@@ -227,7 +241,11 @@ fn user_exclusions_supplied_paths_and_stdin_provenance() {
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         assert_eq!(count(&out), 0);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/source.arb"), SOURCE).unwrap();
     assert_eq!(
         count(&run(dir.path(), &["--only", COP, "lib/source.arb"])),
@@ -283,9 +301,9 @@ fn both_prefixes_multiline_next_push_and_source_enables() {
         // of the multi-line call below (as upstream does).
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!(
+            crate::support::cli::with_test_config(format!(
                 "[cops.\"{COP}\"]\nenabled = false\n[cops.\"Layout/FirstArgumentIndentation\"]\nenabled = false\n"
-            ),
+            )),
         )
         .unwrap();
         let source = format!(
@@ -293,7 +311,11 @@ fn both_prefixes_multiline_next_push_and_source_enables() {
         );
         let out = unchanged(dir.path(), source.as_bytes(), &["--fix", "lib/a.rb"], 0);
         assert_eq!(count(&out), 0, "{out:?}");
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

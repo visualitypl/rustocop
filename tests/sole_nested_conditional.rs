@@ -14,7 +14,11 @@ fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::create_dir(dir.path().join("lib")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/a.rb"), BAD).unwrap();
     dir
 }
@@ -64,7 +68,11 @@ fn defaults_selectors_and_config_overrides() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("lib/a.rb");
         run(dir.path(), &args, None, count);
@@ -94,7 +102,11 @@ fn config_relative_exclusions_and_keyword_directives_apply_without_writes() {
         "exclude = [\"lib/a.rb\"]\n".to_owned(),
         format!("[cops.\"{COP}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         run(
             &dir.path().join("lib"),
             &["--only", COP, "--fix", "a.rb"],
@@ -103,7 +115,11 @@ fn config_relative_exclusions_and_keyword_directives_apply_without_writes() {
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), BAD);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for (source, count) in [
             (format!("# {prefix}:disable {COP}\n{BAD}"), 0),
@@ -204,7 +220,11 @@ fn stdin_honors_excludes_and_directives_and_reports_exact_positions() {
         ),
         (String::new(), format!("# rubocop:disable {COP}\n{BAD}"), 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
@@ -282,7 +302,11 @@ fn safe_fixes_obey_enablement_and_reenabled_directive_spans() {
             ],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), &config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(&config),
+        )
+        .unwrap();
         let path = dir.path().join("lib/a.rb");
         fs::write(&path, BAD).unwrap();
         let time = fs::metadata(&path).unwrap().modified().unwrap();
@@ -292,13 +316,15 @@ fn safe_fixes_obey_enablement_and_reenabled_directive_spans() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenabled = false\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
     )
     .unwrap();
     fix(dir.path(), BAD, good, COP); // --only force-enables.
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     fs::write(dir.path().join("lib/a.rb"), BAD).unwrap();
@@ -428,7 +454,7 @@ fn modifier_policy_and_ruby_version_are_not_public_options() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         run(

@@ -146,7 +146,11 @@ fn default_on_selectors_department_and_strict_config() {
         ),
         ("exclude=['lib/a.rb']\n", vec!["--only", COP], vec![]),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = flags.clone();
         args.push("lib/a.rb");
         let path = d.path().join("lib/a.rb");
@@ -165,7 +169,7 @@ fn default_on_selectors_department_and_strict_config() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{body}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{body}\n")),
         )
         .unwrap();
         unchanged(
@@ -178,11 +182,15 @@ fn default_on_selectors_department_and_strict_config() {
     // An unknown name in the same department is still rejected.
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Migration/Nonexistent\"]\nenabled=true\n",
+        crate::support::cli::with_test_config("[cops.\"Migration/Nonexistent\"]\nenabled=true\n"),
     )
     .unwrap();
     unchanged(d.path(), SOURCE.as_bytes(), &["lib/a.rb"], 2);
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     unchanged(
         d.path(),
         SOURCE.as_bytes(),
@@ -263,7 +271,11 @@ fn stdin_uses_display_path_and_never_writes() {
             .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
         "{out:?}"
     );
-    fs::write(d.path().join("rustocop.toml"), "exclude=['lib/a.rb']\n").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config("exclude=['lib/a.rb']\n"),
+    )
+    .unwrap();
     let out = run_stdin(
         d.path(),
         &["--only", COP, "--stdin", "lib/a.rb"],

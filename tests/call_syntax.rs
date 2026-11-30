@@ -51,7 +51,11 @@ fn default_on_selectors_config_and_no_write_contracts() {
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             cli(dir.path(), &["--fix", "lib/a.rb"], 0);
             assert_eq!(fs::read_to_string(&path).unwrap(), before);
             cli(dir.path(), &["--only", cop, "--fix", "lib/a.rb"], 0);
@@ -63,12 +67,18 @@ fn default_on_selectors_config_and_no_write_contracts() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 0);
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 
@@ -96,7 +106,11 @@ fn directives_excludes_and_stdin_do_not_write() {
             "exclude = [\"lib/a.rb\"]\n".to_string(),
             format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, before).unwrap();
             let modified = fs::metadata(&path).unwrap().modified().unwrap();
             cli(
@@ -107,7 +121,11 @@ fn directives_excludes_and_stdin_do_not_write() {
             assert_eq!(fs::read_to_string(&path).unwrap(), before);
             assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
@@ -371,14 +389,22 @@ fn heredoc_scope_corrections_preserve_headers_directives_excludes_and_raw_bytes(
             "exclude = [\"lib/a.rb\"]\n".to_string(),
             format!("[cops.\"{}\"]\nexclude = [\"lib/a.rb\"]\n", CASES[0].0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, &source).unwrap();
             let modified = fs::metadata(&path).unwrap().modified().unwrap();
             cli(dir.path(), &["--only", CASES[0].0, "--fix", "lib/a.rb"], 0);
             assert_eq!(fs::read(&path).unwrap(), source);
             assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 

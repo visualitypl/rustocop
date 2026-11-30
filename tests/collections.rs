@@ -116,7 +116,11 @@ fn selectors_config_excludes_and_no_new_policy_knobs() {
     let d = project();
     for (i, cop) in COPS.iter().enumerate() {
         let s = SOURCES[i].as_bytes();
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         unchanged(d.path(), s, &["--only", cop, "--fix", "a.rb"], 1);
         unchanged(
             d.path(),
@@ -131,7 +135,11 @@ fn selectors_config_excludes_and_no_new_policy_knobs() {
             // SymbolProc now also reports the compact fixture. Disabling
             // only Compact must preserve that independent default-on finding.
             let symbol_proc_remains = i == 0 && config.starts_with("[cops.\"");
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let o = unchanged(
                 d.path(),
                 s,
@@ -147,7 +155,9 @@ fn selectors_config_excludes_and_no_new_policy_knobs() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), s, &["--fix", "a.rb"], 1);
@@ -155,7 +165,11 @@ fn selectors_config_excludes_and_no_new_policy_knobs() {
             "exclude = [\"a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), s, &["--only", cop, "--fix", "a.rb"], 0);
         }
         for knob in [
@@ -167,7 +181,7 @@ fn selectors_config_excludes_and_no_new_policy_knobs() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{knob}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{knob}\n")),
             )
             .unwrap();
             unchanged(d.path(), s, &["--fix", "a.rb"], 2);

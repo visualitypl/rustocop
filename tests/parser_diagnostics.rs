@@ -156,7 +156,11 @@ fn fatal_errors_ignore_cop_selection_configuration_and_directives_without_writes
             "[cops.Lint]\nenabled = false\n[cops.Style]\nenabled = false\n",
             "[cops.\"Lint/AmbiguousOperator\"]\nenabled = false\nexclude = ['lib/**']\n",
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             for select in [
                 vec![],
                 vec!["--only", WARNINGS],
@@ -233,7 +237,11 @@ fn syntax_named_fatal_selection_and_global_buffer_errors_never_write() {
                 false,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             for fix in [false, true] {
                 let mut args = selection.clone();
                 if fix {
@@ -358,7 +366,7 @@ fn syntax_admission_keeps_minimal_strict_configuration() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"Lint/Syntax\"]\n{setting}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"Lint/Syntax\"]\n{setting}\n")),
         )
         .unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))

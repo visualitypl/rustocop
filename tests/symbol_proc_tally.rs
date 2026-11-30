@@ -85,13 +85,19 @@ fn default_enabled_unsafe_metadata_and_selectors() {
             "[cops.Style]\nenabled=false\n".into(),
             format!("[cops.\"{cop}\"]\nenabled=false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 0);
             unchanged(d.path(), source.as_bytes(), &["--only", cop, "a.rb"], 1);
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), source.as_bytes(), &["a.rb"], 1);
@@ -105,7 +111,11 @@ fn excludes_strict_configuration_and_directives() {
             "exclude=[\"a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude=[\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -121,12 +131,16 @@ fn excludes_strict_configuration_and_directives() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{knob}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{knob}\n")),
             )
             .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 2);
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rubocop", "rustocop"] {
             for target in [cop, cop.split('/').nth(1).unwrap(), "Style", "all"] {
                 for s in [

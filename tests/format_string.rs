@@ -75,7 +75,11 @@ fn config_only_except_and_canonical_idempotence() {
         "[cops.Style]\nenabled = false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let source = b"p \"%d\" % 1\n";
         fs::write(d.path().join("a.rb"), source).unwrap();
         cli(d.path(), &["--fix", "a.rb"], 0);
@@ -90,7 +94,9 @@ fn config_only_except_and_canonical_idempotence() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     fs::write(d.path().join("a.rb"), b"sprintf(\"%s\", 1)\n").unwrap();
@@ -101,7 +107,9 @@ fn config_only_except_and_canonical_idempotence() {
     );
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nEnforcedStyle = \"percent\"\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{COP}\"]\nEnforcedStyle = \"percent\"\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), b"sprintf(\"%s\", 1)\n", 2);
@@ -131,7 +139,11 @@ fn directives_excludes_clean_errors_and_withheld_keep_bytes_mtime() {
         "exclude = [\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), b"\"%s\" % 1\n", 0);
     }
 }

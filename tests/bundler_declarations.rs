@@ -245,7 +245,11 @@ fn supplied_paths_selectors_config_and_directives_cannot_bypass_gates() {
             1,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = flags;
         args.extend(["--stdin", "Gemfile"]);
         let out = cli(d.path(), &args, Some(DUPLICATES.as_bytes()));
@@ -260,13 +264,19 @@ fn supplied_paths_selectors_config_and_directives_cannot_bypass_gates() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"Bundler/DuplicatedGem\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"Bundler/DuplicatedGem\"]\n{key}\n"
+            )),
         )
         .unwrap();
         let out = cli(d.path(), &["--stdin", "Gemfile"], Some(b""));
         assert_eq!(out.status.code(), Some(2), "{key}: {out:?}");
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         for (target, gem, group) in [
             ("all", 0, 0),
@@ -397,7 +407,11 @@ fn opt_in_comment_and_version_cops_run_only_when_selected_or_enabled() {
             (0, 1),
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), &config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(&config),
+        )
+        .unwrap();
         assert_eq!(run(&[]), expected, "{config}");
     }
     // RuboCop's spellings of the settings: rejected.
@@ -409,7 +423,7 @@ fn opt_in_comment_and_version_cops_run_only_when_selected_or_enabled() {
         for name in [comment, version] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{name}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\n{key}\n")),
             )
             .unwrap();
             // A rejected config exits before reading stdin: send none.
@@ -417,7 +431,11 @@ fn opt_in_comment_and_version_cops_run_only_when_selected_or_enabled() {
             assert_eq!(out.status.code(), Some(2), "{key}: {out:?}");
         }
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         let disabled =
             format!("gem 'a' # {prefix}:disable Bundler/GemComment, Bundler/GemVersion\n");

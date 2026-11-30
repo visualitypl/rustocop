@@ -2,6 +2,9 @@
 
 use super::baseline::{project, rustocop};
 
+/// A file that RuboCop's default cops report only for its debugger call.
+const DEBUGGER: &str = "# frozen_string_literal: true\n\nbinding.pry\n";
+
 #[test]
 fn import_writes_the_config_of_the_next_run_and_lists_what_it_drops() {
     let dir = project(&[
@@ -15,9 +18,9 @@ fn import_writes_the_config_of_the_next_run_and_lists_what_it_drops() {
             ".rubocop_todo.yml",
             "Lint/Debugger:\n  Exclude:\n    - 'lib/old.rb'\n",
         ),
-        ("gen/a.rb", "binding.pry\n"),
-        ("lib/old.rb", "binding.pry\n"),
-        ("lib/new.rb", "binding.pry\n"),
+        ("gen/a.rb", DEBUGGER),
+        ("lib/old.rb", DEBUGGER),
+        ("lib/new.rb", DEBUGGER),
     ]);
     let import = ["--import-rubocop-config"];
     assert_eq!(
@@ -40,16 +43,13 @@ fn import_writes_the_config_of_the_next_run_and_lists_what_it_drops() {
          exclude = [\n  \"lib/old.rb\",\n]\n\
          \n\
          [cops.\"Style/StringLiterals\"]\n\
-         enforced_style = \"single_quotes\"\n\
-         \n\
-         [cops.\"Style/StringLiteralsInInterpolation\"]\n\
          enforced_style = \"single_quotes\"\n"
     );
 
     // The next run skips what RuboCop skipped.
     let (code, stdout, stderr) = rustocop(dir.path(), &["--only", "Lint/Debugger"]);
     assert_eq!((code, stderr.as_str()), (1, ""));
-    assert!(stdout.contains("lib/new.rb:1:1"), "{stdout}");
+    assert!(stdout.contains("lib/new.rb:3:1"), "{stdout}");
     assert!(
         stdout.ends_with("2 files inspected, 1 offense detected\n"),
         "{stdout}"
@@ -166,9 +166,10 @@ fn an_imported_config_has_the_quotes_of_rubocop() {
         ("a.rb", source),
     ]);
     let only = "Style/StringLiterals,Style/QuotedSymbols";
+    // RuboCop's default is rustocop's, before the import as after it.
     let before = rustocop(dir.path(), &["--only", only]).1;
     assert!(
-        before.starts_with("a.rb:2:5: C: Prefer double-quoted strings"),
+        before.starts_with("a.rb:1:5: C: Prefer single-quoted strings"),
         "{before}"
     );
 
@@ -293,7 +294,6 @@ fn an_imported_omakase_config_lints_as_rubocop_does() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join("rustocop.toml")).unwrap(),
         "# Written by `rustocop --import-rubocop-config` from .rubocop.yml.\n\
-         new_cops = \"disable\"\n\
          \n[cops.\"Layout/CaseIndentation\"]\nenabled = true\nenforced_style = \"end\"\n\
          \n[cops.\"Layout/EndAlignment\"]\nenabled = true\nenforced_style_align_with = \"variable\"\n\
          \n[cops.\"Layout/SpaceInsideArrayLiteralBrackets\"]\nenabled = true\n\
@@ -301,9 +301,7 @@ fn an_imported_omakase_config_lints_as_rubocop_does() {
          \n[cops.\"Layout/SpaceInsideBlockBraces\"]\nenabled = true\n\
          enforced_style_for_empty_braces = \"space\"\n\
          \n[cops.\"Style/RedundantReturn\"]\nallow_multiple_return_values = true\nenabled = true\n\
-         \n[cops.\"Style/Semicolon\"]\nallow_as_expression_separator = true\nenabled = true\n\
-         \n[cops.\"Style/StringLiterals\"]\nenforced_style = \"single_quotes\"\n\
-         \n[cops.\"Style/StringLiteralsInInterpolation\"]\nenforced_style = \"single_quotes\"\n"
+         \n[cops.\"Style/Semicolon\"]\nallow_as_expression_separator = true\nenabled = true\n"
     );
     let only = "Layout/CaseIndentation,Layout/EndAlignment,Layout/ElseAlignment,\
                 Layout/IndentationWidth,Layout/SpaceInsideArrayLiteralBrackets,\

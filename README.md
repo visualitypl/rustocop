@@ -16,7 +16,7 @@ seconds.
 $ rustocop app
 app/order.rb:3:5: W: Remove debugger entry point `binding.pry`. (Lint/Debugger)
 app/order.rb:4:15: C: Pass `&:price` as an argument to `map` instead of a block. (Style/SymbolProc)
-app/order.rb:8:5: C: Prefer double-quoted strings unless you need single quotes to avoid extra backslashes for escaping. (Style/StringLiterals)
+app/order.rb:8:5: C: Prefer single-quoted strings when you don't need string interpolation or special symbols. (Style/StringLiterals)
 app/order.rb:8:17: C: Favor `format` over `String#%`. (Style/FormatString)
 
 1 file inspected, 4 offenses detected
@@ -74,8 +74,8 @@ $ rustocop -a                        # apply the safe corrections
 $ rustocop --write-baseline          # silence the rest, then fix it over time
 ```
 
-On RuboCop's own source, the imported config brings 1,053 offenses, `-a`
-corrects all but 355, and the baseline silences those. The
+On RuboCop's own source, the imported config brings 909 offenses, `-a`
+leaves 629 of them, and the baseline silences those. The
 [migration guide](docs/migrating-from-rubocop.md) walks through each step and
 lists where rustocop differs from RuboCop.
 
@@ -92,7 +92,7 @@ exclude = ["bin/**", "spec/fixtures/**"]
 max = 100
 
 [cops."Style/StringLiterals"]
-enforced_style = "single_quotes"
+enforced_style = "double_quotes"
 ```
 
 Inline directives work as in RuboCop:
@@ -114,8 +114,6 @@ rustocop, and the known deviations are listed in
 - **Configuration** lives in `rustocop.toml`, which supports a growing subset
   of RuboCop's parameters. `--import-rubocop-config` carries over what has a
   counterpart.
-- **A few defaults differ**: double quotes, and the Metrics cops,
-  `Style/Documentation` and `Style/FrozenStringLiteralComment` are opt-in.
 - **Ruby 3.4 and 4.0** syntax. Older target versions are checked as 3.4.
 - **Each file is linted on its own**, there is no result cache or server mode,
   and extension gems such as rubocop-rails and rubocop-rspec are not supported.

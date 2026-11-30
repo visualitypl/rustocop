@@ -111,7 +111,11 @@ fn metadata_default_only_except_config_and_no_future_names_or_knobs() {
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
         "[cops.Layout]\nenabled = false\n".into(),
     ] {
-        fs::write(d.path().join("rustocop.toml"), setting).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(setting),
+        )
+        .unwrap();
         assert!(!String::from_utf8_lossy(&run(d.path(), &["example.rb"]).stdout).contains(COP));
         assert_eq!(
             run(d.path(), &["--only", COP, "example.rb"]).status.code(),
@@ -128,7 +132,11 @@ fn metadata_default_only_except_config_and_no_future_names_or_knobs() {
         "exclude=['example.rb']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=['example.rb']\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), setting).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(setting),
+        )
+        .unwrap();
         let old = fs::metadata(&path).unwrap();
         assert_eq!(
             run(d.path(), &["--fix", "--only", COP, "example.rb"])
@@ -143,7 +151,11 @@ fn metadata_default_only_except_config_and_no_future_names_or_knobs() {
         format!("[cops.\"{COP}\"]\nEnforcedStyle = 'with_fixed_indentation'\n"),
         "[cops.\"Layout/HashAlignment\"]\nEnforcedColonStyle = 'separator'\n".into(),
     ] {
-        fs::write(d.path().join("rustocop.toml"), setting).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(setting),
+        )
+        .unwrap();
         let old = fs::metadata(&path).unwrap();
         assert_eq!(
             run(d.path(), &["--fix", "--only", COP, "example.rb"])

@@ -54,7 +54,7 @@ fn defaults_only_except_config_enabling_and_never_write_without_an_edit() {
         // Isolate the historical Style default assertions from EmptyClass.
         fs::write(
             dir.path().join("rustocop.toml"),
-            "[cops.\"Lint/EmptyClass\"]\nenabled = false\n",
+            crate::support::cli::with_test_config("[cops.\"Lint/EmptyClass\"]\nenabled = false\n"),
         )
         .unwrap();
         let out = cli(dir.path(), &["lib/a.rb"], i32::from(*default));
@@ -65,7 +65,9 @@ fn defaults_only_except_config_enabling_and_never_write_without_an_edit() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("{config}\n[cops.\"Lint/EmptyClass\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "{config}\n[cops.\"Lint/EmptyClass\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             cli(dir.path(), &["lib/a.rb"], 0);
@@ -99,7 +101,9 @@ fn defaults_only_except_config_enabling_and_never_write_without_an_edit() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 1);
@@ -124,7 +128,9 @@ fn directives_and_additive_config_relative_excludes() {
         for (global, local) in [("lib/a.rb", "other.rb"), ("other.rb", "lib/a.rb")] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"),
+                crate::support::cli::with_test_config(format!(
+                    "exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"
+                )),
             )
             .unwrap();
             cli(
@@ -134,7 +140,11 @@ fn directives_and_additive_config_relative_excludes() {
             );
             assert_eq!(fs::read(&path).unwrap(), body.as_bytes());
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     // A first-line Copyright offense is not suppressed by a later directive.
     fs::write(&path, "# header\n# rubocop:disable Style/Copyright\n").unwrap();
@@ -238,11 +248,11 @@ fn stdin_obeys_selectors_excludes_and_directives_without_writing_display_file() 
         for excluded in [false, true] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                if excluded {
+                crate::support::cli::with_test_config(if excluded {
                     format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n")
                 } else {
                     String::new()
-                },
+                }),
             )
             .unwrap();
             for suppressed in [false, true] {
@@ -295,7 +305,9 @@ fn notice_and_annotation_configuration_cannot_expand_the_fixed_policy() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\n{option} = \"custom\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\n{option} = \"custom\"\n"
+            )),
         )
         .unwrap();
         let out = cli(dir.path(), &["--only", cop, "lib/a.rb"], 2);

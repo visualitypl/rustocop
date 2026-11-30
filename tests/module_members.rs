@@ -73,7 +73,11 @@ fn defaults_opt_in_selectors_config_and_no_fix_never_write() {
             [1, 1],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         run(dir.path(), &args, i32::from(counts != [0, 0]), counts);
@@ -93,7 +97,7 @@ fn fixed_settings_are_not_public_style_or_ruby_parameters() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\n{setting}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{setting}\n")),
         )
         .unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
@@ -135,7 +139,11 @@ fn directives_and_config_excludes_suppress_reports_and_fixes() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, code).unwrap();
             run(
                 &dir.path().join("lib"),
@@ -145,7 +153,11 @@ fn directives_and_config_excludes_suppress_reports_and_fixes() {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), code);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     for prefix in ["rustocop", "rubocop"] {
         // Source opt-in of ConstantVisibility works without --only. Closed literal
@@ -296,7 +308,11 @@ fn stdin_is_lint_only_and_obeys_display_path_excludes() {
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, "disk bytes").unwrap();
     for (config, count) in [("", 1), ("exclude = ['lib/**']\n", 0)] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", BOTH, "--stdin", "lib/a.rb"])

@@ -79,7 +79,11 @@ fn selectors_strict_toml_enablement_department_and_excludes() {
             1,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(cfg),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("lib/a.rb");
         assert_eq!(count(&unchanged(d.path(), LIVE, &args, None)), expected);
@@ -94,7 +98,7 @@ fn selectors_strict_toml_enablement_department_and_excludes() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -108,7 +112,11 @@ fn selectors_strict_toml_enablement_department_and_excludes() {
         "exclude = ['lib/**']\n".to_owned(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/**']\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(cfg),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SAFE,
@@ -143,11 +151,11 @@ fn supplied_paths_stdin_provenance_excludes_and_fix_rejection() {
     for excluded in [false, true] {
         fs::write(
             d.path().join("rustocop.toml"),
-            if excluded {
+            crate::support::cli::with_test_config(if excluded {
                 format!("[cops.\"{COP}\"]\nexclude = ['virtual/**']\n")
             } else {
                 String::new()
-            },
+            }),
         )
         .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))

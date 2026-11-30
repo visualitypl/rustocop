@@ -35,7 +35,11 @@ fn fix(source: &str, only: &str, config: &str) -> String {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, source).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(config),
+    )
+    .unwrap();
     cli(dir.path(), &["--only", only, "--fix", "lib/a.rb"], None);
     fs::read_to_string(path).unwrap()
 }
@@ -60,7 +64,7 @@ fn defaults_opt_ins_selectors_config_and_no_write_are_real() {
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{name}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\nenabled = false\n")),
         )
         .unwrap();
         cli(
@@ -85,7 +89,9 @@ fn defaults_opt_ins_selectors_config_and_no_write_are_real() {
         fs::write(&path, before).unwrap();
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         let output = cli(dir.path(), &["lib/a.rb"], Some(1));
@@ -129,7 +135,9 @@ fn correction_dependencies_read_config_not_only_or_except() {
         fs::write(&path, before).unwrap();
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"Layout/LineLength\"]\n{config}\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"Layout/LineLength\"]\n{config}\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--only", MULTI, "lib/a.rb"], Some(count));
@@ -145,7 +153,11 @@ fn directives_excludes_parse_errors_and_detection_only_never_write() {
             "exclude = [\"lib/**\"]\n".to_string(),
             format!("[cops.\"{name}\"]\nexclude = [\"lib/**\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, before).unwrap();
             cli(
                 &dir.path().join("lib"),
@@ -154,7 +166,11 @@ fn directives_excludes_parse_errors_and_detection_only_never_write() {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), before);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rustocop", "rubocop"] {
             // Source enables also opt in the two default-off rules, without
             // relying on a force-enabling --only selector.
@@ -394,7 +410,11 @@ fn single_line_shebang_relocation_preserves_main_script_output_bytes_and_mtime()
         ("", "1; 2"),
         ("[cops.\"Style/EndlessMethod\"]\nenabled = false\n", "2"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for newline in ["\n", "\r\n"] {
             let source = format!("def f; {body}; end #!/usr/bin/ruby -n{newline}puts f{newline}");
             fs::write(&path, &source).unwrap();

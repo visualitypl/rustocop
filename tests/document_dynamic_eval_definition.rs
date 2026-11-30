@@ -24,7 +24,7 @@ fn project() -> tempfile::TempDir {
     fs::create_dir(dir.path().join("lib")).unwrap();
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.\"Security/Eval\"]\nenabled = false\n",
+        crate::support::cli::with_test_config("[cops.\"Security/Eval\"]\nenabled = false\n"),
     )
     .unwrap();
     fs::write(dir.path().join("lib/a.rb"), SOURCE).unwrap();
@@ -68,10 +68,15 @@ fn real_pipeline_default_policy_exact_diagnostics_and_no_documentation_path_exem
     assert!(!cops[0].safe_fixes());
     assert_eq!(cops[0].ruby_versions(), Default::default());
     assert!(cops[0].path_policy().is_none());
-    let raw: RawConfig = toml::from_str("exclude = [\"lib/global.rb\"]\n[cops.\"Style/DocumentDynamicEvalDefinition\"]\nexclude = [\"lib/local.rb\"]\n").unwrap();
+    // The cop is pending in RuboCop.
+    let raw: RawConfig = toml::from_str("new_cops = \"enable\"\nexclude = [\"lib/global.rb\"]\n[cops.\"Style/DocumentDynamicEvalDefinition\"]\nexclude = [\"lib/local.rb\"]\n").unwrap();
     let config =
         ResolvedConfig::resolve(raw, Some(Path::new("/project/rustocop.toml")), &registry).unwrap();
-    let active = select_active(&registry, &config, &[], &["Security/Eval".into()]);
+    let except = [
+        "Security/Eval".into(),
+        "Style/FrozenStringLiteralComment".into(),
+    ];
+    let active = select_active(&registry, &config, &[], &except);
     for (path, count) in [
         ("lib/a.rb", 1),
         ("spec/a.rb", 1),
@@ -111,13 +116,12 @@ fn default_selectors_enabling_config_precedence_and_noncorrectable_no_write() {
     for selector in [COP, "Style"] {
         cli(dir.path(), &["--only", selector, "lib/a.rb"], 1);
         for except in [COP, "Style"] {
-            let status = i32::from(selector == "Style" && except == COP);
-            // --only Style also force-enables unrelated opt-ins. Do not fix
-            // those here; assert only the selected cop's absence.
+            // `--only Style` selects the Style cops that are on, as in
+            // RuboCop; none of the others reports this source.
             let output = cli(
                 dir.path(),
                 &["--only", selector, "--except", except, "lib/a.rb"],
-                status,
+                0,
             );
             assert!(!String::from_utf8_lossy(&output.stdout).contains(COP));
         }
@@ -128,13 +132,15 @@ fn default_selectors_enabling_config_precedence_and_noncorrectable_no_write() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("{config}[cops.\"Security/Eval\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!(
+                "{config}[cops.\"Security/Eval\"]\nenabled = false\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 0);
         cli(dir.path(), &["--only", COP, "lib/a.rb"], 1);
     }
-    fs::write(dir.path().join("rustocop.toml"), "[cops.Style]\nenabled = false\n[cops.\"Style/DocumentDynamicEvalDefinition\"]\nenabled = true\n[cops.\"Security/Eval\"]\nenabled = false\n").unwrap();
+    fs::write(dir.path().join("rustocop.toml"), crate::support::cli::with_test_config("[cops.Style]\nenabled = false\n[cops.\"Style/DocumentDynamicEvalDefinition\"]\nenabled = true\n[cops.\"Security/Eval\"]\nenabled = false\n")).unwrap();
     let output = cli(dir.path(), &["--fix", "lib/a.rb"], 1);
     assert!(
         String::from_utf8_lossy(&output.stdout)
@@ -160,7 +166,11 @@ fn additive_excludes_resolve_from_config_root_for_files_and_stdin() {
         "exclude = [\"lib/a.rb\"]\n[cops.\"Style/DocumentDynamicEvalDefinition\"]\nexclude = [\"other.rb\"]\n",
         "exclude = [\"other.rb\"]\n[cops.\"Style/DocumentDynamicEvalDefinition\"]\nexclude = [\"lib/a.rb\"]\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         cli(
             &dir.path().join("lib"),
             &["--only", COP, "--fix", "a.rb"],
@@ -231,7 +241,7 @@ fn unsupported_policy_settings_are_errors_before_writes() {
     for key in ["Include = []", "max = 3", "allowed_methods = []"] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 2);

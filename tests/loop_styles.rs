@@ -73,7 +73,11 @@ fn default_on_selectors_config_and_no_write_without_fix() {
                 true,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), cfg).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(cfg),
+            )
+            .unwrap();
             let o = unchanged(d.path(), before.as_bytes(), &args);
             assert_eq!(
                 String::from_utf8_lossy(&o.stdout).contains(&format!("({cop})")),
@@ -81,7 +85,11 @@ fn default_on_selectors_config_and_no_write_without_fix() {
                 "{o:?}"
             );
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         assert_eq!(correct(d.path(), cop, before), after);
         unchanged(
             d.path(),

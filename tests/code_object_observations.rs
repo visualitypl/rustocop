@@ -30,7 +30,11 @@ fn cli(dir: &Path, cop: &str, fix: bool, code: i32) -> String {
 fn operator_recovery_serializer_metadata_controls_fix_and_converge_on_host_and_native() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let path = dir.path().join("case.rb");
     let host = Command::new("ruby").arg("--version").output().is_ok();
     for runtime in host
@@ -124,7 +128,11 @@ fn namespace_only_metadata_keeps_runtime_equivalent_canonical_fixes() {
     }
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let path = dir.path().join("case.rb");
     for observer in [
         "p RubyVM.name",

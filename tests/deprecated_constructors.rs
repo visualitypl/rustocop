@@ -186,7 +186,11 @@ fn actual_defaults_bounds_selectors_toml_precedence_and_strict_keys() {
                 expected,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("lib/a.rb");
             assert_eq!(count(&unchanged(dir.path(), SOURCE, &args, None), name), n);
@@ -201,7 +205,7 @@ fn actual_defaults_bounds_selectors_toml_precedence_and_strict_keys() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{name}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -215,7 +219,11 @@ fn actual_defaults_bounds_selectors_toml_precedence_and_strict_keys() {
             "exclude = ['lib/**']\n".into(),
             format!("[cops.\"{name}\"]\nexclude = ['lib/**']\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             assert_eq!(
                 count(
                     &unchanged(

@@ -121,7 +121,11 @@ fn defaults_selectors_and_config_controls() {
             2,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("a.rb");
         let output = unchanged(dir.path(), BAD.as_bytes(), &args, None);
@@ -143,7 +147,11 @@ fn excludes_and_both_directive_prefixes_apply_without_writes() {
         "exclude = [\"lib/a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             &dir.path().join("lib"),
             BAD.as_bytes(),
@@ -151,7 +159,11 @@ fn excludes_and_both_directive_prefixes_apply_without_writes() {
             Some(0),
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for (source, count) in [
             (format!("# {prefix}:disable {COP}\n{BAD}"), 0),
@@ -280,7 +292,11 @@ fn stdin_reports_exact_positions_and_honors_exclusions() {
         ),
         (String::new(), format!("# rubocop:disable {COP}\n{BAD}"), 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "a.rb"])
@@ -343,7 +359,7 @@ fn detection_only_preserves_source_envelopes_and_errors() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(

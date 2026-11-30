@@ -86,13 +86,19 @@ fn selectors_config_enabling_excludes_and_strict_fixed_options() {
         "[cops.Style]\nenabled = false\n".to_string(),
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), source, &["--fix", "--fix-passes", "1", "a.rb"], 0);
         assert_ne!(fix(d.path(), source, 0), source);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     fs::write(d.path().join("a.rb"), source).unwrap();
@@ -103,7 +109,11 @@ fn selectors_config_enabling_excludes_and_strict_fixed_options() {
         "exclude = [\"a.rb\"]\n".to_string(),
         format!("[cops.\"{COP}\"]\nexclude = [\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             source,
@@ -113,7 +123,9 @@ fn selectors_config_enabling_excludes_and_strict_fixed_options() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nEnforcedStyle = \"never\"\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{COP}\"]\nEnforcedStyle = \"never\"\n"
+        )),
     )
     .unwrap();
     let path = d.path().join("a.rb");

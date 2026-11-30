@@ -148,7 +148,11 @@ fn live_metadata_defaults_selectors_strict_toml_and_path_provenance() {
             (0, 1),
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selection;
         args.push("lib/a.rb");
         fs::write(d.path().join("lib/a.rb"), SOURCE).unwrap();
@@ -181,13 +185,17 @@ fn live_metadata_defaults_selectors_strict_toml_and_path_provenance() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(d.path(), SAFE, &["--only", BOTH, "--fix", "lib/a.rb"], 2);
         }
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["Gemfile", "lib/.hidden.rb", "lib/a.jb", "lib/a_spec.rb"] {
         fs::write(d.path().join(path), SOURCE).unwrap();
         let out = run(d.path(), &["--only", BOTH, path]);

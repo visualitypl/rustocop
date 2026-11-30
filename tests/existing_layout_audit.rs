@@ -154,7 +154,11 @@ const CASES: [Case; 21] = [
 fn project(config: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(config),
+    )
+    .unwrap();
     dir
 }
 
@@ -323,13 +327,21 @@ fn every_audited_cop_honors_selection_config_and_both_directive_prefixes() {
             "[cops.\"Layout\"]\nenabled = false\n".to_owned(),
             format!("[cops.\"{cop}\"]\nexclude = [\"x.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), &config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(&config),
+            )
+            .unwrap();
             let out = cli(dir.path(), &["x.rb"]);
             assert!(positions(&out, cop).is_empty(), "{cop}: {config}");
             assert!(out.stderr.is_empty(), "{cop}: {config}: {out:?}");
             assert_untouched(&path, &before, cop);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
 
         // A whole-file disable before the source, with either prefix, for the
         // cop and for its department: nothing reported, nothing corrected.
@@ -512,7 +524,11 @@ fn line_length_120_composes_with_new_layout_corrections() {
         ),
         ("", format!("# {}\n", "d".repeat(119)), true),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(&path, &line).unwrap();
         let before = identity(&path);
         let out = cli(

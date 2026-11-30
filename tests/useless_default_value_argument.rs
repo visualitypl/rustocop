@@ -139,7 +139,11 @@ fn defaults_selectors_department_precedence_and_strict_toml() {
         ),
         ("exclude = ['lib/a.rb']\n".into(), vec!["--only", COP], 0),
     ] {
-        fs::write(d.path().join("rustocop.toml"), conf).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(conf),
+        )
+        .unwrap();
         args.push("lib/a.rb");
         assert_eq!(count(&unchanged(d.path(), SOURCE, &args, None)), n);
     }
@@ -154,7 +158,7 @@ fn defaults_selectors_department_precedence_and_strict_toml() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -174,7 +178,11 @@ fn file_stdin_path_provenance_exclusions_and_stdin_fix_rejection() {
         format!("[cops.\"{COP}\"]\nexclude = ['lib/a.rb']\n"),
     ] {
         let n = usize::from(conf.is_empty());
-        fs::write(d.path().join("rustocop.toml"), conf).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(conf),
+        )
+        .unwrap();
         assert_eq!(
             count(&unchanged(
                 d.path(),
@@ -218,7 +226,11 @@ fn file_stdin_path_provenance_exclusions_and_stdin_fix_rejection() {
             .code(),
         Some(2)
     );
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for (path, n) in [
         ("Gemfile", 1),
         ("lib/a.jb", 1),
@@ -295,7 +307,7 @@ fn both_directive_prefixes_multiline_default_range_next_push_and_selector_bounds
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
         )
         .unwrap();
         let text = format!("# {prefix}:enable {COP}\n{source}");
@@ -321,7 +333,11 @@ fn both_directive_prefixes_multiline_default_range_next_push_and_selector_bounds
             )),
             0
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

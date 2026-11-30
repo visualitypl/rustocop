@@ -160,7 +160,7 @@ fn real_metadata_and_only_landed_department_identity() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         check(&cli(d.path(), &["--stdin", "gems.rb"], Some(b"")), 2, 0);
@@ -194,7 +194,11 @@ fn default_department_only_except_and_config_relative_exclusions() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = flags;
         args.push("gems.rb");
         let out = cli(&d.path().join("nested"), &args, None);
@@ -243,7 +247,7 @@ fn ruby_directives_anchor_line_one_and_redundant_disable_composes() {
         assert!(!String::from_utf8_lossy(&out.stdout).contains("Redundant"));
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled=false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled=false\n")),
         )
         .unwrap();
         let source = format!("# {prefix}:enable {COP}\n");
@@ -252,7 +256,11 @@ fn ruby_directives_anchor_line_one_and_redundant_disable_composes() {
             0,
             0,
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 
@@ -430,7 +438,11 @@ fn directory_discovery_ignores_hidden_vendor_and_config_excluded_inputs() {
         fs::write(path, "puts 1\n").unwrap();
     }
     fs::write(d.path().join(".gitignore"), "ignored/\n").unwrap();
-    fs::write(d.path().join("rustocop.toml"), "exclude=['excluded/**']\n").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config("exclude=['excluded/**']\n"),
+    )
+    .unwrap();
     let out = cli(d.path(), &["--only", "Bundler", "."], None);
     check(&out, 1, 3);
     let text = String::from_utf8_lossy(&out.stdout);

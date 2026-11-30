@@ -30,7 +30,7 @@ allowed_patterns = ['^\s*#', '\A +(it|describe) ']
 max = 25
 
 [cops."Style/StringLiterals"]
-enforced_style = "single_quotes"
+enforced_style = "double_quotes"
 ```
 
 Validation is strict: unknown keys, unknown cops or departments, invalid globs
@@ -64,8 +64,7 @@ A whole number of at least 1, the `Max` of the same cop in RuboCop.
 `Layout/LineLength` accepts it, and so do nine Metrics cops: `AbcSize`,
 `BlockLength`, `BlockNesting`, `ClassLength`, `CyclomaticComplexity`,
 `MethodLength`, `ModuleLength`, `ParameterLists` and `PerceivedComplexity`.
-The Metrics cops are off by default, so a `max` for one of them also switches
-it on, unless its table says `enabled = false`. `Metrics/ParameterLists` also
+`Metrics/ParameterLists` also
 takes `max_optional_parameters` (3, 0 or more) and `count_keyword_args`
 (`true`; `false` leaves named keywords out of the count). Every other
 parameter of these cops is fixed at RuboCop's default.
@@ -219,8 +218,8 @@ The `EnforcedStyle` of the same cop in RuboCop.
   `"use_builtin_english_names"` (Perl names, except `$LOAD_PATH`,
   `$LOADED_FEATURES` and `$PROGRAM_NAME`). With `require_english` (`true`, the
   default), the correction to English names also adds `require 'English'`.
-- `Style/StringLiterals`: `"double_quotes"` (the default) or
-  `"single_quotes"`. `Style/EmptyLiteral`, `Style/EmptyHeredoc` and
+- `Style/StringLiterals`: `"single_quotes"` (the default) or
+  `"double_quotes"`. `Style/EmptyLiteral`, `Style/EmptyHeredoc` and
   `Style/RedundantRegexpArgument` write a string in the quotes of this style,
   and in single quotes when this cop is disabled, as in RuboCop.
 - `Style/StringLiteralsInInterpolation`: the same two values, for the strings
@@ -636,16 +635,11 @@ As in RuboCop, a department only narrows: `enabled = false` on a department
 turns its cops off, but `enabled = true` turns on none of the cops that
 RuboCop has off by default, and a department in `--only` selects those of its
 cops that are on. Such a cop runs only through its own name: its own
-`enabled = true`, or the cop named in `--only`. The cops that only rustocop
-has off (the Metrics cops, `Style/Documentation` and
-`Style/FrozenStringLiteralComment`) do run when their department is selected,
-as they do in RuboCop. Unknown selectors are errors with a did-you-mean
-suggestion where possible.
+`enabled = true`, or the cop named in `--only`. Unknown selectors are errors
+with a did-you-mean suggestion where possible.
 
-The opt-in cops are listed in the
-[migration guide](migrating-from-rubocop.md#opt-in-cops). While one of them is
-off, a `# rubocop:disable` comment for it is not reported as unnecessary,
-because RuboCop may still need the comment.
+The opt-in cops, those that RuboCop leaves off by default, are listed in the
+[migration guide](migrating-from-rubocop.md#opt-in-cops).
 
 Cops with a fixed path policy (for example `Style/FrozenStringLiteralComment`
 skipping `*.arb` files) keep it even under `--only`, and the policy applies to
@@ -654,15 +648,14 @@ skipping `*.arb` files) keep it even under `--only`, and the policy applies to
 ### New cops
 
 ```toml
-new_cops = "disable"
+new_cops = "enable"
 ```
 
 `new_cops` is RuboCop's `AllCops: NewCops`, for the 163 cops that RuboCop
-1.92 has `pending`, new cops that it runs only when a config asks for them.
-rustocop runs them unless the config says otherwise:
+1.92 has `pending`, new cops that it runs only when a config asks for them:
 
-- `"enable"`, or no `new_cops`: they run like any other cop.
-- `"disable"` or `"pending"`: as in RuboCop, a pending cop runs only when its
+- `"enable"`: they run like any other cop.
+- `"disable"`, `"pending"` or no `new_cops`: as in RuboCop, a pending cop runs only when its
   own table says `enabled = true` or `--only` names it. Its department's
   `enabled = true` and a department in `--only` do not enable it, and a
   `# rubocop:disable` comment for it is never reported as unnecessary.

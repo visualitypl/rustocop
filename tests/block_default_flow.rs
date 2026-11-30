@@ -262,7 +262,11 @@ fn flow_defaults_selectors_strict_config_directives_stdin_and_observers() {
                 "[cops.\"Lint/Syntax\"]\nenabled = false\n",
                 "[cops.\"Lint/Syntax\"]\nexclude = ['*.rb']\n",
             ] {
-                fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+                fs::write(
+                    dir.path().join("rustocop.toml"),
+                    crate::support::cli::with_test_config(config),
+                )
+                .unwrap();
                 for select in [
                     vec![],
                     vec!["--only", "Lint/Syntax"],
@@ -303,7 +307,9 @@ fn flow_defaults_selectors_strict_config_directives_stdin_and_observers() {
             ] {
                 fs::write(
                     dir.path().join("rustocop.toml"),
-                    format!("[cops.\"Lint/Syntax\"]\n{setting}\n"),
+                    crate::support::cli::with_test_config(format!(
+                        "[cops.\"Lint/Syntax\"]\n{setting}\n"
+                    )),
                 )
                 .unwrap();
                 let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))

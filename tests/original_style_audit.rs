@@ -106,7 +106,7 @@ fn original_names_keep_their_defaults_and_exactly_seven_safe_capabilities() {
             .collect();
         assert_eq!(matches.len(), 1, "{}", case.cop);
         let frozen = case.cop == "Style/FrozenStringLiteralComment";
-        assert_eq!(matches[0].default_enabled(), !frozen, "{}", case.cop);
+        assert!(matches[0].default_enabled(), "{}", case.cop);
         assert_eq!(matches[0].safe_fixes(), !frozen, "{}", case.cop);
     }
 }
@@ -117,7 +117,11 @@ fn every_original_has_selective_cli_positions_and_config_precedence() {
     let path = dir.path().join("lib/a.rb");
     for case in CASES {
         fs::write(&path, case.before).unwrap();
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let default = lint(dir.path(), &["lib/a.rb"]);
         assert_eq!(
             String::from_utf8_lossy(&default.stdout).contains(&format!("({})", case.cop)),
@@ -128,7 +132,11 @@ fn every_original_has_selective_cli_positions_and_config_precedence() {
             format!("[cops.\"{}\"]\nenabled = false\n", case.cop),
             "[cops.Style]\nenabled = false\n".to_owned(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             // Other registered cops may also report the canonical snippet.
             // Assert this cop's absence, not that the whole file is clean.
             let disabled = lint(dir.path(), &["lib/a.rb"]);
@@ -158,10 +166,10 @@ fn every_original_has_selective_cli_positions_and_config_precedence() {
         // Per-cop opt-in overrides a disabled department, including frozen comments.
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!(
+            crate::support::cli::with_test_config(format!(
                 "[cops.Style]\nenabled = false\n[cops.\"{}\"]\nenabled = true\n",
                 case.cop
-            ),
+            )),
         )
         .unwrap();
         let output = cli(dir.path(), &["lib/a.rb"], 1);
@@ -243,10 +251,10 @@ fn every_original_obeys_additive_config_relative_exclusions_before_fixing() {
         for (global, per_cop) in [("lib/a.rb", "other.rb"), ("other.rb", "lib/a.rb")] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!(
+                crate::support::cli::with_test_config(format!(
                     "exclude = [\"{global}\"]\n[cops.\"{}\"]\nexclude = [\"{per_cop}\"]\n",
                     case.cop
-                ),
+                )),
             )
             .unwrap();
             cli(

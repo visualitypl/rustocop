@@ -143,7 +143,11 @@ fn real_selection_config_precedence_and_source_force_scopes_cannot_bypass_versio
             format!("[cops.\"{name}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), &settings).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(&settings),
+            )
+            .unwrap();
             let registry = Registry::new();
             let config = ResolvedConfig::resolve(
                 toml::from_str(&settings).unwrap(),
@@ -173,7 +177,7 @@ fn real_selection_config_precedence_and_source_force_scopes_cannot_bypass_versio
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{name}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\nenabled = false\n")),
         )
         .unwrap();
         for prefix in ["rubocop", "rustocop"] {
@@ -267,7 +271,11 @@ fn no_write_byte_controls_parser_failures_strict_keys_stdin_and_supplied_paths()
         format!("[cops.\"{IT}\"]\nInclude = ['**']\n"),
         format!("[cops.\"{ELSE}\"]\nmax = 1\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), setting).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(setting),
+        )
+        .unwrap();
         cli(dir.path(), &["--only", BOTH, "lib/a.rb"], None, 2);
     }
 }

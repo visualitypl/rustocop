@@ -43,14 +43,20 @@ fn default_selectors_config_excludes_directives_and_no_write() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), source, &["--fix", "a.rb"], 0);
         cli(d.path(), &["--only", COP, "--fix", "a.rb"], 0);
         assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), after);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     fs::write(d.path().join("a.rb"), source).unwrap();
@@ -60,16 +66,26 @@ fn default_selectors_config_excludes_directives_and_no_write() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), source, &["--only", COP, "--fix", "a.rb"], 0);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nEnforcedStyle=\"other\"\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{COP}\"]\nEnforcedStyle=\"other\"\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), source, &["--fix", "a.rb"], 2);
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for target in [COP, "Style", "all"] {
             for s in [

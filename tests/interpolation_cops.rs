@@ -91,7 +91,11 @@ fn selectors_config_force_enabling_and_one_pass_corrections() {
             "[cops.Style]\nenabled = false\n".to_string(),
             format!("[cops.\"{name}\"]\nenabled = false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(d.path().join("a.rb"), source).unwrap();
             cli(
                 d.path(),
@@ -106,7 +110,7 @@ fn selectors_config_force_enabling_and_one_pass_corrections() {
             );
             assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), after);
         }
-        fs::write(d.path().join("rustocop.toml"),format!("[cops.Style]\nenabled = false\n[cops.Lint]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n")).unwrap();
+        fs::write(d.path().join("rustocop.toml"),crate::support::cli::with_test_config(format!("[cops.Style]\nenabled = false\n[cops.Lint]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"))).unwrap();
         fs::write(d.path().join("a.rb"), source).unwrap();
         cli(d.path(), &["--fix", "a.rb"], i32::from(name == R));
         assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), after);
@@ -131,10 +135,18 @@ fn directives_excludes_clean_error_and_unsafe_files_preserve_bytes_and_mtime() {
             "exclude = [\"a.rb\"]\n".to_string(),
             format!("[cops.\"{name}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), name, source.as_bytes(), 0);
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         unchanged(d.path(), name, b"p 'clean'\n", 0);
         unchanged(d.path(), name, b"p \"unterminated\n", 2);
     }
@@ -257,11 +269,17 @@ fn strict_options_and_stdin_remain_detection_only_and_read_only() {
         assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{name}\"]\nEnforcedStyle = \"other\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{name}\"]\nEnforcedStyle = \"other\"\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), name, source.as_bytes(), 2);
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

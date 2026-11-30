@@ -21,7 +21,11 @@ use std::{
 fn project(config: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(config),
+    )
+    .unwrap();
     dir
 }
 
@@ -112,7 +116,7 @@ const DEPARTMENTS: [(&str, &str, &str, u32, bool); 10] = [
         "x.rb",
         "def m(a, b, c, d, e, f)\nend\n",
         1,
-        false,
+        true,
     ),
     (
         "Migration/DepartmentName",
@@ -141,12 +145,8 @@ fn each_department_honors_defaults_selection_strict_toml_and_directives() {
         let out = cli(dir.path(), &[file]);
         assert_eq!(reports(&out, cop, line), default_on, "{cop}: {out:?}");
         // `--only` with the cop runs it; with the department, the cops that
-        // are on, as in RuboCop (the Metrics cops, which only rustocop has
-        // off, included). `--except` wins.
-        for (only, expected) in [
-            (cop, true),
-            (department, default_on || department == "Metrics"),
-        ] {
+        // are on, as in RuboCop. `--except` wins.
+        for (only, expected) in [(cop, true), (department, default_on)] {
             let out = cli(dir.path(), &["--only", only, file]);
             assert_eq!(
                 reports(&out, cop, line),
@@ -166,19 +166,27 @@ fn each_department_honors_defaults_selection_strict_toml_and_directives() {
             (format!("[cops.\"{cop}\"]\nenabled = false\n"), false),
             (format!("[cops.\"{department}\"]\nenabled = false\n"), false),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), &config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(&config),
+            )
+            .unwrap();
             let out = cli(dir.path(), &[file]);
             assert_eq!(reports(&out, cop, line), expected, "{cop}: {config}");
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nstyle = \"x\"\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nstyle = \"x\"\n")),
         )
         .unwrap();
         let out = cli(dir.path(), &["--fix", file]);
         assert_eq!(out.status.code(), Some(2), "{cop}: {out:?}");
         assert!(findings(&out).is_empty(), "{cop}: {out:?}");
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         // Both directive prefixes suppress the cop for the file (Migration's
         // own directive is the finding, so it is checked by `--except`).
         if cop != "Migration/DepartmentName" {

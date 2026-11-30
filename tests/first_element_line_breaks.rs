@@ -141,7 +141,11 @@ fn metadata_defaults_selectors_and_strict_toml() {
             (format!("[cops.\"{cop}\"]\nenabled = false\n"), vec![], 0),
             ("[cops.Layout]\nenabled = false\n".into(), vec![], 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let out = unchanged(dir.path(), before.as_bytes(), &selectors, None);
             assert_eq!(count(&out, cop), n, "{cop} {selectors:?} {out:?}");
             if n == 1 {
@@ -162,7 +166,7 @@ fn metadata_defaults_selectors_and_strict_toml() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -317,9 +321,11 @@ fn layout_and_default_selections_converge_without_oscillation() {
     // Enabled in the configuration, with the whole default selection.
     fs::write(
         dir.path().join("rustocop.toml"),
-        [ARRAY, HASH, ARGUMENT, PARAMETER]
-            .map(|cop| format!("[cops.\"{cop}\"]\nenabled = true\n"))
-            .concat(),
+        crate::support::cli::with_test_config(
+            [ARRAY, HASH, ARGUMENT, PARAMETER]
+                .map(|cop| format!("[cops.\"{cop}\"]\nenabled = true\n"))
+                .concat(),
+        ),
     )
     .unwrap();
     for (source, result) in [

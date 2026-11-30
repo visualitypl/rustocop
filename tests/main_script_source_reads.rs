@@ -74,7 +74,11 @@ fn proven_harmless_dispatch_and_forwarding_keep_canonical_runtime_fixes() {
     }
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let path = dir.path().join("case.rb");
     for &(cop, prefix, fixed) in CASES.iter().filter(|c| {
         matches!(

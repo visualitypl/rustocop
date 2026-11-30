@@ -76,7 +76,11 @@ fn defaults_selectors_config_and_no_fix_preserve_bytes() {
             0,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(dir.path(), &args, SOURCE.as_bytes(), status, count);
     }
 }
@@ -87,7 +91,11 @@ fn excludes_and_both_directive_prefixes_suppress_reports_and_edits() {
         format!("[cops.\"{COP}\"]\nexclude = ['a.rb']\n"),
         "exclude = ['a.rb']\n".into(),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             &["--only", COP, "--fix", "a.rb"],
@@ -96,7 +104,11 @@ fn excludes_and_both_directive_prefixes_suppress_reports_and_edits() {
             0,
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rustocop", "rubocop"] {
         for source in [
             format!("# {prefix}:disable {COP}\n{SOURCE}"),
@@ -161,7 +173,11 @@ fn line_length_dependency_is_configured_not_selected() {
         ),
         ("", 1),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             &["--only", COP, "a.rb"],

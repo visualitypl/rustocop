@@ -77,7 +77,11 @@ fn defaults_selectors_toml_precedence_paths_and_stdin() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(d.path().join("lib/a.rb"), ORDINARY).unwrap();
         let mut args = select.clone();
         args.push("lib/a.rb");
@@ -111,12 +115,16 @@ fn defaults_selectors_toml_precedence_paths_and_stdin() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(d.path(), SAFE, &["--only", COP, "--fix", "lib/a.rb"], 2);
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["Gemfile", "lib/.hidden.rb", "lib/a.jb", "lib/a_spec.rb"] {
         fs::write(d.path().join(path), ORDINARY).unwrap();
         assert_eq!(count(&run(d.path(), &["--only", COP, path])), 1);
@@ -134,7 +142,7 @@ fn both_directive_prefixes_multiline_next_push_and_no_selection_escape() {
     for prefix in ["rubocop", "rustocop"] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
         )
         .unwrap();
         for directive in [
@@ -158,7 +166,11 @@ fn both_directive_prefixes_multiline_next_push_and_no_selection_escape() {
                 0,
             );
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for source in [
             format!(
                 "# {prefix}:disable {COP}\n{}",

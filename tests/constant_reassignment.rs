@@ -142,7 +142,11 @@ fn metadata_and_selectors_config_paths_strict_toml() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = select;
         args.push("lib/a.rb");
         assert_eq!(count(&unchanged(dir.path(), SOURCE, &args, None)), expected);
@@ -157,7 +161,7 @@ fn metadata_and_selectors_config_paths_strict_toml() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -171,7 +175,11 @@ fn metadata_and_selectors_config_paths_strict_toml() {
         "exclude = ['lib/a.rb']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/a.rb']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             SOURCE,
@@ -185,7 +193,11 @@ fn metadata_and_selectors_config_paths_strict_toml() {
             Some(0)
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in [
         "lib/source.arb",
         "lib/source.jb",
@@ -241,7 +253,7 @@ fn both_directive_prefixes_all_scopes_preserve_ordered_definition_facts() {
         );
         fs::write(
             dir.path().join("rustocop.toml"),
-            "[cops.Lint]\nenabled = false\n",
+            crate::support::cli::with_test_config("[cops.Lint]\nenabled = false\n"),
         )
         .unwrap();
         let source = format!("X = 1\n# {prefix}:enable-next {COP}\nX = 2\nX = 3\n");
@@ -254,7 +266,11 @@ fn both_directive_prefixes_all_scopes_preserve_ordered_definition_facts() {
             )),
             1
         );
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -268,7 +284,11 @@ fn stdin_provenance_no_fix_and_no_index() {
         ("exclude = ['lib/a.rb']\n".into(), 0),
         (format!("[cops.\"{COP}\"]\nexclude = ['lib/a.rb']\n"), 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])

@@ -106,7 +106,11 @@ fn default_on_selectors_config_and_plain_lint_preserve_bytes() {
                 1,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("a.rb");
             unchanged(d.path(), cop, source.as_bytes(), &args, count);

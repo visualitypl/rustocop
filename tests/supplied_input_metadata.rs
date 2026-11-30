@@ -76,7 +76,11 @@ fn supplied_file_stdin_config_and_selection_remain_existing_policy_only() {
         ("[cops.\"Lint/Debugger\"]\nenabled = false\n", 0),
         ("[cops.\"Lint/Debugger\"]\nexclude = [\"script.rb\"]\n", 0),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         assert_eq!(
             count(&cli(d.path(), &["script.rb"], None), "Lint/Debugger"),
             expected
@@ -90,7 +94,11 @@ fn supplied_file_stdin_config_and_selection_remain_existing_policy_only() {
         );
         unchanged(&path, &before, source);
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     assert_eq!(
         cli(
             d.path(),
@@ -109,7 +117,7 @@ fn supplied_file_stdin_config_and_selection_remain_existing_policy_only() {
     );
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Lint/Debugger\"]\npermission = true\n",
+        crate::support::cli::with_test_config("[cops.\"Lint/Debugger\"]\npermission = true\n"),
     )
     .unwrap();
     assert_eq!(cli(d.path(), &["script.rb"], None).status.code(), Some(2));

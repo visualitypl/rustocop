@@ -47,7 +47,11 @@ fn defaults_selectors_config_and_no_write_contract() {
         assert_eq!(registered.len(), 1);
         assert!(registered[0].default_enabled());
         assert!(registered[0].safe_fixes());
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         fs::write(&path, before).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let out = cli(dir.path(), &["lib/a.rb"], 1);
@@ -64,7 +68,11 @@ fn defaults_selectors_config_and_no_write_contract() {
             "[cops.Style]\nenabled = false\n[cops.\"Layout/DefEndAlignment\"]\nenabled = false\n"
                 .into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             cli(dir.path(), &["--fix", "lib/a.rb"], 0);
             cli(dir.path(), &["--only", cop, "lib/a.rb"], 1);
             cli(
@@ -75,7 +83,7 @@ fn defaults_selectors_config_and_no_write_contract() {
             assert_eq!(fs::read_to_string(&path).unwrap(), before);
             assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
         }
-        fs::write(dir.path().join("rustocop.toml"), format!("[cops.Style]\nenabled = false\n[cops.Layout]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n")).unwrap();
+        fs::write(dir.path().join("rustocop.toml"), crate::support::cli::with_test_config(format!("[cops.Style]\nenabled = false\n[cops.Layout]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"))).unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 0);
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
@@ -92,7 +100,11 @@ fn exclusions_directives_and_cross_highlight_atomicity() {
             "exclude = [\"lib/**\"]\n".to_owned(),
             format!("[cops.\"{cop}\"]\nexclude = [\"lib/**\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, before).unwrap();
             cli(
                 &dir.path().join("lib"),
@@ -101,7 +113,11 @@ fn exclusions_directives_and_cross_highlight_atomicity() {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), before);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rubocop", "rustocop"] {
             for target in [cop, "Style", "all"] {
                 for directive in ["disable", "disable-next"] {
@@ -602,7 +618,7 @@ fn trailing_method_body_default_style_layout_composition_preserves_runtime_and_s
     let path = dir.path().join("lib/a.rb");
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.\"Style/Documentation\"]\nenabled = false\n",
+        crate::support::cli::with_test_config("[cops.\"Style/Documentation\"]\nenabled = false\n"),
     )
     .unwrap();
     let source = "class C\n def foo; return ({ :key => 'x' })\n end\n def bar = [\n  2]\nend\n";

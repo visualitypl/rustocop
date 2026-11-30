@@ -148,7 +148,11 @@ fn opt_in_metadata_selectors_and_strict_toml() {
             ),
             (format!("{ENABLE}exclude = [\"example.rb\"]\n"), vec![], 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let out = unchanged(dir.path(), before.as_bytes(), &selectors, None);
             assert_eq!(count(&out, COP), n, "{selectors:?} {out:?}");
             if n == 1 {
@@ -164,7 +168,7 @@ fn opt_in_metadata_selectors_and_strict_toml() {
     for key in ["InspectBlocks = true", "InspectBlocks = false", "max = 80"] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -210,7 +214,11 @@ fn configured_line_length_and_single_line_block_chain_decide_detection() {
         ),
         ("[cops.Layout]\nenabled = true\n", 1, 1),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for selectors in [
             vec!["--only", COP],
             vec![
@@ -370,7 +378,11 @@ fn corrections_keep_values_warnings_and_where_unfolded_tokens_ast_and_comments()
 #[test]
 fn layout_and_default_selections_converge_without_oscillation() {
     let dir = project();
-    fs::write(dir.path().join("rustocop.toml"), ENABLE).unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(ENABLE),
+    )
+    .unwrap();
     for (selection, source, result) in [
         (
             vec!["--only", "Layout"],

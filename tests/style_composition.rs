@@ -34,7 +34,11 @@ fn closed_regexp_match_predicates_still_correct_and_preserve_runtime() {
     ] {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir(d.path().join(".git")).unwrap();
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let path = d.path().join("x.rb");
         fs::write(&path, before).unwrap();
         let observations: Vec<_> = rubies.iter().map(|r| observe(r, &path)).collect();

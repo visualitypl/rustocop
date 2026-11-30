@@ -276,9 +276,9 @@ pub struct Companions {
     /// Layout/SpaceInsideParens: SpaceAroundBlockParameters leaves the inside
     /// of a lambda's parameter parentheses to it.
     pub space_inside_parens: bool,
-    /// Style/StringLiterals is disabled or prefers single quotes, for the cops
-    /// that write a string literal (RuboCop's `StringLiteralsHelp`).
-    pub single_quotes: bool,
+    /// Style/StringLiterals is enabled and prefers double quotes, for the
+    /// cops that write a string literal (RuboCop's `enforce_double_quotes?`).
+    pub double_quotes: bool,
     /// Layout/EndAlignment's `enforced_style_align_with`, enabled or not,
     /// which ElseAlignment, IndentationWidth and ConditionalAssignment read.
     pub end_align_with: layout::EndAlignWith,
@@ -1150,16 +1150,10 @@ pub(crate) fn select_active_for_version<'r>(
 
 /// Configuration state only: independent of runtime applicability and CLI selection.
 /// Directive pairing needs this fact even for version-inactive registered cops.
-pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool {
-    configured(cop, config, false)
-}
-
 /// The cop's own setting, else its default. A department only disables
 /// (RuboCop's `enable_cop?`): its `enabled = true` switches on none of the
-/// cops that RuboCop has off by default. rustocop's own opt-ins, which
-/// RuboCop runs, follow a department's `enabled = true`, and also
-/// `department_selected` (the department in `--only`).
-fn configured(cop: &dyn Cop, config: &ResolvedConfig, department_selected: bool) -> bool {
+/// cops that RuboCop has off by default.
+pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool {
     let name = cop.name();
     if pending_held_back(name, config) {
         return false;
@@ -1173,11 +1167,7 @@ fn configured(cop: &dyn Cop, config: &ResolvedConfig, department_selected: bool)
         .get(name)
         .and_then(|settings| settings.enabled)
         .or_else(|| (department == Some(false)).then_some(false))
-        .unwrap_or_else(|| {
-            cop.default_enabled()
-                || ((department_selected || department == Some(true))
-                    && policy::rustocop_opt_in(name))
-        })
+        .unwrap_or_else(|| cop.default_enabled())
 }
 
 /// RuboCop's `enabled_pending_cop?` without `NewCops: enable`: a cop RuboCop
@@ -1213,7 +1203,7 @@ fn select_active_at_version<'r>(
                 // selects its cops that the configuration enables.
                 enabled = only.iter().any(|entry| entry == name)
                     || (only.iter().any(|entry| entry == department)
-                        && configured(cop.as_ref(), config, true));
+                        && configured_enabled(cop.as_ref(), config));
             }
             if matches_selection(except, name, department) {
                 enabled = false;
@@ -1953,13 +1943,11 @@ mod tests {
         }
         let config = ResolvedConfig::default();
         let active = select_active(&registry, &config, &["Style".into()], &[]);
-        // A department in `--only` selects its cops that are on, and the two
-        // that only rustocop has off; the opt-in ones need their own names.
+        // A department in `--only` selects its cops that are on; the opt-in
+        // ones need their own names.
         let on = style
             .iter()
-            .filter(|name| {
-                registry.cop(name).unwrap().default_enabled() || policy::rustocop_opt_in(name)
-            })
+            .filter(|name| registry.cop(name).unwrap().default_enabled())
             .count();
         assert_eq!(
             active.len(),
@@ -2129,7 +2117,7 @@ mod tests {
     }
 
     #[test]
-    fn frozen_string_literal_comment_is_off_unless_enabled() {
+    fn frozen_string_literal_comment_is_on_unless_disabled() {
         let registry = Registry::new();
         let names = |config: &ResolvedConfig| -> Vec<&'static str> {
             select_active(&registry, config, &[], &[])
@@ -2139,7 +2127,7 @@ mod tests {
                 .collect()
         };
         let defaults = names(&ResolvedConfig::default());
-        assert_eq!(defaults.len(), 263, "{defaults:?}");
+        assert_eq!(defaults.len(), 265, "{defaults:?}");
         assert!(defaults.contains(&"Style/SafeNavigation"));
         assert!(defaults.contains(&"Style/SafeNavigationChainLength"));
         assert!(defaults.contains(&"Style/SingleArgumentDig"));
@@ -2363,13 +2351,14 @@ mod tests {
         for name in ["Style/FileNull", "Style/FileOpen", "Style/FileRead"] {
             assert!(defaults.contains(&name));
         }
-        assert!(!defaults.contains(&"Style/FrozenStringLiteralComment"));
+        assert!(defaults.contains(&"Style/FrozenStringLiteralComment"));
+        assert!(defaults.contains(&"Style/Documentation"));
 
         let raw: crate::config::RawConfig =
-            toml::from_str("[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = true\n")
+            toml::from_str("[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = false\n")
                 .unwrap();
         let config = ResolvedConfig::resolve(raw, None, &registry).unwrap();
-        assert!(names(&config).contains(&"Style/FrozenStringLiteralComment"));
+        assert!(!names(&config).contains(&"Style/FrozenStringLiteralComment"));
 
         let raw: crate::config::RawConfig =
             toml::from_str("[cops.\"Style\"]\nenabled = true\n").unwrap();

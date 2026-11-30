@@ -36,7 +36,11 @@ fn defaults_selectors_config_excludes_and_fixed_version() {
     let r = rustocop::cops::Registry::new();
     let d = project();
     for (cop, s) in CASES {
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let c = r.cops().iter().find(|c| c.name() == cop).unwrap();
         assert!(c.default_enabled());
         assert_eq!(c.safe_fixes(), cop == COP);
@@ -61,7 +65,11 @@ fn defaults_selectors_config_excludes_and_fixed_version() {
             "[cops.Style]\nenabled=false\n".into(),
             format!("[cops.\"{cop}\"]\nenabled=false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), &config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(&config),
+            )
+            .unwrap();
             // NumericPredicate independently reports the zero comparison when
             // EvenOdd alone is disabled; neither rule rewrites unknown x.
             let numeric_remains = cop == COP && !config.contains("[cops.Style]");
@@ -78,7 +86,9 @@ fn defaults_selectors_config_excludes_and_fixed_version() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), s.as_bytes(), &["a.rb"], 1);
@@ -86,7 +96,11 @@ fn defaults_selectors_config_excludes_and_fixed_version() {
             "exclude=[\"a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude=[\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), s.as_bytes(), &["--only", cop, "--fix", "a.rb"], 0);
         }
         for key in [
@@ -96,7 +110,7 @@ fn defaults_selectors_config_excludes_and_fixed_version() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(d.path(), s.as_bytes(), &["--fix", "a.rb"], 2);

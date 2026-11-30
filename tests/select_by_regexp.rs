@@ -73,13 +73,19 @@ fn default_on_unsafe_correction_policy_and_selectors() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 0);
         unchanged(d.path(), SOURCE.as_bytes(), &["--only", COP, "a.rb"], 1);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), SOURCE.as_bytes(), &["a.rb"], 1);
@@ -91,7 +97,11 @@ fn excludes_and_unsupported_configuration_are_not_ignored() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SOURCE.as_bytes(),
@@ -106,7 +116,7 @@ fn excludes_and_unsupported_configuration_are_not_ignored() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{knob}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{knob}\n")),
         )
         .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 2);

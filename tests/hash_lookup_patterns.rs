@@ -86,7 +86,11 @@ fn selectors_config_excludes_and_no_new_knobs() {
             format!("[cops.\"{name}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), s.as_bytes(), &["--fix", "a.rb"], 0);
             unchanged(
                 d.path(),
@@ -97,7 +101,9 @@ fn selectors_config_excludes_and_no_new_knobs() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), s.as_bytes(), &["--fix", "a.rb"], 1);
@@ -105,7 +111,11 @@ fn selectors_config_excludes_and_no_new_knobs() {
             "exclude = [\"a.rb\"]\n".into(),
             format!("[cops.\"{name}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 s.as_bytes(),
@@ -121,7 +131,7 @@ fn selectors_config_excludes_and_no_new_knobs() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{name}\"]\n{setting}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{name}\"]\n{setting}\n")),
             )
             .unwrap();
             unchanged(d.path(), s.as_bytes(), &["--fix", "a.rb"], 2);
@@ -225,7 +235,11 @@ fn env_dependency_is_configured_not_selected_or_directive_suppressed() {
         ),
         ("[cops.\"Style/FetchEnvVar\"]\nexclude = [\"a.rb\"]\n", 0),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for source in [
             "ENV.fetch(key)\n",
             "::ENV.fetch(key)\n",
@@ -313,11 +327,11 @@ fn every_applicable_pinned_unsafe_correction_call_is_a_byte_and_mtime_hold() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            if env_disabled {
+            crate::support::cli::with_test_config(if env_disabled {
                 "[cops.\"Style/FetchEnvVar\"]\nenabled = false\n"
             } else {
                 ""
-            },
+            }),
         )
         .unwrap();
         unchanged(

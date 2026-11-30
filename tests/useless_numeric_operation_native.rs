@@ -61,7 +61,11 @@ fn authored_inactive_identities_preserve_values_binding_warnings_trace_vm_and_he
     };
     let d = tempfile::tempdir().unwrap();
     fs::create_dir(d.path().join(".git")).unwrap();
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for (op, n) in [("+", 0), ("-", 0), ("*", 1), ("/", 1), ("**", 1)] {
         // Authored witnesses, not fixture/spec strings. Dispatch is unreachable.
         let a = format!("if false\n  alpha {op} {n}\nend\n");

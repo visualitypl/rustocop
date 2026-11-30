@@ -45,7 +45,11 @@ fn default_selectors_config_excludes_and_detection_only_fix_are_real_cli_behavio
         "[cops.Style]\nenabled = false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 0);
         assert!(!String::from_utf8_lossy(&out.stdout).contains(COP));
         unchanged(
@@ -57,7 +61,9 @@ fn default_selectors_config_excludes_and_detection_only_fix_are_real_cli_behavio
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     let out = unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 1);
@@ -66,7 +72,11 @@ fn default_selectors_config_excludes_and_detection_only_fix_are_real_cli_behavio
         "exclude = [\"*.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"*.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SOURCE.as_bytes(),
@@ -113,7 +123,7 @@ fn fixed_options_are_not_exposed_as_new_configuration() {
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 2);
@@ -157,7 +167,7 @@ fn both_directive_prefixes_and_all_targets_suppress_and_restore_findings() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenabled = false\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
     )
     .unwrap();
     let out = unchanged(

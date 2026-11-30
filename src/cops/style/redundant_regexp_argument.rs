@@ -7,8 +7,8 @@ use crate::{
 use ruby_prism::Node;
 #[derive(Default)]
 pub struct RedundantRegexpArgument {
-    /// The style of Style/StringLiterals is `single_quotes`.
-    single_quotes: bool,
+    /// Style/StringLiterals is enabled with `double_quotes`.
+    double_quotes: bool,
 }
 impl Cop for RedundantRegexpArgument {
     fn name(&self) -> &'static str {
@@ -16,7 +16,7 @@ impl Cop for RedundantRegexpArgument {
     }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
-            single_quotes: companions.single_quotes,
+            double_quotes: companions.double_quotes,
         }))
     }
     fn safe_fixes(&self) -> bool {
@@ -52,7 +52,7 @@ impl Cop for RedundantRegexpArgument {
         {
             return;
         }
-        let Some(prefer) = preferred(regexp.content_loc().as_slice(), self.single_quotes) else {
+        let Some(prefer) = preferred(regexp.content_loc().as_slice(), !self.double_quotes) else {
             return;
         };
         let loc = regexp.location();
@@ -168,16 +168,23 @@ mod tests {
     #[test]
     fn corrects_as_rubocop() {
         crate::cops::testing::assert_correction(
-            &super::RedundantRegexpArgument::default(),
+            &super::RedundantRegexpArgument {
+                double_quotes: true,
+            },
             "foo.split(/,/)\n",
             "foo.split(\",\")\n",
         );
     }
     fn offenses(s: &str) -> Vec<Offense> {
-        crate::pipeline::lint_str(s)
-            .into_iter()
-            .filter(|o| o.cop == "Style/RedundantRegexpArgument")
-            .collect()
+        crate::pipeline::lint_str_with(
+            &[&RedundantRegexpArgument {
+                double_quotes: true,
+            }],
+            s,
+        )
+        .into_iter()
+        .filter(|o| o.cop == "Style/RedundantRegexpArgument")
+        .collect()
     }
     #[test]
     fn pinned_methods_and_exact_diagnostics() {
@@ -236,14 +243,20 @@ mod tests {
             let tail = if method == "scan" { "" } else { ", \"x\"" };
             let s = format!("\"foo\".{method}(/f/{tail})");
             let after = format!("\"foo\".{method}(\"f\"{tail})");
-            assert_correction(&RedundantRegexpArgument::default(), &s, &after);
+            assert_correction(
+                &RedundantRegexpArgument {
+                    double_quotes: true,
+                },
+                &s,
+                &after,
+            );
         }
     }
     #[test]
     fn single_quotes_of_string_literals_are_followed_where_the_string_allows_both() {
         // RuboCop's examples for `Style/StringLiterals` with `single_quotes`.
         let cop = RedundantRegexpArgument {
-            single_quotes: true,
+            double_quotes: false,
         };
         for (source, prefer) in [
             ("'foo'.split(/f/)", "'f'"),

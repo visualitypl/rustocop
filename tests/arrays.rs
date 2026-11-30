@@ -80,7 +80,11 @@ fn cli_default_opt_in_only_except_config_and_no_writes() {
             "[cops.Style]\nenabled = false\n".to_string(),
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 0);
             unchanged(
                 d.path(),
@@ -91,7 +95,9 @@ fn cli_default_opt_in_only_except_config_and_no_writes() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 1);
@@ -101,7 +107,11 @@ fn cli_default_opt_in_only_except_config_and_no_writes() {
             &["--except", cop, "--fix", "a.rb"],
             0,
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -112,7 +122,11 @@ fn global_and_per_cop_excludes_strict_options_and_stdin() {
             "exclude = [\"a.rb\"]\n".to_string(),
             format!("[cops.\"{cop}\"]\nexclude = [\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -122,7 +136,9 @@ fn global_and_per_cop_excludes_strict_options_and_stdin() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nEnforcedStyle = \"other\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\nEnforcedStyle = \"other\"\n"
+            )),
         )
         .unwrap();
         unchanged(
@@ -131,7 +147,11 @@ fn global_and_per_cop_excludes_strict_options_and_stdin() {
             &["--only", cop, "--fix", "a.rb"],
             2,
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])

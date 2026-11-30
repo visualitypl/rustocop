@@ -39,7 +39,11 @@ fn defaults_selectors_config_and_no_write_contract() {
         assert!(registered[0].default_enabled());
         assert!(registered[0].safe_fixes());
         assert!(registered[0].path_policy().is_none());
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         fs::write(&path, before).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let out = cli(dir.path(), &["lib/a.rb"], 1);
@@ -51,7 +55,11 @@ fn defaults_selectors_config_and_no_write_contract() {
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             cli(dir.path(), &["--fix", "lib/a.rb"], 0);
             cli(dir.path(), &["--only", cop, "lib/a.rb"], 1);
             cli(
@@ -64,7 +72,9 @@ fn defaults_selectors_config_and_no_write_contract() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 0);
@@ -83,7 +93,11 @@ fn config_exclusions_and_directives_suppress_atomic_edits() {
             "exclude = [\"lib/**\"]\n".to_owned(),
             format!("[cops.\"{cop}\"]\nexclude = [\"lib/**\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, before).unwrap();
             cli(
                 &dir.path().join("lib"),
@@ -92,7 +106,11 @@ fn config_exclusions_and_directives_suppress_atomic_edits() {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), before);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rubocop", "rustocop"] {
             for target in [cop, "Style", "all"] {
                 for directive in ["disable", "disable-next"] {

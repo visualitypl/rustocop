@@ -78,7 +78,11 @@ fn defaults_gates_selectors_strict_toml_and_department_precedence() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("lib/a.rb");
         assert_eq!(count(&unchanged(dir.path(), HELD, &args, None)), n);
@@ -93,7 +97,7 @@ fn defaults_gates_selectors_strict_toml_and_department_precedence() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -107,7 +111,11 @@ fn defaults_gates_selectors_strict_toml_and_department_precedence() {
         "exclude = ['lib/**']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/**']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             SAFE,

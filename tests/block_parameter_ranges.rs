@@ -25,7 +25,7 @@ fn every_reference_case_is_detection_only_through_real_cli_lint_and_repeated_fix
     parallel_rows!(for row in rows() => {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join(".git")).unwrap();
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(dir.path().join("rustocop.toml"), crate::support::cli::TEST_CONFIG).unwrap();
         let path = dir.path().join("a.rb");
         let source = source(&row);
         fs::write(&path, &source).unwrap();

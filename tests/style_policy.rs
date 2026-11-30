@@ -71,7 +71,11 @@ fn existing_opt_in_is_default_off_and_only_or_per_cop_enabled() {
         "",
         "[cops.Style]\nenabled = false\n[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = true\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let args = if config.is_empty() {
             vec!["--only", "Style/FrozenStringLiteralComment", "lib/a.rb"]
         } else {
@@ -139,7 +143,9 @@ fn method_call_parentheses_config_enables_and_selectors_override() {
     let cop = "Style/MethodCallWithArgsParentheses";
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     let source = "def f\n  test 1\nend\n";
@@ -155,7 +161,7 @@ fn method_call_parentheses_config_enables_and_selectors_override() {
     assert_eq!(run.status.code(), Some(0), "{run:?}");
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{cop}\"]\nenabled = false\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled = false\n")),
     )
     .unwrap();
     let run = cli(
@@ -178,7 +184,11 @@ fn method_call_parentheses_excludes_apply_before_detection_and_fixing() {
         "exclude = [\"lib/a.rb\"]\n".to_string(),
         format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for args in [
             vec!["--only", cop, "a.rb"],
             vec!["--only", cop, "--fix", "a.rb"],
@@ -286,7 +296,11 @@ fn exclusions_are_config_relative_from_nested_cwd_for_files_and_stdin() {
         "exclude = [\"lib/a.rb\"]\n",
         "[cops.\"Style/FrozenStringLiteralComment\"]\nexclude = [\"lib/a.rb\"]\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let absolute = dir.path().join("lib/a.rb");
         for path in ["a.rb", "./a.rb", "../lib/a.rb", absolute.to_str().unwrap()] {
             for stdin in [None, Some("puts 1\n")] {
@@ -319,7 +333,11 @@ fn nested_path_exclusions_prevent_corrections_as_well_as_reports() {
         "exclude = [\"lib/a.rb\"]\n",
         "[cops.\"Style/StringLiterals\"]\nexclude = [\"lib/a.rb\"]\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for path in ["a.rb", "./a.rb", "../lib/a.rb"] {
             fs::write(dir.path().join("lib/a.rb"), original).unwrap();
             let run = cli(
@@ -366,7 +384,11 @@ fn endless_method_is_default_on_and_selectors_override_config() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.extend(["--stdin", "lib/a.rb"]);
         let run = cli(dir.path(), "", &args, Some(source));
@@ -391,7 +413,11 @@ fn endless_method_exclusions_are_config_relative_and_apply_with_fix() {
         "exclude = [\"lib/a.rb\"]\n".to_string(),
         format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for args in [
             vec!["--only", cop, "a.rb"],
             vec!["--only", cop, "--fix", "a.rb"],
@@ -473,7 +499,11 @@ fn arguments_forwarding_defaults_selectors_and_enabling_use_the_real_cli() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.extend(["--stdin", "lib/a.rb"]);
         let run = cli(dir.path(), "", &args, Some(source));
@@ -499,7 +529,11 @@ fn arguments_forwarding_respects_config_relative_exclusions_with_or_without_fix(
         "exclude = [\"lib/a.rb\"]\n".to_owned(),
         format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for args in [
             vec!["--only", cop, "a.rb"],
             vec!["--only", cop, "--fix", "a.rb"],
@@ -600,7 +634,11 @@ fn block_delimiters_defaults_selectors_and_config_use_the_real_cli() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.extend(["--stdin", "lib/a.rb"]);
         let run = cli(dir.path(), "", &args, Some(source));
@@ -635,7 +673,11 @@ fn block_delimiters_exclusions_apply_from_nested_cwd_with_or_without_fix() {
         "exclude = [\"lib/a.rb\"]\n".to_owned(),
         format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for args in [
             vec!["--only", cop, "a.rb"],
             vec!["--only", cop, "--fix", "a.rb"],
@@ -729,7 +771,11 @@ fn security_eval_defaults_selectors_config_and_metadata() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.extend(["--stdin", "lib/a.rb"]);
         let run = cli(dir.path(), "", &args, Some(source));
@@ -809,7 +855,11 @@ fn security_eval_exclusions_cover_nested_paths_stdin_and_fix() {
         "exclude = [\"lib/a.rb\"]\n".to_owned(),
         format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for args in [
             vec!["--only", cop, "a.rb"],
             vec!["--only", cop, "--fix", "a.rb"],
@@ -941,7 +991,7 @@ fn security_eval_directives_use_selector_only_ranges_and_cannot_bypass_except() 
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled = false\n")),
         )
         .unwrap();
         let source = format!("# {prefix}:enable {cop}\neval(code)\n");
@@ -957,7 +1007,11 @@ fn security_eval_directives_use_selector_only_ranges_and_cannot_bypass_except() 
             Some(&source),
         );
         assert_eq!(run.status.code(), Some(0), "{run:?}");
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 
@@ -1039,7 +1093,7 @@ fn ns04_directives_protect_the_entire_atomic_binding_and_stdin_never_writes() {
             }
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\nenabled=false\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled=false\n")),
             )
             .unwrap();
             let source = format!("# {prefix}:enable {cop}\n{statement}");
@@ -1055,7 +1109,11 @@ fn ns04_directives_protect_the_entire_atomic_binding_and_stdin_never_writes() {
             let run = cli(dir.path(), "", &["--only", cop, "--fix", "lib/a.rb"], None);
             assert_eq!(run.status.code(), Some(0), "{run:?}");
             assert_ne!(fs::read(&path).unwrap(), source.as_bytes());
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
         }
         let bytes = fs::read(&path).unwrap();
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
@@ -1233,7 +1291,11 @@ fn ns10_default_selectors_config_and_metadata_use_actual_stdin_filename() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.extend(["--stdin", "lib/badName.rb"]);
         let run = cli(dir.path(), "", &args, Some("print 1\n"));
@@ -1268,7 +1330,9 @@ fn ns10_default_selectors_config_and_metadata_use_actual_stdin_filename() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{FILE_NAME}\"]\n{key} = {value}\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{FILE_NAME}\"]\n{key} = {value}\n"
+            )),
         )
         .unwrap();
         rejecting_stdin(
@@ -1290,7 +1354,11 @@ fn ns10_excludes_and_pinned_root_rakefile_policy_are_config_relative() {
         "exclude = [\"lib/badName.rb\"]\n".to_owned(),
         format!("[cops.\"{FILE_NAME}\"]\nexclude = [\"lib/badName.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for args in [
             vec!["--only", FILE_NAME, "badName.rb"],
             vec!["--only", FILE_NAME, "--fix", "badName.rb"],
@@ -1311,7 +1379,11 @@ fn ns10_excludes_and_pinned_root_rakefile_policy_are_config_relative() {
         assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for (cwd, file, flagged) in [
         ("", "Rakefile.rb", false),
         ("", "lib/Rakefile.rb", true),
@@ -1388,7 +1460,9 @@ fn ns10_global_directives_are_at_line_one_and_respect_selector_precedence() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{FILE_NAME}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{FILE_NAME}\"]\nenabled = false\n"
+            )),
         )
         .unwrap();
         let source = format!("# {prefix}:enable {FILE_NAME}\nprint 1\n");
@@ -1409,7 +1483,11 @@ fn ns10_global_directives_are_at_line_one_and_respect_selector_precedence() {
             !String::from_utf8_lossy(&run.stdout).contains(FILE_NAME),
             "{run:?}"
         );
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 
@@ -1786,7 +1864,11 @@ fn ns09_opt_in_selectors_config_and_real_metadata() {
             false,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.extend(["--stdin", "lib/a.rb"]);
         let run = cli(dir.path(), "", &args, Some("whitelist = 1\n"));
@@ -1919,7 +2001,9 @@ fn ns09_existing_canonical_naming_style_and_layout_fixes_survive() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{INCLUSIVE_LANGUAGE}\"]\n{setting}\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{INCLUSIVE_LANGUAGE}\"]\n{setting}\n"
+            )),
         )
         .unwrap();
         assert_eq!(
@@ -2171,7 +2255,11 @@ fn fixed_naming_defaults_selectors_config_and_metadata() {
                 true,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.extend(["--stdin", "lib/a.rb"]);
             let run = cli(dir.path(), "", &args, Some(source));
@@ -2235,7 +2323,11 @@ fn fixed_naming_exclusions_are_config_relative_for_files_stdin_and_fix() {
             "exclude = [\"lib/a.rb\"]\n".to_owned(),
             format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             for args in [
                 vec!["--only", cop, "a.rb"],
                 vec!["--only", cop, "--fix", "a.rb"],
@@ -2305,7 +2397,9 @@ fn fixed_naming_directives_and_source_enables_respect_selector_precedence() {
             }
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "[cops.\"{cop}\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             let source = format!("# {prefix}:enable {cop}\n{statement}");
@@ -2324,7 +2418,11 @@ fn fixed_naming_directives_and_source_enables_respect_selector_precedence() {
                 !String::from_utf8_lossy(&run.stdout).contains(cop),
                 "{run:?}"
             );
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
         }
     }
 }
@@ -2400,7 +2498,7 @@ fn ns02_fixed_options_are_not_public_configuration() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\n{key} = {value}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key} = {value}\n")),
         )
         .unwrap();
         rejecting_stdin(
@@ -2781,7 +2879,9 @@ fn ns08_preserves_canonical_peer_fixes_and_rejects_new_settings() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"Naming/PredicateMethod\"]\n{setting}\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"Naming/PredicateMethod\"]\n{setting}\n"
+            )),
         )
         .unwrap();
         assert_eq!(
@@ -2914,7 +3014,9 @@ fn ns07_preserves_canonical_neighbor_fixes_and_rejects_style_settings() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"Naming/MemoizedInstanceVariableName\"]\n{setting}\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"Naming/MemoizedInstanceVariableName\"]\n{setting}\n"
+            )),
         )
         .unwrap();
         assert_eq!(
@@ -3272,7 +3374,11 @@ fn ns11_yaml_version_inactivity_survives_selection_config_and_source_opt_ins() {
         "[cops.Security]\nenabled = true\n",
         "[cops.\"Security/YAMLLoad\"]\nenabled = true\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for prefix in ["rubocop", "rustocop"] {
             let source =
                 format!("# {prefix}:enable Security/YAMLLoad\nYAML.load(code)\neval(code)\n");
@@ -3518,7 +3624,9 @@ fn ns05_atomic_directives_stdin_path_and_no_write_controls() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{BLOCK_FORWARDING}\"]\nenabled=false\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{BLOCK_FORWARDING}\"]\nenabled=false\n"
+            )),
         )
         .unwrap();
         fs::write(
@@ -3534,7 +3642,11 @@ fn ns05_atomic_directives_stdin_path_and_no_write_controls() {
         );
         assert_ne!(run.status.code(), Some(2), "{run:?}");
         assert!(fs::read_to_string(&path).unwrap().contains("def foo(&)"));
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     fs::write(&path, BLOCK_FORWARDING_BEFORE).unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
@@ -4135,7 +4247,9 @@ fn ns06_atomic_disabled_anchors_comments_stdin_provenance_and_no_write() {
             let source = format!("# {prefix}:enable {cop}\np <<~{label}\nvalue\n{label}\n");
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.Naming]\nenabled=false\n[cops.\"{cop}\"]\nenabled=false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "[cops.Naming]\nenabled=false\n[cops.\"{cop}\"]\nenabled=false\n"
+                )),
             )
             .unwrap();
             let run = cli(dir.path(), "lib", &["--stdin", "a.rb"], Some(&source));
@@ -4154,7 +4268,11 @@ fn ns06_atomic_disabled_anchors_comments_stdin_provenance_and_no_write() {
                 "{run:?}"
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     let source = "p <<~sql\nvalue\nsql\n";
     fs::write(&path, source).unwrap();
@@ -4313,11 +4431,19 @@ fn unknown_cops_and_style_or_version_parameters_remain_errors() {
         "[cops.\"Naming/HeredocDelimiterCase\"]\nEnforcedStyle = \"lowercase\"\n",
         "[cops.\"Naming/HeredocDelimiterNaming\"]\nForbiddenDelimiters = []\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let run = rejecting_stdin(dir.path(), &["--stdin", "x.rb"], "puts 1\n");
         assert_eq!(run.status.code(), Some(2), "{config}: {run:?}");
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let run = rejecting_stdin(
         dir.path(),
         &["--only", "Style/NotImplemented", "--stdin", "x.rb"],

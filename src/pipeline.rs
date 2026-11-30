@@ -1803,7 +1803,7 @@ mod tests {
         let bad = tmp.path().join("broken.rb");
         std::fs::write(&bad, "def oops(\n").unwrap();
         let good = tmp.path().join("fine.rb");
-        std::fs::write(&good, "1 + 1\n").unwrap();
+        std::fs::write(&good, "# frozen_string_literal: true\n\n1 + 1\n").unwrap();
 
         let report = run(&[tmp.path().to_path_buf()], &options, &config, &registry).unwrap();
         assert_eq!(report.files_inspected, 2);
@@ -1969,7 +1969,7 @@ mod tests {
         let report = lint_one(
             Path::new("stdin.rb"),
             Path::new("stdin.rb"),
-            Some(b"binding.pry\n"),
+            Some(b"# frozen_string_literal: true\n\nbinding.pry\n"),
             &select_active(&registry, &config, &[], &[]),
             &config,
         );
@@ -1987,7 +1987,11 @@ mod tests {
         assert_eq!(found[0].cop, "Lint/EmptyFile");
         assert_eq!((found[0].line, found[0].col), (1, 1));
         assert!(found[0].correction.is_none());
-        assert!(lint_str("# just a comment\n").is_empty());
+        let found = lint_str("# just a comment\n");
+        assert_eq!(
+            found.iter().map(|o| o.cop).collect::<Vec<_>>(),
+            ["Style/FrozenStringLiteralComment"]
+        );
     }
 
     #[test]
@@ -1997,8 +2001,9 @@ mod tests {
         let options = RunOptions::default();
         let tmp = tempfile::tempdir().unwrap();
         config.root = tmp.path().to_path_buf();
-        std::fs::write(tmp.path().join("z.rb"), "binding.pry\n").unwrap();
-        std::fs::write(tmp.path().join("a.rb"), "debugger\n").unwrap();
+        let magic = "# frozen_string_literal: true\n\n";
+        std::fs::write(tmp.path().join("z.rb"), format!("{magic}binding.pry\n")).unwrap();
+        std::fs::write(tmp.path().join("a.rb"), format!("{magic}debugger\n")).unwrap();
 
         let report = run(&[tmp.path().to_path_buf()], &options, &config, &registry).unwrap();
         assert_eq!(report.files_inspected, 2);

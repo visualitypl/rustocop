@@ -68,12 +68,18 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), toml).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(toml),
+        )
+        .unwrap();
         check(d.path(), source, &["lib/a.rb"], expected, source);
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Lint/RedundantCopDisableDirective\"]\nexclude = [\"lib/skip.rb\"]\n",
+        crate::support::cli::with_test_config(
+            "[cops.\"Lint/RedundantCopDisableDirective\"]\nexclude = [\"lib/skip.rb\"]\n",
+        ),
     )
     .unwrap();
     for (path, expected) in [("lib/a.rb", 1), ("lib/skip.rb", 0)] {
@@ -94,7 +100,9 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
     );
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Lint/RedundantCopDisableDirective\"]\nstyle = 'anything'\n",
+        crate::support::cli::with_test_config(
+            "[cops.\"Lint/RedundantCopDisableDirective\"]\nstyle = 'anything'\n",
+        ),
     )
     .unwrap();
     assert_eq!(cli(d.path(), &["lib/a.rb"]).status.code(), Some(2));
@@ -137,7 +145,9 @@ fn actual_scopes_unknowns_inactive_paths_and_opt_ins() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            "[cops.\"Lint/RedundantCopDisableDirective\"]\nenabled = false\n",
+            crate::support::cli::with_test_config(
+                "[cops.\"Lint/RedundantCopDisableDirective\"]\nenabled = false\n",
+            ),
         )
         .unwrap();
         let source = format!("# {prefix}:enable {COP}\n# {prefix}:disable Lint/Debugger\nputs 1\n");
@@ -148,7 +158,11 @@ fn actual_scopes_unknowns_inactive_paths_and_opt_ins() {
             1,
             source.as_bytes(),
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

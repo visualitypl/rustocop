@@ -118,7 +118,11 @@ fn metadata_and_selection_remain_separate_from_input_prerequisite() {
             true,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config_text).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config_text),
+        )
+        .unwrap();
         let mut cli = args.clone();
         if cli.is_empty() {
             cli.extend(["--except", "Style,Naming,Layout,Security"]);
@@ -144,7 +148,11 @@ fn metadata_and_selection_remain_separate_from_input_prerequisite() {
         let active = rustocop::cops::select_active(&registry, &config, &only, &except);
         assert_eq!(active.iter().any(|c| c.name() == COP), selected);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let out = unchanged(dir.path(), SOURCE.as_bytes(), &["lib/a.rb"], 1);
     assert!(!out.stdout.is_empty()); // Other departments still run normally.
     let out = unchanged(
@@ -167,7 +175,7 @@ fn metadata_and_selection_remain_separate_from_input_prerequisite() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -189,7 +197,11 @@ fn excludes_and_supplied_file_stdin_path_provenance() {
         "exclude = ['lib/*.rb']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/*.rb']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             SOURCE.as_bytes(),
@@ -210,7 +222,11 @@ fn excludes_and_supplied_file_stdin_path_provenance() {
         assert!(out.status.success(), "{out:?}");
         assert_eq!(count(&out), 0);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/source.arb"), SOURCE).unwrap();
     assert!(
         run(dir.path(), &["--only", COP, "lib/source.arb"])
@@ -259,7 +275,9 @@ fn both_directive_prefixes_multiline_next_push_and_forced_enable_do_not_supply_i
         for disabled in ["Lint", COP] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{disabled}\"]\nenabled = false\n"),
+                crate::support::cli::with_test_config(format!(
+                    "[cops.\"{disabled}\"]\nenabled = false\n"
+                )),
             )
             .unwrap();
             for directive in [
@@ -283,7 +301,11 @@ fn both_directive_prefixes_multiline_next_push_and_forced_enable_do_not_supply_i
                 );
             }
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

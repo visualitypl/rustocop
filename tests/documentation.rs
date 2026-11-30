@@ -19,7 +19,11 @@ fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::create_dir(dir.path().join("lib")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/a.rb"), SOURCE).unwrap();
     dir
 }
@@ -59,7 +63,7 @@ fn real_pipeline_has_exact_default_policy_and_additive_path_exclusions() {
     let matches: Vec<_> = registry.cops().iter().filter(|c| c.name() == COP).collect();
     assert_eq!(matches.len(), 1);
     let cop = matches[0];
-    assert!(!cop.default_enabled());
+    assert!(cop.default_enabled());
     assert!(!cop.safe_fixes());
     assert!(cop.path_policy().is_some());
     assert_eq!(cop.ruby_versions(), Default::default());
@@ -108,7 +112,7 @@ fn opt_in_selectors_and_explicit_config_enablement_work_without_writes() {
     cli(dir.path(), &["lib/a.rb"], 0);
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.\"Style/Documentation\"]\nenabled = true\n",
+        crate::support::cli::with_test_config("[cops.\"Style/Documentation\"]\nenabled = true\n"),
     )
     .unwrap();
     let output = cli(dir.path(), &["lib/a.rb"], 1);
@@ -117,7 +121,11 @@ fn opt_in_selectors_and_explicit_config_enablement_work_without_writes() {
         "[cops.Style]\nenabled = false\n",
         "[cops.\"Style/Documentation\"]\nenabled = false\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 0);
         cli(dir.path(), &["--only", COP, "lib/a.rb"], 1);
         cli(
@@ -133,7 +141,9 @@ fn opt_in_selectors_and_explicit_config_enablement_work_without_writes() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.Style]\nenabled = false\n[cops.\"Style/Documentation\"]\nenabled = true\n",
+        crate::support::cli::with_test_config(
+            "[cops.Style]\nenabled = false\n[cops.\"Style/Documentation\"]\nenabled = true\n",
+        ),
     )
     .unwrap();
     let output = cli(dir.path(), &["--fix", "lib/a.rb"], 1);
@@ -183,7 +193,11 @@ fn user_excludes_are_additive_and_cannot_be_bypassed_by_only() {
         "exclude = [\"lib/a.rb\"]\n[cops.\"Style/Documentation\"]\nexclude = [\"other.rb\"]\n",
         "exclude = [\"other.rb\"]\n[cops.\"Style/Documentation\"]\nexclude = [\"lib/a.rb\"]\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         cli(
             &dir.path().join("lib"),
             &["--only", COP, "--fix", "a.rb"],
@@ -329,7 +343,9 @@ fn fixed_allowed_constants_and_paths_do_not_expand_public_configuration() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"Style/Documentation\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"Style/Documentation\"]\n{key}\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--only", COP, "lib/a.rb"], 2);

@@ -51,7 +51,11 @@ fn defaults_opt_in_selectors_config_and_safe_fix_policy() {
         assert_eq!(registered[0].safe_fixes(), before != after);
         assert!(registered[0].path_policy().is_none());
         fs::write(&path, before).unwrap();
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         // Other default cops may report, so inspect this cop rather than total exit status.
         let out = cli(dir.path(), &["lib/a.rb"], 1);
@@ -63,7 +67,11 @@ fn defaults_opt_in_selectors_config_and_safe_fix_policy() {
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             cli(
                 dir.path(),
                 &["--only", cop, "--except", cop, "--fix", "lib/a.rb"],
@@ -78,7 +86,9 @@ fn defaults_opt_in_selectors_config_and_safe_fix_policy() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         let status = i32::from(before == after);
@@ -118,7 +128,11 @@ fn directives_excludes_and_stdin_do_not_write() {
             "exclude = [\"lib/a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             cli(
                 &dir.path().join("lib"),
                 &["--only", cop, "--fix", "a.rb"],
@@ -126,7 +140,11 @@ fn directives_excludes_and_stdin_do_not_write() {
             );
             assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for (source, status) in [
             (before.to_string(), 1),
             (format!("# rubocop:disable {cop}\n{before}"), 0),

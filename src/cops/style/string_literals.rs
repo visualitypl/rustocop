@@ -1,7 +1,7 @@
-//! `Style/StringLiterals` — flags single-quoted strings that could be
-//! double-quoted. Double quotes are rustocop's style; with
-//! `enforced_style = "single_quotes"` the cop flags the double-quoted
-//! strings that could be single-quoted.
+//! `Style/StringLiterals` — flags double-quoted strings that could be
+//! single-quoted, RuboCop's default style; with
+//! `enforced_style = "double_quotes"` the cop flags the single-quoted
+//! strings that could be double-quoted.
 //!
 //! Matches RuboCop's semantics for `EnforcedStyle`. For double quotes, a `'…'` literal
 //! is reported unless its source contains a `"`, a backslash escape other
@@ -55,23 +55,23 @@ pub(super) const ENFORCED_STYLE: Setting = Setting {
     kind: Kind::Choice(&["double_quotes", "single_quotes"]),
 };
 
-/// The cop for the `enforced_style` in `values`: `single` for single quotes,
-/// and `double` for any other style and when `values` name none.
+/// The cop for the `enforced_style` in `values`: `double` for double quotes,
+/// and `single` for any other style and when `values` name none.
 pub(super) fn styled<S: Cop + 'static, D: Cop + 'static>(
     values: &Values,
     single: S,
     double: D,
 ) -> Option<Box<dyn Cop>> {
     Some(match values.choice("enforced_style") {
-        Some("single_quotes") => Box::new(single),
-        _ => Box::new(double),
+        Some("double_quotes") => Box::new(double),
+        _ => Box::new(single),
     })
 }
 
-/// The `Style/StringLiterals` cop, for double quotes.
+/// The `Style/StringLiterals` cop, for single quotes.
 pub struct StringLiterals;
 
-/// The cop for single quotes or `consistent_quotes_in_multiline`.
+/// The cop for double quotes or `consistent_quotes_in_multiline`.
 struct Configured {
     single: bool,
     consistent: bool,
@@ -97,7 +97,7 @@ impl Cop for StringLiterals {
 
     fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
         Some(Box::new(Configured {
-            single: values.choice("enforced_style") == Some("single_quotes"),
+            single: values.choice("enforced_style") != Some("double_quotes"),
             consistent: values.flag("consistent_quotes_in_multiline") == Some(true),
         }))
     }
@@ -109,7 +109,7 @@ impl Cop for StringLiterals {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        check(self, false, false, node, file, out);
+        check(self, true, false, node, file, out);
     }
 }
 
@@ -444,10 +444,15 @@ mod tests {
     //! `double_quotes` style.
 
     use super::*;
-    use crate::pipeline::lint_str;
+
+    /// The cop for `enforced_style = "double_quotes"`.
+    const DOUBLE: Configured = Configured {
+        single: false,
+        consistent: false,
+    };
 
     fn offenses(source: &str) -> Vec<Offense> {
-        lint_str(source)
+        crate::pipeline::lint_str_with(&[&DOUBLE], source)
             .into_iter()
             .filter(|o| o.cop == "Style/StringLiterals")
             .collect()
@@ -473,8 +478,8 @@ mod tests {
             ("'a\tb'\n", "\"a\\tb\"\n"),
             ("x = 'a\n'\n", "x = \"a\\n\"\n"),
         ] {
-            assert!(StringLiterals.safe_fixes());
-            let found = crate::cops::testing::correction_offenses(&StringLiterals, before);
+            assert!(DOUBLE.safe_fixes());
+            let found = crate::cops::testing::correction_offenses(&DOUBLE, before);
             assert!(found.iter().all(|o| o.correction.is_some()), "{before}");
             assert_eq!(
                 crate::corrections::apply(before.as_bytes(), &found)

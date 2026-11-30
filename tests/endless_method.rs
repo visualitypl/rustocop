@@ -66,7 +66,11 @@ fn default_selectors_config_no_write_and_canonical_fix_are_real() {
         format!("[cops.\"{COP}\"]\nenabled = false\n{BRACE}"),
         format!("[cops.Style]\nenabled = false\n{BRACE}"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 0);
         cli(
             dir.path(),
@@ -88,9 +92,9 @@ fn default_selectors_config_no_write_and_canonical_fix_are_real() {
     // So is its closing bracket by MultilineArrayBraceLayout.
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!(
+        crate::support::cli::with_test_config(format!(
             "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n[cops.\"Layout/FirstArrayElementIndentation\"]\nenabled = false\n{BRACE}"
-        ),
+        )),
     )
     .unwrap();
     cli(dir.path(), &["--fix", "lib/a.rb"], 0);

@@ -229,10 +229,10 @@ fn every_canonical_obeys_selection_config_and_both_directive_prefixes() {
         // Department disable is overridden only by an explicit cop enable.
         fs::write(
             d.path().join("rustocop.toml"),
-            format!(
+            crate::support::cli::with_test_config(format!(
                 "[cops.Lint]\nenabled = false\n[cops.\"{}\"]\nenabled = false\n",
                 c.cop
-            ),
+            )),
         )
         .unwrap();
         let out = unchanged(
@@ -246,7 +246,11 @@ fn every_canonical_obeys_selection_config_and_both_directive_prefixes() {
             ],
         );
         assert_eq!(out.status.code(), Some(0), "{}: {out:?}", c.cop);
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         // Meta-directive cops intentionally inspect directive comments; their
         // own lifecycle scope/partial-removal controls are covered separately.
         if c.cop.contains("CopDirective") {
@@ -282,7 +286,9 @@ fn fatal_syntax_and_fixed_path_exclusion_survive_force_and_fix() {
     fs::write(d.path().join("test.jb"), "return 7, 8\n").unwrap();
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Lint/TopLevelReturnWithArgument\"]\nenabled = true\n",
+        crate::support::cli::with_test_config(
+            "[cops.\"Lint/TopLevelReturnWithArgument\"]\nenabled = true\n",
+        ),
     )
     .unwrap();
     let out = cli(
@@ -484,12 +490,14 @@ fn multiline_next_push_toml_exclusions_and_force_precedence() {
             )
         );
     }
-    fs::write(d.path().join("rustocop.toml"), format!("[cops.Lint]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\nexclude = [\"test.rb\"]\n")).unwrap();
+    fs::write(d.path().join("rustocop.toml"), crate::support::cli::with_test_config(format!("[cops.Lint]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\nexclude = [\"test.rb\"]\n"))).unwrap();
     let out = unchanged(d.path(), before, &["--only", cop, "--fix", "test.rb"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Lint]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Lint]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     fs::write(d.path().join("test.rb"), before).unwrap();
@@ -509,7 +517,9 @@ fn multiline_next_push_toml_exclusions_and_force_precedence() {
     );
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{cop}\"]\nEnforcedStyle = 'invented'\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{cop}\"]\nEnforcedStyle = 'invented'\n"
+        )),
     )
     .unwrap();
     let out = unchanged(d.path(), before, &["--only", cop, "--fix", "test.rb"]);

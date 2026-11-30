@@ -134,7 +134,11 @@ fn defaults_selectors_and_department_precedence_preserve_source_without_fix() {
             (1, 0),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = select;
         args.push("lib/a.rb");
         let path = dir.path().join("lib/a.rb");
@@ -168,7 +172,7 @@ fn strict_toml_and_exclusions_use_supplied_path_without_invented_cop_gates() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -185,7 +189,11 @@ fn strict_toml_and_exclusions_use_supplied_path_without_invented_cop_gates() {
             "[cops.\"{BLOCK}\"]\nexclude = ['lib/a.rb']\n[cops.\"{CLASS}\"]\nexclude = ['lib/a.rb']\n"
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             source,
@@ -196,7 +204,11 @@ fn strict_toml_and_exclusions_use_supplied_path_without_invented_cop_gates() {
         assert_eq!((count(&out, BLOCK), count(&out, CLASS)), (0, 0));
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/source.arb"), source).unwrap();
     let out = run(dir.path(), &["--only", BOTH, "lib/source.arb"]);
     assert_eq!((count(&out, BLOCK), count(&out, CLASS)), (1, 1), "{out:?}");
@@ -252,7 +264,11 @@ fn stdin_path_is_provenance_never_a_write_target_and_stdin_fix_is_rejected() {
             (1, 0),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", BOTH, "--stdin", "lib/a.rb"])

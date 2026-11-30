@@ -48,7 +48,11 @@ fn defaults_selectors_config_enabling_and_excludes_work_without_writes() {
         "[cops.Style]\nenabled = false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 0);
         unchanged(
             d.path(),
@@ -59,7 +63,9 @@ fn defaults_selectors_config_enabling_and_excludes_work_without_writes() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 1);
@@ -67,7 +73,11 @@ fn defaults_selectors_config_enabling_and_excludes_work_without_writes() {
         "exclude = [\"*.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = [\"*.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SOURCE.as_bytes(),
@@ -83,7 +93,7 @@ fn max_is_fixed_and_unknown_style_settings_are_rejected() {
     for option in ["max = 3", "Max = 3", "TargetRubyVersion = 2.2"] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{option}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{option}\n")),
         )
         .unwrap();
         unchanged(d.path(), SOURCE.as_bytes(), &["--fix", "a.rb"], 2);
@@ -127,7 +137,7 @@ fn both_directive_prefixes_suppress_restore_and_source_enable_the_cop() {
         );
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
         )
         .unwrap();
         let source = format!("# {prefix}:enable {COP}\n{SOURCE}");
@@ -138,7 +148,11 @@ fn both_directive_prefixes_suppress_restore_and_source_enable_the_cop() {
             &["--except", COP, "--fix", "a.rb"],
             0,
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 

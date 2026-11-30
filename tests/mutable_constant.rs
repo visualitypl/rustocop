@@ -66,7 +66,11 @@ fn default_selectors_config_enabling_excluding_and_never_writing() {
             0,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         run(dir.path(), &args, i32::from(count > 0), count);
@@ -109,7 +113,7 @@ fn fixed_settings_are_not_public_configuration() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{setting}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{setting}\n")),
         )
         .unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
@@ -210,7 +214,11 @@ fn stdin_is_lint_only_with_path_excludes() {
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, "disk bytes").unwrap();
     for (config, count) in [("", 1), ("exclude = ['lib/**']\n", 0)] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])

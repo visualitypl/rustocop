@@ -28,10 +28,10 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
    $ rustocop --format offenses
    380  Style/DisableCopsWithinSourceCodeDirective
    104  Style/ArgumentsForwarding
-   102  Lint/RedundantCopDisableDirective
+   101  Style/RedundantFreeze
    ...
 
-   1778 files inspected, 916 offenses detected
+   1778 files inspected, 909 offenses detected
    ```
 
 3. Apply the safe corrections:
@@ -39,22 +39,22 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
    ```console
    $ rustocop -a
    ...
-   1778 files inspected, 1134 corrections applied, 362 offenses remaining
+   1778 files inspected, 1134 corrections applied, 629 offenses remaining
    ```
 
 4. Write a baseline for the rest:
 
    ```console
    $ rustocop --write-baseline
-   Updated /home/me/rubocop/rustocop.toml: 362 offenses silenced, 4 cops switched off, 28 cops with skipped files.
+   Updated /home/me/rubocop/rustocop.toml: 629 offenses silenced, 7 cops switched off, 31 cops with skipped files.
    ```
 
 A run with the baseline reports nothing, and each entry that you delete from
 it brings its offenses back for you to fix.
 
 Without a `.rubocop.yml`, start at step 2. On the same code without a config,
-rustocop reports 56,330 offenses, mostly `Style/StringLiterals` because
-RuboCop's source uses single quotes; `-a` corrects 54,533 of them.
+rustocop reports 6,083 offenses, about half of them `Metrics/BlockLength` in
+the specs; `-a` applies 596 corrections and leaves 5,757 offenses.
 
 ## Importing .rubocop.yml
 
@@ -83,12 +83,8 @@ The import carries over:
   unless it uses lookaround, an atomic group or a backreference; the import
   lists the patterns it cannot read.
 
-RuboCop's default for string literals is single quotes and rustocop's is
-double quotes. A config that names no quote style means RuboCop's default, so
-the import writes `enforced_style = "single_quotes"` for the two string cops.
-In the same way, a config without `NewCops` runs no pending cop in RuboCop, so
-the import writes `new_cops = "disable"`. It does neither when the config
-inherits from a gem or a URL, because it cannot read what those say.
+A setting that the config leaves out keeps RuboCop's default, which is
+rustocop's too.
 
 It lists everything else: parameters that rustocop has no setting for, cops
 that rustocop does not have, `require`, `plugins`, `inherit_gem`, an
@@ -133,19 +129,13 @@ every other parameter is fixed at RuboCop's default.
 
 ### Defaults
 
-rustocop uses RuboCop's defaults, except:
-
-| Setting | RuboCop | rustocop |
-| --- | --- | --- |
-| `Style/StringLiterals`, `Style/StringLiteralsInInterpolation` | single quotes | double quotes |
-| Metrics cops | on | opt-in; a `max` switches a cop on |
-| `Style/Documentation` | on | opt-in |
-| `Style/FrozenStringLiteralComment` | on | opt-in |
+rustocop uses RuboCop's defaults: the cops that RuboCop has `pending` run only
+with [`new_cops = "enable"`](configuration.md#new-cops), and those that it
+ships disabled are opt-in.
 
 ### Opt-in cops
 
-68 cops are off unless enabled: the four above, and the ones RuboCop also
-ships disabled.
+56 cops are off unless enabled, as in RuboCop.
 
 <details>
 <summary>All opt-in cops</summary>
@@ -156,9 +146,8 @@ ships disabled.
 | Gemspec | `DependencyVersion` |
 | Layout | `ClassStructure`, `EmptyLineAfterMultilineCondition`, `FirstArrayElementLineBreak`, `FirstHashElementLineBreak`, `FirstMethodArgumentLineBreak`, `FirstMethodParameterLineBreak`, `HeredocArgumentClosingParenthesis`, `MultilineArrayLineBreaks`, `MultilineAssignmentLayout`, `MultilineHashKeyLineBreaks`, `MultilineMethodArgumentLineBreaks`, `MultilineMethodParameterLineBreaks`, `RedundantLineBreak`, `SingleLineBlockChain` |
 | Lint | `ConstantResolution`, `HeredocMethodCallPosition`, `NumberConversion`, `ShadowingOuterLocalVariable`, `UnusedPrivateMethod` |
-| Metrics | `AbcSize`, `BlockLength`, `BlockNesting`, `ClassLength`, `CollectionLiteralLength`, `CyclomaticComplexity`, `MethodLength`, `ModuleLength`, `ParameterLists`, `PerceivedComplexity` |
 | Naming | `InclusiveLanguage` |
-| Style | `ArrayCoercion`, `ArrayFirstLast`, `AsciiComments`, `AutoResourceCleanup`, `ClassMethodsDefinitions`, `CollectionMethods`, `ConstantVisibility`, `Copyright`, `DateTime`, `DisableCopsWithinSourceCodeDirective`, `Documentation`, `DocumentationMethod`, `FrozenStringLiteralComment`, `HashLookupMethod`, `ImplicitRuntimeError`, `InlineComment`, `InvertibleUnlessCondition`, `IpAddresses`, `MethodCallWithArgsParentheses`, `MethodCalledOnDoEndBlock`, `MissingElse`, `MultilineMethodSignature`, `OptionHash`, `RedundantStructKeywordInit`, `RequireOrder`, `ReturnNil`, `Send`, `SingleLineBlockParams`, `StaticClass`, `StringHashKeys`, `StringMethods`, `TopLevelMethodDefinition`, `TrailingCommaInBlockArgs`, `UnlessLogicalOperators`, `YodaExpression` |
+| Style | `ArrayCoercion`, `ArrayFirstLast`, `AsciiComments`, `AutoResourceCleanup`, `ClassMethodsDefinitions`, `CollectionMethods`, `ConstantVisibility`, `Copyright`, `DateTime`, `DisableCopsWithinSourceCodeDirective`, `DocumentationMethod`, `HashLookupMethod`, `ImplicitRuntimeError`, `InlineComment`, `InvertibleUnlessCondition`, `IpAddresses`, `MethodCallWithArgsParentheses`, `MethodCalledOnDoEndBlock`, `MissingElse`, `MultilineMethodSignature`, `OptionHash`, `RedundantStructKeywordInit`, `RequireOrder`, `ReturnNil`, `Send`, `SingleLineBlockParams`, `StaticClass`, `StringHashKeys`, `StringMethods`, `TopLevelMethodDefinition`, `TrailingCommaInBlockArgs`, `UnlessLogicalOperators`, `YodaExpression` |
 
 </details>
 

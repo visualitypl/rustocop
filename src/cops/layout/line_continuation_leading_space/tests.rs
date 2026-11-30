@@ -299,7 +299,7 @@ fn string_literals_composition_converges_without_undoing_the_move() {
         &LineContinuationLeadingSpace,
         &crate::cops::style::StringLiterals,
     ];
-    let mut source = "x = 'a' \\\n  ' b'\n".to_owned();
+    let mut source = "x = \"a\" \\\n  \" b\"\n".to_owned();
     for _ in 0..4 {
         let found = crate::pipeline::lint_str_with_corrections(&both, &source);
         let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
@@ -309,7 +309,7 @@ fn string_literals_composition_converges_without_undoing_the_move() {
         source = String::from_utf8(applied.bytes).unwrap();
         assert_eq!(crate::parser::parse(source.as_bytes()).errors().count(), 0);
     }
-    assert_eq!(source, "x = \"a \" \\\n  \"b\"\n");
+    assert_eq!(source, "x = 'a ' \\\n  'b'\n");
 }
 
 #[test]

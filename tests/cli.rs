@@ -8,8 +8,20 @@ use std::{
 
 /// A scratch project: a temporary directory holding `files`, with a `.git`
 /// entry so config discovery stops there instead of finding a stray
-/// `rustocop.toml` further up.
+/// `rustocop.toml` further up. Its `rustocop.toml` has
+/// [`TEST_CONFIG`](crate::support::cli::TEST_CONFIG) under the one in
+/// `files`, if any.
 fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let tmp = bare_project(files);
+    let config = tmp.path().join("rustocop.toml");
+    let own = std::fs::read_to_string(&config).unwrap_or_default();
+    std::fs::write(config, crate::support::cli::with_test_config(own)).unwrap();
+    tmp
+}
+
+/// A [`project`] with only `files`, and so RuboCop's defaults unless they
+/// hold a `rustocop.toml`.
+fn bare_project(files: &[(&str, &str)]) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::create_dir(tmp.path().join(".git")).unwrap();
     for (name, source) in files {
@@ -46,7 +58,7 @@ fn stdout_lines(output: &Output) -> Vec<String> {
 
 #[test]
 fn local_v1_version_exits_without_linting_or_loading_configuration() {
-    let dir = project(&[
+    let dir = bare_project(&[
         ("rustocop.toml", "unknown = true\n"),
         ("broken.rb", "def (\n"),
     ]);
@@ -4160,4 +4172,37 @@ fn autocorrect_false_reports_offenses_without_corrections() {
             .contains("`autocorrect` is not a valid setting for department `Style`"),
         "{output:?}"
     );
+}
+
+#[test]
+fn the_defaults_are_rubocops() {
+    // Without a config, or with one that leaves these out: single quotes,
+    // the frozen string literal comment, the Metrics cops and
+    // Style/Documentation run, and the pending cops do not.
+    let long = format!("def long\n{}end\n", "  x = 1\n".repeat(11));
+    let source = format!("class A\n  s = \"a\"\n  y =- 1\nend\n{long}");
+    let cops = |config: Option<&str>| {
+        let mut files = vec![("a.rb", source.as_str())];
+        files.extend(config.map(|config| ("rustocop.toml", config)));
+        let dir = bare_project(&files);
+        let output = rustocop(dir.path(), &["--format", "offenses", "a.rb"], "");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    for config in [None, Some(""), Some("new_cops = \"disable\"\n")] {
+        let text = cops(config);
+        for cop in [
+            "Style/StringLiterals",
+            "Style/FrozenStringLiteralComment",
+            "Style/Documentation",
+            "Metrics/MethodLength",
+        ] {
+            assert!(text.contains(cop), "{config:?}: {text}");
+        }
+        assert!(
+            !text.contains("Lint/AmbiguousAssignment"),
+            "{config:?}: {text}"
+        );
+    }
+    let text = cops(Some("new_cops = \"enable\"\n"));
+    assert!(text.contains("Lint/AmbiguousAssignment"), "{text}");
 }

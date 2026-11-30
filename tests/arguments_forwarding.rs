@@ -10,7 +10,11 @@ const BEFORE: &str = "def foo(*args, **kwargs, &block)\n  bar(*args, **kwargs, &
 const AFTER: &str = "def foo(...)\n  bar(...)\nend\n";
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     dir
 }
 fn cli(dir: &Path, args: &[&str]) -> Output {
@@ -67,7 +71,11 @@ fn cli_default_selectors_and_config_correct_only_when_requested() {
             false,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(&path, BEFORE).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let out = cli(dir.path(), &args);
@@ -83,7 +91,7 @@ fn cli_default_selectors_and_config_correct_only_when_requested() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenabled = false\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
     )
     .unwrap();
     for prefix in ["rustocop", "rubocop"] {

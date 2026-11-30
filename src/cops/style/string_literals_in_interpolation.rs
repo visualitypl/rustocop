@@ -1,7 +1,7 @@
-//! `Style/StringLiteralsInInterpolation` — flags single-quoted strings
-//! inside an interpolation that could be double-quoted. Double quotes are
-//! rustocop's style; with `enforced_style = "single_quotes"` the cop flags
-//! the double-quoted strings that could be single-quoted.
+//! `Style/StringLiteralsInInterpolation` — flags double-quoted strings
+//! inside an interpolation that could be single-quoted, RuboCop's default
+//! style; with `enforced_style = "double_quotes"` the cop flags the
+//! single-quoted strings that could be double-quoted.
 //!
 //! Matches RuboCop's semantics for `EnforcedStyle`: the
 //! strings checked are those inside the interpolation (`#{…}`) of a string,
@@ -23,11 +23,11 @@ use crate::{
     source::SourceFile,
 };
 
-/// The `Style/StringLiteralsInInterpolation` cop, for double quotes.
+/// The `Style/StringLiteralsInInterpolation` cop, for single quotes.
 pub struct StringLiteralsInInterpolation;
 
-/// The cop for `enforced_style = "single_quotes"`.
-struct SingleQuotes;
+/// The cop for `enforced_style = "double_quotes"`.
+struct DoubleQuotes;
 
 impl Cop for StringLiteralsInInterpolation {
     fn name(&self) -> &'static str {
@@ -43,7 +43,7 @@ impl Cop for StringLiteralsInInterpolation {
     }
 
     fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
-        styled(values, SingleQuotes, StringLiteralsInInterpolation)
+        styled(values, StringLiteralsInInterpolation, DoubleQuotes)
     }
 
     fn check_node<'pr>(
@@ -53,11 +53,11 @@ impl Cop for StringLiteralsInInterpolation {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        check(self, false, node, file, out);
+        check(self, true, node, file, out);
     }
 }
 
-impl Cop for SingleQuotes {
+impl Cop for DoubleQuotes {
     fn name(&self) -> &'static str {
         "Style/StringLiteralsInInterpolation"
     }
@@ -73,7 +73,7 @@ impl Cop for SingleQuotes {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        check(self, true, node, file, out);
+        check(self, false, node, file, out);
     }
 }
 
@@ -126,10 +126,9 @@ mod tests {
     //! `double_quotes` style.
 
     use super::*;
-    use crate::pipeline::lint_str;
 
     fn offenses(source: &str) -> Vec<Offense> {
-        lint_str(source)
+        crate::pipeline::lint_str_with(&[&DoubleQuotes], source)
             .into_iter()
             .filter(|o| o.cop == "Style/StringLiteralsInInterpolation")
             .collect()
@@ -177,7 +176,7 @@ mod tests {
             (r##""#{"#{'a'}"}""##, r##""#{"#{"a"}"}""##),
             (r##""#{'\''}""##, r##""#{"'"}""##),
         ] {
-            crate::cops::testing::assert_correction(&StringLiteralsInInterpolation, before, after);
+            crate::cops::testing::assert_correction(&DoubleQuotes, before, after);
         }
     }
 

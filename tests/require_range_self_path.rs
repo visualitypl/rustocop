@@ -187,7 +187,11 @@ fn defaults_selectors_strict_toml_department_exclusions_and_version_policy() {
             ),
             ("exclude = ['lib/foo.rb']\n".into(), vec!["--only", cop], 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             args.push("lib/foo.rb");
             assert_eq!(count(&unchanged(dir.path(), source, &args, None), cop), n);
         }
@@ -201,7 +205,7 @@ fn defaults_selectors_strict_toml_department_exclusions_and_version_policy() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -211,7 +215,11 @@ fn defaults_selectors_strict_toml_department_exclusions_and_version_policy() {
                 Some(2),
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for path in ["vendor/foo.rb", "db/schema.rb"] {
             let file = dir.path().join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();

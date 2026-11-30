@@ -40,7 +40,11 @@ fn fixed_defaults_selectors_toml_paths_and_directives() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = run(d.path(), &["example.rb"]);
         assert_eq!(count(&out, "Lint/ToJSON"), json, "{out:?}");
         assert_eq!(count(&out, "Lint/ToEnumArguments"), enums, "{out:?}");
@@ -49,7 +53,7 @@ fn fixed_defaults_selectors_toml_paths_and_directives() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        "[cops.\"Lint/ToJSON\"]\nexclude=[\"example.rb\"]\n",
+        crate::support::cli::with_test_config("[cops.\"Lint/ToJSON\"]\nexclude=[\"example.rb\"]\n"),
     )
     .unwrap();
     assert_eq!(
@@ -58,7 +62,11 @@ fn fixed_defaults_selectors_toml_paths_and_directives() {
             .code(),
         Some(0)
     );
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         for s in [
             format!("# {prefix}:disable Lint/ToJSON\ndef to_json\nend\n"),
@@ -153,7 +161,7 @@ fn strict_settings_and_fixed_metadata_remain_minimal() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{option}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{option}\n")),
             )
             .unwrap();
             assert_eq!(

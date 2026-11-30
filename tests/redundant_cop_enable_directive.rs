@@ -112,7 +112,11 @@ fn defaults_selectors_strict_toml_and_supplied_stdin_path() {
             2,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = cli(d.path(), &args, code);
         if args == ["lib/a.rb"] && code == 0 {
             assert!(!String::from_utf8_lossy(&out.stdout).contains(COP));
@@ -123,7 +127,11 @@ fn defaults_selectors_strict_toml_and_supplied_stdin_path() {
             old.modified().unwrap()
         );
     }
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for (args, code) in [
         (vec!["--only", COP, "--stdin", "virtual/custom.rb"], 1),
         (vec!["--only", COP, "--stdin", "lib/a.rb", "--fix"], 2),

@@ -212,7 +212,11 @@ fn defaults_selectors_strict_toml_and_supplied_paths() {
         ),
         ("exclude=['lib/a.rb']\n".into(), vec!["--only", COP], 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         args.push("lib/a.rb");
         assert_eq!(
             count(&unchanged(dir.path(), b"a.func (x)\n", &args, None)),
@@ -229,7 +233,7 @@ fn defaults_selectors_strict_toml_and_supplied_paths() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -239,7 +243,11 @@ fn defaults_selectors_strict_toml_and_supplied_paths() {
             Some(2),
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["Gemfile", "lib/a.jb", "lib/.hidden.rb", "lib/a_spec.rb"] {
         fs::write(dir.path().join(path), b"a.func (x)\n").unwrap();
         let out = run(dir.path(), &["--only", COP, path]);
@@ -254,7 +262,11 @@ fn defaults_selectors_strict_toml_and_supplied_paths() {
         format!("[cops.\"{COP}\"]\nexclude=['lib/a.rb']\n"),
     ] {
         let n = usize::from(config.is_empty());
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(dir.path().join("lib/a.rb"), "sentinel\n").unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())

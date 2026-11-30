@@ -65,7 +65,11 @@ fn defaults_selectors_config_and_no_fix_never_write() {
             [0, 0],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         run(dir.path(), &args, i32::from(counts != [0, 0]), counts);
         if counts == [0, 0] {
@@ -83,7 +87,11 @@ fn excludes_and_both_directive_prefixes_suppress_fixes() {
     let path = dir.path().join("lib/a.rb");
     for (cop, code) in [(TIME, "Time.new"), (RANDOM, "rand(6).succ")] {
         for prefix in ["rustocop", "rubocop"] {
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
             for source in [
                 format!("# {prefix}:disable {cop}\n{code}\n"),
                 format!("{code} # {prefix}:disable {cop}\n"),
@@ -99,7 +107,11 @@ fn excludes_and_both_directive_prefixes_suppress_fixes() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, code).unwrap();
             run(
                 &dir.path().join("lib"),
@@ -110,7 +122,11 @@ fn excludes_and_both_directive_prefixes_suppress_fixes() {
             assert_eq!(fs::read_to_string(&path).unwrap(), code);
         }
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let source = "rand(\n 6 # rustocop:disable Style/RandomWithOffset\n).succ\nTime.new(\n # rubocop:disable Style/TimeNow\n)\n";
     fs::write(&path, source).unwrap();
     run(

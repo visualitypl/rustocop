@@ -13,7 +13,11 @@ fn project(source: &[u8], config: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join(".git")).unwrap();
     std::fs::write(dir.path().join("x.rb"), source).unwrap();
-    std::fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+    std::fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(config),
+    )
+    .unwrap();
     dir
 }
 

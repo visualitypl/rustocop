@@ -9,7 +9,11 @@ fn ruby_binding_block_channels_and_reflection_match_existing_liveness_consumer()
     }
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let path = dir.path().join("case.rb");
     for (params, acquisition) in [
         ("", "binding"),

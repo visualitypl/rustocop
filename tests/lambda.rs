@@ -78,7 +78,11 @@ fn directives_excludes_and_atomic_disabled_delimiters() {
         format!("[cops.\"{COP}\"]\nexclude=[\"x.rb\"]\n"),
         "exclude=[\"x.rb\"]\n".into(),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             BEFORE.as_bytes(),

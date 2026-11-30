@@ -207,7 +207,11 @@ fn defaults_selectors_toml_department_and_path_precedence() {
             ),
             ("exclude = ['lib/a.rb']\n".into(), vec!["--only", cop], 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             args.push("lib/a.rb");
             assert_eq!(count(&unchanged(dir.path(), source, &args, None), cop), n);
         }
@@ -221,7 +225,7 @@ fn defaults_selectors_toml_department_and_path_precedence() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -233,7 +237,7 @@ fn defaults_selectors_toml_department_and_path_precedence() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            "[cops.Lint]\nexclude = ['lib/a.rb']\n",
+            crate::support::cli::with_test_config("[cops.Lint]\nexclude = ['lib/a.rb']\n"),
         )
         .unwrap();
         unchanged(

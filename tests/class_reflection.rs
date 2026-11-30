@@ -77,7 +77,11 @@ fn default_selectors_config_reenabling_and_no_fix_never_write() {
             [1, 1, 1],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         // Another cop now independently reports method_missing's sole super. These
         // peer-specific counts remain unchanged; ordinary Lint still runs
@@ -110,7 +114,11 @@ fn directives_and_config_relative_excludes_suppress_reports_and_fixes() {
         (MISSING, "class C; def method_missing; end; end"),
     ] {
         for prefix in ["rustocop", "rubocop"] {
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
             for source in [
                 format!("# {prefix}:disable {cop}\n{code}\n"),
                 format!("{code} # {prefix}:disable {cop}\n"),
@@ -129,7 +137,7 @@ fn directives_and_config_relative_excludes_suppress_reports_and_fixes() {
             }
         }
         for prefix in ["rustocop", "rubocop"] {
-            fs::write(dir.path().join("rustocop.toml"), "[cops.Style]\nenabled = false\n[cops.Lint]\nenabled = false\n[cops.Layout]\nenabled = false\n").unwrap();
+            fs::write(dir.path().join("rustocop.toml"), crate::support::cli::with_test_config("[cops.Style]\nenabled = false\n[cops.Lint]\nenabled = false\n[cops.Layout]\nenabled = false\n")).unwrap();
             let source =
                 format!("# {prefix}:enable {cop}\n{code}\n# {prefix}:disable {cop}\n{code}\n");
             fs::write(&path, &source).unwrap();
@@ -155,7 +163,11 @@ fn directives_and_config_relative_excludes_suppress_reports_and_fixes() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, code).unwrap();
             run(
                 &dir.path().join("lib"),
@@ -167,7 +179,11 @@ fn directives_and_config_relative_excludes_suppress_reports_and_fixes() {
         }
     }
     // Definition highlights include the entire body; selector highlights don't.
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for source in [
         "class C\n def method_missing\n  42 # rubocop:disable Style/MissingRespondToMissing\n end\nend\n",
         "x.kind_of?(\n String # rustocop:disable Style/ClassCheck\n)\n",
@@ -237,7 +253,11 @@ fn stdin_is_lint_only_and_uses_the_display_path_for_excludes() {
         ("", 1),
         ("[cops.\"Style/ClassCheck\"]\nexclude = ['lib/**']\n", 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", ALL, "--stdin", "lib/a.rb"])

@@ -108,7 +108,11 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
         assert_eq!(registered.len(), 1);
         assert_eq!(registered[0].default_enabled(), i == 1);
         assert!(!registered[0].safe_fixes());
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         fs::write(d.path().join("a.rb"), source).unwrap();
         let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(d.path())
@@ -130,7 +134,11 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
             "[cops.Style]\nenabled=false\n".into(),
             format!("[cops.\"{cop}\"]\nenabled=false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
                 .current_dir(d.path())
                 .arg("a.rb")
@@ -147,7 +155,9 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"
+            )),
         )
         .unwrap();
         let o = unchanged(d.path(), source.as_bytes(), &["a.rb"], 1);
@@ -156,7 +166,11 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
             "exclude=[\"a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nenabled=true\nexclude=[\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -166,7 +180,9 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nEnforcedStyle=\"other\"\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\nEnforcedStyle=\"other\"\n"
+            )),
         )
         .unwrap();
         unchanged(
@@ -175,7 +191,11 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
             &["--only", cop, "--fix", "a.rb"],
             2,
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rustocop", "rubocop"] {
             for target in [cop, "Style", "all"] {
                 for s in [

@@ -53,7 +53,11 @@ fn directives_and_exclusions_suppress_both_detection_and_fix_with_bytes_and_mtim
             format!("[cops.\"{cop}\"]\nexclude=[\"x.rb\"]\n"),
             "exclude=[\"x.rb\"]\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 source.as_bytes(),
@@ -61,7 +65,11 @@ fn directives_and_exclusions_suppress_both_detection_and_fix_with_bytes_and_mtim
                 0,
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     unchanged(
         dir.path(),

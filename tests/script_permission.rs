@@ -94,7 +94,11 @@ fn defaults_selectors_and_strict_toml_keep_metadata_and_source_policy_separate()
             0,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         for fix in [false, true] {
             let mut args = args.clone();
             if fix {
@@ -117,7 +121,7 @@ fn defaults_selectors_and_strict_toml_keep_metadata_and_source_policy_separate()
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         let out = cli(dir.path(), &["--fix", "script.rb"], None);
@@ -245,7 +249,9 @@ fn directive_scopes_do_not_retroactively_disable_the_header() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            "[cops.\"Lint/ScriptPermission\"]\nenabled = false\n",
+            crate::support::cli::with_test_config(
+                "[cops.\"Lint/ScriptPermission\"]\nenabled = false\n",
+            ),
         )
         .unwrap();
         let source = format!("#!/usr/bin/ruby # {prefix}:enable Lint/ScriptPermission\n");
@@ -255,7 +261,11 @@ fn directive_scopes_do_not_retroactively_disable_the_header() {
         assert!(findings(&cli(dir.path(), &["script.rb"], None)).is_empty());
         assert!(findings(&cli(dir.path(), &["--except", COP, "script.rb"], None)).is_empty());
         unchanged(&dir.path().join("script.rb"), &before, source.as_bytes());
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 

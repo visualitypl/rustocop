@@ -10,7 +10,11 @@ const AFTER: &[u8] = b"values = %w[one two]\nnumber = 12_345\n['x'].map { |x| x.
 fn project(config: &str) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     fs::create_dir(d.path().join(".git")).unwrap();
-    fs::write(d.path().join("rustocop.toml"), config).unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::with_test_config(config),
+    )
+    .unwrap();
     fs::write(d.path().join("x.rb"), BEFORE).unwrap();
     d
 }

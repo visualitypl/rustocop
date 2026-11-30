@@ -57,7 +57,11 @@ fn defaults_opt_in_selectors_config_and_no_write() {
     let path = dir.path().join("lib/a.rb");
     for (cop, before, after, position) in CASES {
         fs::write(&path, before).unwrap();
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let ascii = *cop == "Style/AsciiComments";
         let out = cli(dir.path(), &["lib/a.rb"], i32::from(!ascii));
         assert_eq!(String::from_utf8_lossy(&out.stdout).contains(cop), !ascii);
@@ -65,7 +69,11 @@ fn defaults_opt_in_selectors_config_and_no_write() {
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             cli(dir.path(), &["lib/a.rb"], 0);
             let modified = fs::metadata(&path).unwrap().modified().unwrap();
             let out = cli(dir.path(), &["--only", cop, "lib/a.rb"], 1);
@@ -84,7 +92,9 @@ fn defaults_opt_in_selectors_config_and_no_write() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         let out = cli(dir.path(), &["--fix", "lib/a.rb"], i32::from(ascii));
@@ -124,7 +134,9 @@ fn directives_and_additive_config_relative_excludes_protect_all_three() {
         for (global, local) in [("lib/a.rb", "other.rb"), ("other.rb", "lib/a.rb")] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"),
+                crate::support::cli::with_test_config(format!(
+                    "exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"
+                )),
             )
             .unwrap();
             cli(
@@ -134,7 +146,11 @@ fn directives_and_additive_config_relative_excludes_protect_all_three() {
             );
             assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 

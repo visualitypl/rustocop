@@ -54,7 +54,11 @@ fn defaults_selectors_strict_config_paths_and_supplied_provenance() {
         ),
         ("exclude = ['lib/foo.rb']\n".into(), vec!["--only", COP], 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         args.push("lib/foo.rb");
         assert_eq!(count(&unchanged(dir.path(), ORDINARY, &args, None)), n);
     }
@@ -68,7 +72,7 @@ fn defaults_selectors_strict_config_paths_and_supplied_provenance() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -78,7 +82,11 @@ fn defaults_selectors_strict_config_paths_and_supplied_provenance() {
             Some(2),
         );
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["vendor/foo.rb", "db/schema.rb", "node_modules/foo.rb"] {
         let file = dir.path().join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();

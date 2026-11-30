@@ -74,7 +74,11 @@ fn default_opt_in_selectors_config_and_no_write() {
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), cfg).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(cfg),
+            )
+            .unwrap();
             cli(
                 dir.path(),
                 &["--except", "Lint/CopDirectiveSyntax", "lib/a.rb"],
@@ -93,7 +97,9 @@ fn default_opt_in_selectors_config_and_no_write() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], fix_code);
@@ -144,7 +150,9 @@ fn excludes_are_additive_config_relative_and_not_bypassed() {
         for (global, local) in [("lib/a.rb", "other.rb"), ("other.rb", "lib/a.rb")] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"),
+                crate::support::cli::with_test_config(format!(
+                    "exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"
+                )),
             )
             .unwrap();
             cli(
@@ -224,7 +232,11 @@ fn stdin_uses_display_path_excludes_and_never_writes() {
         "# rustocop:disable Migration/Nonexistent\nwork\n# rustocop:enable Migration/Nonexistent\n";
     let only = format!("{SCOPE},{BAN}");
     for (config, code) in [("", 1), ("exclude = [\"lib/a.rb\"]\n", 0)] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", &only, "--stdin", "lib/a.rb"])

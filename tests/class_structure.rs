@@ -81,7 +81,11 @@ fn opt_in_by_exact_name_only_with_strict_toml() {
             0,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), &config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(&config),
+        )
+        .unwrap();
         let out = unchanged(dir.path(), BEFORE.as_bytes(), &selectors, None);
         assert_eq!(count(&out), n, "{config:?} {selectors:?} {out:?}");
         if n == 1 {
@@ -99,7 +103,7 @@ fn opt_in_by_exact_name_only_with_strict_toml() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -140,7 +144,7 @@ fn fix_never_writes_and_keeps_every_finding() {
     // order stays.
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = true\n")),
     )
     .unwrap();
     let path = dir.path().join("example.rb");

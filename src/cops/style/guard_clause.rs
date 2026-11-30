@@ -784,8 +784,8 @@ mod tests {
             ],
             &[],
         );
-        let source = "def f(c)\n  if c\n    value = { :foo => 'bar' }; side_effect(value)\n    return (value)\n  end\nend\n";
-        let first = "def f(c)\n  return unless c\n    value = { :foo => 'bar' }; side_effect(value)\n    return (value)\n  \nend\n";
+        let source = "def f(c)\n  if c\n    value = { :foo => \"bar\" }; side_effect(value)\n    return (value)\n  end\nend\n";
+        let first = "def f(c)\n  return unless c\n    value = { :foo => \"bar\" }; side_effect(value)\n    return (value)\n  \nend\n";
         let mut current = source.to_owned();
         let mut passes = 0;
         loop {
@@ -815,7 +815,7 @@ mod tests {
             // Layout/IndentationConsistency realigns the body.
             // Layout/EmptyLineAfterGuardClause separates the new
             // guard clause within the same three passes.
-            "def f(c)\n  return unless c\n\n  value = { foo: \"bar\" }\n  side_effect(value)\n  value\nend\n"
+            "def f(c)\n  return unless c\n\n  value = { foo: 'bar' }\n  side_effect(value)\n  value\nend\n"
         );
     }
 

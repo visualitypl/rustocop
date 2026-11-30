@@ -41,7 +41,11 @@ fn defaults_selectors_config_and_no_write() {
         assert!(registered[0].path_policy().is_none());
         assert!(registered[0].ruby_versions().minimum.is_none());
         assert!(registered[0].ruby_versions().maximum.is_none());
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let out = unchanged(dir.path(), before.as_bytes(), &["x.rb"], 1);
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
         unchanged(dir.path(), before.as_bytes(), &["--only", cop, "x.rb"], 1);
@@ -49,7 +53,11 @@ fn defaults_selectors_config_and_no_write() {
             format!("[cops.\"{cop}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(dir.path(), before.as_bytes(), &["--fix", "x.rb"], 0);
             unchanged(dir.path(), before.as_bytes(), &["--only", cop, "x.rb"], 1);
             unchanged(
@@ -61,7 +69,9 @@ fn defaults_selectors_config_and_no_write() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "x.rb"], 0);
@@ -82,7 +92,11 @@ fn excludes_directives_and_source_only_enabling() {
             "exclude = [\"*.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = [\"*.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 before.as_bytes(),
@@ -90,7 +104,11 @@ fn excludes_directives_and_source_only_enabling() {
                 0,
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         for prefix in ["rubocop", "rustocop"] {
             for target in [cop, "Style", "all"] {
                 for directive in ["disable", "disable-next"] {
@@ -113,7 +131,7 @@ fn excludes_directives_and_source_only_enabling() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\nenabled = false\n")),
         )
         .unwrap();
         let header = format!("# rustocop:enable {cop}\n");

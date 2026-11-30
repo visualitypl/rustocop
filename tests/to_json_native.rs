@@ -128,7 +128,11 @@ puts 'authored VM/heap passed'
     assert!(out.status.success(), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
     fs::create_dir(d.path().join(".git")).unwrap();
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for (a, b) in [
         (A.to_owned(), B.to_owned()),
         (A.replace("to_json", "to_json()"), B.to_owned()),

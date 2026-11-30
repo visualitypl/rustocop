@@ -92,7 +92,11 @@ fn selectors_config_exclusions_and_fixed_policy() {
             // Disabling FilterChain alone leaves SymbolProc's independent
             // finding on its predicate block enabled.
             let symbol_proc_remains = i == 1 && config.starts_with("[cops.\"");
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let o = unchanged(
                 d.path(),
                 s,
@@ -108,7 +112,9 @@ fn selectors_config_exclusions_and_fixed_policy() {
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), s, &["a.rb"], 1);
@@ -116,7 +122,11 @@ fn selectors_config_exclusions_and_fixed_policy() {
             "exclude=[\"a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude=[\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), s, &["--only", cop, "--fix", "a.rb"], 0);
         }
         for knob in [
@@ -127,12 +137,16 @@ fn selectors_config_exclusions_and_fixed_policy() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{knob}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{knob}\n")),
             )
             .unwrap();
             unchanged(d.path(), s, &["--fix", "a.rb"], 2);
         }
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]

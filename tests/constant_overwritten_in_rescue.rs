@@ -77,7 +77,11 @@ fn selectors_strict_toml_department_precedence_and_exclusions() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = select;
         args.push("lib/a.rb");
         let out = unchanged(dir.path(), SAFE, &args, None);
@@ -93,7 +97,7 @@ fn selectors_strict_toml_department_precedence_and_exclusions() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -107,7 +111,11 @@ fn selectors_strict_toml_department_precedence_and_exclusions() {
         "exclude = ['lib/**']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/**']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = unchanged(
             dir.path(),
             SAFE,
@@ -151,7 +159,11 @@ fn stdin_path_provenance_exclusions_and_fix_rejection() {
         (String::new(), 1),
         (format!("[cops.\"{COP}\"]\nexclude = ['virtual/**']\n"), 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "virtual/main.rb"])

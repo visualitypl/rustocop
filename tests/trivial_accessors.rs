@@ -73,7 +73,11 @@ fn default_selectors_config_and_no_write() {
             0,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         count(&unchanged(d.path(), BEFORE.as_bytes(), &args), n);
     }
 }
@@ -160,7 +164,7 @@ fn directives_optins_and_multiline_atomic_suppression() {
         );
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled=false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled=false\n")),
         )
         .unwrap();
         let source = format!("# {prefix}:enable {COP}\n{BEFORE}");
@@ -170,7 +174,11 @@ fn directives_optins_and_multiline_atomic_suppression() {
             fs::read_to_string(d.path().join("a.rb")).unwrap(),
             format!("# {prefix}:enable {COP}\n{AFTER}")
         );
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 fn ruby(dir: &Path, source: &str, observe: &str) -> Option<Output> {

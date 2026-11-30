@@ -80,13 +80,24 @@ fn registry() -> Registry {
     ])
 }
 
+/// The config of these fixtures: double quotes, no frozen string literal
+/// comment, Style/Documentation or Metrics, and the pending cops on.
+const FIXTURE_CONFIG: &str = "new_cops = \"enable\"\n\
+     [cops.Metrics]\nenabled = false\n\
+     [cops.\"Style/Documentation\"]\nenabled = false\n\
+     [cops.\"Style/FrozenStringLiteralComment\"]\nenabled = false\n\
+     [cops.\"Style/StringLiterals\"]\nenforced_style = \"double_quotes\"\n\
+     [cops.\"Style/StringLiteralsInInterpolation\"]\nenforced_style = \"double_quotes\"\n";
+
 fn project(source: &str) -> (tempfile::TempDir, ResolvedConfig) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("x.rb"), source).unwrap();
-    let config = ResolvedConfig {
-        root: dir.path().to_path_buf(),
-        ..ResolvedConfig::default()
-    };
+    let config = ResolvedConfig::resolve(
+        toml::from_str(FIXTURE_CONFIG).unwrap(),
+        Some(&dir.path().join("rustocop.toml")),
+        &Registry::new(),
+    )
+    .unwrap();
     (dir, config)
 }
 

@@ -34,7 +34,11 @@ fn defaults_selectors_enabling_config_excludes_and_fixed_settings() {
     let r = rustocop::cops::Registry::new();
     let d = project();
     for (cop, source, safe) in CASES {
-        fs::write(d.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         let c = r.cops().iter().find(|c| c.name() == cop).unwrap();
         assert!(c.default_enabled());
         assert_eq!(c.safe_fixes(), safe);
@@ -53,13 +57,19 @@ fn defaults_selectors_enabling_config_excludes_and_fixed_settings() {
             "[cops.Style]\nenabled=false\n".into(),
             format!("[cops.\"{cop}\"]\nenabled=false\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 0);
             unchanged(d.path(), source.as_bytes(), &["--only", cop, "a.rb"], 1);
         }
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled=false\n[cops.\"{cop}\"]\nenabled=true\n"
+            )),
         )
         .unwrap();
         unchanged(d.path(), source.as_bytes(), &["a.rb"], 1);
@@ -67,7 +77,11 @@ fn defaults_selectors_enabling_config_excludes_and_fixed_settings() {
             "exclude=[\"a.rb\"]\n".into(),
             format!("[cops.\"{cop}\"]\nexclude=[\"a.rb\"]\n"),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -84,7 +98,7 @@ fn defaults_selectors_enabling_config_excludes_and_fixed_settings() {
         ] {
             fs::write(
                 d.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(d.path(), source.as_bytes(), &["--fix", "a.rb"], 2);

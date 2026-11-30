@@ -68,7 +68,11 @@ fn default_enablement_selectors_and_config_never_implicitly_write() {
                 1,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = selectors;
             args.push("a.rb");
             unchanged(d.path(), cop, before.as_bytes(), &args, count);
@@ -83,7 +87,11 @@ fn stdin_obeys_selectors_excludes_and_reports_exact_positions() {
             (String::new(), 1),
             (format!("[cops.\"{cop}\"]\nexclude = ['a.rb']\n"), 0),
         ] {
-            fs::write(d.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
                 .current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"])

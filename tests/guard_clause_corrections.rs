@@ -48,15 +48,23 @@ fn fixing_obeys_config_selectors_and_reenabled_directives() {
         ),
         "[cops.Style]\nenabled=false\n[cops.Layout]\nenabled=false\n".into(),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(d.path(), before, &["--fix", "a.rb"], 0);
         correct(d.path(), before, after, COP);
     }
-    fs::write(d.path().join("rustocop.toml"), format!("[cops.Style]\nenabled=false\n[cops.Layout]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n")).unwrap();
+    fs::write(d.path().join("rustocop.toml"), crate::support::cli::with_test_config(format!("[cops.Style]\nenabled=false\n[cops.Layout]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"))).unwrap();
     fs::write(d.path().join("a.rb"), before).unwrap();
     cli(d.path(), &["--fix", "a.rb"], 0);
     assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), after);
-    fs::write(d.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        d.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         let first = format!(
             "# {prefix}:disable {COP}\n{}# {prefix}:enable {COP}\n",

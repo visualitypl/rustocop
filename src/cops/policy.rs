@@ -1,9 +1,7 @@
 //! Fixed Style policy and landed Naming policy.
 //! Metadata is not registration: only real cops in `Registry` are selectable.
 
-/// Explicit upstream `Enabled: false`, plus rustocop's own exceptions: the
-/// frozen-comment cop, `Style/Documentation`, and the Metrics department,
-/// whose thresholds are fixed, so a team that disagrees with one cannot tune it.
+/// The cops whose `Enabled` is `false` in RuboCop's config/default.yml.
 /// Pending is enabled; absence from this list does not imply implementation.
 const OPT_IN: &[&str] = &[
     "Bundler/GemComment",
@@ -28,16 +26,6 @@ const OPT_IN: &[&str] = &[
     "Lint/NumberConversion",
     "Lint/ShadowingOuterLocalVariable",
     "Lint/UnusedPrivateMethod",
-    "Metrics/AbcSize",
-    "Metrics/BlockLength",
-    "Metrics/BlockNesting",
-    "Metrics/ClassLength",
-    "Metrics/CollectionLiteralLength",
-    "Metrics/CyclomaticComplexity",
-    "Metrics/MethodLength",
-    "Metrics/ModuleLength",
-    "Metrics/ParameterLists",
-    "Metrics/PerceivedComplexity",
     "Naming/InclusiveLanguage",
     "Style/ArrayCoercion",
     "Style/ArrayFirstLast",
@@ -49,9 +37,7 @@ const OPT_IN: &[&str] = &[
     "Style/Copyright",
     "Style/DateTime",
     "Style/DisableCopsWithinSourceCodeDirective",
-    "Style/Documentation",
     "Style/DocumentationMethod",
-    "Style/FrozenStringLiteralComment",
     "Style/HashLookupMethod",
     "Style/ImplicitRuntimeError",
     "Style/InlineComment",
@@ -80,20 +66,9 @@ pub(crate) fn default_enabled(name: &str) -> bool {
     !OPT_IN.contains(&name)
 }
 
-/// rustocop's own opt-ins, which RuboCop runs by default: selecting their
-/// department (`enabled = true`, or the department in `--only`) runs them,
-/// as it does in RuboCop.
-pub(crate) fn rustocop_opt_in(name: &str) -> bool {
-    name.starts_with("Metrics/")
-        || matches!(
-            name,
-            "Style/Documentation" | "Style/FrozenStringLiteralComment"
-        )
-}
-
 /// The cops whose `Enabled` is `pending` in RuboCop's config/default.yml,
 /// sorted: RuboCop runs them only with `AllCops: NewCops: enable` or their
-/// own `Enabled: true`. rustocop runs them unless `new_cops` says otherwise.
+/// own `Enabled: true`, and so does rustocop (`new_cops`).
 /// A test checks the list against `$RUBOCOP_SRC/config/default.yml`.
 const PENDING: &[&str] = &[
     "Gemspec/AddRuntimeDependency",
@@ -265,17 +240,6 @@ const PENDING: &[&str] = &[
 /// config asks for new cops.
 pub(crate) fn pending(name: &str) -> bool {
     PENDING.binary_search(&name).is_ok()
-}
-
-/// Whether `name` is opt-in by rustocop's own choice while RuboCop has it on.
-/// A `rubocop:disable` comment for such a cop may serve RuboCop, so it is not
-/// redundant while the cop does not run.
-pub(crate) fn opt_in_here(name: &str) -> bool {
-    name.starts_with("Metrics/")
-        || matches!(
-            name,
-            "Style/Documentation" | "Style/FrozenStringLiteralComment"
-        )
 }
 
 /// A Ruby minor version. A run targets one: it selects the parser grammar and
@@ -506,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn all_299_enable_states_follow_explicit_false_and_frozen_exception() {
+    fn all_299_enable_states_follow_explicit_false() {
         let inventory = inventory();
         let records = inventory["cops"].as_array().unwrap();
         assert_eq!(records.len(), 299);
@@ -514,13 +478,12 @@ mod tests {
         let mut pending = 0;
         for record in records {
             let name = record["name"].as_str().unwrap();
-            let expected = record["upstream_enabled"] != false
-                && !["Style/Documentation", "Style/FrozenStringLiteralComment"].contains(&name);
+            let expected = record["upstream_enabled"] != false;
             assert_eq!(default_enabled(name), expected, "{name}");
             enabled += usize::from(expected);
             pending += usize::from(record["upstream_enabled"] == "pending");
         }
-        assert_eq!((enabled, records.len() - enabled), (264, 35));
+        assert_eq!((enabled, records.len() - enabled), (266, 33));
         assert!(pending > 0);
         for cop in Registry::new().cops() {
             assert_eq!(
@@ -580,7 +543,10 @@ mod tests {
             Box::new(PolicyDebugger("Style/ItBlockParameter")),
             Box::new(PolicyDebugger("Lint/LegacyProbe")),
         ]);
-        let raw = toml::from_str("[cops.\"Style/ReverseFind\"]\nenabled = true\n").unwrap();
+        // The pending Style/ItBlockParameter runs with `new_cops`.
+        let raw =
+            toml::from_str("new_cops = \"enable\"\n[cops.\"Style/ReverseFind\"]\nenabled = true\n")
+                .unwrap();
         let config = ResolvedConfig::resolve(raw, None, &registry).unwrap();
         let only = vec!["Style/ReverseFind".into()];
         assert_eq!(DEFAULT_RUBY_VERSION, RubyVersion(3, 4));
@@ -769,12 +735,14 @@ mod tests {
             Box::new(PolicyDebugger("Style/OneClassPerFile")),
             Box::new(PolicyDebugger("Lint/IncludedProbe")),
         ]);
-        let config = ResolvedConfig::resolve(
-            RawConfig::default(),
-            Some(Path::new("/project/rustocop.toml")),
-            &registry,
-        )
-        .unwrap();
+        // The pending Style/OneClassPerFile runs with `new_cops`.
+        let raw = RawConfig {
+            new_cops: Some("enable".into()),
+            ..RawConfig::default()
+        };
+        let config =
+            ResolvedConfig::resolve(raw, Some(Path::new("/project/rustocop.toml")), &registry)
+                .unwrap();
         let active = select_active(&registry, &config, &[], &[]);
         for (path, expected) in [
             (
@@ -889,8 +857,8 @@ mod tests {
             Box::new(crate::cops::lint::Debugger::default()),
         ]);
         let raw = toml::from_str(
-            "[cops.\"Style/StringLiterals\"]\nexclude = [\"z.rb\"]\n\
-             [cops.\"Lint/Debugger\"]\nexclude = [\"a.arb\"]\n",
+            "[cops.\"Style/StringLiterals\"]\nenforced_style = \"double_quotes\"\n\
+             exclude = [\"z.rb\"]\n[cops.\"Lint/Debugger\"]\nexclude = [\"a.arb\"]\n",
         )
         .unwrap();
         let config =
@@ -945,9 +913,9 @@ mod tests {
     fn opt_in_selection_uses_existing_precedence_without_production_stubs() {
         let registry = Registry::from_cops(vec![
             Box::new(crate::cops::style::ArrayCoercion),
-            Box::new(crate::cops::style::FrozenStringLiteralComment::default()),
+            Box::new(crate::cops::style::InlineComment),
         ]);
-        for name in ["Style/ArrayCoercion", "Style/FrozenStringLiteralComment"] {
+        for name in ["Style/ArrayCoercion", "Style/InlineComment"] {
             let config = ResolvedConfig::default();
             assert!(select_active(&registry, &config, &[], &[]).is_empty());
             let only = vec![name.to_owned()];

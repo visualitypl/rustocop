@@ -17,7 +17,11 @@ fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::create_dir(dir.path().join("lib")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     fs::write(dir.path().join("lib/a.rb"), SOURCE).unwrap();
     dir
 }
@@ -105,7 +109,11 @@ fn opt_in_selectors_config_precedence_and_no_write() {
         "[cops.Style]\nenabled = false\n",
         "[cops.\"Style/DocumentationMethod\"]\nenabled = false\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let output = cli(dir.path(), &["--only", COP, "lib/a.rb"], 1);
         assert!(String::from_utf8_lossy(&output.stdout).contains(
             "lib/a.rb:3:3: C: Missing method documentation comment. (Style/DocumentationMethod)"
@@ -129,7 +137,11 @@ fn opt_in_selectors_config_precedence_and_no_write() {
         "[cops.Style]\nenabled = false\n[cops.\"Style/DocumentationMethod\"]\nenabled = true\n",
         "[cops.Style]\nenabled = true\n[cops.\"Style/DocumentationMethod\"]\nenabled = true\n[cops.\"Style/FrozenStringLiteralComment\"]\nenabled = false\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let output = cli(dir.path(), &["--fix", "lib/a.rb"], 1);
         assert!(
             String::from_utf8_lossy(&output.stdout)
@@ -170,7 +182,11 @@ fn pinned_and_additive_user_excludes_apply_to_files_and_stdin_from_config_root()
         "exclude = [\"lib/a.rb\"]\n[cops.\"Style/DocumentationMethod\"]\nexclude = [\"other.rb\"]\n",
         "exclude = [\"other.rb\"]\n[cops.\"Style/DocumentationMethod\"]\nexclude = [\"lib/a.rb\"]\n",
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         cli(
             &dir.path().join("lib"),
             &["--only", COP, "--fix", "a.rb"],
@@ -266,7 +282,7 @@ fn policy_settings_remain_strictly_fixed() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 2);

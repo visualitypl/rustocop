@@ -127,7 +127,11 @@ fn defaults_selectors_config_and_department_precedence_never_write_without_fix()
                 1,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut args = select;
             args.push("lib/a.rb");
             // Other default cops may report too; only selection's count matters.
@@ -158,7 +162,7 @@ fn strict_toml_exclusions_and_supplied_paths_apply_to_both_source_lifecycles() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{key}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{key}\n")),
             )
             .unwrap();
             unchanged(
@@ -172,7 +176,11 @@ fn strict_toml_exclusions_and_supplied_paths_apply_to_both_source_lifecycles() {
             "exclude = ['lib/a.rb']\n".into(),
             format!("[cops.\"{cop}\"]\nexclude = ['lib/a.rb']\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 source.as_bytes(),
@@ -183,7 +191,11 @@ fn strict_toml_exclusions_and_supplied_paths_apply_to_both_source_lifecycles() {
             assert_eq!(out.status.code(), Some(0), "{out:?}");
             assert_eq!(count(&out, cop), 0);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         fs::write(dir.path().join("lib/source.arb"), source).unwrap();
         let out = run(dir.path(), &["--only", cop, "lib/source.arb"]);
         assert_eq!(count(&out, cop), 1, "{out:?}");
@@ -219,13 +231,17 @@ fn both_directive_prefixes_multiline_next_push_and_source_enable_scopes() {
         assert_eq!(count(&out, EXPR), 1, "{out:?}");
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{EXPR}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{EXPR}\"]\nenabled = false\n")),
         )
         .unwrap();
         let source = format!("# {prefix}:enable-next {EXPR}\n()\n()\n");
         let out = unchanged(dir.path(), source.as_bytes(), &["--fix", "lib/a.rb"], 1);
         assert_eq!(count(&out, EXPR), 1, "{out:?}");
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         // A directive necessarily makes the file nonempty: no fabricated global
         // offense or source-enable on whitespace/comment-only files.
         let source = format!("# {prefix}:enable {FILE}\n");
@@ -250,7 +266,11 @@ fn stdin_provenance_never_reads_or_writes_the_display_path_and_fix_is_rejected()
             ("exclude = ['lib/a.rb']\n".into(), 0),
             (format!("[cops.\"{cop}\"]\nexclude = ['lib/a.rb']\n"), 0),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let out = stdin(
                 dir.path(),
                 source.as_bytes(),

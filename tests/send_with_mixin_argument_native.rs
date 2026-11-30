@@ -26,7 +26,11 @@ trace.disable
 p [iseq.to_a,result,events,local_variables.sort]
 "##;
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for receiver in ["", "self.", "Foo.", "::Foo.", "A::Foo."] {
         for dispatch in ["send", "public_send", "__send__"] {
             for method in ["include", "prepend", "extend"] {

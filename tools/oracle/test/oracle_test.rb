@@ -3202,7 +3202,7 @@ class ConfigMismatchTest < Minitest::Test
 
   def test_other_cop_enables_use_fixed_pending_and_opt_in_defaults
     base = { 'Style/RedundantParentheses' => DEFAULTS['Style/RedundantParentheses'] }
-    { 'Style/ReverseFind' => true, 'Style/FrozenStringLiteralComment' => false,
+    { 'Style/ReverseFind' => true, 'Style/FrozenStringLiteralComment' => true,
       'Style/ArrayCoercion' => false }.each do |other, enabled|
       assert_nil mismatch('Style/RedundantParentheses', base.merge(other => { 'Enabled' => enabled })).first
       assert_equal ["#{other} Enabled=#{!enabled}"],

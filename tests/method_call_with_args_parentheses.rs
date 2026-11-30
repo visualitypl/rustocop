@@ -40,7 +40,11 @@ fn opt_in_fix_selectors_config_and_no_write_contract() {
         format!("[cops.\"{COP}\"]\nenabled = false\n"),
         "[cops.Style]\nenabled = false\n".into(),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], 0);
         assert_eq!(fs::read_to_string(&path).unwrap(), BEFORE);
         cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
@@ -52,7 +56,9 @@ fn opt_in_fix_selectors_config_and_no_write_contract() {
     }
     fs::write(
         dir.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled = false\n[cops.\"{COP}\"]\nenabled = true\n"
+        )),
     )
     .unwrap();
     cli(dir.path(), &["--fix", "lib/a.rb"], 0);
@@ -98,7 +104,11 @@ fn directives_exclusions_and_stdin_preserve_bytes_and_mtime() {
         "exclude = [\"lib/a.rb\"]\n".to_string(),
         format!("[cops.\"{COP}\"]\nexclude = [\"lib/a.rb\"]\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         fs::write(&path, BEFORE).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         cli(
@@ -109,7 +119,11 @@ fn directives_exclusions_and_stdin_preserve_bytes_and_mtime() {
         assert_eq!(fs::read_to_string(&path).unwrap(), BEFORE);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "lib/a.rb"])

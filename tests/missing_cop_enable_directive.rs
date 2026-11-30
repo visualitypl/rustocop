@@ -25,8 +25,10 @@ fn cli(root: &Path, args: &[&str], code: i32) -> Output {
     assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
     out
 }
+/// The config that the CLI runs of these tests read, for the pipeline.
 fn config(text: &str) -> ResolvedConfig {
-    ResolvedConfig::resolve(toml::from_str(text).unwrap(), None, &Registry::new()).unwrap()
+    let text = crate::support::cli::with_test_config(text);
+    ResolvedConfig::resolve(toml::from_str(&text).unwrap(), None, &Registry::new()).unwrap()
 }
 fn findings(source: &[u8], config: &ResolvedConfig) -> Vec<(u32, u32, String)> {
     let report = lint_one(
@@ -77,7 +79,11 @@ fn all_pinned_main_source_and_focused_lifecycle_cases_pipeline_cli_no_write() {
             } else {
                 ""
             };
-            fs::write(d.path().join("rustocop.toml"), toml).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(toml),
+            )
+            .unwrap();
             let config = config(toml);
             let expected: Vec<_> = row["positions"]
                 .as_array()
@@ -206,7 +212,11 @@ fn actual_metadata_defaults_selectors_toml_precedence_excludes_and_strict_keys()
             false,
         ),
     ] {
-        fs::write(d.path().join("rustocop.toml"), toml).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(toml),
+        )
+        .unwrap();
         let out = cli(d.path(), &args, code);
         assert_eq!(
             String::from_utf8_lossy(&out.stdout).contains(&format!("({COP})")),
@@ -224,7 +234,7 @@ fn actual_metadata_defaults_selectors_toml_precedence_excludes_and_strict_keys()
     ] {
         fs::write(
             d.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         cli(d.path(), &["--only", COP, "--fix", "lib/a.rb"], 2);
@@ -263,7 +273,11 @@ fn configured_disabled_exemption_is_independent_of_selection_path_and_version() 
                 default,
             ),
         ] {
-            fs::write(d.path().join("rustocop.toml"), &toml).unwrap();
+            fs::write(
+                d.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(&toml),
+            )
+            .unwrap();
             for prefix in ["rubocop", "rustocop"] {
                 let source =
                     format!("# {prefix}:enable {target}\n# {prefix}:disable {target}\nx\n");

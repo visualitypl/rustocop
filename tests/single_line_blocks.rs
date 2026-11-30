@@ -87,7 +87,11 @@ fn default_opt_in_only_except_and_config_precedence() {
             // Layout/MultilineBlockLayout and BlockEndNewline leave it alone
             // although the chained call starts at `foo`, as the pinned Team
             // does (rubocop-ast `BlockNode#single_line?`).
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(dir.path().join("x.rb"), before).unwrap();
             let out = cli(dir.path(), &args);
             assert!(matches!(out.status.code(), Some(0 | 1)), "{out:?}");
@@ -97,7 +101,11 @@ fn default_opt_in_only_except_and_config_precedence() {
                 "{cop}"
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -123,7 +131,11 @@ fn directives_excludes_and_noncorrectable_offenses_do_not_write() {
             format!("[cops.\"{cop}\"]\nexclude=[\"x.rb\"]\n"),
             "exclude=[\"x.rb\"]\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 before.as_bytes(),
@@ -131,7 +143,11 @@ fn directives_excludes_and_noncorrectable_offenses_do_not_write() {
                 0,
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     unchanged(
         dir.path(),

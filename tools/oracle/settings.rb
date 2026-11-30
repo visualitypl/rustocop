@@ -597,10 +597,6 @@ module Oracle
 
   SETTINGS = FixedPolicy::OPTIONS.reject { |_, options| options.empty? }.merge({
     "Style/EmptyClassDefinition" => { "EnforcedStyle" => AnyOf.new(%w[class_keyword class_definition]) },
-    # rustocop's default, which a cop that is not in READ_BY_OTHER_COPS has
-    # whatever the rustocop.toml says.
-    "Style/StringLiterals" => { "EnforcedStyle" => "double_quotes" },
-    "Style/StringLiteralsInInterpolation" => { "EnforcedStyle" => "double_quotes" },
     # RuboCop's spec for Layout/LineLength leaves the exemptions unset (off)
     # outside the examples about them.
     "Layout/LineLength" => {
@@ -795,20 +791,22 @@ module Oracle
         mismatches << "Style/SpecialGlobalVars RequireEnglish=false"
       end
       toml = {}
-      # RuboCop's examples for this cop name Metrics cops, which are on there
-      # and opt-in here: switch the department on, as the examples assume.
-      toml["Metrics"] = { "enabled" => true } if cop == "Lint/RedundantCopEnableDirective"
       # A spec config names only the cop under test, so `for_enabled_cop`
       # reads Lint/AssignmentInCondition as disabled: its safe-assignment
       # allowance does not keep ParenthesesAroundCondition's parentheses.
       if cop == "Style/ParenthesesAroundCondition" && !config.key?("Lint/AssignmentInCondition")
         toml["Lint/AssignmentInCondition"] = { "enabled" => false }
       end
+      # In the same way `cop_enabled?` reads Style/FrozenStringLiteralComment
+      # as disabled, which rustocop has on by default as RuboCop does.
+      if cop == "Style/EmptyLiteral" && !config.key?("Style/FrozenStringLiteralComment")
+        toml["Style/FrozenStringLiteralComment"] = { "enabled" => false }
+      end
       run = FixedPolicy.run_ruby(target)
       toml["ruby_version"] = run.to_s unless run == FixedPolicy::TARGET_RUBY
       sections = { cop => {} }.merge(config)
       # Another cop's setting that the cop reads, left at RuboCop's default
-      # where rustocop's default differs (the quotes of Style/StringLiterals).
+      # where rustocop's fixed setting differs.
       READ_BY_OTHER_COPS.each do |section, keys|
         next if config.key?(section)
 

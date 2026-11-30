@@ -59,7 +59,11 @@ fn default_opt_in_config_and_exclusive_selectors_use_real_cli() {
             (0, 0),
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         run(dir.path(), &args, i32::from(counts != (0, 0)), counts);
         assert_eq!(fs::read_to_string(dir.path().join("a.rb")).unwrap(), source);
     }
@@ -95,7 +99,11 @@ fn directives_opt_ins_and_config_relative_excludes_suppress_writes() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             run(
                 &dir.path().join("lib"),
                 &["--only", cop, "--fix", "a.rb"],

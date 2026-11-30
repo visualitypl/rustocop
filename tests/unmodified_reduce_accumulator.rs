@@ -173,7 +173,11 @@ fn detection_only_defaults_selectors_strict_toml_and_department_precedence() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selection;
         args.push("lib/a.rb");
         fs::write(dir.path().join("lib/a.rb"), SOURCE).unwrap();
@@ -199,7 +203,7 @@ fn detection_only_defaults_selectors_strict_toml_and_department_precedence() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(dir.path(), SOURCE, &["--only", COP, "--fix", "lib/a.rb"], 2);
@@ -213,7 +217,11 @@ fn paths_stdin_exclusions_and_both_directive_prefixes() {
         ("exclude = ['lib/a.rb']\n".into(), 0),
         (format!("[cops.\"{COP}\"]\nexclude = ['lib/a.rb']\n"), 0),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = unchanged(
             dir.path(),
             SOURCE,
@@ -258,7 +266,11 @@ fn paths_stdin_exclusions_and_both_directive_prefixes() {
             .code(),
         Some(2)
     );
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for path in ["lib/a.jb", "Gemfile", "lib/.hidden.rb", "lib/a_spec.rb"] {
         fs::write(dir.path().join(path), SOURCE).unwrap();
         assert_eq!(count(&run(dir.path(), &["--only", COP, path])), 1);

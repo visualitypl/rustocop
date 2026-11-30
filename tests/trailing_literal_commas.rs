@@ -75,7 +75,11 @@ fn selectors_and_config_enable_disable_with_stable_safe_only_fixes() {
             format!("[cops.\"{name}\"]\nenabled = false\n"),
             "[cops.Style]\nenabled = false\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             fs::write(&path, before).unwrap();
             let mtime = fs::metadata(&path).unwrap().modified().unwrap();
             cli(dir.path(), &["--fix", "lib/a.rb"], 0);
@@ -90,7 +94,9 @@ fn selectors_and_config_enable_disable_with_stable_safe_only_fixes() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{name}\"]\nenabled = true\n"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], i32::from(!safe));
@@ -164,7 +170,11 @@ fn config_relative_excludes_and_stdin_never_write() {
             "exclude = [\"lib/a.rb\"]\n".into(),
             format!("[cops.\"{name}\"]\nexclude = [\"lib/a.rb\"]\n"),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), &config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(&config),
+            )
+            .unwrap();
             fs::write(&path, before).unwrap();
             let mtime = fs::metadata(&path).unwrap().modified().unwrap();
             let status = i32::from(config.is_empty());

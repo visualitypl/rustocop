@@ -84,7 +84,11 @@ fn defaults_opt_in_selectors_config_and_no_write() {
             [0, 0, 0],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             dir.path(),
             &args,
@@ -104,7 +108,11 @@ fn excludes_both_directive_prefixes_and_opt_in_source_controls() {
         (REDUNDANT, "raise RuntimeError, 'x'"),
     ] {
         for prefix in ["rustocop", "rubocop"] {
-            fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::TEST_CONFIG,
+            )
+            .unwrap();
             for source in [
                 format!("# {prefix}:disable {cop}\n{code}\n"),
                 format!("{code} # {prefix}:disable {cop}\n"),
@@ -122,7 +130,11 @@ fn excludes_both_directive_prefixes_and_opt_in_source_controls() {
             format!("[cops.\"{cop}\"]\nexclude = ['lib/**']\n"),
             "exclude = ['lib/**']\n".into(),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             unchanged(
                 dir.path(),
                 &["--only", cop, "--fix", "lib/a.rb"],
@@ -132,7 +144,11 @@ fn excludes_both_directive_prefixes_and_opt_in_source_controls() {
             );
         }
     }
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     unchanged(
         dir.path(),
         &["--fix", "--only", REDUNDANT, "lib/a.rb"],

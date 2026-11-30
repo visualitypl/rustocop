@@ -75,7 +75,11 @@ fn default_opt_in_selectors_config_and_no_write_contract() {
             [0, 0, 0],
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         run(dir.path(), &args, i32::from(counts != [0, 0, 0]), counts);
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
@@ -112,7 +116,11 @@ fn both_directives_and_config_relative_excludes_block_edits() {
             "exclude = ['lib/**']\n".into(),
         ] {
             fs::write(&path, code).unwrap();
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             run(
                 &dir.path().join("lib"),
                 &["--only", cop, "--fix", "a.rb"],
@@ -121,7 +129,11 @@ fn both_directives_and_config_relative_excludes_block_edits() {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), code);
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
     for prefix in ["rustocop", "rubocop"] {
         let source = format!("# {prefix}:enable {SEND}\nobj.send(:secret)\n");
@@ -187,7 +199,11 @@ fn stdin_selection_excludes_directives_and_strict_fixed_options_never_write() {
                 0,
             ),
         ] {
-            fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+            fs::write(
+                dir.path().join("rustocop.toml"),
+                crate::support::cli::with_test_config(config),
+            )
+            .unwrap();
             let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
                 .current_dir(dir.path())
                 .args(["--only", cop, "--stdin", "a.rb"])
@@ -213,7 +229,7 @@ fn stdin_selection_excludes_directives_and_strict_fixed_options_never_write() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("[cops.\"{cop}\"]\n{option}\n"),
+                crate::support::cli::with_test_config(format!("[cops.\"{cop}\"]\n{option}\n")),
             )
             .unwrap();
             run(dir.path(), &["--only", cop, "--fix", "a.rb"], 2, [0, 0, 0]);

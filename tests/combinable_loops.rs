@@ -53,7 +53,11 @@ fn default_registration_selectors_config_and_excludes_are_real() {
         "[cops.Style]\nenabled=false\n".into(),
         format!("[cops.\"{COP}\"]\nenabled=false\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let out = cli(d.path(), &["a.rb"], 0);
         assert!(!String::from_utf8_lossy(&out.stdout).contains(COP));
         unchanged(
@@ -65,7 +69,9 @@ fn default_registration_selectors_config_and_excludes_are_real() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.Style]\nenabled=false\n[cops.\"{COP}\"]\nenabled=true\n"
+        )),
     )
     .unwrap();
     assert!(String::from_utf8_lossy(&cli(d.path(), &["a.rb"], 1).stdout).contains(COP));
@@ -73,7 +79,11 @@ fn default_registration_selectors_config_and_excludes_are_real() {
         "exclude=[\"a.rb\"]\n".into(),
         format!("[cops.\"{COP}\"]\nexclude=[\"a.rb\"]\n"),
     ] {
-        fs::write(d.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            d.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         unchanged(
             d.path(),
             SOURCE.as_bytes(),
@@ -83,7 +93,9 @@ fn default_registration_selectors_config_and_excludes_are_real() {
     }
     fs::write(
         d.path().join("rustocop.toml"),
-        format!("[cops.\"{COP}\"]\nEnforcedStyle=\"other\"\n"),
+        crate::support::cli::with_test_config(format!(
+            "[cops.\"{COP}\"]\nEnforcedStyle=\"other\"\n"
+        )),
     )
     .unwrap();
     unchanged(

@@ -54,7 +54,11 @@ fn defaults_opt_in_exact_names_selectors_config_and_no_write() {
         assert_eq!(matched[0].default_enabled(), !inline);
         assert_eq!(matched[0].safe_fixes(), !inline);
         fs::write(&path, before).unwrap();
-        fs::write(dir.path().join("rustocop.toml"), MAGIC_OFF).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(MAGIC_OFF),
+        )
+        .unwrap();
         let out = cli(dir.path(), &["lib/a.rb"], i32::from(!inline));
         assert_eq!(String::from_utf8_lossy(&out.stdout).contains(cop), !inline);
         for config in [
@@ -63,7 +67,7 @@ fn defaults_opt_in_exact_names_selectors_config_and_no_write() {
         ] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("{config}{MAGIC_OFF}"),
+                crate::support::cli::with_test_config(format!("{config}{MAGIC_OFF}")),
             )
             .unwrap();
             cli(dir.path(), &["lib/a.rb"], 0);
@@ -85,7 +89,9 @@ fn defaults_opt_in_exact_names_selectors_config_and_no_write() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n{MAGIC_OFF}"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.Style]\nenabled = false\n[cops.\"{cop}\"]\nenabled = true\n{MAGIC_OFF}"
+            )),
         )
         .unwrap();
         cli(dir.path(), &["--fix", "lib/a.rb"], i32::from(inline));
@@ -121,7 +127,9 @@ fn directives_and_additive_config_relative_excludes_protect_all_three() {
         for (global, local) in [("lib/a.rb", "other.rb"), ("other.rb", "lib/a.rb")] {
             fs::write(
                 dir.path().join("rustocop.toml"),
-                format!("exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"),
+                crate::support::cli::with_test_config(format!(
+                    "exclude = [\"{global}\"]\n[cops.\"{cop}\"]\nexclude = [\"{local}\"]\n"
+                )),
             )
             .unwrap();
             cli(
@@ -131,7 +139,11 @@ fn directives_and_additive_config_relative_excludes_protect_all_three() {
             );
             assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 
@@ -173,11 +185,17 @@ fn stdin_uses_display_path_excludes_and_directives_without_writing() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"),
+            crate::support::cli::with_test_config(format!(
+                "[cops.\"{cop}\"]\nexclude = [\"lib/a.rb\"]\n"
+            )),
         )
         .unwrap();
         run(before, 0);
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
     }
 }

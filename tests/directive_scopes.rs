@@ -6,7 +6,7 @@ fn debugger_lines(source: &str, flags: &[&str]) -> Vec<u32> {
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.\"Lint/Debugger\"]\nenabled = false\n",
+        crate::support::cli::with_test_config("[cops.\"Lint/Debugger\"]\nenabled = false\n"),
     )
     .unwrap();
     fs::write(dir.path().join("x.rb"), source).unwrap();
@@ -30,7 +30,11 @@ fn debugger_lines(source: &str, flags: &[&str]) -> Vec<u32> {
 fn safe_fixes_compose_with_signed_and_restored_scopes() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         for (mode, close) in [("next", ""), ("push", "pop")] {
             let source = format!(
@@ -61,7 +65,9 @@ fn safe_fixes_compose_with_signed_and_restored_scopes() {
             let source = format!("# {prefix}:{mode}\n'one'\n'other'\n");
             fs::write(
                 dir.path().join("rustocop.toml"),
-                "[cops.\"Style/StringLiterals\"]\nenabled = false\n",
+                crate::support::cli::with_test_config(
+                    "[cops.\"Style/StringLiterals\"]\nenabled = false\n",
+                ),
             )
             .unwrap();
             let path = dir.path().join("x.rb");
@@ -77,7 +83,11 @@ fn safe_fixes_compose_with_signed_and_restored_scopes() {
                 source.replace("'one'", "\"one\"")
             );
         }
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 
@@ -118,7 +128,11 @@ fn explicit_ban_remains_immune_to_all_new_suppression_forms() {
 fn source_only_ban_activation_preserves_scope_and_self_disable_immunity() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        crate::support::cli::TEST_CONFIG,
+    )
+    .unwrap();
     let ban = "Style/DisableCopsWithinSourceCodeDirective";
     for prefix in ["rubocop", "rustocop"] {
         for mode in [format!("enable-next {ban}"), format!("next +{ban}")] {
@@ -161,7 +175,9 @@ fn source_opt_ins_still_respect_file_and_stdin_path_exclusions() {
     fs::create_dir(dir.path().join("lib")).unwrap();
     fs::write(
         dir.path().join("rustocop.toml"),
-        "[cops.\"Lint/Debugger\"]\nenabled = false\nexclude = [\"lib/x.rb\"]\n",
+        crate::support::cli::with_test_config(
+            "[cops.\"Lint/Debugger\"]\nenabled = false\nexclude = [\"lib/x.rb\"]\n",
+        ),
     )
     .unwrap();
     for prefix in ["rubocop", "rustocop"] {

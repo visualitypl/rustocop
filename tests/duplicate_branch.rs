@@ -115,7 +115,11 @@ fn defaults_metadata_selectors_strict_toml_and_department_precedence() {
             1,
         ),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut args = selectors;
         args.push("lib/a.rb");
         assert_eq!(count(&unchanged(dir.path(), SOURCE, &args, None)), n);
@@ -132,7 +136,7 @@ fn defaults_metadata_selectors_strict_toml_and_department_precedence() {
     ] {
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\n{key}\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{key}\n")),
         )
         .unwrap();
         unchanged(
@@ -146,7 +150,11 @@ fn defaults_metadata_selectors_strict_toml_and_department_precedence() {
         "exclude = ['lib/**']\n".into(),
         format!("[cops.\"{COP}\"]\nexclude = ['lib/**']\n"),
     ] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         assert_eq!(
             count(&unchanged(
                 dir.path(),
@@ -206,7 +214,7 @@ fn both_prefixes_multiline_owner_range_next_and_push_pop_scopes() {
         }
         fs::write(
             dir.path().join("rustocop.toml"),
-            format!("[cops.\"{COP}\"]\nenabled = false\n"),
+            crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\nenabled = false\n")),
         )
         .unwrap();
         let source = format!("# {prefix}:enable {COP}\nif x; work; else; work; end\n");
@@ -219,7 +227,11 @@ fn both_prefixes_multiline_owner_range_next_and_push_pop_scopes() {
             )),
             1
         );
-        fs::write(dir.path().join("rustocop.toml"), "").unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::TEST_CONFIG,
+        )
+        .unwrap();
     }
 }
 #[test]
@@ -251,7 +263,11 @@ fn supplied_paths_empty_fixed_path_policy_stdin_provenance_and_rejected_stdin_fi
         assert_eq!(fs::read(path).unwrap(), SOURCE);
     }
     for config in ["", "exclude = ['virtual/**']\n"] {
-        fs::write(dir.path().join("rustocop.toml"), config).unwrap();
+        fs::write(
+            dir.path().join("rustocop.toml"),
+            crate::support::cli::with_test_config(config),
+        )
+        .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "virtual/main.rb"])
