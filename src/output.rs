@@ -188,10 +188,22 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
         severity,
     };
 
-    // The offenses and the errors of each file, in path order.
-    let mut files: BTreeMap<&Path, (Vec<JsonOffense<'_>>, Vec<String>)> = BTreeMap::new();
+    // The offenses and the errors of each file, in the order of the run.
+    type Found<'a> = (Vec<JsonOffense<'a>>, Vec<String>);
+    let mut files: Vec<(&Path, Found<'_>)> = Vec::new();
+    let mut slots: std::collections::HashMap<&Path, usize> = std::collections::HashMap::new();
+    let paths = (report.results.iter().map(|r| r.path.as_path()))
+        .chain(report.errors.iter().map(|e| e.path.as_path()))
+        .chain(report.internal_errors.iter().map(|e| e.path.as_path()));
+    for path in paths {
+        slots.entry(path).or_insert_with(|| {
+            files.push((path, Default::default()));
+            files.len() - 1
+        });
+    }
     for result in &report.results {
-        let (offenses, _) = files.entry(&result.path).or_default();
+        let slot = slots[result.path.as_path()];
+        let (offenses, _) = &mut files[slot].1;
         for found in &result.global_offenses {
             let severity = found.severity.as_str();
             offenses.push(offense(severity, &found.message, found.cop, (1, 1)));
@@ -202,7 +214,8 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
         }
     }
     for error in &report.errors {
-        let (offenses, errors) = files.entry(&error.path).or_default();
+        let slot = slots[error.path.as_path()];
+        let (offenses, errors) = &mut files[slot].1;
         match error.position {
             Some(start) => {
                 // The text formats name the cop in the message.
@@ -214,7 +227,8 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
         }
     }
     for error in &report.internal_errors {
-        let (_, errors) = files.entry(&error.path).or_default();
+        let slot = slots[error.path.as_path()];
+        let (_, errors) = &mut files[slot].1;
         errors.push(error.to_string());
     }
 

@@ -354,6 +354,10 @@ pub struct Companions {
     /// Layout/HashAlignment's `enforced_hash_rocket_style` includes `table`,
     /// enabled or not, for SpaceAroundOperators.
     pub hash_rocket_table: bool,
+    /// RuboCop's `target_ruby_version` for Gemspec/RequiredRubyVersion, as
+    /// `to_s` writes it: the config's, else (for a `.rubocop.yml`) that of
+    /// the project's gemspec, `None` here, or its version files, or 2.7.
+    pub gemspec_target: Option<String>,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.
@@ -481,7 +485,7 @@ impl Registry {
                 Box::new(gemspec::DuplicatedAssignment),
                 Box::new(gemspec::OrderedDependencies::default()),
                 Box::new(gemspec::RequireMFA),
-                Box::new(gemspec::RequiredRubyVersion),
+                Box::new(gemspec::RequiredRubyVersion::default()),
                 Box::new(gemspec::RubyVersionGlobalsUsage),
                 Box::new(metrics::ParameterLists::default()),
                 Box::new(metrics::BlockLength::default()),

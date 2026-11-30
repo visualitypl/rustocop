@@ -1,20 +1,21 @@
-//! `Gemspec/RequiredRubyVersion` at the fixed `TargetRubyVersion` 3.4:
+//! `Gemspec/RequiredRubyVersion`, against the target Ruby version of the
+//! config (3.4 unless it says otherwise; see [`Companions::gemspec_target`]):
 //!
 //! * a location-free finding when the supplied gemspec has no
 //!   `(send _ :required_ruby_version= _)` anywhere, empty and comment-only
 //!   files included (`on_new_investigation` with a nil AST);
 //! * each `required_ruby_version=` send whose static value (a `str`, an
 //!   array of exactly two `str`, or `Gem::Requirement.new(str+)`) does not
-//!   yield `3.4` from the first two digits of its first `>`/`=` requirement.
+//!   yield the target from the first two digits of its first `>`/`=`
+//!   requirement.
 //!
 //! Values that are receiverless sends, variables, or contain a send or a
-//! variable are dynamic and skipped. No `.rubocop.yml` is read; detection
-//! only, nothing is evaluated.
+//! variable are dynamic and skipped. Detection only, nothing is evaluated.
 use ruby_prism::{CallNode, Node, ParseResult};
 
 use crate::{
     cops::{
-        Cop, NodeContext,
+        Companions, Cop, NodeContext,
         bundler::declarations::str_value,
         walk::{NodeVisitor, walk},
     },
@@ -22,15 +23,30 @@ use crate::{
     source::SourceFile,
 };
 
-pub struct RequiredRubyVersion;
+pub struct RequiredRubyVersion {
+    /// RuboCop's `target_ruby_version`, as `to_s` writes it; `None` when it
+    /// is the gemspec's own, which every requirement equals.
+    target: Option<String>,
+}
 
-/// The fixed `TargetRubyVersion`.
-const TARGET: &str = "3.4";
+impl Default for RequiredRubyVersion {
+    fn default() -> Self {
+        RequiredRubyVersion {
+            target: Some("3.4".to_owned()),
+        }
+    }
+}
 const MISSING: &str = "`required_ruby_version` should be specified.";
 
 impl Cop for RequiredRubyVersion {
     fn name(&self) -> &'static str {
         "Gemspec/RequiredRubyVersion"
+    }
+
+    fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
+        Some(Box::new(RequiredRubyVersion {
+            target: companions.gemspec_target.clone(),
+        }))
     }
 
     fn check_global(
@@ -84,7 +100,10 @@ impl Cop for RequiredRubyVersion {
         if dynamic(&value) {
             return;
         }
-        if extract(&value, file).as_deref() == Some(TARGET) {
+        let Some(target) = &self.target else {
+            return;
+        };
+        if extract(&value, file).as_deref() == Some(target.as_str()) {
             return;
         }
         let location = value.location();
@@ -96,7 +115,7 @@ impl Cop for RequiredRubyVersion {
             col,
             end_line: file.last_line_of(location),
             message: format!(
-                "`required_ruby_version` and `TargetRubyVersion` ({TARGET}, which may be specified in .rubocop.yml) should be equal."
+                "`required_ruby_version` and `TargetRubyVersion` ({target}, which may be specified in .rubocop.yml) should be equal."
             ),
             correction: None,
         });
@@ -287,7 +306,7 @@ mod tests {
             Path::new(path),
             Path::new(path),
             Some(source.as_bytes()),
-            &[&RequiredRubyVersion],
+            &[&RequiredRubyVersion::default()],
             &ResolvedConfig::default(),
         );
         assert!(report.errors.is_empty(), "{report:?}");

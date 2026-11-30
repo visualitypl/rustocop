@@ -493,6 +493,8 @@ impl ResolvedConfig {
                 global_excludes,
                 cop_settings,
                 settings,
+                // `ruby_version`, else 3.4.
+                gemspec_target: Some(ruby_version.to_string()),
             },
             registry,
         )?;
@@ -511,6 +513,7 @@ impl ResolvedConfig {
             global_excludes,
             cop_settings,
             mut settings,
+            gemspec_target,
         } = parts;
         let mut configured = BTreeMap::new();
 
@@ -739,6 +742,7 @@ impl ResolvedConfig {
             hash_rocket_table: hash_alignment
                 .and_then(|values| values.choices("enforced_hash_rocket_style"))
                 .is_some_and(|styles| styles.contains(&"table")),
+            gemspec_target,
         };
         let hash_lookup_with_fetch_env_var = (!companions.fetch_env_var)
             .then(|| {
@@ -789,6 +793,8 @@ pub(crate) struct Parts {
     pub(crate) global_excludes: Patterns,
     pub(crate) cop_settings: BTreeMap<String, CopSettings>,
     pub(crate) settings: BTreeMap<String, Values>,
+    /// See [`crate::cops::Companions::gemspec_target`].
+    pub(crate) gemspec_target: Option<String>,
 }
 
 /// Find `rustocop.toml` walking up from the cwd to the git root, first hit wins.

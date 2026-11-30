@@ -729,6 +729,7 @@ pub(crate) fn is_absolute(path: &str) -> bool {
 
 /// `Dir.glob(pattern)` from `cwd`, sorted, as paths relative to it.
 fn glob(pattern: &str, cwd: &Path) -> Vec<String> {
+    let pattern = pattern.trim_start_matches("./");
     let absolute = is_absolute(pattern);
     // The folder the pattern names before its first wildcard.
     let fixed = pattern

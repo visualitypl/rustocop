@@ -623,3 +623,63 @@ fn a_file_named_under_two_spellings_is_one_target() {
     let out = lint(dir.path(), &["lib/a.rb", "lib/../lib/a.rb"], None);
     assert_eq!(reported(&out, "Lint/Debugger"), ["lib/a.rb"], "{out:?}");
 }
+
+#[test]
+fn required_ruby_version_follows_rubocops_target() {
+    let gemspec =
+        "Gem::Specification.new do |spec|\n  spec.required_ruby_version = '>= 3.1'\nend\n";
+    let dir = bare_project(&[
+        (".rubocop.yml", "AllCops:\n  TargetRubyVersion: 3.1\n"),
+        ("x.gemspec", gemspec),
+    ]);
+    let cop = ["--only", "Gemspec/RequiredRubyVersion"];
+    assert_eq!(
+        count(&lint(dir.path(), &cop, None), "Gemspec/RequiredRubyVersion"),
+        0
+    );
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        "AllCops:\n  TargetRubyVersion: 3.3\n",
+    )
+    .unwrap();
+    let out = lint(dir.path(), &cop, None);
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .contains("(3.3, which may be specified in .rubocop.yml)"),
+        "{out:?}"
+    );
+    // Without `TargetRubyVersion`, RuboCop takes the gemspec's own.
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        "AllCops:\n  NewCops: enable\n",
+    )
+    .unwrap();
+    assert_eq!(
+        count(&lint(dir.path(), &cop, None), "Gemspec/RequiredRubyVersion"),
+        0
+    );
+}
+
+#[test]
+fn inherit_from_takes_a_glob_that_starts_with_a_dot() {
+    let dir = bare_project(&[
+        (".rubocop.yml", "inherit_from: ./cfg/*.yml\n"),
+        ("cfg/a.yml", "Lint/Debugger:\n  Enabled: false\n"),
+        ("a.rb", SOURCE),
+    ]);
+    assert_eq!(count(&lint(dir.path(), &[], None), "Lint/Debugger"), 0);
+}
+
+#[test]
+fn json_lists_files_in_the_order_of_the_run() {
+    let dir = bare_project(&[("z.rb", SOURCE), ("a.rb", SOURCE)]);
+    let out = lint(dir.path(), &["--format", "json", "z.rb", "a.rb"], None);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let paths: Vec<&str> = json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["z.rb", "a.rb"]);
+}
