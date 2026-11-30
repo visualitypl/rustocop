@@ -1194,7 +1194,10 @@ pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool
 /// `--only`); its department does not enable it.
 pub(crate) fn pending_held_back(name: &str, config: &ResolvedConfig) -> bool {
     let own = config.cop_settings.get(name);
-    !config.new_cops
+    let new_cops = own
+        .and_then(|settings| settings.new_cops)
+        .unwrap_or(config.new_cops);
+    !new_cops
         && (policy::pending(name) || own.is_some_and(|settings| settings.pending))
         && own.and_then(|settings| settings.enabled).is_none()
 }

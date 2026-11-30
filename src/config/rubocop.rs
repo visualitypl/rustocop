@@ -7,6 +7,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Command,
+    sync::LazyLock,
 };
 
 use anyhow::{Context, Result, bail};
@@ -17,9 +18,29 @@ use super::{
 };
 use crate::cops::Registry;
 
+mod obsoletion;
 mod resolve;
+mod validate;
 
 pub use resolve::resolve;
+
+/// RuboCop's `config/default.yml`, a copy of RuboCop 1.92's (MIT License,
+/// Copyright (c) 2012-26 Bozhidar Batsov).
+const DEFAULT_YML: &str = include_str!("rubocop/default.yml");
+
+/// RuboCop's default config, as its `config/default.yml` gives it.
+pub(crate) fn default_config() -> &'static Map {
+    static DEFAULT: LazyLock<Map> = LazyLock::new(|| {
+        match yaml::load(DEFAULT_YML, "default.yml")
+            .expect("RuboCop's default.yml is valid")
+            .root
+        {
+            Node::Map(map) => map,
+            _ => Map::new(),
+        }
+    });
+    &DEFAULT
+}
 
 /// The name of a RuboCop config file.
 pub const DOTFILE: &str = ".rubocop.yml";
@@ -46,6 +67,11 @@ pub struct Loaded {
     pub extensions: Vec<String>,
     /// Warnings, as RuboCop prints them, and about what rustocop leaves out.
     pub warnings: Vec<String>,
+    /// RuboCop's default config with the defaults of the extensions the
+    /// config loads.
+    pub defaults: Map,
+    /// Whether the config was found rather than named with `--config`.
+    pub discovered: bool,
 }
 
 /// RuboCop's `ConfigFinder.find_config_path(dir)`: the config for the files
@@ -83,6 +109,8 @@ pub fn find(dir: &Path, cwd: &Path) -> Option<PathBuf> {
 /// configs of the folders above.
 pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> Result<Loaded> {
     let path = PathBuf::from(expand_path(&path.to_string_lossy(), cwd));
+    let mut defaults = default_config().clone();
+    make_excludes_absolute(&mut defaults, cwd, cwd);
     let mut loader = Loader {
         cwd,
         home: home(),
@@ -91,6 +119,9 @@ pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> R
         extensions: Vec::new(),
         warnings: Vec::new(),
         loading: Vec::new(),
+        defaults,
+        configured_all_cops: Vec::new(),
+        open_extensions: false,
     };
     let mut hash = loader.load_file(&path)?;
     if discovered {
@@ -109,6 +140,8 @@ pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> R
         home: loader.home,
         extensions: loader.extensions,
         warnings,
+        defaults: loader.defaults,
+        discovered,
     })
 }
 
@@ -165,11 +198,23 @@ struct Loader<'a> {
     warnings: Vec<String>,
     /// The files being loaded, to stop an inheritance cycle.
     loading: Vec<PathBuf>,
+    /// RuboCop's default config with the extensions' defaults.
+    defaults: Map,
+    /// The `AllCops` keys that an extension's defaults set.
+    configured_all_cops: Vec<String>,
+    /// Whether an extension's cops are unknown: its gem was not found, or
+    /// it is a local file.
+    open_extensions: bool,
 }
 
 impl Loader<'_> {
     /// RuboCop's `ConfigLoader.load_file`, with `check: true`.
     fn load_file(&mut self, path: &Path) -> Result<Map> {
+        self.load_file_checked(path, true)
+    }
+
+    /// RuboCop's `ConfigLoader.load_file`: `check` validates the file.
+    fn load_file_checked(&mut self, path: &Path, check: bool) -> Result<Map> {
         if self.loading.iter().any(|file| file == path) {
             bail!("{}: the config inherits from itself", self.smart_path(path));
         }
@@ -194,6 +239,7 @@ impl Loader<'_> {
             Node::Null => Map::new(),
             _ => bail!("Malformed configuration in {}", path.display()),
         };
+        let mut extensions = Vec::new();
         for key in ["plugins", "require"] {
             if let Some(value) = remove(&mut hash, key) {
                 for entry in array(&value) {
@@ -203,11 +249,13 @@ impl Loader<'_> {
                         other => other.as_str(),
                     };
                     if let Some(name) = name {
-                        self.extensions.push(name.to_owned());
+                        extensions.push((key, name.to_owned()));
                     }
                 }
             }
         }
+        let shown = self.smart_path(path);
+        self.load_extensions(&extensions, &hash, &shown)?;
         self.resolve_inheritance_from_gems(&mut hash)?;
         self.loading.push(path.to_path_buf());
         let resolved = self.resolve_inheritance(path, &mut hash);
@@ -216,9 +264,113 @@ impl Loader<'_> {
         remove(&mut hash, "inherit_from");
         self.add_missing_namespaces(path, &mut hash);
         self.deprecation_check(path, &mut hash);
+        if check {
+            let checks = validate::Checks {
+                defaults: &self.defaults,
+                registry: self.registry,
+                extensions: &self.extensions,
+                open_extensions: self.open_extensions,
+            };
+            validate::validate(&hash, &shown, &checks, &mut self.warnings)?;
+        }
         let base_dir = base_dir_for_path_parameters(path, self.home.as_deref(), self.cwd);
         make_excludes_absolute(&mut hash, &base_dir, self.cwd);
         Ok(hash)
+    }
+
+    /// The extensions that `plugins` and `require` name: their default
+    /// configs join RuboCop's, as RuboCop's `ConfigurationIntegrator` and an
+    /// extension's `inject_defaults!` add them. A gem's config is found as
+    /// `inherit_gem` finds the gem.
+    fn load_extensions(
+        &mut self,
+        extensions: &[(&str, String)],
+        hash: &Map,
+        shown: &str,
+    ) -> Result<()> {
+        let new: Vec<(&str, String)> = extensions
+            .iter()
+            .filter(|(_, name)| !self.extensions.contains(name))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        self.extensions
+            .extend(new.iter().map(|(_, name)| name.clone()));
+        // A local file or a path in a gem defines cops rustocop cannot know.
+        let gems: Vec<String> = new
+            .iter()
+            .filter(|(_, name)| !name.starts_with('.') && !name.contains('/'))
+            .map(|(_, name)| name.clone())
+            .collect();
+        let mut lookup = gems.clone();
+        if let Some(Node::Map(inherited)) = get(hash, "inherit_gem") {
+            lookup.extend(inherited.iter().filter_map(|(name, _)| scalar_string(name)));
+        }
+        if !gems.is_empty() && self.find_gems(&lookup).is_err() {
+            self.open_extensions = true;
+        }
+        for (key, name) in &new {
+            let config = self
+                .gems
+                .get(name)
+                .map(|dir| dir.join("config").join("default.yml"))
+                .filter(|file| file.is_file());
+            match config {
+                Some(file) => self.integrate(&file)?,
+                None => {
+                    self.open_extensions = true;
+                    if gems.contains(name) && !self.gems.contains_key(name) {
+                        self.warnings.push(format!(
+                            "Warning: rustocop could not find the gem {name} that `{key}` names in {shown}; its defaults are left out."
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lay the default config of an extension, at `path`, over RuboCop's
+    /// defaults, as `ConfigurationIntegrator` does: its `AllCops` lists join
+    /// RuboCop's, and its sections merge into RuboCop's.
+    fn integrate(&mut self, path: &Path) -> Result<()> {
+        let mut config = self.load_file_checked(path, false)?;
+        let mut all_cops = match get(&self.defaults, "AllCops") {
+            Some(Node::Map(all_cops)) => all_cops.clone(),
+            _ => Map::new(),
+        };
+        if let Some(Node::Map(own)) = get(&config, "AllCops") {
+            for (key, value) in own {
+                let Some(name) = key.as_str() else {
+                    continue;
+                };
+                match (get(&all_cops, name), value) {
+                    (Some(Node::Seq(existing)), Node::Seq(more)) => {
+                        let joined = union(existing.clone(), more.clone());
+                        set(&mut all_cops, name, Node::Seq(joined));
+                    }
+                    _ if !self.configured_all_cops.iter().any(|k| k == name) => {
+                        set(&mut all_cops, name, value.clone());
+                        self.configured_all_cops.push(name.to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        set(&mut config, "AllCops", Node::Map(all_cops));
+        make_excludes_absolute(&mut config, self.cwd, self.cwd);
+        for (key, value) in config {
+            let merged = match (get_node(&self.defaults, &key), &value) {
+                (Some(Node::Map(base)), Node::Map(own)) => {
+                    Node::Map(merge(base, own, &MergeOptions::default()))
+                }
+                _ => value,
+            };
+            set_node(&mut self.defaults, key, merged);
+        }
+        Ok(())
     }
 
     /// RuboCop's `PathUtil.smart_path`: relative to the current directory
@@ -276,7 +428,7 @@ impl Loader<'_> {
             .args(&missing)
             .current_dir(self.cwd)
             .output()
-            .context("could not run `ruby` to find the gems that `inherit_gem` names")?;
+            .context("could not run `ruby` to find the gems that the config names")?;
         let found = String::from_utf8_lossy(&output.stdout);
         for (name, dir) in missing.into_iter().zip(found.lines()) {
             if !dir.is_empty() {
@@ -310,11 +462,26 @@ impl Loader<'_> {
                     self.warnings.push(warning);
                     continue;
                 }
+                let file = match (file.strip_prefix('~'), &self.home) {
+                    (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+                        format!("{}{rest}", home.display())
+                    }
+                    _ => file,
+                };
                 let base_path = PathBuf::from(expand_path(&file, dir));
                 let base = self.load_file(&base_path)?;
                 bases.push((base_path, base));
             }
         }
+        // `inherited_preview?`: the first `AllCops: Preview` of the file and
+        // then of the files it inherits from, the last first.
+        let preview = std::iter::once(&*hash)
+            .chain(bases.iter().rev().map(|(_, base)| base))
+            .find_map(|config| match get(config, "AllCops") {
+                Some(Node::Map(all_cops)) => get(all_cops, "Preview"),
+                _ => None,
+            })
+            == Some(&Node::Bool(true));
         for (base_path, base) in bases.iter().rev() {
             override_department_setting_for_cops(base, hash);
             override_enabled_for_disabled_departments(base, hash);
@@ -326,7 +493,8 @@ impl Loader<'_> {
                     get(section, "Include").is_some() && !truthy(dig(hash, key, "Include"));
                 let merged = match get_node(hash, key) {
                     Some(Node::Map(derived)) => {
-                        let inherit_mode = determine_inherit_mode(hash, key);
+                        let inherit_mode =
+                            with_preview_exclude_merge(determine_inherit_mode(hash, key), preview);
                         let options = MergeOptions {
                             inherit_mode: inherit_mode.as_ref(),
                             unset_nil: false,
@@ -365,30 +533,35 @@ impl Loader<'_> {
     }
 
     /// RuboCop's `Registry.qualified_cop_name`, when it names another cop.
+    /// The cops are those of RuboCop's and the extensions' defaults.
     fn qualified_cop_name(&mut self, name: &str, path: &Path) -> Option<String> {
-        if self.registry.has_cop(name) {
+        let registered = get(&self.defaults, name).is_some() && name.contains('/');
+        if obsoletion::deprecated_cop_name(name) || registered || self.registry.has_cop(name) {
             return None;
         }
         let (department, cop) = match name.rsplit_once('/') {
             Some((department, cop)) => (Some(department), cop),
             None => (None, name),
         };
-        // An extension's cop is not rustocop's to rename.
-        if department
-            .is_some_and(|department| crate::offense::Department::parse(department).is_none())
+        // The cop of an extension whose cops are unknown is not rustocop's
+        // to rename.
+        if self.open_extensions
+            && department
+                .is_some_and(|department| crate::offense::Department::parse(department).is_none())
         {
             return None;
         }
-        let mut found = self
-            .registry
-            .cops()
+        let found: Vec<String> = self
+            .defaults
             .iter()
-            .map(|registered| registered.name())
-            .filter(|registered| registered.rsplit_once('/').is_some_and(|(_, c)| c == cop));
-        let real = found.next()?;
-        if found.next().is_some() {
+            .filter_map(|(key, _)| key.as_str())
+            .filter(|key| key.rsplit_once('/').is_some_and(|(_, c)| c == cop))
+            .map(str::to_owned)
+            .collect();
+        let [real] = found.as_slice() else {
             return None;
-        }
+        };
+        let real = real.clone();
         let path = self.smart_path(path);
         match department {
             None => self
@@ -398,7 +571,7 @@ impl Loader<'_> {
                 "{path}: Warning: {name} has the wrong namespace - replace it with {real}"
             )),
         }
-        Some(real.to_owned())
+        Some(real)
     }
 
     /// `Config#deprecation_check`: `AllCops: Excludes` and `Includes` are
@@ -688,6 +861,27 @@ fn fix_include_paths(base_path: &Path, hash: &mut Map, path: &Path, key: &Node, 
     }
 }
 
+/// `with_preview_exclude_merge`: under `Preview: true`, `Exclude` lists
+/// merge unless `inherit_mode` says otherwise.
+pub(crate) fn with_preview_exclude_merge(mode: Option<Node>, preview: bool) -> Option<Node> {
+    if !preview {
+        return mode;
+    }
+    let mut mode = match mode {
+        Some(Node::Map(mode)) => mode,
+        _ => Map::new(),
+    };
+    let exclude = Node::from("Exclude");
+    let names = |which: &str, mode: &Map| array(get(mode, which).unwrap_or(&Node::Null));
+    if names("override", &mode).contains(&exclude) || names("merge", &mode).contains(&exclude) {
+        return Some(Node::Map(mode));
+    }
+    let mut merged = names("merge", &mode);
+    merged.push(exclude);
+    set(&mut mode, "merge", Node::Seq(merged));
+    Some(Node::Map(mode))
+}
+
 /// `determine_inherit_mode`: a section's own `inherit_mode`, else the file's.
 fn determine_inherit_mode(hash: &Map, key: &Node) -> Option<Node> {
     let local = match get_node(hash, key) {
@@ -850,7 +1044,7 @@ pub(crate) fn set(map: &mut Map, key: &str, value: Node) {
     set_node(map, Node::from(key), value);
 }
 
-fn set_node(map: &mut Map, key: Node, value: Node) {
+pub(crate) fn set_node(map: &mut Map, key: Node, value: Node) {
     match get_node_mut(map, &key) {
         Some(slot) => *slot = value,
         None => map.push((key, value)),
@@ -875,6 +1069,20 @@ impl From<&str> for Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_copies_of_rubocops_configs_match_the_pinned_ones() {
+        let Some(src) = std::env::var_os("RUBOCOP_SRC") else {
+            return;
+        };
+        let config = Path::new(&src).join("config");
+        let read = |name: &str| std::fs::read_to_string(config.join(name)).unwrap();
+        assert_eq!(DEFAULT_YML, read("default.yml"));
+        assert_eq!(
+            include_str!("rubocop/obsoletion.yml"),
+            read("obsoletion.yml")
+        );
+    }
 
     /// The config at `files[0]`, loaded with `files` in a folder that is the
     /// current directory, and the folder.
@@ -997,16 +1205,18 @@ mod tests {
             ".rubocop.yml",
             "Debugger:\n  Enabled: false\nStyle/Void:\n  Enabled: false\nRails/SafeNavigation:\n  Enabled: false\n",
         )]);
+        // Without rubocop-rails, RuboCop takes its cop for the core one.
         let names: Vec<_> = loaded.hash.iter().filter_map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             names,
-            ["Rails/SafeNavigation", "Lint/Debugger", "Lint/Void"]
+            ["Lint/Debugger", "Lint/Void", "Style/SafeNavigation"]
         );
         assert_eq!(
             loaded.warnings,
             [
                 ".rubocop.yml: Warning: no department given for Debugger.",
-                ".rubocop.yml: Warning: Style/Void has the wrong namespace - replace it with Lint/Void"
+                ".rubocop.yml: Warning: Style/Void has the wrong namespace - replace it with Lint/Void",
+                ".rubocop.yml: Warning: Rails/SafeNavigation has the wrong namespace - replace it with Style/SafeNavigation"
             ]
         );
     }

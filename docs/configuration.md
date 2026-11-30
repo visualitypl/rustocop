@@ -23,37 +23,51 @@ another file:
 `--config FILE` (`-c`) names the config of every file: a `.rubocop.yml`, or a
 `rustocop.toml` when its name ends in `.toml`.
 
-A `.rubocop.yml` means what it means to RuboCop 1.92: `inherit_from` (files,
-globs and `.rubocop_todo.yml`), `inherit_gem`, `inherit_mode`, the paths of
-`Include` and `Exclude` (relative to the `.rubocop*` file that names them,
-else to the current directory, and regexps), a department's `Enabled`,
-`Include`, `Exclude` and `AutoCorrect`, `Enabled: pending`, `AllCops: NewCops`,
-`DisabledByDefault` and `EnabledByDefault`, and the `AllCops: Exclude` of the
-configs above. An `AllCops: Exclude` or a cop's `Exclude` replaces RuboCop's
-default one unless `inherit_mode` merges them. RuboCop's own errors apply: an
-unknown cop or department, an empty section, or an `Enabled` that is neither
-a boolean nor `pending`, stops the run with RuboCop's message.
+A `.rubocop.yml` means what it means to RuboCop 1.92, which lays it over a
+copy of RuboCop's own `config/default.yml`, as RuboCop does:
+
+- **Inheritance.** `inherit_from` (files, globs and `.rubocop_todo.yml`),
+  `inherit_gem` and `inherit_mode`, also for lists such as `AllowedNames`.
+- **Paths.** `Include` and `Exclude` are relative to the `.rubocop*` file
+  that names them, else to the current directory, and can be regexps. An
+  `AllCops: Exclude` or a cop's `Exclude` replaces RuboCop's default one
+  unless `inherit_mode` merges them, and a parent folder's `AllCops: Exclude`
+  joins a config that has an `AllCops` section.
+- **Departments.** A department's `Enabled`, `Include`, `Exclude`,
+  `AutoCorrect` and `NewCops`.
+- **New cops.** `Enabled: pending`, and `NewCops` as `enable`, `disable`,
+  `pending` or a version.
+- **`DisabledByDefault`, `EnabledByDefault` and `Preview`.**
+- **Extensions.** The default config of each gem that `plugins` or `require`
+  names joins RuboCop's, as it does in RuboCop: rubocop-rails' default
+  excludes apply, for example. Their cops do not run.
+- **Obsolete config.** Renamed, removed and extracted cops and parameters get
+  RuboCop's errors and warnings, and a renamed cop's old section still
+  applies to it, as do the old names of `AllowedMethods` and
+  `AllowedPatterns`.
+- **RuboCop's checks.** An unknown cop or department, an empty section, an
+  invalid style, or an `Enabled` that is neither a boolean nor `pending`
+  stops the run with RuboCop's message, and RuboCop's warnings are printed.
 
 What rustocop leaves out, with a warning on stderr where the config uses it:
 
 - **Parameters without a rustocop [setting](#settings).** The cop runs with
   RuboCop's default for them.
-- **Extensions.** `require` and `plugins` load nothing, and the sections of
-  their departments are ignored; with rubocop-rails, its default excludes,
-  `bin/*` and `db/*schema.rb`, apply as in RuboCop. A config that loads an
-  extension may name a cop rustocop does not know in a standard department,
-  as a custom cop would, so that is a warning instead of an error.
+- **`Severity`, `Safe`, `SafeAutoCorrect`, `ActiveSupportExtensionsEnabled`
+  and `StringLiteralsFrozenByDefault`**, including where an extension's
+  defaults set them.
 - **Target Ruby versions before 3.4**, which are checked as 3.4 (see
   [Ruby version](#ruby-version)).
-- **`NewCops` with a version or for one department, `Severity`, `Safe`,
-  `SafeAutoCorrect`, `Preview`, `ActiveSupportExtensionsEnabled` and
-  `StringLiteralsFrozenByDefault`.**
 - **A remote `inherit_from` URL**, which is not fetched, and **ERB**, which
   is an error.
+- **An extension whose gem is not found**: its defaults are left out. A
+  config that loads such an extension, or a local file with `require`, may
+  name a cop that rustocop does not know, as a custom cop would, so that is
+  a warning instead of an error.
 
-`inherit_gem` runs `ruby` to find the gem, with Bundler when the project has
-a `Gemfile`, else with RubyGems. Without Ruby, or without the gem, it is an
-error.
+`inherit_gem`, `plugins` and `require` run `ruby` to find their gems, with
+Bundler when the project has a `Gemfile`, else with RubyGems. Without Ruby
+or without the gem, `inherit_gem` is an error.
 
 ## rustocop.toml
 

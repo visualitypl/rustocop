@@ -30,7 +30,8 @@ app/order.rb:8:17: C: Favor `format` over `String#%`. (Style/FormatString)
   adds RuboCop's unsafe corrections, which are being ported cop by cop.
 - **Fast.** Parses with [Prism](https://github.com/ruby/prism) and lints files
   in parallel on every core.
-- **No Ruby required.** One executable, without Ruby, Bundler or gems.
+- **No Ruby required.** One executable, without Ruby, Bundler or gems. A
+  `.rubocop.yml` that loads gems runs Ruby only to find their configs.
 - **Fits existing projects.** It reads `.rubocop.yml` as RuboCop does,
   honours `# rubocop:disable` comments, writes a baseline for legacy code, and
   prints RuboCop's JSON for editor plugins and annotations for GitHub Actions.

@@ -196,7 +196,7 @@ fn unknown_names_are_errors_unless_an_extension_may_define_them() {
     let dir = bare_project(&[
         (
             ".rubocop.yml",
-            "Lint/Debuger:\n  Enabled: false\nRails/Output:\n  Enabled: false\n",
+            "Lint/Debuger:\n  Enabled: false\nStyl:\n  Enabled: false\n",
         ),
         ("a.rb", SOURCE),
     ]);
@@ -206,56 +206,95 @@ fn unknown_names_are_errors_unless_an_extension_may_define_them() {
         stderr(&out),
         "error: unrecognized cop or department Lint/Debuger found in .rubocop.yml\n\
          Did you mean `Lint/Debugger`?\n\
-         unrecognized cop or department Rails/Output found in .rubocop.yml\n"
+         unrecognized cop or department Styl found in .rubocop.yml\n\
+         Did you mean `Style`?\n"
     );
+    // RuboCop's obsolete config comes first.
     std::fs::write(
         dir.path().join(".rubocop.yml"),
-        "plugins:\n  - rubocop-rails\nLint/Debuger:\n  Enabled: false\nRails/Output:\n  Enabled: false\nStyle/HashSyntax:\n  UseHashRocketsWithSymbolValues: true\n",
+        "Rails/Output:\n  Enabled: false\nMetrics/LineLength:\n  Max: 10\n",
+    )
+    .unwrap();
+    assert_eq!(
+        stderr(&lint(dir.path(), &[], None)),
+        "error: The `Metrics/LineLength` cop has been moved to `Layout/LineLength`.\n\
+         (obsolete configuration found in .rubocop.yml, please update it)\n\
+         `Rails/*` has been extracted to the `rubocop-rails` gem.\n\
+         (obsolete configuration found in .rubocop.yml, please update it)\n"
+    );
+    // An extension whose gem is not found may define any cop.
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        "plugins:\n  - rubocop-nowhere\nLint/Debuger:\n  Enabled: false\nNowhere/Cop:\n  Enabled: false\nStyle/HashSyntax:\n  UseHashRocketsWithSymbolValues: true\n",
     )
     .unwrap();
     let out = lint(dir.path(), &[], None);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(
         stderr(&out),
-        "Warning: Lint/Debuger in .rubocop.yml is not a rustocop cop; it is ignored.\n\
+        "Warning: rustocop could not find the gem rubocop-nowhere that `plugins` names in .rubocop.yml; its defaults are left out.\n\
+         Warning: Lint/Debuger in .rubocop.yml is not a rustocop cop; it is ignored.\n\
          Warning: rustocop does not support Style/HashSyntax: UseHashRocketsWithSymbolValues (in .rubocop.yml); it is ignored.\n"
     );
 }
 
 #[test]
-fn rubocop_rails_adds_its_default_excludes() {
+fn a_renamed_cop_takes_the_config_of_its_old_name() {
     let dir = bare_project(&[
-        (".rubocop.yml", "plugins:\n  - rubocop-rails\n"),
-        ("bin/setup.rb", SOURCE),
-        ("db/schema.rb", SOURCE),
-        ("db/seeds.rb", SOURCE),
+        (".rubocop.yml", "Naming/PredicateName:\n  Enabled: false\n"),
+        ("a.rb", "def is_admin\n  true\nend\n"),
     ]);
-    assert_eq!(
-        reported(&lint(dir.path(), &[], None), "Lint/Debugger"),
-        ["db/seeds.rb"]
+    let out = lint(dir.path(), &["--only", "Naming"], None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = stderr(&out);
+    assert!(
+        text.starts_with(
+            "Warning: The `Naming/PredicateName` cop has been renamed to `Naming/PredicatePrefix`."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("Warning: Using `Naming/PredicateName` configuration in "),
+        "{text}"
     );
 }
 
 #[test]
-fn inherit_gem_reads_the_config_of_an_installed_gem() {
-    let Ok(ruby) = crate::support::runtime::ruby() else {
-        return;
-    };
+fn inherit_mode_merges_a_list_with_rubocops_default() {
     let dir = bare_project(&[
         (
             ".rubocop.yml",
-            "inherit_gem:\n  house-style: config/base.yml\n",
+            "inherit_mode:\n  merge:\n    - AllowedNames\nNaming/MethodParameterName:\n  AllowedNames:\n    - zz\n",
         ),
-        ("a.rb", SOURCE),
-        (
-            "gems/specifications/house-style-1.0.gemspec",
-            "Gem::Specification.new { |s| s.name = 'house-style'; s.version = '1.0'; s.summary = 'x'; s.authors = ['x'] }\n",
-        ),
-        (
-            "gems/gems/house-style-1.0/config/base.yml",
-            "Lint/Debugger:\n  Enabled: false\n",
-        ),
+        ("a.rb", "def foo(id, zz, xy1)\nend\n"),
     ]);
+    let out = lint(dir.path(), &["--only", "Naming/MethodParameterName"], None);
+    assert_eq!(count(&out, "Naming/MethodParameterName"), 0, "{out:?}");
+}
+
+#[test]
+fn old_target_ruby_versions_are_accepted() {
+    let dir = bare_project(&[
+        (".rubocop.yml", "AllCops:\n  TargetRubyVersion: 2.6\n"),
+        ("a.rb", SOURCE),
+    ]);
+    let out = lint(dir.path(), &["--show-ruby-version"], None);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "Ruby 3.4 (TargetRubyVersion 2.6 in {})\n",
+            std::fs::canonicalize(dir.path())
+                .unwrap()
+                .join(".rubocop.yml")
+                .display()
+        )
+    );
+}
+
+/// A command that runs rustocop in `dir`, where `gems/` holds installed
+/// gems, with the Ruby of the tests to find them; `None` without one.
+fn with_gems(dir: &Path) -> Option<Command> {
+    let ruby = crate::support::runtime::ruby().ok()?;
     let ruby_dir = Path::new(&ruby).parent().unwrap().to_owned();
     let path = format!(
         "{}:{}",
@@ -267,22 +306,98 @@ fn inherit_gem_reads_the_config_of_an_installed_gem() {
         .output()
         .unwrap()
         .stdout;
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
-        .current_dir(dir.path())
-        .env("PATH", path)
-        .env(
-            "GEM_PATH",
-            format!(
-                "{}:{}",
-                dir.path().join("gems").display(),
-                String::from_utf8_lossy(&gem_path)
-            ),
-        )
-        .output()
-        .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+    command.current_dir(dir).env("PATH", path).env(
+        "GEM_PATH",
+        format!(
+            "{}:{}",
+            dir.join("gems").display(),
+            String::from_utf8_lossy(&gem_path)
+        ),
+    );
+    Some(command)
+}
+
+/// The files of an installed gem `name` with `files` in its folder.
+fn gem(name: &str, files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut all = vec![(
+        format!("gems/specifications/{name}-1.0.gemspec"),
+        format!(
+            "Gem::Specification.new {{ |s| s.name = '{name}'; s.version = '1.0'; s.summary = 'x'; s.authors = ['x'] }}\n"
+        ),
+    )];
+    all.extend(
+        files
+            .iter()
+            .map(|(path, text)| (format!("gems/gems/{name}-1.0/{path}"), (*text).to_owned())),
+    );
+    all
+}
+
+#[test]
+fn inherit_gem_reads_the_config_of_an_installed_gem() {
+    let mut files: Vec<(String, String)> = vec![
+        (
+            ".rubocop.yml".into(),
+            "inherit_gem:\n  house-style: config/base.yml\n".into(),
+        ),
+        ("a.rb".into(), SOURCE.into()),
+    ];
+    files.extend(gem(
+        "house-style",
+        &[("config/base.yml", "Lint/Debugger:\n  Enabled: false\n")],
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let dir = bare_project(&files);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.output().unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(count(&out, "Lint/Debugger"), 0);
-    assert_eq!(count(&out, "Style/StringLiterals"), 0);
+    assert!(reported(&out, "Style/FrozenStringLiteralComment").contains(&"a.rb".to_owned()));
+}
+
+#[test]
+fn a_plugins_defaults_join_rubocops() {
+    let mut files: Vec<(String, String)> = vec![
+        (
+            ".rubocop.yml".into(),
+            "plugins:\n  - rubocop-fake\nFake/Cop:\n  Enabled: false\n".into(),
+        ),
+        ("bin/setup.rb".into(), SOURCE.into()),
+        ("app/a.rb".into(), SOURCE.into()),
+        ("lib/b.rb".into(), SOURCE.into()),
+    ];
+    files.extend(gem(
+        "rubocop-fake",
+        &[(
+            "config/default.yml",
+            "AllCops:\n  Exclude:\n    - bin/*\nFake/Cop:\n  Enabled: true\nLint/Debugger:\n  Exclude:\n    - app/**/*\n",
+        )],
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let dir = bare_project(&files);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.output().unwrap();
+    assert_eq!(stderr(&out), "");
+    assert_eq!(reported(&out, "Lint/Debugger"), ["lib/b.rb"], "{out:?}");
+    // With the plugin's cops known, an unknown name is an error again.
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        "plugins:\n  - rubocop-fake\nFake/Nope:\n  Enabled: false\n",
+    )
+    .unwrap();
+    let out = with_gems(dir.path()).unwrap().output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 
 #[test]

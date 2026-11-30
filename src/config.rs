@@ -151,6 +151,9 @@ pub struct CopSettings {
     /// `Enabled: pending` of a `.rubocop.yml`: the cop runs as one that
     /// RuboCop has pending, with `new_cops`.
     pub pending: bool,
+    /// Whether a pending cop runs, when the `.rubocop.yml` decides it for the
+    /// cop (`NewCops` of its department, or a version); else `new_cops`.
+    pub new_cops: Option<bool>,
     /// Exclude patterns for this cop (always empty for department settings).
     pub excludes: Patterns,
     /// Whether `excludes` replaces the paths the cop is fixed to skip, as a

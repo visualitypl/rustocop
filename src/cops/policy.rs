@@ -419,16 +419,6 @@ const PATHS: &[(&str, &[&str], &[&str])] = &[
     ("Style/OneClassPerFile", &[], &["spec/**/*", "test/**/*"]),
 ];
 
-/// The `Include` and `Exclude` of RuboCop's defaults for `name`.
-pub(crate) fn path_patterns(
-    name: &str,
-) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    PATHS
-        .iter()
-        .find(|(cop, _, _)| *cop == name)
-        .map(|&(_, includes, excludes)| (includes, excludes))
-}
-
 pub(crate) fn path_policy(name: &str) -> Option<&'static PathPolicy> {
     use std::{collections::BTreeMap, sync::LazyLock};
     static COMPILED: LazyLock<BTreeMap<&str, PathPolicy>> = LazyLock::new(|| {
