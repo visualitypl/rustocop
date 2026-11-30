@@ -49,6 +49,7 @@ mod command_literal;
 mod comment_cops;
 mod comment_spacing;
 mod commented_keyword_copyright;
+mod companion_settings;
 mod comparable_clamp;
 mod compound_initialization;
 mod condition_assignment_layout;

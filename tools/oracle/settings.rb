@@ -718,7 +718,6 @@ module Oracle
       "enforced_style" => %w[Layout/FirstArgumentIndentation Layout/FirstHashElementIndentation Layout/HashAlignment]
     },
     "Layout/AccessModifierIndentation" => { "enforced_style" => %w[Layout/IndentationWidth Layout/CommentIndentation] },
-    "Layout/BeginEndAlignment" => { "enforced_style_align_with" => %w[Layout/RescueEnsureAlignment] },
     "Layout/ArrayAlignment" => { "enforced_style" => %w[Layout/FirstArrayElementIndentation] },
     "Layout/DefEndAlignment" => { "enforced_style_align_with" => %w[Layout/IndentationWidth] },
     "Layout/IndentationConsistency" => { "enforced_style" => %w[Layout/IndentationWidth] },
