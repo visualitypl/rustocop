@@ -11,7 +11,7 @@ const FORMAT: &str = "Style/RedundantFormat";
 const CONCAT: &str = "Style/StringConcatenation";
 const BOTH: &str = "Style/RedundantFormat,Style/StringConcatenation";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -53,7 +53,7 @@ fn default_enabled_detection_only_exact_positions_and_stdin() {
         ));
         assert!(stdout.contains("a.rb:2:1: C: Prefer string interpolation to string concatenation. (Style/StringConcatenation)"));
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", BOTH, "--stdin", "a.rb"])
         .stdin(Stdio::piped())

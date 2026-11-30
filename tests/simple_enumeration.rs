@@ -18,7 +18,7 @@ const SOURCES: [&str; 3] = [
     "foo.map { |e| e if e.ok? }.compact\n",
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -165,7 +165,7 @@ fn stdin_reports_without_writes_and_rejects_fix() {
             let p = d.path().join("a.rb");
             fs::write(&p, "disk bytes\n").unwrap();
             let time = fs::metadata(&p).unwrap().modified().unwrap();
-            let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut c = crate::support::cli::command();
             c.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);
             if fix {
@@ -455,7 +455,7 @@ fn safe_siblings_and_curated_peer_default_layout_composition_stabilize() {
             let before = fs::read(d.path().join("a.rb")).unwrap();
             let mut args = selectors.clone();
             args.extend(["--fix", "a.rb"]);
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

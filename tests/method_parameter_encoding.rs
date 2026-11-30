@@ -22,7 +22,7 @@ fn check(source: &[u8], expected: &[(u32, u32, &str)]) {
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
     for mode in ["lint", "fix", "fix", "stdin"] {
         let fix = mode == "fix";
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut command = crate::support::cli::command();
         command.current_dir(dir.path()).args(["--only", COP]);
         if fix {
             command.arg("--fix");

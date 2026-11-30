@@ -15,7 +15,7 @@ use std::{
     fs,
     io::Write as _,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 fn project(config: &str) -> tempfile::TempDir {
@@ -27,7 +27,7 @@ fn project(config: &str) -> tempfile::TempDir {
 }
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .stdin(Stdio::null())
@@ -36,7 +36,7 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn stdin(dir: &Path, args: &[&str], input: &[u8]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .stdin(Stdio::piped())

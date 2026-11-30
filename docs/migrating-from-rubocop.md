@@ -9,7 +9,31 @@
 
 The output below is from RuboCop's own source, which has a `.rubocop.yml`.
 
-1. Import the settings of `.rubocop.yml`:
+1. See which cops report the most. rustocop reads `.rubocop.yml` as RuboCop
+   does, and says which of its settings it does not support yet:
+
+   ```console
+   $ rustocop --format offenses
+   Warning: rustocop does not support Style/DisableCopsWithinSourceCodeDirective: AllowedCops (in .rubocop.yml); it is ignored.
+   Warning: rustocop does not support Naming/InclusiveLanguage: FlaggedTerms (in .rubocop.yml); it is ignored.
+   380  Style/DisableCopsWithinSourceCodeDirective
+   104  Style/ArgumentsForwarding
+   101  Style/RedundantFreeze
+   ...
+
+   1778 files inspected, 910 offenses detected
+   ```
+
+2. Apply the safe corrections:
+
+   ```console
+   $ rustocop -a
+   ...
+   1778 files inspected, 1134 corrections applied, 630 offenses remaining
+   ```
+
+3. A baseline lives in `rustocop.toml`, which takes the place of
+   `.rubocop.yml` for rustocop, so import the settings first:
 
    ```console
    $ rustocop --import-rubocop-config
@@ -17,29 +41,7 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
    Not carried over; rustocop has no setting for these:
      plugins
      AllCops: SuggestExtensions, TargetRubyVersion, UseProjectIndex
-     Naming/InclusiveLanguage: FlaggedTerms
      ...
-     not rustocop cops or departments: RSpec, RSpec/AnyInstance, Rake/MethodDefinitionInTask
-   ```
-
-2. See which cops report the most:
-
-   ```console
-   $ rustocop --format offenses
-   380  Style/DisableCopsWithinSourceCodeDirective
-   104  Style/ArgumentsForwarding
-   101  Style/RedundantFreeze
-   ...
-
-   1778 files inspected, 909 offenses detected
-   ```
-
-3. Apply the safe corrections:
-
-   ```console
-   $ rustocop -a
-   ...
-   1778 files inspected, 1134 corrections applied, 629 offenses remaining
    ```
 
 4. Write a baseline for the rest:
@@ -52,16 +54,24 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
 A run with the baseline reports nothing, and each entry that you delete from
 it brings its offenses back for you to fix.
 
-Without a `.rubocop.yml`, start at step 2. On the same code without a config,
-rustocop reports 6,083 offenses, about half of them `Metrics/BlockLength` in
-the specs; `-a` applies 596 corrections and leaves 5,757 offenses.
+Without a `.rubocop.yml`, step 1 lints with RuboCop's defaults. On the same
+code without a config, rustocop reports 6,083 offenses, about half of them
+`Metrics/BlockLength` in the specs; `-a` applies 596 corrections and leaves
+5,757 offenses.
 
 ## Importing .rubocop.yml
 
-`rustocop --import-rubocop-config` reads the `.rubocop.yml` in the current
-directory, and the local files that it names in `inherit_from`, such as
+rustocop reads `.rubocop.yml` itself (see
+[Configuration](configuration.md#rubocopyml)); the import is for a project
+that moves to `rustocop.toml`, for example to keep a
+[baseline](#writing-a-baseline). `rustocop --import-rubocop-config` reads the
+`.rubocop.yml` in the current directory, or the file that `--config` names,
+and the local files that it names in `inherit_from`, such as
 `.rubocop_todo.yml`. It writes a `rustocop.toml` next to it and lists the
-settings that it does not carry over.
+settings that it does not carry over. A `rustocop.toml` says less than a
+`.rubocop.yml`, so the import is not exact: a cop's `Exclude` adds to the
+paths RuboCop's defaults skip instead of replacing them, and a cop that the
+config makes `pending` is written as switched off.
 
 The import carries over:
 
@@ -109,6 +119,9 @@ When a `rustocop.toml` already exists, the run uses it and the baseline is
 added to it: a cop that has a table there is switched off or gets more
 `exclude` paths in that table, and any other cop gets a new table at the end
 of the file. Everything else in the file stays as it is, comments included.
+A run that reads a `.rubocop.yml` stops with an error instead: the
+`rustocop.toml` it would write takes the place of the `.rubocop.yml`, so
+[import](#importing-rubocopyml) the settings first.
 
 File errors, such as syntax errors, are listed and stay errors, because no
 config silences them. The option cannot be combined with `-a`, `-A`,
@@ -124,9 +137,12 @@ lists the known deviations with reasons.
 
 ### Configuration
 
-rustocop reads `rustocop.toml`, not `.rubocop.yml`. It supports a subset of
-RuboCop's parameters, listed in [Configuration](configuration.md#settings);
-every other parameter is fixed at RuboCop's default.
+rustocop reads `.rubocop.yml` as RuboCop does, or its own `rustocop.toml`. It
+supports a subset of RuboCop's parameters, listed in
+[Configuration](configuration.md#settings); every other parameter is fixed at
+RuboCop's default, and a `.rubocop.yml` that sets one gets a warning. The
+[`.rubocop.yml` section](configuration.md#rubocopyml) lists what else it
+leaves out.
 
 ### Defaults
 

@@ -590,7 +590,9 @@ fn config_excludes_and_selectors_also_prevent_fixes() {
     config.cop_settings.insert(
         "Style/SafeFix".into(),
         crate::config::CopSettings {
-            excludes: crate::config::compile_globs(&["x.rb"], "test").unwrap(),
+            excludes: crate::config::patterns::Patterns::globs(
+                crate::config::compile_globs(&["x.rb"], "test").unwrap(),
+            ),
             ..Default::default()
         },
     );
@@ -639,7 +641,9 @@ fn excludes_hold_for_absolute_paths_through_a_symlink_to_the_root() {
     config.cop_settings.insert(
         "Style/SafeFix".into(),
         crate::config::CopSettings {
-            excludes: crate::config::compile_globs(&["x.rb"], "test").unwrap(),
+            excludes: crate::config::patterns::Patterns::globs(
+                crate::config::compile_globs(&["x.rb"], "test").unwrap(),
+            ),
             ..Default::default()
         },
     );
@@ -650,12 +654,19 @@ fn excludes_hold_for_absolute_paths_through_a_symlink_to_the_root() {
     assert_eq!(fs::read(root.join("x.rb")).unwrap(), b"before\n");
 
     config.cop_settings.clear();
-    config.global_excludes = crate::config::compile_globs(&["x.rb"], "test").unwrap();
-    let report = run(&supplied, &fix, &config, &registry()).unwrap();
+    config.global_excludes = crate::config::patterns::Patterns::globs(
+        crate::config::compile_globs(&["x.rb"], "test").unwrap(),
+    );
+    // A file named is excluded only with `--force-exclusion`, as in RuboCop.
+    let forced = RunOptions {
+        force_exclusion: true,
+        ..fix.clone()
+    };
+    let report = run(&supplied, &forced, &config, &registry()).unwrap();
     assert_eq!(report.files_inspected, 0);
     assert_eq!(fs::read(root.join("x.rb")).unwrap(), b"before\n");
 
-    config.global_excludes.clear();
+    config.global_excludes = crate::config::patterns::Patterns::default();
     let report = run(&supplied, &fix, &config, &registry()).unwrap();
     assert_eq!(report.corrections_applied, 1);
     assert_eq!(fs::read(root.join("x.rb")).unwrap(), b"after\n");
@@ -1134,7 +1145,9 @@ fn alias_fixes_merge_path_eligibility_in_one_pass_and_relint_every_path() {
             config.cop_settings.insert(
                 cop.into(),
                 crate::config::CopSettings {
-                    excludes: crate::config::compile_globs(&[excluded], "test").unwrap(),
+                    excludes: crate::config::patterns::Patterns::globs(
+                        crate::config::compile_globs(&[excluded], "test").unwrap(),
+                    ),
                     ..Default::default()
                 },
             );

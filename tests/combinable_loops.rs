@@ -7,7 +7,7 @@ const COP: &str = "Style/CombinableLoops";
 const SOURCE: &str = "items.each { |item| foo(item) }\nitems.each { |item| bar(item) }\n";
 
 fn cli(dir: &Path, args: &[&str], code: i32) -> std::process::Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -203,7 +203,7 @@ fn stdin_reports_without_writing_and_rejects_fix() {
     let d = project();
     fs::write(d.path().join("a.rb"), b"# sentinel\n").unwrap();
     for fix in [false, true] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut cmd = crate::support::cli::command();
         cmd.current_dir(d.path())
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(std::process::Stdio::piped())

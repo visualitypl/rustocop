@@ -119,7 +119,7 @@ fn defaults_selectors_toml_department_provenance_and_strict_keys() {
             assert_eq!(count(&run(&d.path().join("lib"), &args), cop), want);
             let mut args = select;
             args.extend(["--stdin", "lib/a.rb"]);
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .stdin(Stdio::piped())

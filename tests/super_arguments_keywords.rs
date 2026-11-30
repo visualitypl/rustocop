@@ -24,7 +24,7 @@ const CASES: [(&str, &str, &str); 3] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -240,7 +240,7 @@ fn mixed_single_pass_fixes_stabilize_within_six_explicit_passes() {
         let mut stabilized = false;
         for _ in 0..6 {
             let before = fs::read(&path).unwrap();
-            let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let output = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", only, "--fix", "x.rb"])
                 .output()

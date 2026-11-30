@@ -17,7 +17,7 @@ const CASES: [(&str, &str, &str); 2] = [
     ),
 ];
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()

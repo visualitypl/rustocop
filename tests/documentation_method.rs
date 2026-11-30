@@ -8,7 +8,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COP: &str = "Style/DocumentationMethod";
@@ -26,7 +26,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn cli(cwd: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         .output()
@@ -38,7 +38,7 @@ fn cli(cwd: &Path, args: &[&str], status: i32) -> Output {
     output
 }
 fn stdin(cwd: &Path, path: &str, source: &[u8], status: i32) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(cwd)
         .args(["--only", COP, "--stdin", path])
         .stdin(Stdio::piped())
@@ -77,7 +77,9 @@ fn real_pipeline_exact_registration_defaults_positions_and_path_policy() {
         ("test/a.rb", 0),
         ("specification/a.rb", 1),
         ("tests/a.rb", 1),
-        ("lib/global.rb", 0),
+        // `exclude` picks the files of a run, as RuboCop's `AllCops: Exclude`
+        // does; it does not stop the cop on a file linted anyway.
+        ("lib/global.rb", 1),
         ("lib/local.rb", 0),
     ] {
         let report = lint_one(
@@ -126,7 +128,7 @@ fn opt_in_selectors_config_precedence_and_no_write() {
             );
         }
         // A department selects only its cops that are on, as in RuboCop.
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", "Style", "lib/a.rb"])
             .output()

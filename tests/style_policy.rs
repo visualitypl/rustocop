@@ -34,7 +34,7 @@ fn run_cli(
     stdin: Option<&str>,
     expect_early_error: bool,
 ) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+    let mut command = crate::support::cli::command();
     command.current_dir(root.join(cwd)).args(args);
     if let Some(source) = stdin {
         let mut child = command

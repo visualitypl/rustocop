@@ -215,7 +215,7 @@ fn supplied_path_and_stdin_provenance_excludes_and_no_fixed_path_gate() {
         );
         fs::write(dir.path().join("lib/a.rb"), b"sentinel\n").unwrap();
         let old = fs::metadata(dir.path().join("lib/a.rb")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

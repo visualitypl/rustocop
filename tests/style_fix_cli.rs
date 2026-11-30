@@ -1,9 +1,5 @@
 //! new Style corrections share the atomic, one-snapshot CLI contract.
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 const ONLY: &str = "Style/WordArray,Style/NumericLiterals,Style/MapJoin,Layout/SpaceAfterComma";
 const BEFORE: &[u8] = b"values = ['one','two']\nnumber = 12345\n['x'].map { |x| x.to_s }.join\n";
 const AFTER: &[u8] = b"values = %w[one two]\nnumber = 12_345\n['x'].map { |x| x.to_s }.join\n";
@@ -19,7 +15,7 @@ fn project(config: &str) -> tempfile::TempDir {
     d
 }
 fn cli(root: &Path, args: &[&str], status: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()

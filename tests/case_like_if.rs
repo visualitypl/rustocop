@@ -37,7 +37,7 @@ fn lint(source: &[u8]) -> Vec<rustocop::offense::Offense> {
     result.result.offenses
 }
 fn cli(dir: &Path, args: &[&str], code: i32) -> std::process::Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -181,7 +181,7 @@ fn defaults_selectors_and_config_controls() {
         let mut args = selectors;
         args.push("a.rb");
         fs::write(dir.path().join("a.rb"), BAD).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(&args)
             .output()
@@ -330,7 +330,7 @@ fn stdin_positions_and_no_write_contract() {
     let dir = project();
     fs::write(dir.path().join("a.rb"), "# sentinel\n").unwrap();
     for fix in [false, true] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut cmd = crate::support::cli::command();
         cmd.current_dir(dir.path())
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(std::process::Stdio::piped())

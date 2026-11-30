@@ -9,7 +9,7 @@ use std::{
 };
 const COP: &str = "Style/FormatString";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -50,7 +50,7 @@ fn default_on_lint_stdin_and_selection_no_write() {
         let o = cli(d.path(), &args, 1);
         assert!(String::from_utf8_lossy(&o.stdout).contains(COP));
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -233,7 +233,7 @@ fn runtime_actual_defaults_and_selected_peers_preserve_values_each_pass() {
             if let Some(names) = selected {
                 args.extend(["--only", names]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

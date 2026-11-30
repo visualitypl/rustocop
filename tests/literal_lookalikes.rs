@@ -151,7 +151,7 @@ fn source_filename_value_counts_unicode_characters_with_real_stdin_provenance() 
         );
         assert_eq!(result.result.offenses.len(), 1);
         assert_eq!(result.result.offenses[0].message, message, "{path}");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COPS[0], "--stdin", path])
             .stdin(Stdio::piped())
@@ -363,7 +363,7 @@ fn file_and_virtual_stdin_paths_builtins_and_stdin_fix_rejection() {
             fs::write(&p, source).unwrap();
             let n = usize::from(!path.starts_with("vendor/") && path != "tmp/schema.rb");
             assert_eq!(count(&run(dir.path(), &["--only", cop, path]), cop), n);
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", cop, "--stdin", path])
                 .stdin(Stdio::piped())

@@ -14,7 +14,7 @@ const SOURCES: [&str; 3] = [
     "array.map { |x| [x, x] }.to_h\n",
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -167,7 +167,7 @@ fn stdin_reports_but_fix_is_rejected_without_touching_disk() {
             let p = d.path().join("a.rb");
             fs::write(&p, "disk bytes\n").unwrap();
             let time = fs::metadata(&p).unwrap().modified().unwrap();
-            let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut c = crate::support::cli::command();
             c.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);
             if fix {

@@ -6,7 +6,7 @@ const COP: &str = "Style/Next";
 const BAD: &str = "[].each do\n  if ready?\n    a\n    b\n    c\n  end\nend\n";
 const GOOD: &str = "[].each do\n  next unless ready?\n  a\n  b\n  c\nend\n";
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -126,7 +126,7 @@ fn directives_exclusions_and_stdin_honor_the_real_pipeline() {
             COP,
         );
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())

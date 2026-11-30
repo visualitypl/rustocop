@@ -19,22 +19,11 @@ fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     tmp
 }
 
-/// A [`project`] with only `files`, and so RuboCop's defaults unless they
-/// hold a `rustocop.toml`.
-fn bare_project(files: &[(&str, &str)]) -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
-    std::fs::create_dir(tmp.path().join(".git")).unwrap();
-    for (name, source) in files {
-        let path = tmp.path().join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, source).unwrap();
-    }
-    tmp
-}
+use crate::support::cli::bare_project;
 
 /// Run the binary in `dir` with `args`, feeding it `stdin`.
 fn rustocop(dir: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::piped())
@@ -418,7 +407,7 @@ fn parser_stack_is_bounded_on_default_parallel_workers() {
             ("other.rb", "binding.pry\nfail\n"),
         ]);
         for fix in [false, true] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command
                 .current_dir(dir.path())
                 .env("RAYON_NUM_THREADS", "2")
@@ -494,7 +483,7 @@ fn parser_budget_also_bounds_patterns_and_destructured_parameters() {
             source.as_bytes()
         );
 
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .env("RAYON_NUM_THREADS", "2")
             .args(["--only", "Lint/Debugger", "."])
@@ -517,7 +506,7 @@ fn long_rejected_lines_map_all_diagnostics_within_a_deadline() {
 
         let stdout = tempfile::NamedTempFile::new().unwrap();
         let stderr = tempfile::NamedTempFile::new().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir)
             .env("RAYON_NUM_THREADS", "2")
             .args([
@@ -621,7 +610,7 @@ fn rejected_receiver_chains_are_destroyed_safely_and_other_files_are_linted() {
             ("other.rb", "binding.pry\n"),
         ]);
         for fix in [false, true] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command
                 .current_dir(dir.path())
                 .env("RAYON_NUM_THREADS", "2")

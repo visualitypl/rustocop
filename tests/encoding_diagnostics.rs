@@ -1,10 +1,6 @@
 //! diagnostic display must not require UTF-8 source bytes.
 use crate::support::cli::project;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, path::Path, process::Stdio};
 
 const ENCODINGS: &[(&str, &[u8])] = &[
     ("ISO-8859-1", b"\xe9"),
@@ -14,7 +10,7 @@ const ENCODINGS: &[(&str, &[u8])] = &[
 const CONDITIONAL: &str = "Style/ConditionalAssignment";
 
 fn cli(root: &Path, args: &[&str], stdin: &[u8], status: i32) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(Stdio::piped())

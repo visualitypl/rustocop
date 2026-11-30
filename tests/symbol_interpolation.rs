@@ -17,7 +17,7 @@ const CASES: [(&str, &str, &str); 3] = [
     (V, "p \"#@word\"\n", "p \"#{@word}\"\n"),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -182,7 +182,7 @@ fn directives_excludes_stdin_and_strict_options() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut c = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", name, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -583,7 +583,7 @@ fn curated_default_and_peer_composition_stabilizes_within_six_explicit_passes() 
             if let Some(names) = selected {
                 args.extend(["--only", names]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

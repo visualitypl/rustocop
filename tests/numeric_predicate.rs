@@ -8,7 +8,7 @@ use std::{
 };
 const COP: &str = "Style/NumericPredicate";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -386,7 +386,7 @@ fn stdin_no_write_and_fix_rejection() {
     let d = project();
     for fix in [false, true] {
         fs::write(d.path().join("a.rb"), b"disk bytes\n").unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut c = crate::support::cli::command();
         c.current_dir(d.path())
             .args(["--only", COP, "--stdin", "a.rb"]);
         if fix {

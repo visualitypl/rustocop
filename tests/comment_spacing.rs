@@ -214,7 +214,7 @@ fn default_selection_converges() {
 fn stdin_paths_and_parse_errors() {
     let dir = project();
     let stdin = |path: &str, source: &str| {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", LEADING, "--stdin", path])
             .stdin(Stdio::piped())

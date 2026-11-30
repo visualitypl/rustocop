@@ -1,15 +1,11 @@
 //! authored closed-source/native proofs, never corpus execution.
 use crate::support::cli::project;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 const COP: &str = "Lint/DeprecatedOpenSSLConstant";
 const SAFE: &str = "require 'openssl'\n[OpenSSL::Digest::SHA256.digest('foo')]\n";
 const AFTER: &str = "require 'openssl'\n[OpenSSL::Digest.digest('SHA256', 'foo')]\n";
 fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()

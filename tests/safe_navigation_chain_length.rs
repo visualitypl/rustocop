@@ -15,7 +15,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], code: i32) -> Output {
     let path = dir.join("a.rb");
     fs::write(&path, source).unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -202,7 +202,7 @@ fn stdin_selectors_and_fix_rejection_never_write_the_display_path() {
         (vec!["--only", COP, "--except", COP, "--stdin", "a.rb"], 0),
         (vec!["--only", COP, "--fix", "--stdin", "a.rb"], 2),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(args)
             .stdin(Stdio::piped())

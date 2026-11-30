@@ -93,7 +93,7 @@ fn defaults_selectors_toml_precedence_paths_and_stdin() {
         assert_eq!(count(&run(&d.path().join("lib"), &args)), want);
         let mut args = select;
         args.extend(["--stdin", "lib/a.rb"]);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(args)
             .stdin(Stdio::piped())

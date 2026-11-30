@@ -26,7 +26,7 @@ const CASES: &[(&str, &str, &str, &str)] = &[
 /// Layout/EmptyLineAfterMagicComment findings; it is not the subject here.
 const MAGIC_OFF: &str = "[cops.\"Layout/EmptyLineAfterMagicComment\"]\nenabled = false\n";
 fn cli(cwd: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         .output()
@@ -154,7 +154,7 @@ fn stdin_uses_display_path_excludes_and_directives_without_writing() {
     fs::write(&path, "sentinel\n").unwrap();
     for (cop, before, _, position) in CASES {
         let run = |source: &str, status| {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", cop, "--stdin", "lib/a.rb"])
                 .stdin(Stdio::piped())
@@ -289,7 +289,7 @@ fn encoding_fix_does_not_activate_frozen_directive_after_interior_emacs_delimite
     };
     assert_eq!(run(), b"false\n");
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", "Style/Encoding", "--fix", "lib/a.rb"])
         .output()

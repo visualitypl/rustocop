@@ -8,7 +8,7 @@ use std::{
 const SYMBOL: &str = "Style/SymbolArray";
 const SAMPLE: &str = "Style/Sample";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -29,7 +29,7 @@ fn unchanged(dir: &Path, s: &[u8], args: &[&str], code: i32) -> Output {
 fn fixed_bytes(s: &[u8], only: &str) -> Vec<u8> {
     let d = project();
     fs::write(d.path().join("a.rb"), s).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+    let mut command = crate::support::cli::command();
     command.current_dir(d.path());
     if !only.is_empty() {
         command.args(["--only", only]);
@@ -169,7 +169,7 @@ fn stdin_does_not_write_display_file() {
     let d = project();
     fs::write(d.path().join("a.rb"), "unchanged\n").unwrap();
     for (cop, s) in [(SYMBOL, "[:one,:two]\n"), (SAMPLE, "[].shuffle.first\n")] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

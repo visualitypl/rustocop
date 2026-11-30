@@ -18,7 +18,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

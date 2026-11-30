@@ -11,7 +11,7 @@ const COP: &str = "Style/Lambda";
 const BEFORE: &str = "f = lambda { |x| x }\n";
 const AFTER: &str = "f = ->(x) { x }\n";
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -95,7 +95,7 @@ fn directives_excludes_and_atomic_disabled_delimiters() {
 fn stdin_reports_and_rejects_fix_without_disk_writes() {
     let dir = project();
     fs::write(dir.path().join("x.rb"), "on disk\n").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "x.rb"])
         .stdin(Stdio::piped())
@@ -112,7 +112,7 @@ fn stdin_reports_and_rejects_fix_without_disk_writes() {
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains(COP));
-    let rejected = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let rejected = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--fix", "--stdin", "x.rb"])
         .output()

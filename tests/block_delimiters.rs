@@ -1,17 +1,13 @@
 //! exact safe corrections through the real CLI and controlled Ruby.
 use crate::support::cli::project;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 
 const COP: &str = "Style/BlockDelimiters";
 const BEFORE: &str = "items.each do |x| x end\n";
 const AFTER: &str = "items.each { |x| x }\n";
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

@@ -1,10 +1,5 @@
 //! IfUnlessModifier's detection/file/CLI contract.
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Stdio};
 const COP: &str = "Style/IfUnlessModifier";
 const BAD: &str = "if condition\n  side_effect\nend\n";
 fn project() -> tempfile::TempDir {
@@ -20,7 +15,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn run(root: &Path, args: &[&str], expected: usize) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -201,7 +196,7 @@ fn stdin_uses_display_path_and_never_writes() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

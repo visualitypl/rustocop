@@ -26,7 +26,7 @@ const CASES: [(&str, &str, bool); 3] = [
 ];
 const ALL: &str = "Style/OptionalArguments,Style/OptionalBooleanParameter,Style/OptionHash";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -163,7 +163,7 @@ fn config_relative_excludes_and_stdin_do_not_write() {
             )
             .unwrap();
             unchanged(&nested, cop, source.as_bytes(), 0);
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", cop, "--stdin", "nested/x.rb"])
                 .stdin(Stdio::piped())
@@ -185,7 +185,7 @@ fn config_relative_excludes_and_stdin_do_not_write() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "nested/x.rb"])
             .stdin(Stdio::piped())

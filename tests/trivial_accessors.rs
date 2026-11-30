@@ -9,7 +9,7 @@ const COP: &str = "Style/TrivialAccessors";
 const BEFORE: &str = "class Foo\n  def foo; @foo; end\n  def foo=(val); @foo=val; end\nend\n";
 const AFTER: &str = "class Foo\n  attr_reader :foo\n  attr_writer :foo\nend\n";
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -87,7 +87,7 @@ fn stdin_clean_and_error_files_do_not_write() {
     use std::process::Stdio;
     let d = project();
     fs::write(d.path().join("a.rb"), b"untouched\n").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -117,7 +117,7 @@ fn stdin_clean_and_error_files_do_not_write() {
         .unwrap()
         .modified()
         .unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--fix", "a.rb"])
         .output()

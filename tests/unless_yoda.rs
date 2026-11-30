@@ -10,7 +10,7 @@ const COPS: [&str; 3] = [
 ];
 const SOURCES: [&str; 3] = ["work unless a || b && c\n", "1 == value\n", "1 + value\n"];
 fn cli(dir: &Path, args: &[&str], code: i32) -> std::process::Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -114,7 +114,7 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
         )
         .unwrap();
         fs::write(d.path().join("a.rb"), source).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let o = crate::support::cli::command()
             .current_dir(d.path())
             .arg("a.rb")
             .output()
@@ -139,7 +139,7 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
                 crate::support::cli::with_test_config(config),
             )
             .unwrap();
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .arg("a.rb")
                 .output()
@@ -218,7 +218,7 @@ fn stdin_never_writes_and_fix_is_rejected() {
     fs::write(d.path().join("a.rb"), b"# sentinel\n").unwrap();
     for (cop, source) in COPS.into_iter().zip(SOURCES) {
         for fix in [false, true] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut cmd = crate::support::cli::command();
             cmd.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(std::process::Stdio::piped())

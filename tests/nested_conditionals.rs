@@ -13,7 +13,7 @@ const CASES: [(&str, &str, &str); 2] = [
     ),
 ];
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -226,7 +226,7 @@ fn strict_config_and_stdin_never_write() {
         )
         .unwrap();
         fs::write(d.path().join("a.rb"), "sentinel\n").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

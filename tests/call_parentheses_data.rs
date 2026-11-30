@@ -25,7 +25,7 @@ const CASES: [(&str, &str, &str); 3] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

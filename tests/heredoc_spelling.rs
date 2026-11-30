@@ -21,7 +21,7 @@ const CASES: [(&str, &str, &str); 3] = [
     (H, "p <<~EOS\nEOS\n", "p \"\"\n"),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -40,7 +40,7 @@ fn unchanged(dir: &Path, name: &str, source: &[u8], status: i32) {
 fn fixed(cop: &dyn Cop, source: &str) -> Vec<u8> {
     let dir = project();
     fs::write(dir.path().join("a.rb"), source).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", cop.name(), "--fix", "a.rb"])
         .output()
@@ -76,7 +76,7 @@ fn registry_default_policy_lint_only_and_stdin_never_write() {
         let out = cli(dir.path(), &["a.rb"], 1);
         assert!(String::from_utf8_lossy(&out.stdout).contains(name));
         cli(dir.path(), &["--only", name, "a.rb"], 1);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", name, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -847,7 +847,7 @@ p [literal.equal?(literal), literal.frozen?, $events]
             fs::write(dir.path().join("a.rb"), &source).unwrap();
             let before = ruby(dir.path());
             assert!(before.status.success(), "{before:?}");
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", cop, "--fix", "a.rb"])
                 .output()
@@ -1171,7 +1171,7 @@ end
             };
             let before = run();
             assert!(before.status.success(), "{before:?}");
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", cop, "--fix", "a.rb"])
                 .output()
@@ -1265,7 +1265,7 @@ fn actual_default_and_selected_peer_composition_stabilizes_within_six_passes() {
             if let Some(names) = selected {
                 args.extend(["--only", names]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(args)
                 .output()

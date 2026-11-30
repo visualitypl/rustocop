@@ -1,16 +1,67 @@
 # Configuration
 
+- [.rubocop.yml](#rubocopyml)
 - [rustocop.toml](#rustocoptoml)
 - [Settings](#settings)
 - [Cop selection](#cop-selection)
 - [Ruby version](#ruby-version)
 - [Inline directives](#inline-directives)
 
+## .rubocop.yml
+
+rustocop needs no configuration. It reads the config that RuboCop would read,
+unless there is a [`rustocop.toml`](#rustocoptoml) or `--config` names
+another file:
+
+- the nearest `.rubocop.yml` from the folder of a file up to the project root
+  (the folder of the outermost `Gemfile` or `gems.rb`), so a folder with a
+  `.rubocop.yml` of its own, such as `spec/`, runs with it;
+- else `.config/.rubocop.yml` or `.config/rubocop/config.yml` in the project
+  root, `~/.rubocop.yml`, or `$XDG_CONFIG_HOME/rubocop/config.yml`;
+- else RuboCop's defaults.
+
+`--config FILE` (`-c`) names the config of every file: a `.rubocop.yml`, or a
+`rustocop.toml` when its name ends in `.toml`.
+
+A `.rubocop.yml` means what it means to RuboCop 1.92: `inherit_from` (files,
+globs and `.rubocop_todo.yml`), `inherit_gem`, `inherit_mode`, the paths of
+`Include` and `Exclude` (relative to the `.rubocop*` file that names them,
+else to the current directory, and regexps), a department's `Enabled`,
+`Include`, `Exclude` and `AutoCorrect`, `Enabled: pending`, `AllCops: NewCops`,
+`DisabledByDefault` and `EnabledByDefault`, and the `AllCops: Exclude` of the
+configs above. An `AllCops: Exclude` or a cop's `Exclude` replaces RuboCop's
+default one unless `inherit_mode` merges them. RuboCop's own errors apply: an
+unknown cop or department, an empty section, or an `Enabled` that is neither
+a boolean nor `pending`, stops the run with RuboCop's message.
+
+What rustocop leaves out, with a warning on stderr where the config uses it:
+
+- **Parameters without a rustocop [setting](#settings).** The cop runs with
+  RuboCop's default for them.
+- **Extensions.** `require` and `plugins` load nothing, and the sections of
+  their departments are ignored; with rubocop-rails, its default excludes,
+  `bin/*` and `db/*schema.rb`, apply as in RuboCop. A config that loads an
+  extension may name a cop rustocop does not know in a standard department,
+  as a custom cop would, so that is a warning instead of an error.
+- **Target Ruby versions before 3.4**, which are checked as 3.4 (see
+  [Ruby version](#ruby-version)).
+- **`NewCops` with a version or for one department, `Severity`, `Safe`,
+  `SafeAutoCorrect`, `Preview`, `ActiveSupportExtensionsEnabled` and
+  `StringLiteralsFrozenByDefault`.**
+- **A remote `inherit_from` URL**, which is not fetched, and **ERB**, which
+  is an error.
+
+`inherit_gem` runs `ruby` to find the gem, with Bundler when the project has
+a `Gemfile`, else with RubyGems. Without Ruby, or without the gem, it is an
+error.
+
 ## rustocop.toml
 
-rustocop needs no configuration. An optional `rustocop.toml` is discovered
-upward from the current directory to the git root. Paths in it are relative to
-the file.
+An optional `rustocop.toml`, rustocop's own config, is discovered upward from
+the current directory to the git root, and takes the place of any
+`.rubocop.yml`. Paths in it are relative to the file, and in its globs `*`,
+`?` and `[...]` do not match `/`; `**` matches any number of folders. Its
+`exclude` adds to RuboCop's default `AllCops: Exclude`.
 
 ```toml
 exclude = ["bin/**", "spec/fixtures/**"]
@@ -667,10 +718,12 @@ ruby_version = "4.0"
 ```
 
 `ruby_version` names the Ruby version that the code runs on. The values are
-`"3.4"` and `"4.0"`. Without this key, rustocop reads the version from the
-project. It looks at these files in this order, first in the directory of
-`rustocop.toml` (or the current directory when there is no config file), then
-in each parent directory up to the git root:
+`"3.4"` and `"4.0"`; a `.rubocop.yml` says it with `AllCops:
+TargetRubyVersion`, which takes the versions RuboCop knows and counts as below.
+Without either, rustocop reads the version from the project. It looks at these
+files in this order, first in the directory of the config (or the current
+directory when there is no config file), then in each parent directory up to
+the git root:
 
 1. `.ruby-version`
 2. `.tool-versions`

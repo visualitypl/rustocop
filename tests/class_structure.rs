@@ -8,7 +8,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COP: &str = "Layout/ClassStructure";
@@ -190,7 +190,7 @@ fn directives_stdin_and_parse_errors() {
         let out = unchanged(dir.path(), source.as_bytes(), &["--only", COP], Some(1));
         assert_eq!(count(&out), 1, "{out:?}");
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "virtual.rb"])
         .stdin(Stdio::piped())

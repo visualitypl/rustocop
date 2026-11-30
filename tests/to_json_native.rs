@@ -152,7 +152,7 @@ puts 'authored VM/heap passed'
         ),
     ] {
         fs::write(d.path().join("safety.rb"), &a).unwrap();
-        let cli = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let cli = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", "Lint/ToJSON", "--fix", "safety.rb"])
             .output()

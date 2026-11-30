@@ -8,7 +8,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COPS: [&str; 4] = [
@@ -272,7 +272,7 @@ fn the_pinned_gemspec_exclusion_holds_even_when_forced() {
         }
     }
     // Stdin takes the supplied name's path policy.
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", "Metrics/BlockLength", "--stdin", "foo.gemspec"])
         .stdin(Stdio::piped())
@@ -324,7 +324,7 @@ fn stdin_crlf_bom_data_and_legacy_encodings_keep_positions() {
             .map(|l| shift_line(&l, shift))
             .collect();
         assert_eq!(found(&out), want);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", "Metrics", "--stdin", "lib/b.rb"])
             .stdin(Stdio::piped())

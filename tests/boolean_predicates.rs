@@ -4,7 +4,7 @@ use crate::support::cli::project;
 use serde::Deserialize;
 use std::{fs, path::Path, process::Command};
 fn cli(dir: &Path, args: &[&str], code: i32) -> std::process::Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -121,7 +121,7 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
             .unwrap();
             // Other default cops can still report the lookalike source.
             fs::write(d.path().join("a.rb"), source).unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .arg("a.rb")
                 .output()
@@ -196,7 +196,7 @@ fn parentheses_semicolon_and_layout_peers_preserve_single_pass_binding() {
         "Style/CaseEquality,Style/RedundantParentheses,Style/Semicolon,Layout/SpaceAroundOperators";
     fs::write(d.path().join("a.rb"), source).unwrap();
     for _ in 0..3 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", only, "--fix", "a.rb"])
             .output()
@@ -230,7 +230,7 @@ fn stdin_never_writes_and_fix_is_explicitly_rejected() {
         "defined?(Foo) && defined?(Foo::Bar)\n",
     ]) {
         for fix in [false, true] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut cmd = crate::support::cli::command();
             cmd.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(std::process::Stdio::piped())

@@ -164,7 +164,7 @@ fn stdin_path_provenance_exclusions_and_fix_rejection() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "virtual/main.rb"])
             .stdin(Stdio::piped())

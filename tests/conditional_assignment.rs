@@ -1,10 +1,5 @@
 //! ConditionalAssignment's unchanged fixed-default detection pipeline contract.
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Stdio};
 
 const COP: &str = "Style/ConditionalAssignment";
 const BAD: &str = "if condition\n  value = 1\nelse\n  value = 2\nend\n";
@@ -23,7 +18,7 @@ fn project() -> tempfile::TempDir {
 }
 
 fn run(root: &Path, args: &[&str], status: i32, count: usize) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -83,7 +78,7 @@ fn default_enablement_selectors_and_config_overrides() {
         args.push("lib/a.rb");
         // Other default cops may report unused variables; isolate this cop's
         // findings while still exercising the actual default selection path.
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(&args)
             .output()
@@ -273,7 +268,7 @@ fn stdin_obeys_config_and_directives_without_touching_display_file() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

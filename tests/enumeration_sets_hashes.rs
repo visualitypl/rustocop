@@ -18,7 +18,7 @@ const SOURCES: [&str; 3] = [
     "array.each_with_object({}) { |e, h| h[e] = e.to_s }\n",
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -299,7 +299,7 @@ fn stdin_selection_and_fix_rejection_leave_disk_unchanged() {
             let p = d.path().join("a.rb");
             fs::write(&p, "disk bytes\n").unwrap();
             let time = fs::metadata(&p).unwrap().modified().unwrap();
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command
                 .current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);

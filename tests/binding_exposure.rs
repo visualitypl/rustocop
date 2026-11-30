@@ -50,7 +50,7 @@ fn ruby_binding_block_channels_and_reflection_match_existing_liveness_consumer()
         assert_eq!(out.stdout, b"2\n", "{source}");
         assert!(out.stderr.is_empty(), "{out:?}");
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", "Lint/UselessAssignment", "--fix", "case.rb"])
             .output()
@@ -83,7 +83,7 @@ fn ruby_binding_block_channels_and_reflection_match_existing_liveness_consumer()
             .unwrap();
         assert!(out.status.success(), "{source}: {out:?}");
         assert_eq!(out.stdout, format!("{exception}\n").as_bytes(), "{source}");
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", "Lint/UselessAssignment", "case.rb"])
             .output()

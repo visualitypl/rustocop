@@ -1,0 +1,1077 @@
+//! A RuboCop config, `.rubocop.yml`, read as RuboCop 1.92 reads it: found
+//! as `ConfigFinder` finds it, loaded with its inheritance as
+//! `ConfigLoader.load_file` and `ConfigLoaderResolver` load it, and laid over
+//! RuboCop's defaults as `merge_with_default` lays it ([`resolve`]).
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, bail};
+
+use super::{
+    path_match::{expand_path, fnmatch, is_glob},
+    yaml::{self, Node},
+};
+use crate::cops::Registry;
+
+mod resolve;
+
+pub use resolve::resolve;
+
+/// The name of a RuboCop config file.
+pub const DOTFILE: &str = ".rubocop.yml";
+
+/// The config in the user's XDG config folder.
+const XDG_CONFIG: &str = "rubocop/config.yml";
+
+/// A config hash: its keys in file order, as a Ruby `Hash` keeps them.
+pub(crate) type Map = Vec<(Node, Node)>;
+
+/// A loaded config, before RuboCop's defaults are laid under it.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The settings of the file over those of the files it inherits from.
+    pub hash: Map,
+    /// The file, absolute.
+    pub path: PathBuf,
+    /// The current directory of the run, absolute.
+    pub cwd: PathBuf,
+    /// The home directory, as RuboCop's `Dir.home`.
+    pub home: Option<PathBuf>,
+    /// The extensions that `require` and `plugins` name, in the file and
+    /// in those it inherits from.
+    pub extensions: Vec<String>,
+    /// Warnings, as RuboCop prints them, and about what rustocop leaves out.
+    pub warnings: Vec<String>,
+}
+
+/// RuboCop's `ConfigFinder.find_config_path(dir)`: the config for the files
+/// in `dir`. `None` means RuboCop's defaults.
+pub fn find(dir: &Path, cwd: &Path) -> Option<PathBuf> {
+    let root = project_root(cwd);
+    if let Some(file) = find_file_upwards(DOTFILE, dir, root.as_deref()) {
+        return Some(file);
+    }
+    if let Some(root) = &root {
+        let candidates = [
+            root.join(".config").join(DOTFILE),
+            root.join(".config").join(XDG_CONFIG),
+        ];
+        if let Some(file) = candidates.into_iter().find(|file| file.exists()) {
+            return Some(file);
+        }
+    }
+    let home = home();
+    if let Some(file) = home.as_ref().map(|home| home.join(DOTFILE))
+        && file.exists()
+    {
+        return Some(file);
+    }
+    let xdg = match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(dir) => PathBuf::from(expand_path(&dir.to_string_lossy(), cwd)),
+        None => home?.join(".config"),
+    };
+    Some(xdg.join(XDG_CONFIG)).filter(|file| file.exists())
+}
+
+/// Load the config at `path`, as `ConfigLoader.configuration_from_file`
+/// does for a config that is found, or as `--config` loads one
+/// (`discovered` false): the latter takes no `AllCops: Exclude` from the
+/// configs of the folders above.
+pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> Result<Loaded> {
+    let path = PathBuf::from(expand_path(&path.to_string_lossy(), cwd));
+    let mut loader = Loader {
+        cwd,
+        home: home(),
+        registry,
+        gems: HashMap::new(),
+        extensions: Vec::new(),
+        warnings: Vec::new(),
+        loading: Vec::new(),
+    };
+    let mut hash = loader.load_file(&path)?;
+    if discovered {
+        loader.add_excludes_from_files(&mut hash, &path)?;
+    }
+    let mut warnings = Vec::new();
+    for warning in loader.warnings {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    Ok(Loaded {
+        hash,
+        path,
+        cwd: cwd.to_path_buf(),
+        home: loader.home,
+        extensions: loader.extensions,
+        warnings,
+    })
+}
+
+/// The home directory, as RuboCop's `Dir.home` when `HOME` is set.
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
+/// RuboCop's `ConfigFinder.project_root`: the folder of the outermost
+/// `Gemfile`, else `gems.rb`, above the current directory.
+pub(crate) fn project_root(cwd: &Path) -> Option<PathBuf> {
+    ["Gemfile", "gems.rb"]
+        .iter()
+        .find_map(|name| find_last_file_upwards(name, cwd, None))
+        .and_then(|file| file.parent().map(Path::to_path_buf))
+}
+
+/// RuboCop's `FileFinder#find_file_upwards`: `name` in `start` or a folder
+/// above it, up to `stop`.
+fn find_file_upwards(name: &str, start: &Path, stop: Option<&Path>) -> Option<PathBuf> {
+    upwards(start, stop)
+        .map(|dir| dir.join(name))
+        .find(|file| file.exists())
+}
+
+/// RuboCop's `FileFinder#find_last_file_upwards`: the outermost `name` from
+/// `start` up to `stop`.
+fn find_last_file_upwards(name: &str, start: &Path, stop: Option<&Path>) -> Option<PathBuf> {
+    upwards(start, stop)
+        .map(|dir| dir.join(name))
+        .filter(|file| file.exists())
+        .last()
+}
+
+/// `start` and the folders above it, up to and including `stop`.
+fn upwards<'a>(start: &'a Path, stop: Option<&'a Path>) -> impl Iterator<Item = &'a Path> {
+    let mut done = false;
+    start.ancestors().take_while(move |dir| {
+        let take = !done;
+        done = done || Some(*dir) == stop;
+        take
+    })
+}
+
+struct Loader<'a> {
+    cwd: &'a Path,
+    home: Option<PathBuf>,
+    registry: &'a Registry,
+    /// The folders of the gems that `inherit_gem` names.
+    gems: HashMap<String, PathBuf>,
+    extensions: Vec<String>,
+    warnings: Vec<String>,
+    /// The files being loaded, to stop an inheritance cycle.
+    loading: Vec<PathBuf>,
+}
+
+impl Loader<'_> {
+    /// RuboCop's `ConfigLoader.load_file`, with `check: true`.
+    fn load_file(&mut self, path: &Path) -> Result<Map> {
+        if self.loading.iter().any(|file| file == path) {
+            bail!("{}: the config inherits from itself", self.smart_path(path));
+        }
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                bail!("Configuration file not found: {}", path.display())
+            }
+            Err(err) => bail!("could not read {}: {err}", path.display()),
+        };
+        // RuboCop runs a config through ERB first.
+        if text.contains("<%") {
+            bail!(
+                "{}: the config has ERB (`<%`), which rustocop does not run",
+                self.smart_path(path)
+            );
+        }
+        let loaded = yaml::load(&text, &self.smart_path(path))?;
+        self.warnings.extend(loaded.warnings);
+        let mut hash = match loaded.root {
+            Node::Map(map) => map,
+            Node::Null => Map::new(),
+            _ => bail!("Malformed configuration in {}", path.display()),
+        };
+        for key in ["plugins", "require"] {
+            if let Some(value) = remove(&mut hash, key) {
+                for entry in array(&value) {
+                    let name = match &entry {
+                        // A plugin with options is a hash keyed by its name.
+                        Node::Map(map) => map.first().and_then(|(name, _)| name.as_str()),
+                        other => other.as_str(),
+                    };
+                    if let Some(name) = name {
+                        self.extensions.push(name.to_owned());
+                    }
+                }
+            }
+        }
+        self.resolve_inheritance_from_gems(&mut hash)?;
+        self.loading.push(path.to_path_buf());
+        let resolved = self.resolve_inheritance(path, &mut hash);
+        self.loading.pop();
+        resolved?;
+        remove(&mut hash, "inherit_from");
+        self.add_missing_namespaces(path, &mut hash);
+        self.deprecation_check(path, &mut hash);
+        let base_dir = base_dir_for_path_parameters(path, self.home.as_deref(), self.cwd);
+        make_excludes_absolute(&mut hash, &base_dir, self.cwd);
+        Ok(hash)
+    }
+
+    /// RuboCop's `PathUtil.smart_path`: relative to the current directory
+    /// when inside it.
+    fn smart_path(&self, path: &Path) -> String {
+        smart_path(path, self.cwd)
+    }
+
+    /// `resolve_inheritance_from_gems`: the configs of `inherit_gem` go first
+    /// in `inherit_from`.
+    fn resolve_inheritance_from_gems(&mut self, hash: &mut Map) -> Result<()> {
+        let Some(Node::Map(gems)) = remove(hash, "inherit_gem") else {
+            return Ok(());
+        };
+        let names: Vec<String> = gems
+            .iter()
+            .filter_map(|(name, _)| scalar_string(name))
+            .collect();
+        if names.iter().any(|name| name == "rubocop") {
+            bail!("can't inherit configuration from the rubocop gem");
+        }
+        self.find_gems(&names)?;
+        for (name, config_paths) in &gems {
+            let Some(name) = scalar_string(name) else {
+                continue;
+            };
+            let Some(dir) = self.gems.get(&name) else {
+                bail!("Unable to find gem {name}; is the gem installed?");
+            };
+            let mut inherited = array(&get(hash, "inherit_from").cloned().unwrap_or(Node::Null));
+            for config_path in array(config_paths).iter().rev() {
+                if let Some(config_path) = scalar_string(config_path) {
+                    let file = file_join(&dir.to_string_lossy(), &config_path);
+                    inherited.insert(0, Node::Str(file));
+                }
+            }
+            set(hash, "inherit_from", Node::Seq(inherited));
+        }
+        Ok(())
+    }
+
+    /// Find the folders of `names`, as RuboCop's `gem_config_path` does under
+    /// Bundler: `ruby` asks Bundler, else RubyGems.
+    fn find_gems(&mut self, names: &[String]) -> Result<()> {
+        let missing: Vec<&String> = names
+            .iter()
+            .filter(|name| !self.gems.contains_key(*name))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let output = Command::new("ruby")
+            .arg("-e")
+            .arg(GEM_DIRS)
+            .args(&missing)
+            .current_dir(self.cwd)
+            .output()
+            .context("could not run `ruby` to find the gems that `inherit_gem` names")?;
+        let found = String::from_utf8_lossy(&output.stdout);
+        for (name, dir) in missing.into_iter().zip(found.lines()) {
+            if !dir.is_empty() {
+                self.gems.insert(name.clone(), PathBuf::from(dir));
+            }
+        }
+        Ok(())
+    }
+
+    /// `resolve_inheritance`: the files of `inherit_from`, laid under `hash`.
+    fn resolve_inheritance(&mut self, path: &Path, hash: &mut Map) -> Result<()> {
+        let dir = path.parent().unwrap_or(path);
+        let mut bases = Vec::new();
+        let named: Vec<String> = array(&get(hash, "inherit_from").cloned().unwrap_or(Node::Null))
+            .iter()
+            .filter_map(scalar_string)
+            .collect();
+        for file in named {
+            // A glob is expanded against the current directory.
+            let files = if is_glob(&file) {
+                glob(&file, self.cwd)
+            } else {
+                vec![file]
+            };
+            for file in files {
+                if file.starts_with("http://") || file.starts_with("https://") {
+                    let warning = format!(
+                        "{}: rustocop does not read the remote config {file} that `inherit_from` names",
+                        self.smart_path(path)
+                    );
+                    self.warnings.push(warning);
+                    continue;
+                }
+                let base_path = PathBuf::from(expand_path(&file, dir));
+                let base = self.load_file(&base_path)?;
+                bases.push((base_path, base));
+            }
+        }
+        for (base_path, base) in bases.iter().rev() {
+            override_department_setting_for_cops(base, hash);
+            override_enabled_for_disabled_departments(base, hash);
+            for (key, value) in base {
+                let Node::Map(section) = value else {
+                    continue;
+                };
+                let only_base_has_include =
+                    get(section, "Include").is_some() && !truthy(dig(hash, key, "Include"));
+                let merged = match get_node(hash, key) {
+                    Some(Node::Map(derived)) => {
+                        let inherit_mode = determine_inherit_mode(hash, key);
+                        let options = MergeOptions {
+                            inherit_mode: inherit_mode.as_ref(),
+                            unset_nil: false,
+                        };
+                        Node::Map(merge(section, derived, &options))
+                    }
+                    // RuboCop fails on a section that is not a hash; the
+                    // validation reports it.
+                    Some(other) => other.clone(),
+                    None => value.clone(),
+                };
+                set_node(hash, key.clone(), merged.clone());
+                if only_base_has_include {
+                    fix_include_paths(base_path, hash, path, key, &merged);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `add_missing_namespaces`: a cop named without its department, or
+    /// with the wrong core department, is given its own.
+    fn add_missing_namespaces(&mut self, path: &Path, hash: &mut Map) {
+        let keys: Vec<String> = hash
+            .iter()
+            .filter_map(|(key, _)| key.as_str().map(str::to_owned))
+            .collect();
+        for key in keys {
+            let Some(qualified) = self.qualified_cop_name(&key, path) else {
+                continue;
+            };
+            if let Some(value) = remove(hash, &key) {
+                set(hash, &qualified, value);
+            }
+        }
+    }
+
+    /// RuboCop's `Registry.qualified_cop_name`, when it names another cop.
+    fn qualified_cop_name(&mut self, name: &str, path: &Path) -> Option<String> {
+        if self.registry.has_cop(name) {
+            return None;
+        }
+        let (department, cop) = match name.rsplit_once('/') {
+            Some((department, cop)) => (Some(department), cop),
+            None => (None, name),
+        };
+        // An extension's cop is not rustocop's to rename.
+        if department
+            .is_some_and(|department| crate::offense::Department::parse(department).is_none())
+        {
+            return None;
+        }
+        let mut found = self
+            .registry
+            .cops()
+            .iter()
+            .map(|registered| registered.name())
+            .filter(|registered| registered.rsplit_once('/').is_some_and(|(_, c)| c == cop));
+        let real = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        let path = self.smart_path(path);
+        match department {
+            None => self
+                .warnings
+                .push(format!("{path}: Warning: no department given for {name}.")),
+            Some(_) => self.warnings.push(format!(
+                "{path}: Warning: {name} has the wrong namespace - replace it with {real}"
+            )),
+        }
+        Some(real.to_owned())
+    }
+
+    /// `Config#deprecation_check`: `AllCops: Excludes` and `Includes` are
+    /// `Exclude` and `Include`.
+    fn deprecation_check(&mut self, path: &Path, hash: &mut Map) {
+        let Some(Node::Map(all_cops)) = get_mut(hash, "AllCops") else {
+            return;
+        };
+        for key in ["Exclude", "Include"] {
+            let plural = format!("{key}s");
+            if let Some(value) = remove(all_cops, &plural) {
+                set(all_cops, key, value);
+                self.warnings.push(format!(
+                    "{} - AllCops/{plural} was renamed to AllCops/{key}",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    /// `add_excludes_from_files`: the `AllCops: Exclude` of the outermost
+    /// `.rubocop.yml` up to the project root joins that of the config, when
+    /// the config has an `AllCops` section.
+    fn add_excludes_from_files(&mut self, hash: &mut Map, path: &Path) -> Result<()> {
+        let root = project_root(self.cwd);
+        let start = path.parent().unwrap_or(path);
+        let Some(outermost) = find_last_file_upwards(DOTFILE, start, root.as_deref()) else {
+            return Ok(());
+        };
+        if outermost == path {
+            return Ok(());
+        }
+        let highest = self.load_file(&outermost)?;
+        let Some(Node::Seq(parent_excludes)) = dig(&highest, &Node::from("AllCops"), "Exclude")
+        else {
+            return Ok(());
+        };
+        let Some(Node::Map(all_cops)) = get_mut(hash, "AllCops") else {
+            return Ok(());
+        };
+        if !truthy(get(all_cops, "Exclude")) {
+            set(all_cops, "Exclude", Node::Seq(Vec::new()));
+        }
+        let Some(Node::Seq(excludes)) = get_mut(all_cops, "Exclude") else {
+            return Ok(());
+        };
+        let dir = outermost.parent().unwrap_or(&outermost).to_string_lossy();
+        for exclude in parent_excludes {
+            let exclude = match exclude {
+                Node::Str(path) if !is_absolute(path) => Node::Str(file_join(&dir, path)),
+                other => other.clone(),
+            };
+            if !excludes.contains(&exclude) {
+                excludes.push(exclude);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Prints the folder of each gem named in `ARGV`, or an empty line: from
+/// Bundler when the project has a Gemfile, else from RubyGems.
+const GEM_DIRS: &str = r"
+out = $stdout
+$stdout = $stderr
+specs = begin
+  require 'bundler'
+  Bundler.load.specs
+rescue StandardError, LoadError
+  nil
+end
+$stdout = out
+ARGV.each do |name|
+  spec = specs && specs[name].first
+  dir = spec ? spec.full_gem_path : (Gem::Specification.find_by_name(name).gem_dir rescue nil)
+  puts dir.to_s
+end
+";
+
+/// RuboCop's `Config#base_dir_for_path_parameters`: the folder of a
+/// `.rubocop*` file other than `~/.rubocop.yml`, else the current directory.
+pub(crate) fn base_dir_for_path_parameters(
+    path: &Path,
+    home: Option<&Path>,
+    cwd: &Path,
+) -> PathBuf {
+    let rubocop_file = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(".rubocop"));
+    let home_file = home.is_some_and(|home| home.join(DOTFILE) == path);
+    match path.parent() {
+        Some(dir) if rubocop_file && !home_file => dir.to_path_buf(),
+        _ => cwd.to_path_buf(),
+    }
+}
+
+/// RuboCop's `PathUtil.smart_path`.
+pub(crate) fn smart_path(path: &Path, cwd: &Path) -> String {
+    let text = path.to_string_lossy();
+    let base = cwd.to_string_lossy();
+    if text.starts_with(&*base) {
+        relative_path(&text, &base)
+    } else {
+        text.into_owned()
+    }
+}
+
+/// RuboCop's `PathUtil.relative_path(path, base_dir)`.
+pub(crate) fn relative_path(path: &str, base_dir: &str) -> String {
+    if let Some(rest) = path.strip_prefix(base_dir) {
+        return rest.get(1..).unwrap_or_default().to_owned();
+    }
+    let path = expand_path(path, Path::new(base_dir));
+    let from: Vec<&str> = base_dir.split('/').filter(|c| !c.is_empty()).collect();
+    let to: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<&str> = vec![".."; from.len() - common];
+    parts.extend(&to[common..]);
+    if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// Ruby's `File.join` of two parts.
+pub(crate) fn file_join(dir: &str, path: &str) -> String {
+    format!(
+        "{}/{}",
+        dir.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
+}
+
+/// RuboCop's `PathUtil.absolute?`.
+pub(crate) fn is_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.first() == Some(&b'/')
+        || (bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/')
+}
+
+/// `Dir.glob(pattern)` from `cwd`, sorted, as paths relative to it.
+fn glob(pattern: &str, cwd: &Path) -> Vec<String> {
+    let absolute = is_absolute(pattern);
+    // The folder the pattern names before its first wildcard.
+    let fixed = pattern
+        .split('/')
+        .take_while(|part| !is_glob(part))
+        .collect::<Vec<_>>()
+        .join("/");
+    let start = if absolute {
+        PathBuf::from(&fixed)
+    } else {
+        cwd.join(&fixed)
+    };
+    let depth = if pattern.contains("**") {
+        None
+    } else {
+        Some(pattern.split('/').count() - fixed.split('/').filter(|p| !p.is_empty()).count())
+    };
+    let mut found: Vec<String> = ignore::WalkBuilder::new(&start)
+        .standard_filters(false)
+        .max_depth(depth)
+        .build()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let shown = if absolute {
+                path.to_string_lossy().into_owned()
+            } else {
+                path.strip_prefix(cwd).ok()?.to_string_lossy().into_owned()
+            };
+            fnmatch(pattern, &shown, false).then_some(shown)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// RuboCop's `Config#make_excludes_absolute`.
+fn make_excludes_absolute(hash: &mut Map, base_dir: &Path, cwd: &Path) {
+    let base = base_dir.to_string_lossy();
+    for (_, section) in hash.iter_mut() {
+        let Node::Map(section) = section else {
+            continue;
+        };
+        let Some(Node::Seq(excludes)) = get_mut(section, "Exclude") else {
+            continue;
+        };
+        for exclude in excludes {
+            if let Node::Str(path) = exclude
+                && !is_absolute(path)
+            {
+                *path = expand_path(&file_join(&base, path), cwd);
+            }
+        }
+    }
+}
+
+/// `override_department_setting_for_cops`: a cop that an inheriting file
+/// enables in a department that one of the files disables runs.
+fn override_department_setting_for_cops(base: &Map, derived: &mut Map) {
+    let keys: Vec<String> = derived
+        .iter()
+        .filter_map(|(key, _)| key.as_str().map(str::to_owned))
+        .collect();
+    for key in keys {
+        let Some((department, _)) = key.rsplit_once('/') else {
+            continue;
+        };
+        if !disabled(derived, department) && !disabled(base, department) {
+            continue;
+        }
+        if let Some(Node::Map(section)) = get_mut(derived, &key)
+            && truthy(get(section, "Enabled"))
+        {
+            set(section, "Enabled", Node::from("override_department"));
+        }
+    }
+}
+
+/// `override_enabled_for_disabled_departments`: the cops that `base`
+/// enables in a department that `derived` disables are disabled, unless
+/// `derived` says otherwise.
+pub(crate) fn override_enabled_for_disabled_departments(base: &Map, derived: &mut Map) {
+    let mut cops = Vec::new();
+    for (key, _) in derived.iter() {
+        let Some(key) = key.as_str() else {
+            continue;
+        };
+        if !disabled(derived, key) {
+            continue;
+        }
+        let prefix = format!("{key}/");
+        cops.extend(
+            base.iter()
+                .filter_map(|(name, _)| name.as_str())
+                .filter(|name| name.starts_with(&prefix))
+                .map(str::to_owned),
+        );
+    }
+    for cop in cops {
+        if dig(base, &Node::from(cop.as_str()), "Enabled") != Some(&Node::Bool(true)) {
+            continue;
+        }
+        let forced = vec![(
+            Node::from(cop.as_str()),
+            Node::Map(vec![(Node::from("Enabled"), Node::Bool(false))]),
+        )];
+        *derived = merge(&forced, derived, &MergeOptions::default());
+    }
+}
+
+/// `fix_include_paths`: the `Include` of a `.rubocop*` file in another
+/// folder, made relative to the inheriting file.
+fn fix_include_paths(base_path: &Path, hash: &mut Map, path: &Path, key: &Node, value: &Node) {
+    let rubocop_file = base_path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(".rubocop"));
+    let (Some(base_dir), Some(derived_dir)) = (base_path.parent(), path.parent()) else {
+        return;
+    };
+    let Node::Map(section) = value else {
+        return;
+    };
+    let Some(Node::Seq(includes)) = get(section, "Include") else {
+        return;
+    };
+    if !rubocop_file {
+        return;
+    }
+    let (base_dir, derived_dir) = (base_dir.to_string_lossy(), derived_dir.to_string_lossy());
+    let fixed = includes
+        .iter()
+        .map(|include| match include {
+            Node::Str(include) => {
+                Node::Str(relative_path(&file_join(&base_dir, include), &derived_dir))
+            }
+            other => other.clone(),
+        })
+        .collect();
+    if let Some(Node::Map(section)) = get_node_mut(hash, key) {
+        set(section, "Include", Node::Seq(fixed));
+    }
+}
+
+/// `determine_inherit_mode`: a section's own `inherit_mode`, else the file's.
+fn determine_inherit_mode(hash: &Map, key: &Node) -> Option<Node> {
+    let local = match get_node(hash, key) {
+        Some(Node::Map(section)) => get(section, "inherit_mode"),
+        _ => None,
+    };
+    [local, get(hash, "inherit_mode")]
+        .into_iter()
+        .flatten()
+        .find(|mode| truthy(Some(mode)))
+        .cloned()
+}
+
+/// The options of RuboCop's `ConfigLoaderResolver#merge`.
+#[derive(Default)]
+pub(crate) struct MergeOptions<'a> {
+    pub(crate) inherit_mode: Option<&'a Node>,
+    /// A `nil` of `derived` removes the key.
+    pub(crate) unset_nil: bool,
+}
+
+/// RuboCop's `ConfigLoaderResolver#merge`: `derived` over `base`, hashes
+/// merged key by key and arrays joined where `inherit_mode` merges them.
+pub(crate) fn merge(base: &Map, derived: &Map, options: &MergeOptions) -> Map {
+    let mut result = base.clone();
+    for (key, value) in derived {
+        set_node(&mut result, key.clone(), value.clone());
+    }
+    for (key, base_value) in base {
+        let Some(derived_value) = get_node(derived, key) else {
+            continue;
+        };
+        if options.unset_nil && derived_value.is_null() {
+            remove_node(&mut result, key);
+        } else if let (Node::Map(base_section), Node::Map(derived_section)) =
+            (base_value, derived_value)
+        {
+            let merged = merge(base_section, derived_section, options);
+            set_node(&mut result, key.clone(), Node::Map(merged));
+        } else if should_union(derived, base, options.inherit_mode, key) {
+            let joined = union(array(base_value), array(derived_value));
+            set_node(&mut result, key.clone(), Node::Seq(joined));
+        }
+    }
+    result
+}
+
+/// `should_union?`: whether the lists of `key` in `base` and `derived` are
+/// joined.
+pub(crate) fn should_union(
+    derived: &Map,
+    base: &Map,
+    root_mode: Option<&Node>,
+    key: &Node,
+) -> bool {
+    let is_list = |map: &Map| matches!(get_node(map, key), Some(Node::Seq(_)));
+    if !is_list(base) && !is_list(derived) {
+        return false;
+    }
+    for mode in [get(derived, "inherit_mode"), get(base, "inherit_mode")] {
+        if mode_names(mode, "override", key) {
+            return false;
+        }
+        if mode_names(mode, "merge", key) {
+            return true;
+        }
+    }
+    mode_names(root_mode, "merge", key)
+}
+
+/// `mode && mode[which]&.include?(key)`.
+fn mode_names(mode: Option<&Node>, which: &str, key: &Node) -> bool {
+    let Some(Node::Map(mode)) = mode else {
+        return false;
+    };
+    match (get(mode, which), key) {
+        (Some(Node::Seq(names)), key) => names.contains(key),
+        (Some(Node::Str(names)), Node::Str(key)) => names.contains(key.as_str()),
+        _ => false,
+    }
+}
+
+/// Ruby's `Array#|`.
+pub(crate) fn union(first: Vec<Node>, second: Vec<Node>) -> Vec<Node> {
+    let mut joined: Vec<Node> = Vec::new();
+    for node in first.into_iter().chain(second) {
+        if !joined.contains(&node) {
+            joined.push(node);
+        }
+    }
+    joined
+}
+
+/// Ruby's `Array(value)`.
+pub(crate) fn array(value: &Node) -> Vec<Node> {
+    match value {
+        Node::Null => Vec::new(),
+        Node::Seq(items) => items.clone(),
+        Node::Map(pairs) => pairs
+            .iter()
+            .map(|(key, value)| Node::Seq(vec![key.clone(), value.clone()]))
+            .collect(),
+        other => vec![other.clone()],
+    }
+}
+
+/// A string, or a symbol's name, as `File.join` and `Gem` take them.
+fn scalar_string(node: &Node) -> Option<String> {
+    match node {
+        Node::Str(text) | Node::Sym(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// Ruby's truthiness of a value that may be missing.
+pub(crate) fn truthy(node: Option<&Node>) -> bool {
+    !matches!(node, None | Some(Node::Null | Node::Bool(false)))
+}
+
+/// `hash[department]['Enabled'] == false` for a hash section.
+fn disabled(hash: &Map, department: &str) -> bool {
+    matches!(get(hash, department), Some(Node::Map(section)) if get(section, "Enabled") == Some(&Node::Bool(false)))
+}
+
+/// `hash.dig(key, inner)` for a hash section.
+pub(crate) fn dig<'a>(hash: &'a [(Node, Node)], key: &Node, inner: &str) -> Option<&'a Node> {
+    match get_node(hash, key)? {
+        Node::Map(section) => get(section, inner),
+        _ => None,
+    }
+}
+
+/// The value of the string key `key`.
+pub(crate) fn get<'a>(map: &'a [(Node, Node)], key: &str) -> Option<&'a Node> {
+    map.iter()
+        .find(|(name, _)| matches!(name, Node::Str(name) if name == key))
+        .map(|(_, value)| value)
+}
+
+fn get_mut<'a>(map: &'a mut Map, key: &str) -> Option<&'a mut Node> {
+    map.iter_mut()
+        .find(|(name, _)| matches!(name, Node::Str(name) if name == key))
+        .map(|(_, value)| value)
+}
+
+pub(crate) fn get_node<'a>(map: &'a [(Node, Node)], key: &Node) -> Option<&'a Node> {
+    map.iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+
+fn get_node_mut<'a>(map: &'a mut Map, key: &Node) -> Option<&'a mut Node> {
+    map.iter_mut()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+
+/// `map[key] = value`: in place when the key is there, else last.
+pub(crate) fn set(map: &mut Map, key: &str, value: Node) {
+    set_node(map, Node::from(key), value);
+}
+
+fn set_node(map: &mut Map, key: Node, value: Node) {
+    match get_node_mut(map, &key) {
+        Some(slot) => *slot = value,
+        None => map.push((key, value)),
+    }
+}
+
+pub(crate) fn remove(map: &mut Map, key: &str) -> Option<Node> {
+    remove_node(map, &Node::from(key))
+}
+
+fn remove_node(map: &mut Map, key: &Node) -> Option<Node> {
+    let index = map.iter().position(|(name, _)| name == key)?;
+    Some(map.remove(index).1)
+}
+
+impl From<&str> for Node {
+    fn from(text: &str) -> Self {
+        Node::Str(text.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The config at `files[0]`, loaded with `files` in a folder that is the
+    /// current directory, and the folder.
+    fn load_files(files: &[(&str, &str)]) -> (Loaded, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        for (name, text) in files {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let loaded = load(&root.join(files[0].0), &root, &Registry::new(), true).unwrap();
+        (loaded, dir)
+    }
+
+    fn section<'a>(hash: &'a Map, name: &str) -> &'a Map {
+        match get(hash, name) {
+            Some(Node::Map(section)) => section,
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+
+    fn strings(node: Option<&Node>) -> Vec<String> {
+        array(node.unwrap_or(&Node::Null))
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn an_inheriting_file_replaces_lists_unless_inherit_mode_merges_them() {
+        let todo = "Lint/Debugger:\n  Exclude:\n    - a.rb\n  Enabled: true\n";
+        let (loaded, dir) = load_files(&[
+            (
+                ".rubocop.yml",
+                "inherit_from: .rubocop_todo.yml\nLint/Debugger:\n  Exclude:\n    - b.rb\n",
+            ),
+            (".rubocop_todo.yml", todo),
+        ]);
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let debugger = section(&loaded.hash, "Lint/Debugger");
+        assert_eq!(
+            strings(get(debugger, "Exclude")),
+            [format!("{}/b.rb", root.display())]
+        );
+        assert_eq!(get(debugger, "Enabled"), Some(&Node::Bool(true)));
+
+        let (loaded, dir) = load_files(&[
+            (
+                ".rubocop.yml",
+                "inherit_from: .rubocop_todo.yml\ninherit_mode:\n  merge:\n    - Exclude\nLint/Debugger:\n  Exclude:\n    - b.rb\n",
+            ),
+            (".rubocop_todo.yml", todo),
+        ]);
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(
+            strings(get(section(&loaded.hash, "Lint/Debugger"), "Exclude")),
+            [
+                format!("{}/a.rb", root.display()),
+                format!("{}/b.rb", root.display())
+            ]
+        );
+    }
+
+    #[test]
+    fn excludes_are_relative_to_the_rubocop_file_that_names_them() {
+        let (loaded, dir) = load_files(&[
+            (
+                "sub/.rubocop.yml",
+                "inherit_from:\n  - ../config/base.yml\n  - ../.rubocop_base.yml\n",
+            ),
+            (
+                "config/base.yml",
+                "Style/Documentation:\n  Exclude:\n    - x.rb\n",
+            ),
+            (
+                ".rubocop_base.yml",
+                "Lint/Debugger:\n  Exclude:\n    - y.rb\n  Include:\n    - 'lib/**/*'\n",
+            ),
+        ]);
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        // A file not named `.rubocop*` has paths relative to the current
+        // directory; another's are relative to its folder.
+        assert_eq!(
+            strings(get(section(&loaded.hash, "Style/Documentation"), "Exclude")),
+            [format!("{}/x.rb", root.display())]
+        );
+        let debugger = section(&loaded.hash, "Lint/Debugger");
+        assert_eq!(
+            strings(get(debugger, "Exclude")),
+            [format!("{}/y.rb", root.display())]
+        );
+        // `fix_include_paths`: relative to the inheriting file.
+        assert_eq!(strings(get(debugger, "Include")), ["../lib/**/*"]);
+    }
+
+    #[test]
+    fn a_cop_enabled_in_a_disabled_department_overrides_it() {
+        let (loaded, _dir) = load_files(&[
+            (
+                ".rubocop.yml",
+                "inherit_from: base.yml\nLint/Debugger:\n  Enabled: true\n",
+            ),
+            (
+                "base.yml",
+                "Lint:\n  Enabled: false\nLint/Void:\n  Enabled: true\n",
+            ),
+        ]);
+        let enabled = |name| get(section(&loaded.hash, name), "Enabled").cloned();
+        assert_eq!(
+            enabled("Lint/Debugger"),
+            Some(Node::from("override_department"))
+        );
+        assert_eq!(enabled("Lint/Void"), Some(Node::Bool(true)));
+    }
+
+    #[test]
+    fn short_and_misplaced_cop_names_are_qualified_with_a_warning() {
+        let (loaded, _dir) = load_files(&[(
+            ".rubocop.yml",
+            "Debugger:\n  Enabled: false\nStyle/Void:\n  Enabled: false\nRails/SafeNavigation:\n  Enabled: false\n",
+        )]);
+        let names: Vec<_> = loaded.hash.iter().filter_map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Rails/SafeNavigation", "Lint/Debugger", "Lint/Void"]
+        );
+        assert_eq!(
+            loaded.warnings,
+            [
+                ".rubocop.yml: Warning: no department given for Debugger.",
+                ".rubocop.yml: Warning: Style/Void has the wrong namespace - replace it with Lint/Void"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_parent_configs_excludes_join_an_all_cops_section() {
+        let (loaded, dir) = load_files(&[
+            ("sub/.rubocop.yml", "AllCops:\n  NewCops: enable\n"),
+            (".rubocop.yml", "AllCops:\n  Exclude:\n    - gen/**/*\n"),
+            ("Gemfile", ""),
+        ]);
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let all_cops = section(&loaded.hash, "AllCops");
+        assert_eq!(
+            strings(get(all_cops, "Exclude")),
+            [format!("{}/gen/**/*", root.display())]
+        );
+        // Without an `AllCops` section, RuboCop adds them to a hash it drops.
+        let (loaded, _dir) = load_files(&[
+            ("sub/.rubocop.yml", "Lint/Debugger:\n  Enabled: false\n"),
+            (".rubocop.yml", "AllCops:\n  Exclude:\n    - gen/**/*\n"),
+            ("Gemfile", ""),
+        ]);
+        assert!(get(&loaded.hash, "AllCops").is_none());
+    }
+
+    #[test]
+    fn the_config_is_found_up_to_the_project_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("app/lib")).unwrap();
+        std::fs::write(root.join("Gemfile"), "").unwrap();
+        std::fs::write(root.join(DOTFILE), "").unwrap();
+        let found = find(&root.join("app/lib"), &root.join("app"));
+        assert_eq!(found, Some(root.join(DOTFILE)));
+        std::fs::write(root.join("app").join(DOTFILE), "").unwrap();
+        assert_eq!(
+            find(&root.join("app/lib"), &root),
+            Some(root.join("app").join(DOTFILE))
+        );
+    }
+
+    #[test]
+    fn merge_follows_rubocops_resolver() {
+        let map = |pairs: &[(&str, Node)]| -> Map {
+            pairs
+                .iter()
+                .map(|(k, v)| (Node::from(*k), v.clone()))
+                .collect()
+        };
+        let list = |items: &[&str]| Node::Seq(items.iter().map(|i| Node::from(*i)).collect());
+        let base = map(&[("Exclude", list(&["a", "b"])), ("Max", Node::Int(1))]);
+        let derived = map(&[("Exclude", list(&["b", "c"])), ("Max", Node::Null)]);
+        let merged = merge(&base, &derived, &MergeOptions::default());
+        assert_eq!(get(&merged, "Exclude"), Some(&list(&["b", "c"])));
+        assert_eq!(get(&merged, "Max"), Some(&Node::Null));
+        let mode = Node::Map(map(&[("merge", list(&["Exclude"]))]));
+        let options = MergeOptions {
+            inherit_mode: Some(&mode),
+            unset_nil: true,
+        };
+        let merged = merge(&base, &derived, &options);
+        assert_eq!(get(&merged, "Exclude"), Some(&list(&["a", "b", "c"])));
+        assert_eq!(get(&merged, "Max"), None);
+        assert_eq!(relative_path("/a/b/c", "/a/b"), "c");
+        assert_eq!(relative_path("/a/x/c", "/a/b"), "../x/c");
+    }
+}

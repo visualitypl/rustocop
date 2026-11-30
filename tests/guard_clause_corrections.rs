@@ -5,7 +5,7 @@ use std::{fs, path::Path, process::Command};
 
 const COP: &str = "Style/GuardClause";
 fn cli(root: &Path, args: &[&str], code: i32) {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -22,7 +22,7 @@ fn unchanged(root: &Path, source: &[u8], args: &[&str], code: i32) {
 }
 fn correct(root: &Path, before: &[u8], after: &[u8], selectors: &str) {
     fs::write(root.join("a.rb"), before).unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(root)
         .args(["--only", selectors, "--fix", "a.rb"])
         .output()

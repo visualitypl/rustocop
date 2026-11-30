@@ -8,7 +8,7 @@ use std::{
 };
 const COP: &str = "Style/MutableConstant";
 fn run(dir: &Path, args: &[&str], status: i32, count: usize) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -116,7 +116,7 @@ fn fixed_settings_are_not_public_configuration() {
             crate::support::cli::with_test_config(format!("[cops.\"{COP}\"]\n{setting}\n")),
         )
         .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--fix", "lib/a.rb"])
             .output()
@@ -139,7 +139,7 @@ fn unsafe_clean_error_and_encoded_data_files_keep_bytes_and_metadata() {
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop")).current_dir(dir.path()).args(["--only", COP, "--fix", "lib/a.rb"]).output().unwrap();
+        let out = crate::support::cli::command().current_dir(dir.path()).args(["--only", COP, "--fix", "lib/a.rb"]).output().unwrap();
         assert_eq!(out.status.code(), Some(status), "{out:?}");
         assert_eq!(String::from_utf8_lossy(&out.stdout).matches(COP).count(), count, "{out:?}");
         assert_eq!(fs::read(&path).unwrap(), source);
@@ -219,7 +219,7 @@ fn stdin_is_lint_only_with_path_excludes() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

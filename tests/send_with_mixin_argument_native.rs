@@ -52,7 +52,7 @@ p [iseq.to_a,result,events,local_variables.sort]
                 let source = format!("if false\n  {name}(:{method}, Bar, Baz)\nend\n");
                 let path = dir.path().join("closed.rb");
                 fs::write(&path, &source).unwrap();
-                let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+                let out = crate::support::cli::command()
                     .current_dir(dir.path())
                     .args(["--only", COP, "--fix", "closed.rb"])
                     .output()

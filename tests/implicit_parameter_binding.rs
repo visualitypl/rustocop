@@ -1,13 +1,9 @@
 //! structural binding equivalence and actual peer composition.
 use crate::support::cli::project;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 const ALL: &str = "Style/ItAssignment,Style/ItBlockParameter,Style/NumberedParameters";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

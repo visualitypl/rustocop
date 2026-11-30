@@ -10,7 +10,7 @@ use std::{
 const COP: &str = "Style/SelectByRegexp";
 const SOURCE: &str = "array.select { |x| x.match?(/regexp/) }\n";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -157,7 +157,7 @@ fn stdin_and_fix_rejection_do_not_touch_disk() {
         let p = d.path().join("a.rb");
         fs::write(&p, "disk bytes\n").unwrap();
         let time = fs::metadata(&p).unwrap().modified().unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut command = crate::support::cli::command();
         command
             .current_dir(d.path())
             .args(["--only", COP, "--stdin", "a.rb"]);

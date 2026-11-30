@@ -10,7 +10,7 @@ use std::{
 const COP: &str = "Lint/RedundantCopDisableDirective";
 const SELECTED: &str = "Lint/RedundantCopDisableDirective,Lint/Debugger";
 fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -83,7 +83,7 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
     )
     .unwrap();
     for (path, expected) in [("lib/a.rb", 1), ("lib/skip.rb", 0)] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", SELECTED, "--stdin", path])
             .stdin(Stdio::piped())

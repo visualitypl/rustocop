@@ -17,7 +17,7 @@ const COP: &str = "Style/ClassAndModuleChildren";
 const SOURCE: &str = "# Namespace.\nmodule Foo\nend\n\nclass Foo::Bar\nend\n";
 
 fn cli(dir: &Path, args: &[&str], status: i32, count: usize) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -194,7 +194,7 @@ fn config_relative_excludes_and_stdin_respect_selection_without_writes() {
             count,
             count as usize,
         );
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

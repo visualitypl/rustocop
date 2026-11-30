@@ -19,7 +19,7 @@ const CASES: [(&str, &str, &str); 3] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str], status: Option<i32>) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -313,7 +313,7 @@ fn stdin_is_diagnostic_only_for_every_assigned_cop() {
         let path = dir.path().join("lib/a.rb");
         fs::write(&path, before).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", name, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

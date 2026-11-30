@@ -23,7 +23,7 @@ const CASES: [(&str, &str, &str); 2] = [
 // declaration prefix guard must not be the reason these edits are withheld.
 
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

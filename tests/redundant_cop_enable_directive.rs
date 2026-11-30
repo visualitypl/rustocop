@@ -9,7 +9,7 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 use crate::support::stdin as stdin_support;
@@ -21,7 +21,7 @@ const STDIN_FIX_ERROR: &str = concat!(
     "For more information, try '--help'.\n"
 );
 fn cli(root: &Path, args: &[&str], code: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -136,7 +136,7 @@ fn defaults_selectors_strict_toml_and_supplied_stdin_path() {
         (vec!["--only", COP, "--stdin", "virtual/custom.rb"], 1),
         (vec!["--only", COP, "--stdin", "lib/a.rb", "--fix"], 2),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(d.path())
             .args(&args)
             .stdin(Stdio::piped())
@@ -171,7 +171,7 @@ fn stdin_fix_rejection_handles_a_deterministically_closed_pipe() {
     let path = d.path().join("lib/a.rb");
     fs::write(&path, BEFORE).unwrap();
     let old = fs::metadata(&path).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustocop"))
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "lib/a.rb", "--fix"])
         .stdin(Stdio::piped())

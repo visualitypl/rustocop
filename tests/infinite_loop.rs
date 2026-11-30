@@ -11,7 +11,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], code: i32) -> std::proces
     let path = dir.join("a.rb");
     fs::write(&path, source).unwrap();
     let time = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -223,7 +223,7 @@ fn stdin_reports_without_writing_and_rejects_fix() {
     let d = project();
     fs::write(d.path().join("a.rb"), b"# sentinel\n").unwrap();
     for fix in [false, true] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut cmd = crate::support::cli::command();
         cmd.current_dir(d.path())
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(std::process::Stdio::piped())

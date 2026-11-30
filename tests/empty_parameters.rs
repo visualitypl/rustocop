@@ -13,7 +13,7 @@ const CASES: [(&str, &str, &str); 2] = [
     (LAMBDA, "-> () { 42 }\n", "-> { 42 }\n"),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -151,7 +151,7 @@ fn stdin_is_report_only_and_fix_is_rejected() {
         let path = dir.path().join("x.rb");
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "x.rb"])
             .stdin(Stdio::piped())
@@ -305,7 +305,7 @@ fn all_defaults_with_layout_preserve_runtime_and_stabilize() {
     }
     for pass in 0..5 {
         let before = fs::read(&path).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--fix", "x.rb"])
             .output()
@@ -341,7 +341,7 @@ fn block_arguments_layout_and_original_style_composition_stabilizes() {
     fs::write(dir.path().join("x.rb"), source).unwrap();
     let mut snapshots = vec![source.to_string()];
     for _ in 0..5 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &only, "--fix", "x.rb"])
             .output()

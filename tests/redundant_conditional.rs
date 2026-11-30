@@ -1,5 +1,5 @@
 //! real selectors, corrections, no-write and Ruby semantic witnesses.
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const COP: &str = "Style/RedundantConditional";
 const BAD: &str = "if 1 == 2\n  true\nelse\n  false\nend\n";
 
@@ -16,7 +16,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()

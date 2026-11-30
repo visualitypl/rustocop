@@ -10,7 +10,7 @@ use std::{
 };
 
 fn cli(root: &Path, args: &[&str], source: Option<&[u8]>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(if source.is_some() {
@@ -77,7 +77,7 @@ fn directory_discovery_keeps_ignore_hidden_config_root_and_explicit_file_policie
     status(&out, 1);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
-        text.ends_with("7 files inspected, 5 offenses detected\n"),
+        text.ends_with("8 files inspected, 6 offenses detected\n"),
         "{text}"
     );
     for name in [
@@ -86,6 +86,8 @@ fn directory_discovery_keeps_ignore_hidden_config_root_and_explicit_file_policie
         "gems.rb",
         "pkg.gemspec",
         "nested/Gemfile",
+        // As in RuboCop, `.gitignore` plays no part.
+        "ignored/Gemfile",
     ] {
         assert!(
             text.contains(&format!(
@@ -94,12 +96,7 @@ fn directory_discovery_keeps_ignore_hidden_config_root_and_explicit_file_policie
             "{text}"
         );
     }
-    for name in [
-        ".hidden/Gemfile",
-        "ignored/Gemfile",
-        "other.lock",
-        "lookalike/Gemfile.backup",
-    ] {
+    for name in [".hidden/Gemfile", "other.lock", "lookalike/Gemfile.backup"] {
         // Explicit files retain the existing extension/hidden/gitignore bypass.
         status(&cli(d.path(), &["--only", "Lint/Debugger", name], None), 1);
     }

@@ -929,7 +929,7 @@ fn supplied_paths_stdin_bom_crlf_legacy_encoding_and_data_ranges() {
         assert_eq!(fs::read(&path).unwrap(), crate::support::lf::lf(after));
         fs::write(&path, b"sentinel\n").unwrap();
         let old = fs::metadata(&path).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", BOTH, "--stdin", "input.arb"])
             .stdin(Stdio::piped())

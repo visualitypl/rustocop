@@ -10,7 +10,7 @@ const COP: &str = "Style/EmptyElse";
 const BAD: &str = "if ready\n  work\nelse\n  nil\nend\n";
 const GOOD: &str = "if ready\n  work\nend\n";
 fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()

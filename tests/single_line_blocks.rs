@@ -25,7 +25,7 @@ const CASES: [(&str, &str, &str); 3] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -209,7 +209,7 @@ fn stdin_detection_and_fix_rejection_never_write() {
     let path = dir.path().join("x.rb");
     fs::write(&path, "on disk\n").unwrap();
     for (cop, before, _) in CASES {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "x.rb"])
             .stdin(Stdio::piped())

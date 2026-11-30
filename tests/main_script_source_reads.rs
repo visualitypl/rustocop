@@ -57,7 +57,7 @@ fn ruby(path: &Path) -> Vec<u8> {
 }
 
 fn cli(dir: &Path, args: &[&str], code: i32) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

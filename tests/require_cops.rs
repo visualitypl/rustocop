@@ -8,7 +8,7 @@ use std::{
 const EXT: &str = "Style/RedundantFileExtensionInRequire";
 const ORDER: &str = "Style/RequireOrder";
 fn run(dir: &Path, args: &[&str], status: i32, counts: (usize, usize)) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -220,7 +220,7 @@ fn mixed_extension_prefix_style_layout_fixes_stabilize_without_reordering_loads(
     );
     let mut stable = false;
     for _ in 0..4 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &cops, "--fix", "a.rb"])
             .output()

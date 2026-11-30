@@ -10,7 +10,7 @@ const NIL: &str = "Style/NilLambda";
 const LIMIT: &str = "Style/NumberedParametersLimit";
 const BOTH: &str = "Style/NilLambda,Style/NumberedParametersLimit";
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -89,7 +89,7 @@ fn stdin_paths_only_and_except_work_but_fix_never_writes() {
             if except {
                 args.extend(["--except", cop]);
             }
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(&args)
                 .stdin(Stdio::piped())

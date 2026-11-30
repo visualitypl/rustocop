@@ -13,7 +13,7 @@ const COPS: [(&str, &str, bool); 3] = [
     ("Style/ArrayIntersect", "(a & b).any?\n", true),
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -152,7 +152,7 @@ fn global_and_per_cop_excludes_strict_options_and_stdin() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

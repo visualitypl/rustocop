@@ -21,7 +21,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], code: i32) -> Output {
     let p = dir.join("a.rb");
     fs::write(&p, source).unwrap();
     let time = fs::metadata(&p).unwrap().modified().unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -194,7 +194,7 @@ fn stdin_reports_opt_in_and_never_changes_display_path() {
         fs::write(&path, b"disk bytes\n").unwrap();
         let time = fs::metadata(&path).unwrap().modified().unwrap();
         for fix in [false, true] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut cmd = crate::support::cli::command();
             cmd.current_dir(d.path())
                 .args(["--only", name, "--stdin", "a.rb"]);
             if fix {

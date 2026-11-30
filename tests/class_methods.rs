@@ -43,7 +43,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -294,7 +294,7 @@ fn stdin_uses_config_relative_paths_and_never_writes() {
                 }),
             )
             .unwrap();
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path().join("lib"))
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(Stdio::piped())

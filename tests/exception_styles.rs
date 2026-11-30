@@ -11,7 +11,7 @@ const ARGS: &str = "Style/RaiseArgs";
 const REDUNDANT: &str = "Style/RedundantException";
 const ALL: &str = "Style/ImplicitRuntimeError,Style/RaiseArgs,Style/RedundantException";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 3]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -177,7 +177,7 @@ fn stdin_opt_in_and_fix_rejection_do_not_write_named_paths() {
         (ARGS, "raise Error.new\n"),
         (REDUNDANT, "raise RuntimeError, 'x'\n"),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())
@@ -193,7 +193,7 @@ fn stdin_opt_in_and_fix_rejection_do_not_write_named_paths() {
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&output.stdout).contains(cop));
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--fix", "--stdin", "lib/a.rb"])
             .stdin(Stdio::null())
@@ -301,7 +301,7 @@ fn selected_style_and_layout_fixes_stabilize_without_enabling_unsafe_corrections
     let mut stable = false;
     for _ in 0..6 {
         let before = fs::read(&path).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop")).current_dir(dir.path()).args(["--only","Style/SignalException,Style/RaiseArgs,Style/RedundantException,Style/StringLiterals,Style/Semicolon,Style/RedundantParentheses,Layout","--fix","lib/a.rb"]).output().unwrap();
+        let out = crate::support::cli::command().current_dir(dir.path()).args(["--only","Style/SignalException,Style/RaiseArgs,Style/RedundantException,Style/StringLiterals,Style/Semicolon,Style/RedundantParentheses,Layout","--fix","lib/a.rb"]).output().unwrap();
         assert!(matches!(out.status.code(), Some(0 | 1)), "{out:?}");
         if fs::read(&path).unwrap() == before {
             stable = true;

@@ -103,7 +103,7 @@ fn encoded_argument_diagnostics_match_reference_in_real_lint_fix_and_stdin() {
             for f in findings {
                 assert!(text.contains(f[3].as_str().unwrap()), "{github:?}");
             }
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", ERB, "--stdin", "virtual/encoded.rb"])
                 .stdin(Stdio::piped())

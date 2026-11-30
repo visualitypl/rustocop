@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// CLI-selected run options.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct RunOptions {
     /// `--only`: cop or department names.
     pub only: Vec<String>,
@@ -37,6 +37,9 @@ pub struct RunOptions {
     /// `--fix-passes N`: stop after N passes without an error. `None` runs
     /// up to [`MAX_CORRECTION_PASSES`] and reports files that do not settle.
     pub fix_passes: Option<usize>,
+    /// `--force-exclusion`: the config's excludes apply to the files named
+    /// and to `--stdin` too.
+    pub force_exclusion: bool,
 }
 
 /// The most correction passes one `--fix` run makes over a file.
@@ -66,6 +69,8 @@ pub struct RunReport {
     /// Panics caught while linting, sorted by path (in run order within a
     /// file). Reported on stderr.
     pub internal_errors: Vec<InternalError>,
+    /// The warnings of the configs of folders that have their own.
+    pub config_warnings: Vec<String>,
 }
 
 /// Offenses for one file.
@@ -235,6 +240,14 @@ pub fn run(
     validate_selections(options, registry)?;
     let active = CopSelection::new(registry, config, &options.only, &options.except);
 
+    let cwd = config.cwd()?;
+    let selection = crate::discovery::Selection {
+        root: &config.root,
+        cwd: &cwd,
+        excludes: &config.global_excludes,
+        include: config.include.as_ref(),
+        force_exclusion: options.force_exclusion,
+    };
     let targets: Vec<(PathBuf, PathBuf, Option<Vec<u8>>)> = if let Some(stdin_path) = &options.stdin
     {
         let mut bytes = Vec::new();
@@ -242,9 +255,13 @@ pub fn run(
             .read_to_end(&mut bytes)
             .context("could not read source from stdin")?;
         let display_path = crate::discovery::display_path(stdin_path, &config.root);
-        vec![(stdin_path.clone(), display_path, Some(bytes))]
+        if options.force_exclusion && selection.excluded(stdin_path) {
+            Vec::new()
+        } else {
+            vec![(stdin_path.clone(), display_path, Some(bytes))]
+        }
     } else {
-        collect_files(paths, &config.root, &config.global_excludes)?
+        collect_files(paths, &selection)?
             .into_iter()
             .map(|read_path| {
                 let display_path = crate::discovery::display_path(&read_path, &config.root);
@@ -252,6 +269,49 @@ pub fn run(
             })
             .collect()
     };
+
+    // RuboCop's `ConfigStore#for_file`: a file runs with the `.rubocop.yml`
+    // of its folder, the nearest one, when that is not the run's.
+    let mut folder_configs: Vec<ResolvedConfig> = Vec::new();
+    let mut config_of: Vec<Option<usize>> = vec![None; targets.len()];
+    if config.per_folder {
+        let mut by_dir: HashMap<PathBuf, Option<usize>> = HashMap::new();
+        let mut by_file: HashMap<PathBuf, usize> = HashMap::new();
+        for (index, (path, _, _)) in targets.iter().enumerate() {
+            let dir = path.parent().unwrap_or(path).to_path_buf();
+            let slot = match by_dir.get(&dir) {
+                Some(slot) => *slot,
+                None => {
+                    let slot = match config.folder_config_file(path, &cwd) {
+                        None => None,
+                        Some(file) => Some(match by_file.get(&file) {
+                            Some(&slot) => slot,
+                            None => {
+                                let folder =
+                                    ResolvedConfig::from_rubocop(&file, &cwd, registry, true)?;
+                                folder_configs.push(folder);
+                                by_file.insert(file, folder_configs.len() - 1);
+                                folder_configs.len() - 1
+                            }
+                        }),
+                    };
+                    by_dir.insert(dir, slot);
+                    slot
+                }
+            };
+            config_of[index] = slot;
+        }
+    }
+    let selections: Vec<CopSelection<'_>> = folder_configs
+        .iter()
+        .map(|folder| CopSelection::new(registry, folder, &options.only, &options.except))
+        .collect();
+    let mut config_warnings: Vec<String> = Vec::new();
+    for warning in folder_configs.iter().flat_map(|folder| &folder.warnings) {
+        if !config.warnings.contains(warning) && !config_warnings.contains(warning) {
+            config_warnings.push(warning.clone());
+        }
+    }
 
     // Preserve every display path's cop exclusions and reporting. In fix mode,
     // coordinate aliases in one worker so they share one correction pass/write.
@@ -277,12 +337,16 @@ pub fn run(
         .par_iter()
         .flat_map_iter(|group| {
             let (read_path, display_path, bytes) = &targets[group[0]];
+            let (active, config) = match config_of[group[0]] {
+                Some(slot) => (&selections[slot], &folder_configs[slot]),
+                None => (&active, config),
+            };
             if group.len() == 1 {
                 return vec![lint_one_with_fix(
                     read_path,
                     display_path,
                     bytes.as_deref(),
-                    &active,
+                    active,
                     config,
                     passes,
                 )];
@@ -311,7 +375,7 @@ pub fn run(
                             .map_or(SourceInput::Disk, |(bytes, metadata)| {
                                 SourceInput::DiskSnapshot(bytes, *metadata)
                             }),
-                        &active,
+                        active,
                         config,
                         CorrectionMode::Collect,
                     )
@@ -323,7 +387,7 @@ pub fn run(
                     &bytes,
                     metadata,
                     reports,
-                    &active,
+                    active,
                     config,
                     passes.expect("alias groups exist only in fix mode"),
                 ),
@@ -364,6 +428,7 @@ pub fn run(
         results,
         errors,
         internal_errors,
+        config_warnings,
     })
 }
 
@@ -670,27 +735,23 @@ fn lint_file(
     let relative = display_path
         .strip_prefix(&config.root)
         .unwrap_or(display_path);
-    if crate::config::matches_any(&config.global_excludes, relative) {
-        return report;
-    }
+    let cwd = config.cwd().unwrap_or_default();
+    let file = crate::config::patterns::FilePath::new(read_path, relative, &config.root, &cwd);
     let eligible = |cop: &&dyn crate::cops::Cop| {
+        let settings = config.cop_settings.get(cop.name());
+        let policy = cop.path_policy();
+        // A `.rubocop.yml`'s `Exclude` replaces the paths the cop is fixed
+        // to skip; a `rustocop.toml`'s adds to them.
+        let pinned_excluded = !settings.is_some_and(|s| s.excludes_replace_pinned)
+            && policy.is_some_and(|policy| policy.excludes(relative));
         // A config's `include` replaces the pinned policy's include list.
-        let includes = config
-            .cop_settings
-            .get(cop.name())
-            .and_then(|settings| settings.includes.as_deref());
-        let included = match includes {
-            Some(includes) => {
-                crate::config::matches_any(includes, relative)
-                    && cop
-                        .path_policy()
-                        .is_none_or(|policy| !policy.excludes(relative))
-            }
-            None => cop
-                .path_policy()
-                .is_none_or(|policy| policy.allows(relative)),
+        let included = match settings.and_then(|s| s.includes.as_ref()) {
+            Some(includes) => includes.cop_includes(&file, &cwd),
+            None => policy.is_none_or(|policy| policy.includes(relative)),
         };
-        included && !cop_excluded(config, relative, cop.name())
+        included
+            && !pinned_excluded
+            && !settings.is_some_and(|s| s.excludes.cop_excludes(&file, &cwd))
     };
     // The same answer for a cop paired with its `path_gated` flag, without
     // the lookups for the many cops that no path can bar.
@@ -1248,14 +1309,6 @@ pub fn replace_file(path: &Path, expected: &[u8], new: &[u8]) -> Result<()> {
     file.write_all(new)?;
     file.set_len(new.len() as u64)?;
     Ok(())
-}
-
-/// Whether the cop is excluded for this file by config.
-fn cop_excluded(config: &ResolvedConfig, path: &Path, cop: &str) -> bool {
-    config
-        .cop_settings
-        .get(cop)
-        .is_some_and(|settings| crate::config::matches_any(&settings.excludes, path))
 }
 
 /// Lint an inline source with the default config — the cop test seam.

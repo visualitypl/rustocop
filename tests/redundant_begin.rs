@@ -9,7 +9,7 @@ use std::{
 const COP: &str = "Style/RedundantBegin";
 const SOURCE: &str = "begin\n  work\nend\n";
 fn run(dir: &Path, args: &[&str], status: i32, count: usize) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -139,7 +139,7 @@ fn stdin_reports_positions_without_writes_and_rejects_fix() {
     use std::process::Stdio;
     let dir = project();
     fs::write(dir.path().join("a.rb"), "untouched\n").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -211,7 +211,7 @@ fn incompatible_peer_and_mixed_style_layout_passes_are_deterministic() {
     let mut stable = false;
     for _ in 0..6 {
         let old = fs::read(dir.path().join("a.rb")).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", selected, "--fix", "a.rb"])
             .output()
@@ -277,7 +277,7 @@ fn controlled_ruby_rescue_ancestry_retry_ensure_returns_and_backtraces() {
             };
             let before = observe();
             assert!(before.status.success(), "{runtime}: {before:?}\n{source}");
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", COP, "--fix", "a.rb"])
                 .output()

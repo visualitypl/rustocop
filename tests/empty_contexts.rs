@@ -5,7 +5,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const BLOCK: &str = "Lint/EmptyBlock";
@@ -269,7 +269,7 @@ fn stdin_path_is_provenance_never_a_write_target_and_stdin_fix_is_rejected() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", BOTH, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

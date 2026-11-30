@@ -126,7 +126,7 @@ puts 'authored VM and heap control passed'
     )
     .unwrap();
     fs::write(d.path().join("safety.rb"), a).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", "Lint/UnusedMethodArgument", "--fix", "safety.rb"])
         .output()

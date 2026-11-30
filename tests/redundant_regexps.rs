@@ -1,18 +1,14 @@
 //! Pinned RuboCop redundant_regexp_{argument,character_class,constructor}
 //! specs (MIT, Copyright (c) 2012-26 Bozhidar Batsov); fixed-policy adaptations.
 use crate::support::cli::project;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 const COPS: [&str; 3] = [
     "Style/RedundantRegexpArgument",
     "Style/RedundantRegexpCharacterClass",
     "Style/RedundantRegexpConstructor",
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -146,7 +142,7 @@ fn stdin_is_detection_only_and_never_touches_named_file() {
         .into_iter()
         .zip(["\"foo\".scan(/f/)\n", "/[a]/\n", "Regexp.new(/a/)\n"])
     {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

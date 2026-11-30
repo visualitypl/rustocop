@@ -5,12 +5,7 @@ use crate::support::cli::project;
 use rustocop::cops::Registry;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{collections::BTreeSet, fs, path::Path, process::Output};
 
 use crate::support::deprecated_constructor_native as native;
 use crate::support::stdin;
@@ -40,7 +35,7 @@ fn inventory() -> Value {
     serde_json::from_str(include_str!("../tools/oracle/lint_reference.json")).unwrap()
 }
 fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -346,7 +341,7 @@ fn canonical_stdin_is_detection_only_and_fix_rejected_without_touching_named_fil
     for fix in [false, true] {
         fs::write(d.path().join("test.rb"), "sentinel\n").unwrap();
         let metadata = fs::metadata(d.path().join("test.rb")).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut command = crate::support::cli::command();
         command.current_dir(d.path()).args([
             "--only",
             "Lint/UselessNumericOperation",

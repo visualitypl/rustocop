@@ -1,12 +1,7 @@
 //! real CLI policy, pinned corrections and controlled Ruby witnesses.
 //! RuboCop spec fixtures: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
 use crate::support::cli::project;
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Stdio};
 const MEMO: &str = "Style/MultilineMemoization";
 const OR: &str = "Style/OrAssignment";
 const BOTH: &str = "Style/MultilineMemoization,Style/OrAssignment";
@@ -19,7 +14,7 @@ const CASES: [(&str, &str, &str); 2] = [
     (OR, "foo = foo ? foo : 'default'\n", "foo ||= 'default'\n"),
 ];
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -92,7 +87,7 @@ fn stdin_obeys_selectors_excludes_and_reports_exact_positions() {
                 crate::support::cli::with_test_config(config),
             )
             .unwrap();
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(Stdio::piped())

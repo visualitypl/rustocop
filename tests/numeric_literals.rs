@@ -11,7 +11,7 @@ const CASES: [(&str, &str, bool); 3] = [
     ("Style/NumericLiterals", "12345\n", true),
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -242,7 +242,7 @@ fn stdin_never_writes_to_the_named_disk_file() {
     for (cop, source, _) in CASES {
         for fix in [false, true] {
             fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command
                 .current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);

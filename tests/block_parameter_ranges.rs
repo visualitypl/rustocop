@@ -44,7 +44,7 @@ fn every_reference_case_is_detection_only_through_real_cli_lint_and_repeated_fix
             })
             .collect();
         for fix in [false, true, true] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command.current_dir(dir.path()).args(["--only", COP]);
             if fix {
                 command.arg("--fix");

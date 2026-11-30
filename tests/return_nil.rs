@@ -14,7 +14,7 @@ const SOURCE: &str = "def f?\n  return nil if condition\n  true\nend\n";
 /// Layout/EmptyLineAfterGuardClause finding; it is not the subject here.
 const GUARD_OFF: &str = "[cops.\"Layout/EmptyLineAfterGuardClause\"]\nenabled = false\n";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 2]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -289,7 +289,7 @@ fn stdin_selection_and_fix_rejection_never_write_display_path() {
     let dir = project();
     fs::write(dir.path().join("a.rb"), "untouched\n").unwrap();
     for cop in [RETURN, PREDICATE] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -305,7 +305,7 @@ fn stdin_selection_and_fix_rejection_never_write_display_path() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--fix", "--stdin", "a.rb"])
             .stdin(Stdio::null())

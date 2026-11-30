@@ -2,11 +2,7 @@
 //! Canonical examples adapted from RuboCop's corresponding Style specs
 //! (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).
 use crate::support::cli::project_with_lib;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 
 struct Case {
     cop: &'static str,
@@ -76,7 +72,7 @@ const CASES: &[Case] = &[
 ];
 
 fn lint(cwd: &Path, args: &[&str]) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         .output()

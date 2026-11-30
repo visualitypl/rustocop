@@ -10,14 +10,14 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const IT: &str = "Lint/ItWithoutArgumentsInBlock";
 const ELSE: &str = "Lint/UselessElseWithoutRescue";
 const BOTH: &str = "Lint/ItWithoutArgumentsInBlock,Lint/UselessElseWithoutRescue";
 
 fn cli(root: &Path, args: &[&str], input: Option<&[u8]>, code: i32) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(if input.is_some() {

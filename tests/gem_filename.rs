@@ -15,7 +15,7 @@ use std::{
 };
 const COP: &str = "Bundler/GemFilename";
 fn cli(root: &Path, args: &[&str], bytes: Option<&[u8]>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(if bytes.is_some() {
@@ -419,7 +419,7 @@ fn disk_no_write_no_companion_lookup_or_rename_and_old_cop_correction() {
 }
 
 #[test]
-fn directory_discovery_ignores_hidden_vendor_and_config_excluded_inputs() {
+fn directory_discovery_skips_hidden_vendor_and_config_excluded_inputs_but_not_gitignored_ones() {
     let d = project();
     for name in [
         "gems.rb",
@@ -444,13 +444,15 @@ fn directory_discovery_ignores_hidden_vendor_and_config_excluded_inputs() {
     )
     .unwrap();
     let out = cli(d.path(), &["--only", "Bundler", "."], None);
-    check(&out, 1, 3);
+    // As in RuboCop, `.gitignore` plays no part.
+    check(&out, 1, 4);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.ends_with("6 files inspected, 3 offenses detected\n"),
+        text.ends_with("7 files inspected, 4 offenses detected\n"),
         "{text}"
     );
-    for forbidden in [".hidden/", "vendor/", "ignored/", "excluded/"] {
+    assert!(text.contains("ignored/gems.rb"), "{text}");
+    for forbidden in [".hidden/", "vendor/", "excluded/"] {
         assert!(!text.contains(forbidden), "{text}");
     }
 }

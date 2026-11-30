@@ -292,7 +292,7 @@ fn supplied_paths_stdin_provenance_and_fixed_empty_path_policy() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", BOTH, "--stdin", "virtual/main.rb"])
             .stdin(Stdio::piped())

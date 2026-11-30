@@ -9,7 +9,7 @@ use std::{
 };
 const COP: &str = "Style/UnpackFirst";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -52,7 +52,7 @@ fn real_defaults_ruby_gate_diagnostics_selectors_stdin_and_no_write() {
         &["--only", COP, "--except", COP, "--fix", "a.rb"],
         0,
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -297,7 +297,7 @@ fn selected_peers_and_actual_defaults_stabilize_in_six_explicit_passes() {
             if let Some(sel) = selected {
                 args.extend(["--only", sel]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

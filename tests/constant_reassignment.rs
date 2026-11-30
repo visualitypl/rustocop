@@ -289,7 +289,7 @@ fn stdin_provenance_no_fix_and_no_index() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

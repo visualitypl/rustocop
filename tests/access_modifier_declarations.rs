@@ -15,7 +15,7 @@ use std::{
 const COP: &str = "Style/AccessModifierDeclarations";
 const SOURCE: &str = "class Foo\n  # Docs for foo.\n  private def foo; end # trailing\nend\n";
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -239,7 +239,7 @@ fn fix_never_changes_unsafe_clean_disabled_or_byte_sensitive_files() {
     let source = b"class Foo\n  private def foo; end\n";
     fs::write(&path, source).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--fix", "lib/a.rb"])
         .output()
@@ -252,7 +252,7 @@ fn fix_never_changes_unsafe_clean_disabled_or_byte_sensitive_files() {
 #[test]
 fn stdin_reports_without_creating_its_display_path() {
     let dir = project_with_lib();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "lib/a.rb"])
         .stdin(Stdio::piped())

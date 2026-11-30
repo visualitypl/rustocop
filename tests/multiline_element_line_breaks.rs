@@ -445,7 +445,7 @@ fn both_directive_prefixes_disable_findings_and_edits() {
 fn stdin_reports_positions_and_parse_errors_report_nothing() {
     let dir = project();
     for (cop, before, after, position) in CASES {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "virtual.rb"])
             .stdin(Stdio::piped())

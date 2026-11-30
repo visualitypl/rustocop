@@ -254,7 +254,7 @@ fn supplied_path_exclusions_stdin_and_both_directive_prefixes_keep_provenance() 
         assert_eq!(counts(&out), expected);
         fs::write(dir.path().join("lib/a.rb"), b"sentinel\n").unwrap();
         let old = fs::metadata(dir.path().join("lib/a.rb")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", BOTH, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

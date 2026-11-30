@@ -9,7 +9,7 @@ use std::{
 };
 const COP: &str = "Style/CommandLiteral";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -55,7 +55,7 @@ fn default_on_registry_lint_only_and_stdin_never_write() {
         let out = cli(dir.path(), &args, 1);
         assert!(String::from_utf8_lossy(&out.stdout).contains(COP));
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -399,7 +399,7 @@ fn actual_defaults_and_original_style_peers_converge_within_six_passes() {
             if let Some(names) = selected {
                 args.extend(["--only", names]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(args)
                 .output()

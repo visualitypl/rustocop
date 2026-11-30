@@ -65,7 +65,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ),
 ];
 fn cli(cwd: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         .output()
@@ -153,7 +153,7 @@ fn mixed_style_and_layout_fixes_stabilize_in_bounded_explicit_passes() {
     let only = "Style/DirEmpty,Style/StringLiterals,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Layout";
     // Deliberate single-pass overlap deferrals, never an automatic fix loop.
     for _ in 0..4 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "lib/a.rb"])
             .output()
@@ -204,7 +204,7 @@ fn review_runtime_regressions_preserve_indexing_alias_bindings_and_path_errors()
         };
         let before = run();
         assert!(before.status.success(), "{before:?}");
-        let fixed = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let fixed = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--fix", "a.rb"])
             .output()

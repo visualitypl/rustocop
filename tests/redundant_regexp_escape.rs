@@ -8,7 +8,7 @@ use std::{
 };
 const COP: &str = "Style/RedundantRegexpEscape";
 fn cli(dir: &Path, args: &[&str], code: i32) {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

@@ -9,7 +9,7 @@ const HOME: &str = "Style/EnvHome";
 const FETCH: &str = "Style/FetchEnvVar";
 const DATE: &str = "Style/DateTime";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 3]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -313,7 +313,7 @@ fn mixed_style_layout_and_home_detection_stabilize_without_unsafe_fixes() {
     fs::write(&path, "def f\n  return (ENV['HOME']);  \nend\n").unwrap();
     let only = "Style/EnvHome,Style/FetchEnvVar,Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Layout";
     for _ in 0..4 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "a.rb"])
             .output()

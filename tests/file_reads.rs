@@ -1,5 +1,5 @@
 //! controlled Ruby semantics and real CLI correction boundaries.
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -13,7 +13,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn fix(dir: &Path, only: &str, status: i32) {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(["--only", only, "--fix", "a.rb"])
         .output()
@@ -46,7 +46,7 @@ fn mixed_read_string_parentheses_return_semicolon_and_layout_edits_converge() {
     .unwrap();
     let only = "Style/FileRead,Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Layout";
     for _ in 0..4 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "a.rb"])
             .output()

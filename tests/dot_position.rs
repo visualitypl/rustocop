@@ -4,7 +4,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COP: &str = "Layout/DotPosition";
@@ -183,7 +183,7 @@ fn both_directive_prefixes_disable_findings_and_edits() {
 #[test]
 fn stdin_reports_positions_and_parse_errors_report_nothing() {
     let dir = project();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "virtual.rb"])
         .stdin(Stdio::piped())

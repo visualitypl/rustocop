@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const COP: &str = "Lint/ParenthesesAsGroupedExpression";
 type Finding = (u32, u32, u32, String);
@@ -268,7 +268,7 @@ fn defaults_selectors_strict_toml_and_supplied_paths() {
         )
         .unwrap();
         fs::write(dir.path().join("lib/a.rb"), "sentinel\n").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

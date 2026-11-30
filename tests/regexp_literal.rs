@@ -10,7 +10,7 @@ use std::{
 const COP: &str = "Style/RegexpLiteral";
 const SOURCE: &str = "p(%r{a})\n";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -148,7 +148,7 @@ fn directives_disable_whole_atomic_envelopes_and_stdin_never_writes() {
     }
     let s = "%r{\n#{1 # rubocop:disable Style/RegexpLiteral\n}\n}\n";
     unchanged(d.path(), s.as_bytes(), &["--only", COP, "--fix", "a.rb"], 0);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -317,7 +317,7 @@ fn nested_fragments_are_bounded_and_composed_fixes_stabilize() {
             if let Some(only) = only {
                 args.extend(["--only", only]);
             }
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

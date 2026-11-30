@@ -1,11 +1,11 @@
 //! real selectors/config/directives/no-write and controlled Ruby witnesses.
 use crate::support::cli::project;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const MISSING: &str = "Style/MissingElse";
 const MULTI: &str = "Style/MultilineIfModifier";
 const BAD: &str = "[\n  work\n] if ready\n";
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -157,7 +157,7 @@ fn stdin_and_strict_config_errors_never_write() {
     )
     .unwrap();
     fs::write(d.path().join("a.rb"), "sentinel\n").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", MULTI, "--stdin", "a.rb"])
         .stdin(Stdio::piped())

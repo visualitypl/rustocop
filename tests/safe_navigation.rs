@@ -12,7 +12,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], code: i32) -> Output {
     let path = dir.join("a.rb");
     fs::write(&path, source).unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -101,7 +101,7 @@ fn real_next_incompatibility_preserves_its_offense_without_applying_edits() {
         );
         assert!(String::from_utf8_lossy(&out.stdout).contains("Style/Next"));
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", "Style/Next", "--fix", "a.rb"])
         .output()

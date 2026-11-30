@@ -17,7 +17,7 @@ const SOURCES: [&str; 3] = [
     "[3, 1, 2].min_by { |x| x }\n",
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -161,7 +161,7 @@ fn stdin_is_read_only_and_fix_is_rejected() {
     for (i, cop) in COPS.iter().enumerate() {
         for fix in [false, true] {
             fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-            let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut c = crate::support::cli::command();
             c.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);
             if fix {

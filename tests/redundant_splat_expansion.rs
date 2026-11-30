@@ -158,7 +158,7 @@ fn supplied_paths_stdin_provenance_excludes_and_fix_rejection() {
             }),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", COP, "--stdin", "virtual/a.rb"])
             .stdin(Stdio::piped())

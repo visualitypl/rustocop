@@ -12,7 +12,7 @@ const COP: &str = "Style/IpAddresses";
 const SOURCE: &str = "puts \"127.0.0.1\"\n";
 
 fn run(dir: &Path, args: &[&str], count: usize) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -105,7 +105,7 @@ fn fixed_allowlist_and_numeric_or_version_knobs_cannot_be_reconfigured() {
         .unwrap();
         fs::write(&path, SOURCE).unwrap();
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--fix", "a.rb"])
             .output()
@@ -232,7 +232,7 @@ fn source_envelopes_and_clean_or_error_files_keep_bytes_and_mtime() {
     let path = dir.path().join("a.rb");
     fs::write(&path, b"(\n").unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--fix", "a.rb"])
         .output()
@@ -262,7 +262,7 @@ fn stdin_honors_opt_in_and_pinned_paths_without_writing_display_files() {
             args.push("--fix");
         }
         args.extend(["--stdin", name]);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(args)
             .stdin(Stdio::piped())

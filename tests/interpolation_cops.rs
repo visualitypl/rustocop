@@ -15,7 +15,7 @@ const CASES: [(&str, &str, &str); 3] = [
     (U, "p +\"#{1} x\"\n", "p \"#{1} x\"\n"),
 ];
 fn cli(d: &Path, args: &[&str], status: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(d)
         .args(args)
         .output()
@@ -252,7 +252,7 @@ fn strict_options_and_stdin_remain_detection_only_and_read_only() {
     let d = project();
     for (name, source, _) in CASES {
         fs::write(d.path().join("a.rb"), source).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", name, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -440,7 +440,7 @@ fn curated_default_and_literal_peer_composition_stabilizes_within_six_passes() {
             if let Some(names) = select {
                 args.extend(["--only", names]);
             }
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

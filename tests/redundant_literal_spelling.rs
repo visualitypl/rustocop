@@ -16,7 +16,7 @@ const CASES: [(&str, &str, &str); 3] = [
     (CHAR, "p ?x\n", "p 'x'\n"),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -153,7 +153,7 @@ fn directives_excludes_and_stdin_preserve_bytes() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", name, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -353,7 +353,7 @@ p [literal.equal?(literal), literal.frozen?, $events, __LINE__]
             fs::write(dir.path().join("a.rb"), &source).unwrap();
             let before = ruby(dir.path());
             assert!(before.status.success(), "{before:?}");
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", selected, "--fix", "a.rb"])
                 .output()
@@ -470,7 +470,7 @@ fn curated_composition_with_115_string_literals_and_existing_style_layout_stabil
             if let Some(names) = selected {
                 args.extend(["--only", names]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(args)
                 .output()

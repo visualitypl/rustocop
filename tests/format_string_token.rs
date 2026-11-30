@@ -10,7 +10,7 @@ use std::{
 const COP: &str = "Style/FormatStringToken";
 const PEERS: &str = "Style/FormatStringToken,Style/FormatString,Style/CommandLiteral,Style/BarePercentLiterals,Style/PercentLiteralDelimiters,Style/PercentQLiterals,Style/RedundantPercentQ,Style/RedundantCapitalW,Style/CharacterLiteral,Style/QuotedSymbols,Style/SymbolLiteral,Style/VariableInterpolation,Style/EmptyStringInsideInterpolation,Style/RedundantInterpolation,Style/RedundantInterpolationUnfreeze,Style/RedundantStringEscape,Style/RedundantHeredocDelimiterQuotes,Style/EmptyHeredoc,Style/StringLiterals,Style/StringLiteralsInInterpolation,Style/HashSyntax,Style/RedundantReturn,Style/Semicolon,Style/RedundantParentheses,Style/SignalException,Layout";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -51,7 +51,7 @@ fn default_on_safe_metadata_selectors_stdin_and_lint_never_write() {
         let out = cli(d.path(), &args, 1);
         assert!(String::from_utf8_lossy(&out.stdout).contains(COP));
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -276,7 +276,7 @@ fn actual_formatstring_literal_peers_defaults_and_layout_preserve_each_pass() {
             if let Some(names) = selected {
                 args.extend(["--only", names]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

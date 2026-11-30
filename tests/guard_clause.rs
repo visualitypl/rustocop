@@ -1,12 +1,7 @@
 //! GuardClause's safe-correction contract through the real file/CLI pipeline.
 //! Pinned examples: RuboCop guard_clause_spec.rb (MIT, Copyright (c) 2012-26
 //! Bozhidar Batsov).
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Stdio};
 
 const COP: &str = "Style/GuardClause";
 const BAD: &str = "def example\n  if condition\n    side_effect\n    value\n  end\nend\n";
@@ -25,7 +20,7 @@ fn project() -> tempfile::TempDir {
 }
 
 fn run(root: &Path, args: &[&str], status: i32, offenses: usize) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -71,7 +66,7 @@ fn default_selectors_config_and_capability() {
         args.push("lib/a.rb");
         // Default-selected Layout can also report; assert the named cop rather
         // than equating total offenses with its own count.
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(&args)
             .output()
@@ -181,7 +176,7 @@ fn stdin_uses_display_path_exclusions_and_inline_directives_without_writes() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

@@ -121,7 +121,7 @@ fn import_writes_nothing_without_settings_to_carry_over_and_needs_a_rubocop_conf
 
 #[test]
 fn a_reader_that_closes_the_pipe_ends_the_output_without_a_panic() {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     // Each output is more than a pipe holds, so the write waits for the
     // reader and then fails.
@@ -136,7 +136,7 @@ fn a_reader_that_closes_the_pipe_ends_the_output_without_a_panic() {
         (&["--import-rubocop-config"][..], 0),
         (&["--only", "Lint/Debugger"], 1),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .args(args)
             .current_dir(dir.path())
             .stdout(Stdio::piped())
@@ -153,6 +153,9 @@ fn a_reader_that_closes_the_pipe_ends_the_output_without_a_panic() {
             (Some(code), ""),
             "{args:?}"
         );
+        // No setting carries over, so no rustocop.toml is written; an empty
+        // one takes the place of the .rubocop.yml, which names unknown cops.
+        std::fs::write(dir.path().join("rustocop.toml"), "").unwrap();
     }
 }
 

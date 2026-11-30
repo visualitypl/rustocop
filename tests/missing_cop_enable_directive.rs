@@ -9,13 +9,13 @@ use rustocop::{
 use std::{
     fs,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const COP: &str = "Lint/MissingCopEnableDirective";
 const TARGET: &str = "Layout/LineLength";
 const BEFORE: &str = "# rubocop:disable Layout/LineLength\nx\n";
 fn cli(root: &Path, args: &[&str], code: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         // This suite isolates open-range diagnostics from redundant disables.
@@ -403,7 +403,7 @@ fn supplied_file_stdin_paths_and_stdin_fix_rejection() {
         (vec!["--only", COP, "--stdin", "virtual/custom.rb"], 1),
         (vec!["--only", COP, "--stdin", "lib/a.rb", "--fix"], 2),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(&args)
             .stdin(Stdio::piped())

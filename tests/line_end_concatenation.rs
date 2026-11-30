@@ -9,7 +9,7 @@ use std::{
 };
 const COP: &str = "Style/LineEndConcatenation";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -45,7 +45,7 @@ fn default_detection_only_cli_stdin_and_exact_diagnostic() {
         let out = unchanged(d.path(), source, &args, 1);
         assert!(String::from_utf8_lossy(&out.stdout).contains("a.rb:1:5: C: Use `\\` instead of `+` to concatenate multiline strings. (Style/LineEndConcatenation)"));
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())

@@ -12,7 +12,7 @@ const BAD: &str = "a ? b : c if ready\n";
 const GOOD: &str = "if ready\na ? b : c\nend\n";
 const BOOL_BAD: &str = "if ready?\n true\nelse\n false\nend\n";
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -209,7 +209,7 @@ fn stdin_reports_exact_positions_and_never_creates_a_file() {
         (MODIFIER, BAD, "a.rb:1:11:"),
         (BOOLEAN, BOOL_BAD, "a.rb:1:1:"),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

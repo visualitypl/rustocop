@@ -1,14 +1,10 @@
 //! selectors, directive immunity, conservative fixes and Ruby observations.
 use crate::support::cli::project_with_lib;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 const SCOPE: &str = "Style/DirectiveScope";
 const BAN: &str = "Style/DisableCopsWithinSourceCodeDirective";
 fn cli(cwd: &Path, args: &[&str], code: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         // This suite isolates the two Style directive policies; the new Lint
@@ -237,7 +233,7 @@ fn stdin_uses_display_path_excludes_and_never_writes() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &only, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

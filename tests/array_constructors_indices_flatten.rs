@@ -13,7 +13,7 @@ const COPS: [(&str, &str, bool); 3] = [
     ("Style/RedundantArrayFlatten", "x.flatten(1).join\n", false),
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -275,7 +275,7 @@ fn stdin_reports_without_mutating_the_file() {
     let path = d.path().join("a.rb");
     fs::write(&path, "unchanged\n").unwrap();
     for (cop, source, _) in COPS {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -407,7 +407,7 @@ fn curated_original_array_literal_and_layout_peers_stabilize_in_six_explicit_pas
             let args = only.map_or(vec!["--fix", "a.rb"], |s| {
                 vec!["--only", s, "--fix", "a.rb"]
             });
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

@@ -16,7 +16,7 @@ const COPS: [(&str, &str, bool); 3] = [
     ("Style/ConcatArrayLiterals", "arr.concat([x])\n", false),
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -341,7 +341,7 @@ fn curated_original_literal_array_peers_and_default_style_layout_stabilize_withi
             let args = only.map_or(vec!["--fix", "a.rb"], |s| {
                 vec!["--only", s, "--fix", "a.rb"]
             });
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

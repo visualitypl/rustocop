@@ -32,7 +32,7 @@ const CASES: [(&str, &str, &str, usize); 3] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -175,7 +175,7 @@ fn excludes_stdin_and_no_fix_never_write() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

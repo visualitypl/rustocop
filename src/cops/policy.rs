@@ -345,9 +345,14 @@ impl PathPolicy {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn allows(&self, relative: &std::path::Path) -> bool {
-        (self.includes.is_empty() || crate::config::matches_any(&self.includes, relative))
-            && !self.excludes(relative)
+        self.includes(relative) && !self.excludes(relative)
+    }
+
+    /// Whether the policy's `Include` lets `relative` in.
+    pub(crate) fn includes(&self, relative: &std::path::Path) -> bool {
+        self.includes.is_empty() || crate::config::matches_any(&self.includes, relative)
     }
 
     /// Whether the policy's `Exclude` matches `relative`, which a config's
@@ -413,6 +418,16 @@ const PATHS: &[(&str, &[&str], &[&str])] = &[
     ("Style/NumericPredicate", &[], &["spec/**/*"]),
     ("Style/OneClassPerFile", &[], &["spec/**/*", "test/**/*"]),
 ];
+
+/// The `Include` and `Exclude` of RuboCop's defaults for `name`.
+pub(crate) fn path_patterns(
+    name: &str,
+) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    PATHS
+        .iter()
+        .find(|(cop, _, _)| *cop == name)
+        .map(|&(_, includes, excludes)| (includes, excludes))
+}
 
 pub(crate) fn path_policy(name: &str) -> Option<&'static PathPolicy> {
     use std::{collections::BTreeMap, sync::LazyLock};
@@ -789,10 +804,8 @@ mod tests {
         for path in [
             "spec/a.rb",
             "test/a.rb",
-            "lib/global.rb",
             "lib/local.rb",
             "/project/lib/local.rb",
-            "/project/lib/global.rb",
         ] {
             let report = crate::pipeline::lint_one(
                 Path::new(path),
@@ -806,6 +819,16 @@ mod tests {
         let report = crate::pipeline::lint_one(
             Path::new("lib/a.rb"),
             Path::new("lib/a.rb"),
+            Some(b"binding.pry\n"),
+            &active,
+            &config,
+        );
+        assert_eq!(report.result.offenses.len(), 1);
+        // The global `exclude` picks the files of a run, as RuboCop's
+        // `AllCops: Exclude` does; a file linted anyway is checked.
+        let report = crate::pipeline::lint_one(
+            Path::new("lib/global.rb"),
+            Path::new("lib/global.rb"),
             Some(b"binding.pry\n"),
             &active,
             &config,

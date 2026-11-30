@@ -12,7 +12,7 @@ const END: &str = "Style/EndBlock";
 const BOTH: &str = "Style/BeginBlock,Style/EndBlock";
 const SOURCE: &str = "BEGIN { work }\nEND { work }\n";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 2]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -153,7 +153,7 @@ fn stdin_reports_exact_keyword_positions_without_writes_and_rejects_fix() {
     let path = dir.path().join("a.rb");
     fs::write(&path, "untouched\n").unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", BOTH, "--stdin", "a.rb"])
         .stdin(Stdio::piped())

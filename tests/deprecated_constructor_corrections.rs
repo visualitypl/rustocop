@@ -15,7 +15,7 @@ const BIG_AFTER: &str = "require 'bigdecimal'\ndef BigDecimal.new(value); ::Kern
 const ERB_SAFE: &str = "require 'erb'\n[defined?(ERB.new('task-literal', nil, '-'))]\n";
 const ERB_AFTER: &str = "require 'erb'\n[defined?(ERB.new('task-literal', trim_mode: '-'))]\n";
 fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -209,7 +209,7 @@ fn genuine_candidates_stdin_provenance_is_detection_only_and_fix_is_rejected() {
     let dir = project();
     for (cop, safe) in [(BIG, BIG_SAFE), (ERB, ERB_SAFE)] {
         for fix in [false, true] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command.current_dir(dir.path()).args([
                 "--only",
                 cop,

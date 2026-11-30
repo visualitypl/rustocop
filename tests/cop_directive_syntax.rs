@@ -11,7 +11,7 @@ const COP: &str = "Lint/CopDirectiveSyntax";
 const BEFORE: &str = "# rubocop:disable Style/For # rubocop:disable Style/For\n";
 const AFTER: &str = "# rubocop:disable Style/For\n";
 fn cli(root: &Path, args: &[&str], code: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         // Isolate syntax policy from the separately tested open-range policy.
@@ -28,7 +28,7 @@ fn fix(root: &Path, before: &[u8], after: &[u8]) {
     let p = root.join("lib/a.rb");
     fs::write(&p, before).unwrap();
     let old = fs::metadata(&p).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(root)
         .args(["--only", COP, "--fix", "lib/a.rb"])
         .output()
@@ -140,7 +140,7 @@ fn strict_toml_exclusions_and_supplied_paths_apply_to_files_and_stdin() {
             BEFORE
         );
         for (path, code) in [("lib/a.rb", 0), ("virtual.rb", 1)] {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", COP, "--stdin", path])
                 .stdin(Stdio::piped())

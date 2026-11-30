@@ -22,7 +22,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn run(dir: &Path, args: &[&str], status: i32, count: usize) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -174,7 +174,7 @@ fn config_relative_excludes_stdin_and_strict_fixed_policy() {
             count as i32,
             count,
         );
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

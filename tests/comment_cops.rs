@@ -23,7 +23,7 @@ const CASES: &[(&str, &str, &str, &str)] = &[
 ];
 
 fn cli(cwd: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         .output()
@@ -243,7 +243,7 @@ fn controlled_ruby_observations_preserve_values_encodings_frozen_state_and_data(
             out.stdout
         };
         let before = run();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args([
                 "--only",

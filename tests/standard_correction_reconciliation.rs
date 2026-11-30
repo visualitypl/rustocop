@@ -19,7 +19,7 @@ use std::{
     collections::BTreeSet,
     fs,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 use serde_json::Value;
@@ -39,7 +39,7 @@ fn rows<'a>(inventory: &'a Value, kinds: &[&str]) -> Vec<&'a Value> {
 }
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .stdin(Stdio::null())

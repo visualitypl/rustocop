@@ -15,6 +15,17 @@ pub fn find_similar_name<'a>(target: &str, names: &[&'a str]) -> Option<&'a str>
     correct(target, &names).into_iter().next()
 }
 
+/// All of `names` similar to `target`, most similar first, as RuboCop's
+/// `NameSimilarity.find_similar_names` gives them.
+pub fn find_similar_names<'a>(target: &str, names: &[&'a str]) -> Vec<&'a str> {
+    let names: Vec<&'a str> = names
+        .iter()
+        .copied()
+        .filter(|&name| name != target)
+        .collect();
+    correct(target, &names)
+}
+
 /// `DidYouMean::SpellChecker#correct`.
 fn correct<'a>(input: &str, dictionary: &[&'a str]) -> Vec<&'a str> {
     let normalized_input = normalize(input);

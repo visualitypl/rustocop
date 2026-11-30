@@ -10,7 +10,7 @@ const COP: &str = "Style/EndlessMethod";
 const BEFORE: &str = "def f = [\n  1]\n";
 const AFTER: &str = "def f\n  [\n  1]\nend\n";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -31,7 +31,7 @@ fn fix(source: &str, only: &[&str]) -> Vec<u8> {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir.path())
         .args([
             "--only",
@@ -130,7 +130,7 @@ fn encoding_bom_crlf_data_and_stdin_contract() {
     }
     fs::write(&path, BEFORE).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "lib/a.rb"])
         .stdin(Stdio::piped())

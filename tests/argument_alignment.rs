@@ -329,7 +329,7 @@ fn supplied_paths_stdin_fatal_resource_encoding_bom_crlf_and_opaque_data() {
         assert_eq!(fs::read(&path).unwrap(), crate::support::lf::lf(after));
         fs::write(&path, b"sentinel\n").unwrap();
         let old = fs::metadata(&path).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", COP, "--stdin", "input.arb"])
             .stdin(Stdio::piped())
@@ -364,7 +364,7 @@ fn supplied_paths_stdin_fatal_resource_encoding_bom_crlf_and_opaque_data() {
             Some(2)
         );
         unchanged(&path, &source, &old);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", COP, "--stdin", "input.arb"])
             .stdin(Stdio::piped())

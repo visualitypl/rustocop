@@ -4,13 +4,13 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const EVAL: &str = "Style/EvalWithLocation";
 const SEND: &str = "Style/Send";
 const LITERAL: &str = "Style/SendWithLiteralMethodName";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 3]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -204,7 +204,7 @@ fn stdin_selection_excludes_directives_and_strict_fixed_options_never_write() {
                 crate::support::cli::with_test_config(config),
             )
             .unwrap();
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(Stdio::piped())

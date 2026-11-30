@@ -1108,6 +1108,25 @@ impl Registry {
         name_similarity::find_similar_name(name, &names)
     }
 
+    /// RuboCop's suggestion for an unknown cop or department in a config
+    /// (`ConfigValidator#suggestion`), if it has one.
+    pub fn config_suggestion(&self, name: &str) -> Option<String> {
+        let departments: Vec<&str> = Department::ALL.iter().map(|d| d.as_str()).collect();
+        let mut names = departments.clone();
+        names.extend(self.cops.iter().map(|cop| cop.name()));
+        let similar = name_similarity::find_similar_names(name, &names);
+        if !similar.is_empty() {
+            return Some(format!("Did you mean `{}`?", similar.join("`, `")));
+        }
+        let prefix = format!("{name}/");
+        let below: Vec<&str> = departments
+            .into_iter()
+            .filter(|department| department.starts_with(&prefix))
+            .collect();
+        (!below.is_empty())
+            .then(|| format!("{name} is not a department. Use `{}`.", below.join("`, `")))
+    }
+
     /// The cop with this exact name.
     pub fn cop(&self, name: &str) -> Option<&dyn Cop> {
         let cop = self.cops.iter().find(|cop| cop.name() == name);
@@ -1164,25 +1183,20 @@ pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool
         .cop_settings
         .get(name.split('/').next().unwrap_or(name))
         .and_then(|settings| settings.enabled);
-    config
-        .cop_settings
-        .get(name)
-        .and_then(|settings| settings.enabled)
+    let own = config.cop_settings.get(name);
+    own.and_then(|settings| settings.enabled)
         .or_else(|| (department == Some(false)).then_some(false))
-        .unwrap_or_else(|| cop.default_enabled())
+        .unwrap_or_else(|| own.is_some_and(|settings| settings.pending) || cop.default_enabled())
 }
 
 /// RuboCop's `enabled_pending_cop?` without `NewCops: enable`: a cop RuboCop
 /// has pending runs only by its own `enabled = true` (or by name in
 /// `--only`); its department does not enable it.
 pub(crate) fn pending_held_back(name: &str, config: &ResolvedConfig) -> bool {
+    let own = config.cop_settings.get(name);
     !config.new_cops
-        && policy::pending(name)
-        && config
-            .cop_settings
-            .get(name)
-            .and_then(|settings| settings.enabled)
-            .is_none()
+        && (policy::pending(name) || own.is_some_and(|settings| settings.pending))
+        && own.and_then(|settings| settings.enabled).is_none()
 }
 
 fn select_active_at_version<'r>(

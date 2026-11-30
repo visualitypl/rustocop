@@ -21,7 +21,7 @@ const CASES: [(&str, &str, &str); 3] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -126,7 +126,7 @@ fn directives_excludes_and_stdin_do_not_write() {
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())
@@ -418,7 +418,7 @@ fn all_three_and_style_layout_composition_stabilize_without_cycles() {
     let mut seen = vec![source.to_string()];
     let mut stable = false;
     for _ in 0..4 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "lib/a.rb"])
             .output()

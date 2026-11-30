@@ -463,7 +463,7 @@ fn merge(base: &mut Sections, over: Sections, join_excludes: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{RawConfig, ResolvedConfig, matches_any};
+    use crate::config::{RawConfig, ResolvedConfig};
 
     fn import_files(files: &[(&str, &str)]) -> Result<Import> {
         let dir = tempfile::tempdir().unwrap();
@@ -535,7 +535,7 @@ mod tests {
         // The config is one that rustocop accepts.
         let raw: RawConfig = toml::from_str(&import.toml).unwrap();
         let config = ResolvedConfig::resolve(raw, None, &Registry::new()).unwrap();
-        assert!(matches_any(&config.global_excludes, Path::new("gen/x.rb")));
+        assert!(config.global_excludes.matches("gen/x.rb"));
         assert_eq!(config.settings["Layout/LineLength"].count("max"), Some(100));
         assert!(config.new_cops);
         assert!(!config.autocorrects("Layout/LineLength"));

@@ -13,7 +13,7 @@ const COPS: [&str; 3] = [
 const ALL: &str = "Style/GlobalVars,Style/SpecialGlobalVars,Style/PerlBackrefs";
 const PERL: &str = "Style/PerlBackrefs";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 3]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

@@ -162,7 +162,7 @@ fn live_metadata_defaults_selectors_strict_toml_and_path_provenance() {
         if args.contains(&BOTH) && !args.contains(&"--except") {
             let out = run(&d.path().join("lib"), &["--only", BOTH, "a.rb"]);
             assert_eq!((count(&out, ID), count(&out, NEW)), want);
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(["--only", BOTH, "--stdin", "lib/a.rb"])
                 .stdin(Stdio::piped())

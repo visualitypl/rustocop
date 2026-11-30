@@ -23,7 +23,7 @@ const CASES: [(&str, &str, &str, bool); 3] = [
 ];
 
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -49,7 +49,7 @@ fn exact_registration_defaults_and_plain_lint_are_read_only() {
         assert!(cops[0].path_policy().is_none());
         fs::write(&path, before).unwrap();
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .arg("lib/a.rb")
             .output()
@@ -186,7 +186,7 @@ fn config_relative_excludes_and_stdin_never_write() {
                     0,
                 );
             }
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path().join("lib"))
                 .args(["--only", name, "--stdin", "a.rb"])
                 .stdin(Stdio::piped())
@@ -321,7 +321,7 @@ fn actual_default_and_selected_style_layout_peers_stabilize_and_preserve_runtime
             if let Some(only) = only {
                 args.extend(["--only", only]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(args)
                 .output()

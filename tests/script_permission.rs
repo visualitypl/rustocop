@@ -8,7 +8,7 @@ use std::{
     io::Write,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COP: &str = "Lint/ScriptPermission";
@@ -22,7 +22,7 @@ fn fixture(root: &Path, name: &str, source: &[u8], mode: u32) -> fs::Metadata {
 }
 
 fn cli(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(if stdin.is_some() {

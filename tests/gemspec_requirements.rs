@@ -6,7 +6,7 @@
 use crate::support::cli::project;
 use crate::support::stdin;
 use rustocop::cops::Registry;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 const MFA: &str = "Gemspec/RequireMFA";
 const REQUIRED: &str = "Gemspec/RequiredRubyVersion";
@@ -20,7 +20,7 @@ const MISSING: &str = "`required_ruby_version` should be specified.";
 
 fn cli(root: &Path, args: &[&str], input: Option<&[u8]>) -> std::process::Output {
     use std::process::Stdio;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(Stdio::piped())

@@ -8,7 +8,7 @@ use std::{
 };
 const COP: &str = "Style/RedundantLineContinuation";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -49,7 +49,7 @@ fn default_registration_selected_canonical_fix_and_stdin_no_write() {
             "a.rb:1:5: C: Redundant line continuation. (Style/RedundantLineContinuation)"
         ));
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -131,7 +131,7 @@ fn selectors_config_enabling_excludes_and_strict_fixed_options() {
     let path = d.path().join("a.rb");
     fs::write(&path, source).unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--fix", "--fix-passes", "1", "a.rb"])
         .output()
@@ -667,7 +667,7 @@ fn selected_peer_and_actual_default_composition_stabilizes_within_six_explicit_p
             if let Some(selected) = selected {
                 args.extend(["--only", selected]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(&args)
                 .output()

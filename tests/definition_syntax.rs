@@ -20,7 +20,7 @@ const CASES: [(&str, &str, &str); 3] = [
 ];
 const ONLY: &str = "Style/Alias,Style/ColonMethodDefinition,Style/DefWithParentheses";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -147,7 +147,7 @@ fn stdin_reports_each_cop_without_writing_display_paths() {
     for (cop, before, _) in CASES {
         fs::write(&path, before).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())
@@ -268,7 +268,7 @@ fn mixed_style_layout_composition_stabilizes_within_four_explicit_passes() {
         "{ONLY},Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Layout"
     );
     for _ in 0..4 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &only, "--fix", "lib/a.rb"])
             .output()

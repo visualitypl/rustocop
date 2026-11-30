@@ -14,7 +14,7 @@ const SOURCES: [&str; 2] = [
     "array.each_with_object(Hash.new(0)) { |x, h| h[x] += 1 }\n",
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -175,7 +175,7 @@ fn stdin_reports_and_fix_rejection_do_not_touch_disk() {
         fs::write(&p, "disk bytes\n").unwrap();
         let time = fs::metadata(&p).unwrap().modified().unwrap();
         for fix in [false, true] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command
                 .current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);

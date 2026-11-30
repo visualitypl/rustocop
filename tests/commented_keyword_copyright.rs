@@ -18,7 +18,7 @@ const CASES: &[(&str, &str, &str, bool)] = &[
 ];
 
 fn cli(cwd: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         .output()
@@ -261,7 +261,7 @@ fn stdin_obeys_selectors_excludes_and_directives_without_writing_display_file() 
                 } else {
                     source.to_string()
                 };
-                let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+                let mut child = crate::support::cli::command()
                     .current_dir(dir.path())
                     .args(["--only", cop, "--stdin", "lib/a.rb"])
                     .stdin(Stdio::piped())

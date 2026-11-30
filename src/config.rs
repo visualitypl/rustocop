@@ -1,9 +1,10 @@
-//! `rustocop.toml` loading, discovery, strict validation, and resolution.
+//! Config loading, discovery, strict validation, and resolution.
 //!
 //! Design decisions (see docs/configuration.md):
-//! - TOML only; a missing file means "use the defaults".
-//! - Discovered by walking up from the current directory to the git root,
-//!   first hit wins.
+//! - A `rustocop.toml`, else a `.rubocop.yml` read as RuboCop reads it
+//!   ([`rubocop`]); without either, RuboCop's defaults.
+//! - `rustocop.toml` is discovered by walking up from the current directory
+//!   to the git root, first hit wins.
 //! - Strict: unknown keys, unknown cops/departments, or invalid settings fail
 //!   the run instead of being silently ignored.
 //! - Per-cop and per-department `enabled`, per-cop and global `exclude`
@@ -18,13 +19,16 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use globset::{Glob, GlobMatcher};
+use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
 
 pub mod path_match;
-mod ruby_version;
+pub mod patterns;
+pub mod rubocop;
+pub(crate) mod ruby_version;
 pub mod yaml;
 
+use self::patterns::Patterns;
 use crate::{
     cops::{
         Cop, Registry,
@@ -37,9 +41,10 @@ use crate::{
 /// The config file name.
 pub const CONFIG_FILE_NAME: &str = "rustocop.toml";
 
-/// Excludes that always apply, on top of `.gitignore` handling: RuboCop's
-/// default `AllCops: Exclude`.
-pub const BUILTIN_EXCLUDES: &[&str] = &["node_modules/**", "tmp/**", "vendor/**", ".git/**"];
+/// RuboCop's default `AllCops: Exclude`, relative to the current directory,
+/// which a `rustocop.toml`'s `exclude` adds to.
+pub const BUILTIN_EXCLUDES: &[&str] =
+    &["node_modules/**/*", "tmp/**/*", "vendor/**/*", ".git/**/*"];
 
 /// The raw, deserialized config file.
 #[derive(Deserialize, Debug, Default)]
@@ -50,7 +55,8 @@ pub struct RawConfig {
     /// RuboCop's `AllCops: NewCops`: whether the cops RuboCop has pending
     /// run, `"enable"`, or not, `"disable"` or `"pending"`.
     pub new_cops: Option<String>,
-    /// Glob patterns for paths to skip, relative to the config file.
+    /// Glob patterns for paths to skip, relative to the config file, besides
+    /// RuboCop's default ones.
     pub exclude: Vec<String>,
     /// Per-cop or per-department settings, keyed by full cop name (`Lint/Debugger`)
     /// or department name (`Style`).
@@ -93,8 +99,21 @@ pub struct ResolvedConfig {
     pub new_cops: bool,
     /// Where `ruby_version` comes from.
     pub ruby_version_source: RubyVersionSource,
-    /// Combined builtin + user global excludes.
-    pub global_excludes: Vec<GlobMatcher>,
+    /// The paths to skip: RuboCop's `AllCops: Exclude`.
+    pub global_excludes: Patterns,
+    /// The files that a folder yields besides Ruby files, RuboCop's
+    /// `AllCops: Include`, when a `.rubocop.yml` changes it.
+    pub include: Option<Patterns>,
+    /// The current directory, which RuboCop resolves some paths against.
+    pub cwd: PathBuf,
+    /// Warnings about the config, to print before the run.
+    pub warnings: Vec<String>,
+    /// The `.rubocop.yml` that the config is read from, if it is one.
+    pub rubocop_file: Option<PathBuf>,
+    /// Whether the files of a folder with a `.rubocop.yml` of its own run
+    /// with that, as in RuboCop: true for a config that is found, false for
+    /// `--config` and `rustocop.toml`.
+    pub per_folder: bool,
     /// Settings keyed by full cop name or department name.
     pub cop_settings: BTreeMap<String, CopSettings>,
     /// The values of the settings that cops declare, keyed by cop name.
@@ -118,6 +137,8 @@ pub enum RubyVersionSource {
     Default,
     /// `ruby_version` in this config file.
     Config(PathBuf),
+    /// `TargetRubyVersion` in this `.rubocop.yml`.
+    RubocopConfig { path: PathBuf, declared: String },
     /// A project file that declares `declared`.
     File { path: PathBuf, declared: String },
 }
@@ -127,11 +148,17 @@ pub enum RubyVersionSource {
 pub struct CopSettings {
     /// Explicit enable/disable override, if set.
     pub enabled: Option<bool>,
-    /// Exclude globs for this cop (always empty for department settings).
-    pub excludes: Vec<GlobMatcher>,
-    /// Include globs for this cop, which replace those of its pinned path
+    /// `Enabled: pending` of a `.rubocop.yml`: the cop runs as one that
+    /// RuboCop has pending, with `new_cops`.
+    pub pending: bool,
+    /// Exclude patterns for this cop (always empty for department settings).
+    pub excludes: Patterns,
+    /// Whether `excludes` replaces the paths the cop is fixed to skip, as a
+    /// `.rubocop.yml`'s `Exclude` replaces RuboCop's default one.
+    pub excludes_replace_pinned: bool,
+    /// Include patterns for this cop, which replace those of its pinned path
     /// policy; `None` when the config sets none.
-    pub includes: Option<Vec<GlobMatcher>>,
+    pub includes: Option<Patterns>,
     /// `autocorrect = false`: the cop's offenses carry no corrections.
     pub autocorrect_disabled: bool,
 }
@@ -143,7 +170,12 @@ impl Default for ResolvedConfig {
             ruby_version: DEFAULT_RUBY_VERSION,
             new_cops: true,
             ruby_version_source: RubyVersionSource::Default,
-            global_excludes: Vec::new(),
+            global_excludes: Patterns::default(),
+            include: None,
+            cwd: PathBuf::new(),
+            warnings: Vec::new(),
+            rubocop_file: None,
+            per_folder: false,
             cop_settings: BTreeMap::new(),
             settings: BTreeMap::new(),
             configured: BTreeMap::new(),
@@ -153,33 +185,94 @@ impl Default for ResolvedConfig {
 }
 
 impl ResolvedConfig {
-    /// Load, discover, and validate the config. `None` config path means the
-    /// defaults. Without a `ruby_version` setting, the Ruby version comes from
-    /// the project's version files, and is the default when there are none.
-    pub fn load(registry: &Registry) -> Result<ResolvedConfig> {
-        let (mut config, version_is_set) = match find_config()? {
-            Some((path, raw)) => {
-                let version_is_set = raw.ruby_version.is_some();
-                (
-                    ResolvedConfig::resolve(raw, Some(&path), registry)?,
-                    version_is_set,
-                )
-            }
-            // No config file means what an empty one means: the same
-            // resolution, rooted at the current directory.
-            None => (
-                ResolvedConfig::resolve(RawConfig::default(), None, registry)?,
-                false,
-            ),
+    /// Load, discover, and validate the config: `file` (`--config`), else
+    /// the `rustocop.toml` found, else the `.rubocop.yml` that RuboCop would
+    /// read, else RuboCop's defaults. Without a Ruby version in the config,
+    /// it comes from the project's version files, and is the default when
+    /// there are none.
+    pub fn load(registry: &Registry, file: Option<&Path>) -> Result<ResolvedConfig> {
+        let cwd = std::env::current_dir().context("could not determine the current directory")?;
+        let toml = |path: &Path, raw: RawConfig| -> Result<ResolvedConfig> {
+            let version_is_set = raw.ruby_version.is_some();
+            let config = ResolvedConfig::resolve(raw, Some(path), registry)?;
+            Ok(config.with_detected_version(version_is_set))
         };
-        if !version_is_set && let Some(detected) = ruby_version::detect(&config.root) {
-            config.ruby_version = detected.version;
-            config.ruby_version_source = RubyVersionSource::File {
+        match file {
+            Some(path) => {
+                let path = cwd.join(path);
+                if path.extension().is_some_and(|ext| ext == "toml") {
+                    toml(&path, read_toml(&path)?)
+                } else {
+                    ResolvedConfig::from_rubocop(&path, &cwd, registry, false)
+                }
+            }
+            None => match find_config_from(&cwd)? {
+                Some((path, raw)) => toml(&path, raw),
+                None => match rubocop::find(&cwd, &cwd) {
+                    Some(path) => ResolvedConfig::from_rubocop(&path, &cwd, registry, true),
+                    // No config file means what an empty one means: the
+                    // same resolution, rooted at the current directory.
+                    None => {
+                        let config = ResolvedConfig::resolve(RawConfig::default(), None, registry)?;
+                        let mut config = config.with_detected_version(false);
+                        config.per_folder = true;
+                        Ok(config)
+                    }
+                },
+            },
+        }
+    }
+
+    /// The config of the `.rubocop.yml` at `path`, as RuboCop reads one that
+    /// it finds (`discovered`) or one that `--config` names.
+    pub fn from_rubocop(
+        path: &Path,
+        cwd: &Path,
+        registry: &Registry,
+        discovered: bool,
+    ) -> Result<ResolvedConfig> {
+        let loaded = rubocop::load(path, cwd, registry, discovered)?;
+        let mut config = rubocop::resolve(loaded, registry)?;
+        config.per_folder = discovered;
+        let version_is_set = matches!(
+            config.ruby_version_source,
+            RubyVersionSource::RubocopConfig { .. }
+        );
+        Ok(config.with_detected_version(version_is_set))
+    }
+
+    /// The config with the Ruby version of the project's version files,
+    /// unless the config sets one.
+    fn with_detected_version(mut self, version_is_set: bool) -> Self {
+        if !version_is_set && let Some(detected) = ruby_version::detect(&self.root) {
+            self.ruby_version = detected.version;
+            self.ruby_version_source = RubyVersionSource::File {
                 path: detected.path,
                 declared: detected.declared,
             };
         }
-        Ok(config)
+        self
+    }
+
+    /// RuboCop's `ConfigStore#for_file`: the `.rubocop.yml` that the file
+    /// `path` runs with, when that is not this config's, for a config that
+    /// lets other folders have theirs.
+    pub fn folder_config_file(&self, path: &Path, cwd: &Path) -> Option<PathBuf> {
+        if !self.per_folder {
+            return None;
+        }
+        let absolute = PathBuf::from(path_match::expand_path(&path.to_string_lossy(), cwd));
+        let file = rubocop::find(absolute.parent()?, cwd);
+        (file != self.rubocop_file).then_some(file).flatten()
+    }
+
+    /// The current directory of the run, as the config has it.
+    pub fn cwd(&self) -> Result<PathBuf> {
+        if self.cwd.as_os_str().is_empty() {
+            std::env::current_dir().context("could not determine the current directory")
+        } else {
+            Ok(self.cwd.clone())
+        }
     }
 
     /// Whether the config keeps `cop`'s corrections: false for
@@ -195,6 +288,9 @@ impl ResolvedConfig {
         let source = match &self.ruby_version_source {
             RubyVersionSource::Default => "default; no file declares a version".into(),
             RubyVersionSource::Config(path) => format!("ruby_version in {}", path.display()),
+            RubyVersionSource::RubocopConfig { path, declared } => {
+                format!("TargetRubyVersion {declared} in {}", path.display())
+            }
             RubyVersionSource::File { path, declared } => {
                 format!("{} declares {declared}", path.display())
             }
@@ -249,7 +345,6 @@ impl ResolvedConfig {
 
         let mut cop_settings = BTreeMap::new();
         let mut settings = BTreeMap::new();
-        let mut configured = BTreeMap::new();
         for (key, raw) in raw.cops {
             let is_cop = registry.has_cop(&key);
             let is_department = Department::parse(&key).is_some();
@@ -287,22 +382,56 @@ impl ResolvedConfig {
             }
             let excludes = compile_globs(raw.exclude.as_deref().unwrap_or_default(), &key)?;
             let includes = match &raw.include {
-                Some(patterns) => Some(compile_globs(patterns, &key)?),
+                Some(patterns) => Some(Patterns::globs(compile_globs(patterns, &key)?)),
                 None => None,
             };
             cop_settings.insert(
                 key.clone(),
                 CopSettings {
                     enabled: raw.enabled,
-                    excludes,
+                    excludes: Patterns::globs(excludes),
                     includes,
                     autocorrect_disabled: raw.autocorrect == Some(false),
+                    ..CopSettings::default()
                 },
             );
             if !values.is_empty() {
                 settings.insert(key, values);
             }
         }
+
+        let cwd = std::env::current_dir().unwrap_or_else(|_| root.clone());
+        let mut global_excludes = builtin_excludes(&cwd);
+        global_excludes.extend(Patterns::globs(compile_globs(&raw.exclude, "exclude")?));
+        let mut config = ResolvedConfig::finish(
+            Parts {
+                root,
+                ruby_version,
+                ruby_version_source,
+                new_cops,
+                global_excludes,
+                cop_settings,
+                settings,
+            },
+            registry,
+        )?;
+        config.cwd = cwd;
+        Ok(config)
+    }
+
+    /// The config of `parts`: the cops built with their settings and with
+    /// those of the cops they follow.
+    pub(crate) fn finish(parts: Parts, registry: &Registry) -> Result<Self> {
+        let Parts {
+            root,
+            ruby_version,
+            ruby_version_source,
+            new_cops,
+            global_excludes,
+            cop_settings,
+            mut settings,
+        } = parts;
+        let mut configured = BTreeMap::new();
 
         // The quotes that other cops take from Style/StringLiterals: those of
         // its style, and single quotes when the cop is disabled, as in
@@ -313,10 +442,11 @@ impl ResolvedConfig {
         // else its default, where a pending cop counts as enabled. A
         // department's `enabled = true` switches nothing on.
         let own = |name: &str| cop_settings.get(name).and_then(|s| s.enabled);
+        let pending = |name: &str| cop_settings.get(name).is_some_and(|s| s.pending);
         let enabled = |name: &str| {
             own(name).unwrap_or_else(|| {
                 own(name.split('/').next().unwrap_or(name)) != Some(false)
-                    && crate::cops::policy::default_enabled(name)
+                    && (pending(name) || crate::cops::policy::default_enabled(name))
             })
         };
         let style = |cop: &str| settings.get(cop)?.choice("enforced_style");
@@ -550,21 +680,34 @@ impl ResolvedConfig {
             }
         }
 
-        let mut global_excludes = compile_globs(BUILTIN_EXCLUDES, "builtin excludes")?;
-        global_excludes.extend(compile_globs(&raw.exclude, "exclude")?);
-
         Ok(ResolvedConfig {
             root,
             ruby_version,
             new_cops,
             ruby_version_source,
             global_excludes,
+            include: None,
+            cwd: PathBuf::new(),
+            warnings: Vec::new(),
+            rubocop_file: None,
+            per_folder: false,
             cop_settings,
             settings,
             configured,
             hash_lookup_with_fetch_env_var,
         })
     }
+}
+
+/// What [`ResolvedConfig::finish`] builds a config from.
+pub(crate) struct Parts {
+    pub(crate) root: PathBuf,
+    pub(crate) ruby_version: RubyVersion,
+    pub(crate) ruby_version_source: RubyVersionSource,
+    pub(crate) new_cops: bool,
+    pub(crate) global_excludes: Patterns,
+    pub(crate) cop_settings: BTreeMap<String, CopSettings>,
+    pub(crate) settings: BTreeMap<String, Values>,
 }
 
 /// Find `rustocop.toml` walking up from the cwd to the git root, first hit wins.
@@ -581,10 +724,7 @@ pub fn find_config_from(start: &Path) -> Result<Option<(PathBuf, RawConfig)>> {
     for dir in start.ancestors() {
         let candidate = dir.join(CONFIG_FILE_NAME);
         if candidate.is_file() {
-            let text = fs::read_to_string(&candidate)
-                .with_context(|| format!("failed to read {}", candidate.display()))?;
-            let raw: RawConfig = toml::from_str(&text)
-                .with_context(|| format!("invalid config in {}", candidate.display()))?;
+            let raw = read_toml(&candidate)?;
             return Ok(Some((candidate, raw)));
         }
         if git_root == Some(dir) {
@@ -594,17 +734,27 @@ pub fn find_config_from(start: &Path) -> Result<Option<(PathBuf, RawConfig)>> {
     Ok(None)
 }
 
+/// The `rustocop.toml` at `path`.
+fn read_toml(path: &Path) -> Result<RawConfig> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    toml::from_str(&text).with_context(|| format!("invalid config in {}", path.display()))
+}
+
 /// The closest ancestor of `start` that contains a `.git` entry.
 fn find_git_root(start: &Path) -> Option<&Path> {
     start.ancestors().find(|dir| dir.join(".git").exists())
 }
 
-/// Compile glob patterns, with good error messages.
+/// Compile glob patterns, with good error messages. As in RuboCop's, `*`,
+/// `?` and `[...]` do not match a `/`.
 pub fn compile_globs<S: AsRef<str>>(patterns: &[S], context: &str) -> Result<Vec<GlobMatcher>> {
     patterns
         .iter()
         .map(|pattern| {
-            Glob::new(pattern.as_ref())
+            GlobBuilder::new(pattern.as_ref())
+                .literal_separator(true)
+                .build()
                 .with_context(|| {
                     format!("invalid glob pattern `{}` in `{context}`", pattern.as_ref())
                 })
@@ -613,16 +763,20 @@ pub fn compile_globs<S: AsRef<str>>(patterns: &[S], context: &str) -> Result<Vec
         .collect()
 }
 
-/// Compile the builtin exclude patterns.
-pub fn builtin_excludes() -> Result<Vec<GlobMatcher>> {
-    compile_globs(BUILTIN_EXCLUDES, "builtin excludes")
+/// RuboCop's default `AllCops: Exclude`, made absolute against `cwd` as
+/// RuboCop makes it.
+pub fn builtin_excludes(cwd: &Path) -> Patterns {
+    let mut patterns = Patterns::default();
+    for pattern in BUILTIN_EXCLUDES {
+        let path = rubocop::file_join(&cwd.to_string_lossy(), pattern);
+        patterns.push(patterns::Pattern::Path(path_match::expand_path(&path, cwd)));
+    }
+    patterns
 }
 
 /// Whether any matcher matches the given (relative) path string.
 pub fn matches_any(matchers: &[GlobMatcher], path: &Path) -> bool {
-    let path = path.to_string_lossy();
-    let path = path.trim_start_matches("./");
-    matchers.iter().any(|m| m.is_match(path))
+    matchers.iter().any(|m| patterns::glob_matches(m, path))
 }
 
 #[cfg(test)]
@@ -640,10 +794,10 @@ mod tests {
             resolve("[cops.\"Style/StringLiterals\"]\ninclude = [\"app/**/*\"]\n").unwrap();
         let includes = config.cop_settings["Style/StringLiterals"]
             .includes
-            .as_deref()
+            .as_ref()
             .unwrap();
-        assert!(matches_any(includes, Path::new("app/models/a.rb")));
-        assert!(!matches_any(includes, Path::new("spec/a_spec.rb")));
+        assert!(includes.matches("app/models/a.rb"));
+        assert!(!includes.matches("spec/a_spec.rb"));
         assert!(
             config.cop_settings["Style/StringLiterals"]
                 .excludes

@@ -4,7 +4,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COP: &str = "Style/ColonMethodCall";
@@ -12,7 +12,7 @@ const BEFORE: &str = "object::method_name(arg)\n";
 const AFTER: &str = "object.method_name(arg)\n";
 
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -127,7 +127,7 @@ fn config_relative_exclusions_and_stdin_do_not_write() {
                 0,
             );
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -201,7 +201,7 @@ fn upstream_incompatible_redundant_self_pair_when_registered() {
     assert!(report.contains(COP));
     assert!(report.contains("Style/RedundantSelf"));
     for _ in 0..3 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "lib/a.rb"])
             .output()
@@ -244,7 +244,7 @@ fn mixed_style_layout_fixes_compose_without_disabling_requested_rules() {
     // not silently disable this cop or a selected peer; single-pass overlaps
     // defer deterministically, with a finite explicit bound for this fixture.
     for _ in 0..4 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "lib/a.rb"])
             .output()

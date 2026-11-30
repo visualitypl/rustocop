@@ -1,5 +1,5 @@
 //! end-to-end source opt-ins and fixed CLI precedence.
-use std::{fs, process::Command};
+use std::fs;
 
 fn debugger_lines(source: &str, flags: &[&str]) -> Vec<u32> {
     let dir = tempfile::tempdir().unwrap();
@@ -10,7 +10,7 @@ fn debugger_lines(source: &str, flags: &[&str]) -> Vec<u32> {
     )
     .unwrap();
     fs::write(dir.path().join("x.rb"), source).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir.path())
         .args(flags)
         .arg("x.rb")
@@ -42,7 +42,7 @@ fn safe_fixes_compose_with_signed_and_restored_scopes() {
             );
             let path = dir.path().join("x.rb");
             fs::write(&path, &source).unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args([
                     "--only",
@@ -72,7 +72,7 @@ fn safe_fixes_compose_with_signed_and_restored_scopes() {
             .unwrap();
             let path = dir.path().join("x.rb");
             fs::write(&path, &source).unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--except", "Lint/Void", "--fix", "x.rb"])
                 .output()
@@ -107,7 +107,7 @@ fn explicit_ban_remains_immune_to_all_new_suppression_forms() {
                 "# {prefix}:{mode}\n# {prefix}:enable-next Lint/Debugger\nbinding.pry\n# {prefix}:pop\n"
             );
             fs::write(dir.path().join("x.rb"), &source).unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", ban, "x.rb"])
                 .output()
@@ -148,7 +148,7 @@ fn source_only_ban_activation_preserves_scope_and_self_disable_immunity() {
                     "# {prefix}:disable Lint/Debugger\nbinding.pry\n# {prefix}:{mode}\n{body}# {prefix}:disable Style/StringLiterals\n"
                 );
                 fs::write(dir.path().join("x.rb"), &source).unwrap();
-                let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+                let out = crate::support::cli::command()
                     .current_dir(dir.path())
                     .arg("x.rb")
                     .output()
@@ -185,7 +185,7 @@ fn source_opt_ins_still_respect_file_and_stdin_path_exclusions() {
             let source = format!("# {prefix}:{mode}\nbinding.pry\n");
             fs::write(dir.path().join("lib/x.rb"), &source).unwrap();
             for stdin in [false, true] {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+                let mut command = crate::support::cli::command();
                 command
                     .current_dir(dir.path().join("lib"))
                     .stdout(Stdio::piped())

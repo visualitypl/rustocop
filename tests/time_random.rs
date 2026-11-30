@@ -8,7 +8,7 @@ use std::{
 const TIME: &str = "Style/TimeNow";
 const RANDOM: &str = "Style/RandomWithOffset";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 2]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

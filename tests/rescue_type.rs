@@ -342,7 +342,7 @@ fn unchanged(root: &Path, bytes: &[u8], args: &[&str], status: Option<i32>) -> O
     out
 }
 fn stdin(root: &Path, path: &str, source: &[u8]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(["--only", COP, "--stdin", path])
         .stdin(Stdio::piped())

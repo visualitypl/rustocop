@@ -52,7 +52,7 @@ pub(super) fn detect(start: &Path) -> Option<Detected> {
     None
 }
 
-fn supported(text: &str) -> Option<RubyVersion> {
+pub(crate) fn supported(text: &str) -> Option<RubyVersion> {
     let text = text.trim();
     let mut parts = text.strip_prefix("ruby-").unwrap_or(text).split('.');
     let major: u8 = parts.next()?.parse().ok()?;

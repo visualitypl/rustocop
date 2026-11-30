@@ -45,7 +45,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], code: Option<i32>) -> std
     let path = dir.join("a.rb");
     fs::write(&path, source).unwrap();
     let time = fs::metadata(&path).unwrap().modified().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -297,7 +297,7 @@ fn stdin_reports_exact_positions_and_honors_exclusions() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

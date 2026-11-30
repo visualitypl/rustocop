@@ -18,7 +18,7 @@ const CASES: [(&str, &str, &str); 3] = [
     (REDUNDANT, "foo.sum(0)\n", "foo.sum(0)\n"),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -51,7 +51,7 @@ fn defaults_selectors_config_and_detection_only_never_write() {
                 crate::support::cli::with_test_config(config),
             )
             .unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .arg("x.rb")
                 .output()
@@ -89,7 +89,7 @@ fn stdin_is_diagnostic_only_and_fix_never_writes_its_filename_hint() {
     for (cop, before, _) in CASES {
         fs::write(&path, before).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "x.rb"])
             .stdin(Stdio::piped())
@@ -297,7 +297,7 @@ fn current_style_layout_and_available_incompatible_peer_stabilize_without_cycles
                 seen.insert(bytes.clone()),
                 "cycle after {pass} passes: {only}"
             );
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", &only, "--fix", "x.rb"])
                 .output()

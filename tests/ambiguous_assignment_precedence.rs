@@ -253,7 +253,7 @@ fn stdin_path_is_display_and_exclusion_provenance_never_a_write_target() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", PREC, "--stdin", "lib/a.rb"])
             .stdin(std::process::Stdio::piped())

@@ -321,7 +321,7 @@ fn stdin_paths_exclusions_encoded_buffers_and_early_fix_rejection_never_write() 
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", "Metrics", "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

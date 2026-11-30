@@ -1,10 +1,5 @@
 //! SoleNestedConditional's default-on CLI and safe correction contract.
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Stdio};
 
 const COP: &str = "Style/SoleNestedConditional";
 const BAD: &str = "if first\n  if second\n    work\n  end\nend\n";
@@ -24,7 +19,7 @@ fn project() -> tempfile::TempDir {
 }
 
 fn run(root: &Path, args: &[&str], status: Option<i32>, count: usize) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -225,7 +220,7 @@ fn stdin_honors_excludes_and_directives_and_reports_exact_positions() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -257,7 +252,7 @@ fn stdin_honors_excludes_and_directives_and_reports_exact_positions() {
 fn fix(root: &Path, before: &str, after: &str, selected: &str) {
     let path = root.join("lib/a.rb");
     fs::write(&path, before).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(root)
         .args(["--only", selected, "--fix", "--fix-passes", "1", "lib/a.rb"])
         .output()

@@ -4,7 +4,7 @@
 use crate::support::cli::project;
 use crate::support::stdin;
 use rustocop::{config::ResolvedConfig, cops::Registry, offense::Severity, pipeline};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 /// The landed family members (registry order) and whether they are on by
 /// default and correct safely.
@@ -58,7 +58,7 @@ fn project_after(row: &serde_json::Value) -> Option<Vec<u8>> {
 
 fn cli(root: &Path, args: &[&str], input: Option<&[u8]>) -> std::process::Output {
     use std::process::Stdio;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(Stdio::piped())

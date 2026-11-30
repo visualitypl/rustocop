@@ -12,7 +12,7 @@ const BEFORE: &str = "object.test 1\n";
 const AFTER: &str = "object.test(1)\n";
 
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -124,7 +124,7 @@ fn directives_exclusions_and_stdin_preserve_bytes_and_mtime() {
         crate::support::cli::TEST_CONFIG,
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "lib/a.rb"])
         .stdin(Stdio::piped())
@@ -308,7 +308,7 @@ fn incompatible_peers_defer_atomically_without_silently_disabling_either_cop() {
         assert!(report.contains(COP));
         assert!(report.contains(peer));
         for _ in 0..4 {
-            let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let output = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", &only, "--fix", "lib/a.rb"])
                 .output()
@@ -347,7 +347,7 @@ fn mixed_style_layout_is_deterministic_and_stabilizes_within_a_finite_bound() {
     for _ in 0..2 {
         fs::write(&path, source).unwrap();
         for pass in 0..4 {
-            let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let output = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", only, "--fix", "lib/a.rb"])
                 .output()

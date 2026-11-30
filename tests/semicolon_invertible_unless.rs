@@ -1,13 +1,13 @@
 //! CLI contracts and controlled Ruby semantic observations.
 use crate::support::cli::project;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const SEMI: &str = "Style/IfWithSemicolon";
 const INVERSE: &str = "Style/InvertibleUnlessCondition";
 const BAD: &str = "if ready; work else other end\n";
 const GOOD: &str = "ready ? work : other\n";
 const INV_BAD: &str = "work unless odd?\n";
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()

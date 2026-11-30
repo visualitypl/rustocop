@@ -1,16 +1,11 @@
 //! CLI controls, pinned corrections and controlled Ruby witnesses.
 //! RuboCop fixtures: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
 use crate::support::cli::project;
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Stdio};
 const COP: &str = "Style/ParallelAssignment";
 const BEFORE: &str = "a,b=1,2\n";
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -71,7 +66,7 @@ fn defaults_selectors_and_config_never_implicitly_write() {
 #[test]
 fn stdin_has_exact_positions_and_never_writes() {
     let d = project();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())

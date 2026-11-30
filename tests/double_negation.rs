@@ -8,7 +8,7 @@ use std::{
 };
 const COP: &str = "Style/DoubleNegation";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -160,7 +160,7 @@ fn stdin_display_path_is_not_a_write_target() {
     use std::process::Stdio;
     let d = project();
     fs::write(d.path().join("a.rb"), "original bytes").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", COP, "--stdin", "a.rb"])
         .stdin(Stdio::piped())

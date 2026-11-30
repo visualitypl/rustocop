@@ -8,7 +8,7 @@ use std::{
 };
 const COP: &str = "Style/TrailingUnderscoreVariable";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -132,7 +132,7 @@ fn config_relative_excludes_and_stdin_are_read_only() {
         if status == 0 {
             cli(d.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
         }
-        let mut p = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut p = crate::support::cli::command()
             .current_dir(d.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

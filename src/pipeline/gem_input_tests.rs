@@ -301,7 +301,9 @@ fn global_findings_obey_config_cli_and_fixed_path_gates() {
             vec![],
             0,
         ),
-        ("exclude = [\"nested/**\"]", vec!["Bundler"], vec![], 0),
+        // The global `exclude` picks the files of a run, as RuboCop's
+        // `AllCops: Exclude`; a file linted anyway is checked.
+        ("exclude = [\"nested/**\"]", vec!["Bundler"], vec![], 1),
     ] {
         let raw: RawConfig = toml::from_str(toml).unwrap();
         let config = ResolvedConfig::resolve(raw, None, &registry).unwrap();

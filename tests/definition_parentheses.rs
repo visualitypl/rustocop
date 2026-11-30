@@ -17,7 +17,7 @@ const CASES: [(&str, &str, &str); 2] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -144,7 +144,7 @@ fn stdin_is_report_only_and_fix_is_rejected() {
     for (cop, before, _) in CASES {
         fs::write(&path, before).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())
@@ -334,7 +334,7 @@ fn style_layout_and_forwarding_peer_stabilize_within_four_explicit_passes() {
         "{ONLY},Style/ColonMethodDefinition,Style/DefWithParentheses,Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Layout"
     );
     for _ in 0..4 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &only, "--fix", "--fix-passes", "1", "lib/a.rb"])
             .output()

@@ -14,7 +14,7 @@ const SOURCE: &str = "module Services\n  class UserCreator; VALUE = 1; end\nend\
 /// `expect_early_error` only for runs whose asserted exit is the early
 /// `--stdin --fix` rejection, which may exit before reading stdin.
 fn stdin(root: &Path, source: &[u8], args: &[&str], expect_early_error: bool) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(Stdio::piped())

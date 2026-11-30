@@ -10,7 +10,7 @@ const BRACES: &str = "Style/RedundantDoubleSplatHashBraces";
 const KEYS: &str = "Style/StringHashKeys";
 const SELECT: &str = "Style/RedundantDoubleSplatHashBraces,Style/StringHashKeys";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -30,7 +30,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], code: i32) -> Output {
 }
 fn fix(dir: &Path, source: &[u8], selector: Option<&str>) -> Vec<u8> {
     fs::write(dir.join("a.rb"), source).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+    let mut c = crate::support::cli::command();
     c.current_dir(dir).args(["--fix", "a.rb"]);
     if let Some(selector) = selector {
         c.args(["--only", selector]);
@@ -195,7 +195,7 @@ fn stdin_lints_but_rejected_fix_never_writes_either_cop() {
     let time = fs::metadata(&p).unwrap().modified().unwrap();
     for (cop, source) in [(BRACES, "f(**{a: 1})\n"), (KEYS, "{'a'=>1}\n")] {
         for fixing in [false, true] {
-            let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut c = crate::support::cli::command();
             c.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);
             if fixing {

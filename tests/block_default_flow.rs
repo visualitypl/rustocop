@@ -185,7 +185,7 @@ fn flow_defaults_fatal_gate_prevents_every_ordinary_callback() {
 }
 
 fn cli(root: &Path, args: &[&str], input: Option<&[u8]>, code: i32) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(if input.is_some() {
@@ -312,7 +312,7 @@ fn flow_defaults_selectors_strict_config_directives_stdin_and_observers() {
                     )),
                 )
                 .unwrap();
-                let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+                let output = crate::support::cli::command()
                     .current_dir(dir.path())
                     .args(["--fix", "input.rb"])
                     .output()

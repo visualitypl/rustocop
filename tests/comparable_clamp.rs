@@ -9,7 +9,7 @@ use std::{
 const COP: &str = "Style/ComparableClamp";
 const SOURCE: &str = "if 2 < 1; 1; elsif 3 < 2; 3; else; 2; end\n";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -148,7 +148,7 @@ fn stdin_is_read_only() {
     let d = project();
     for fix in [false, true] {
         fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut c = crate::support::cli::command();
         c.current_dir(d.path())
             .args(["--only", COP, "--stdin", "a.rb"]);
         if fix {
@@ -364,7 +364,7 @@ fn style_layout_and_independent_safe_siblings_stabilize() {
                 args.extend(["--only", selector.as_str()]);
             }
             args.extend(["--fix", "a.rb"]);
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

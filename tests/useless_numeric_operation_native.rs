@@ -71,7 +71,7 @@ fn authored_inactive_identities_preserve_values_binding_warnings_trace_vm_and_he
         let a = format!("if false\n  alpha {op} {n}\nend\n");
         let b = "if false\n  alpha\nend\n";
         fs::write(d.path().join("safety.rb"), &a).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(d.path())
             .args([
                 "--only",

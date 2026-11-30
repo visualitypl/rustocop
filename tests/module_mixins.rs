@@ -19,7 +19,7 @@ const CASES: [(&str, &str); 3] = [
 ];
 const SAFE: &str = "module Bar; end\nmodule Qux; end\nclass Foo\n  include Bar, Qux\nend\n";
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -96,7 +96,7 @@ fn canonical_fixes_compose_with_semicolon_and_layout_without_oscillation() {
 fn stdin_is_no_write_and_accepts_all_assigned_selectors() {
     let dir = project_with_lib();
     for (cop, source) in CASES {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

@@ -24,6 +24,7 @@ rustocop -A app lib                # apply unsafe corrections too
 rustocop -a --fix-passes 1 app     # apply a single correction pass
 cat file.rb | rustocop --stdin file.rb
 rustocop --show-ruby-version       # the Ruby version of the run and its source
+rustocop -c config/rubocop.yml     # use this config instead of the one found
 rustocop --write-baseline          # silence today's offenses in rustocop.toml
 rustocop --import-rubocop-config   # write a rustocop.toml from .rubocop.yml
 ```
@@ -38,14 +39,15 @@ rustocop --import-rubocop-config   # write a rustocop.toml from .rubocop.yml
 Directories are searched for the files of RuboCop's default `AllCops: Include`:
 `.rb`, `.rake`, `.ru`, `.gemspec`, `.jbuilder` and the other Ruby extensions,
 `Gemfile`, `Rakefile` and the other Ruby file names, plus `Gemfile.lock` and
-`gems.locked`. The search honours `.gitignore` and, as RuboCop's does, skips
-hidden directories and hidden files other than `.irbrc`, `.pryrc` and
-`.simplecov`. Other files, such as `bin/` scripts, are linted when named
-explicitly: `rustocop lib bin/setup`. RuboCop's default excludes,
-`node_modules/**`, `tmp/**`, `vendor/**` and `.git/**`, apply too. Unlike in
-RuboCop, they and the config's `exclude` also skip a file named on the command
-line or given to `--stdin`, a config's `exclude` adds to them instead of
-replacing them, and `.gitignore` is honoured.
+`gems.locked`, or of the config's `AllCops: Include`. As RuboCop's does, the
+search skips hidden directories and hidden files other than `.irbrc`, `.pryrc`
+and `.simplecov`, and the config's excludes: by default RuboCop's,
+`node_modules/**/*`, `tmp/**/*`, `vendor/**/*` and `.git/**/*`, relative to
+the current directory. `.gitignore` plays no part, as in RuboCop. Other files,
+such as `bin/` scripts, are linted when named explicitly: `rustocop lib
+bin/setup`. A file named on the command line or given to `--stdin` is linted
+even when the config excludes it, unless `--force-exclusion` is given, as in
+RuboCop; a cop's own excludes always apply.
 
 ## Exit codes and severities
 
@@ -94,9 +96,9 @@ annotation:
 ## Editors
 
 With `--format json`, an editor plugin written for RuboCop can run rustocop
-when you name it as the executable. rustocop accepts the `--force-exclusion`
-and `--server` options that those plugins pass, and ignores them: the
-excludes of the config always apply, and there is no server.
+when you name it as the executable. It takes the `--force-exclusion` option
+that those plugins pass, so a file that the config excludes gets no offenses,
+and accepts `--server`, which changes nothing: there is no server.
 
 ```lua
 -- Neovim, nvim-lint

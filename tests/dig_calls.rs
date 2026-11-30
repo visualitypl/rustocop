@@ -14,7 +14,7 @@ const CASES: [(&str, &str); 2] = [
     (CHAIN, "data.dig(:a).dig(:b)\n"),
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

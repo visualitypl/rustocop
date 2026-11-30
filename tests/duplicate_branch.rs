@@ -268,7 +268,7 @@ fn supplied_paths_empty_fixed_path_policy_stdin_provenance_and_rejected_stdin_fi
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "virtual/main.rb"])
             .stdin(Stdio::piped())
@@ -306,7 +306,7 @@ fn source_file_value_uses_supplied_file_and_stdin_paths_not_display_or_realpath(
         for matches in [true, false] {
             let value = if matches { path } else { "different.rb" };
             let source = format!("if x\n  [__FILE__]\nelse\n  [{value:?}]\nend\n");
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", COP, "--stdin", path])
                 .stdin(Stdio::piped())

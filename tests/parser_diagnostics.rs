@@ -12,14 +12,14 @@ use std::{
     fs,
     io::{Read, Write},
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 const WARNINGS: &str = "Lint/AmbiguousOperator,Lint/AmbiguousRegexpLiteral";
 
 fn cli(root: &Path, args: &[&str], input: Option<&[u8]>, code: i32) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(if input.is_some() {
@@ -369,7 +369,7 @@ fn syntax_admission_keeps_minimal_strict_configuration() {
             crate::support::cli::with_test_config(format!("[cops.\"Lint/Syntax\"]\n{setting}\n")),
         )
         .unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", "Lint/Syntax", "--fix", "lib/a.rb"])
             .output()
@@ -539,7 +539,7 @@ fn rejected_input_preserves_readonly_symlink_target_and_other_files_can_fix() {
         b"raise\n"
     );
     // The shared stdin+fix rejection happens before parsing or source reading.
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--stdin", "virtual.rb", "--fix"])
         .output()

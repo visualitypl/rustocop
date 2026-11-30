@@ -10,7 +10,7 @@ const COP: &str = "Style/IfInsideElse";
 const BAD: &str = "if a\n  first\nelse\n  if b\n    second\n  end\nend\n";
 const GOOD: &str = "if a\n  first\nelsif b\n  second\nend\n";
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -171,7 +171,7 @@ fn stdin_reports_exact_keyword_positions_without_writing() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())

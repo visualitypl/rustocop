@@ -1,10 +1,7 @@
 //! End-to-end tests of `--format offenses`, `--format json` and
 //! `--write-baseline`.
 
-use std::{
-    path::Path,
-    process::{Command, Output},
-};
+use std::{path::Path, process::Output};
 
 /// A scratch project holding `files`, with a `.git` entry so that config
 /// discovery stops there.
@@ -24,7 +21,7 @@ pub(super) fn rustocop(dir: &Path, args: &[&str]) -> (i32, String, String) {
         status,
         stdout,
         stderr,
-    } = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    } = crate::support::cli::command()
         .args(args)
         .current_dir(dir)
         .output()

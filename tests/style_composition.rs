@@ -42,7 +42,7 @@ fn closed_regexp_match_predicates_still_correct_and_preserve_runtime() {
         let path = d.path().join("x.rb");
         fs::write(&path, before).unwrap();
         let observations: Vec<_> = rubies.iter().map(|r| observe(r, &path)).collect();
-        let fixed = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let fixed = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--fix", "x.rb"])
             .output()

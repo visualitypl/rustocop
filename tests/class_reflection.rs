@@ -12,7 +12,7 @@ const MISSING: &str = "Style/MissingRespondToMissing";
 const ALL: &str = "Style/ClassCheck,Style/ClassEqualityComparison,Style/MissingRespondToMissing";
 const NAMES: [&str; 3] = [CHECK, EQUALITY, MISSING];
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 3]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -258,7 +258,7 @@ fn stdin_is_lint_only_and_uses_the_display_path_for_excludes() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", ALL, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())
@@ -531,7 +531,7 @@ fn curated_style_layout_composition_converges_without_runtime_changes() {
     let mut stable = false;
     for _ in 0..4 {
         let old = fs::read(&path).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "lib/a.rb"])
             .output()

@@ -313,16 +313,10 @@ mod tests {
         let config = ResolvedConfig::resolve(raw, None, &Registry::new()).unwrap();
         let excludes = &config.cop_settings["Lint/Debugger"].excludes;
         for name in names {
-            assert!(
-                crate::config::matches_any(excludes, Path::new(name)),
-                "{name}"
-            );
+            assert!(excludes.matches(name), "{name}");
         }
         for other in ["lib/a1.rb", "lib/x.rb", "lib/xab.rb", "lib/quote.rb"] {
-            assert!(
-                !crate::config::matches_any(excludes, Path::new(other)),
-                "{other}"
-            );
+            assert!(!excludes.matches(other), "{other}");
         }
     }
 

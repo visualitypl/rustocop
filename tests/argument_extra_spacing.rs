@@ -209,7 +209,7 @@ fn directives_stdin_and_parse_errors() {
     }
     // stdin reports at the supplied path and never writes.
     for &(cop, before, _, findings) in WITNESSES {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "virtual.rb"])
             .stdin(Stdio::piped())

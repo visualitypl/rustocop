@@ -138,7 +138,7 @@ fn supplied_paths_stdin_provenance_and_stdin_fix_rejection() {
         let out = run(dir.path(), &["--only", COP, path]);
         let n = usize::from(!path.starts_with("vendor/") && path != "tmp/schema.rb");
         assert_eq!(count(&out), n, "{path}\n{out:?}");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", path])
             .stdin(Stdio::piped())

@@ -247,7 +247,7 @@ fn stdin_virtual_paths_have_no_fixed_path_gate_and_never_write() {
         "vendor/virtual.rb",
         "tmp/schema.rb",
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", path])
             .stdin(Stdio::piped())
@@ -284,7 +284,7 @@ fn stdin_virtual_paths_have_no_fixed_path_gate_and_never_write() {
             }),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

@@ -217,7 +217,7 @@ fn review_identities_compose_with_cli_config_directives_stdin_and_atomic_peer() 
             crate::support::cli::TEST_CONFIG,
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "virtual/review.rb"])
             .stdin(Stdio::piped())
@@ -353,7 +353,7 @@ fn projected_identity_composes_with_real_cli_gates_stdin_and_atomic_old_peer() {
         crate::support::cli::TEST_CONFIG,
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--stdin", "virtual/projected.rb"])
         .stdin(Stdio::piped())
@@ -668,7 +668,7 @@ fn supplied_paths_stdin_no_filesystem_resolution_and_no_stdin_fix() {
             crate::support::cli::with_test_config(config),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COP, "--stdin", "virtual/main.rb"])
             .stdin(Stdio::piped())

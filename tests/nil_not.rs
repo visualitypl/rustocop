@@ -2,10 +2,10 @@
 //! specs (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).
 use crate::support::cli::project;
 use serde::Deserialize;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const COPS: [&str; 3] = ["Style/NilComparison", "Style/NonNilCheck", "Style/Not"];
 fn cli(dir: &Path, args: &[&str], code: i32) -> std::process::Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -110,7 +110,7 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
             )
             .unwrap();
             fs::write(d.path().join("a.rb"), source).unwrap();
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .arg("a.rb")
                 .output()
@@ -192,7 +192,7 @@ fn stdin_reports_and_rejects_fix_without_writes() {
         .zip(["x == nil\n", "x != nil\n", "not x\n"])
     {
         for fix in [false, true] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut cmd = crate::support::cli::command();
             cmd.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(std::process::Stdio::piped())
@@ -241,7 +241,7 @@ fn curated_style_layout_composition_stabilizes_without_cycles() {
             if let Some(only) = only {
                 args.extend(["--only", only]);
             }
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

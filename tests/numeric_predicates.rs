@@ -13,7 +13,7 @@ const CASES: [(&str, &str); 3] = [
     ("Style/ExponentialNotation", "10e6\n"),
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -218,7 +218,7 @@ fn stdin_does_not_write_even_when_fix_is_rejected() {
     for (cop, s) in CASES {
         for fix in [false, true] {
             fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-            let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut c = crate::support::cli::command();
             c.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);
             if fix {

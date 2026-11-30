@@ -5,7 +5,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COPS: [&str; 2] = ["Lint/DataDefineOverride", "Lint/SharedMutableDefault"];
@@ -318,7 +318,7 @@ fn stdin_path_is_provenance_and_fix_is_rejected() {
                 crate::support::cli::with_test_config(config),
             )
             .unwrap();
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--only", cop, "--stdin", "lib/a.rb"])
                 .stdin(Stdio::piped())

@@ -12,7 +12,7 @@ const METHODS: &str = "Style/StringMethods";
 const STRIP: &str = "Style/Strip";
 const ALL: &str = "Style/StringChars,Style/StringMethods,Style/Strip";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -59,7 +59,7 @@ fn real_defaults_opt_in_exact_diagnostics_and_no_write_without_fix() {
     assert!(text.contains("a.rb:1:5: C: Prefer `to_sym` over `intern`. (Style/StringMethods)"));
     assert!(text.contains("a.rb:2:7: C: Use `strip` instead of `lstrip.rstrip`. (Style/Strip)"));
     assert!(text.contains("a.rb:3:8: C: Use `chars` instead of `split('')`. (Style/StringChars)"));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(d.path())
         .args(["--only", ALL, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -211,7 +211,7 @@ fn actual_default_and_selected_peer_composition_stabilizes_within_six_passes() {
             if let Some(sel) = selected {
                 args.extend(["--only", sel]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

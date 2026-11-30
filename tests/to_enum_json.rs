@@ -89,7 +89,7 @@ fn stdin_provenance_no_fix_and_mandatory_parser_rejection() {
     let d = project();
     for cop in ["Lint/ToEnumArguments", "Lint/ToJSON"] {
         for path in ["lib/given.rb", "given.jb", "vendor/explicit.rb"] {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(["--only", cop, "--stdin", path])
                 .stdin(Stdio::piped())

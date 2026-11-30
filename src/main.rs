@@ -11,7 +11,7 @@ use rustocop::{baseline, config, cops::Registry, import, output, pipeline};
     name = "rustocop",
     version,
     about = "A fast Ruby linter and autocorrector, compatible with RuboCop",
-    after_help = "No config file is required; add rustocop.toml to customize.",
+    after_help = "rustocop reads the .rubocop.yml that RuboCop would read, or a rustocop.toml when there is one.",
     group = clap::ArgGroup::new("fixing").multiple(true)
 )]
 struct Cli {
@@ -26,6 +26,10 @@ struct Cli {
     /// Skip the given cops or departments (comma-separated).
     #[arg(long, value_delimiter = ',')]
     except: Vec<String>,
+
+    /// The config file to use, a .rubocop.yml or a rustocop.toml, instead of the one found.
+    #[arg(short = 'c', long, value_name = "FILE")]
+    config: Option<PathBuf>,
 
     /// Output format.
     #[arg(long, value_enum, default_value_t = output::Format::Text)]
@@ -53,8 +57,8 @@ struct Cli {
     #[arg(long, value_name = "PATH")]
     stdin: Option<PathBuf>,
 
-    /// Ignored: the excludes of the config always apply. Editor plugins pass it to RuboCop.
-    #[arg(long)]
+    /// Skip the files named and --stdin when the config excludes them, as a folder's files are.
+    #[arg(long, overrides_with = "force_exclusion")]
     force_exclusion: bool,
 
     /// Ignored. Editor plugins pass it to RuboCop.
@@ -84,9 +88,12 @@ fn real_main() -> i32 {
 
     let run = || -> anyhow::Result<i32> {
         if cli.import_rubocop_config {
-            return import_rubocop_config(&registry);
+            return import_rubocop_config(&registry, cli.config.as_deref());
         }
-        let config = config::ResolvedConfig::load(&registry)?;
+        let config = config::ResolvedConfig::load(&registry, cli.config.as_deref())?;
+        for warning in &config.warnings {
+            eprintln!("{warning}");
+        }
         if cli.show_ruby_version {
             print(&format!("{}\n", config.ruby_version_report()));
             return Ok(pipeline::EXIT_CLEAN);
@@ -98,8 +105,12 @@ fn real_main() -> i32 {
             fix: cli.fix || cli.autocorrect_all,
             fix_unsafe: cli.autocorrect_all,
             fix_passes: cli.fix_passes,
+            force_exclusion: cli.force_exclusion,
         };
         let report = pipeline::run(&cli.paths, &options, &config, &registry)?;
+        for warning in &report.config_warnings {
+            eprintln!("{warning}");
+        }
         eprint!("{}", output::render_internal_errors(&report));
         if cli.write_baseline {
             return write_baseline(report, &cli.paths, &options, &config, &registry);
@@ -151,6 +162,13 @@ fn write_baseline(
     config: &config::ResolvedConfig,
     registry: &Registry,
 ) -> anyhow::Result<i32> {
+    if let Some(file) = &config.rubocop_file {
+        anyhow::bail!(
+            "--write-baseline writes a {}, which would take the place of {}",
+            config::CONFIG_FILE_NAME,
+            file.display()
+        );
+    }
     let path = &config.root.join(config::CONFIG_FILE_NAME);
     let existing = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),
@@ -232,8 +250,11 @@ fn replace(path: &std::path::Path, existing: &str, text: &str) -> anyhow::Result
 }
 
 /// Write a `rustocop.toml` in the current directory from its `.rubocop.yml`,
-/// and list the settings that are not carried over.
-fn import_rubocop_config(registry: &Registry) -> anyhow::Result<i32> {
+/// or the config `file`, and list the settings that are not carried over.
+fn import_rubocop_config(
+    registry: &Registry,
+    file: Option<&std::path::Path>,
+) -> anyhow::Result<i32> {
     let path = std::path::Path::new(config::CONFIG_FILE_NAME);
     if path.exists() {
         anyhow::bail!(
@@ -241,7 +262,7 @@ fn import_rubocop_config(registry: &Registry) -> anyhow::Result<i32> {
             path.display()
         );
     }
-    let source = std::path::Path::new(import::RUBOCOP_FILE_NAME);
+    let source = file.unwrap_or(std::path::Path::new(import::RUBOCOP_FILE_NAME));
     let import = import::import(source, registry)?;
     if import.toml.is_empty() {
         print(&format!(

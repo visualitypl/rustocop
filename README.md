@@ -31,9 +31,9 @@ app/order.rb:8:17: C: Favor `format` over `String#%`. (Style/FormatString)
 - **Fast.** Parses with [Prism](https://github.com/ruby/prism) and lints files
   in parallel on every core.
 - **No Ruby required.** One executable, without Ruby, Bundler or gems.
-- **Fits existing projects.** It honours `# rubocop:disable` comments, imports
-  `.rubocop.yml`, writes a baseline for legacy code, and prints RuboCop's JSON
-  for editor plugins and annotations for GitHub Actions.
+- **Fits existing projects.** It reads `.rubocop.yml` as RuboCop does,
+  honours `# rubocop:disable` comments, writes a baseline for legacy code, and
+  prints RuboCop's JSON for editor plugins and annotations for GitHub Actions.
 
 ## Installation
 
@@ -68,22 +68,25 @@ formats, editor setup and how corrections are applied.
 ## Migrating from RuboCop
 
 ```console
-$ rustocop --import-rubocop-config   # rustocop.toml from your .rubocop.yml
-$ rustocop --format offenses         # which cops report the most
+$ rustocop --format offenses         # which cops report the most, with your .rubocop.yml
 $ rustocop -a                        # apply the safe corrections
+$ rustocop --import-rubocop-config   # move the settings to a rustocop.toml
 $ rustocop --write-baseline          # silence the rest, then fix it over time
 ```
 
-On RuboCop's own source, the imported config brings 909 offenses, `-a`
-leaves 629 of them, and the baseline silences those. The
+On RuboCop's own source, its `.rubocop.yml` brings 910 offenses, `-a` leaves
+630 of them, and the baseline silences the rest. The
 [migration guide](docs/migrating-from-rubocop.md) walks through each step and
 lists where rustocop differs from RuboCop.
 
 ## Configuration
 
-rustocop needs no configuration. An optional `rustocop.toml`, found by
-searching upward from the current directory to the git root, excludes paths,
-switches cops on or off and holds the settings rustocop supports:
+rustocop needs no configuration. It reads the `.rubocop.yml` that RuboCop
+would read, with `inherit_from`, `inherit_gem` and the configs of
+subfolders, and warns about the parameters it does not support yet. An
+optional `rustocop.toml`, found by searching upward from the current
+directory to the git root, takes its place; it excludes paths, switches cops
+on or off and holds the settings rustocop supports:
 
 ```toml
 exclude = ["bin/**", "spec/fixtures/**"]
@@ -111,9 +114,9 @@ and makes the same corrections. An oracle runs RuboCop's spec examples for every
 rustocop, and the known deviations are listed in
 [`tools/oracle/baseline.txt`](tools/oracle/baseline.txt). The differences:
 
-- **Configuration** lives in `rustocop.toml`, which supports a growing subset
-  of RuboCop's parameters. `--import-rubocop-config` carries over what has a
-  counterpart.
+- **Configuration** supports a growing subset of RuboCop's parameters, from
+  `.rubocop.yml` or `rustocop.toml`; a `.rubocop.yml` that sets another one
+  gets a warning.
 - **Ruby 3.4 and 4.0** syntax. Older target versions are checked as 3.4.
 - **Each file is linted on its own**, there is no result cache or server mode,
   and extension gems such as rubocop-rails and rubocop-rspec are not supported.

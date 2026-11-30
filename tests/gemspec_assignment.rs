@@ -79,7 +79,7 @@ fn fixture_cli_lint_and_fix_match_exact_reference_and_preserve_open_file_identit
         for fix in [false, true] {
             let old = fs::metadata(&path).unwrap();
             let mut held = fs::File::open(&path).unwrap();
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command.current_dir(d.path()).args(["--only", cop]);
             if fix {
                 command.arg("--fix");
@@ -170,7 +170,7 @@ const BOTH: &str = "Gemspec/AttributeAssignment,Gemspec/DuplicatedAssignment";
 const SOURCE: &str = "Gem::Specification.new do |spec|\n  spec.metadata = {}\n  spec.metadata[:x] = 1\n  spec.metadata[:x] = 2\nend\n";
 fn cli(root: &Path, args: &[&str], input: Option<&[u8]>) -> std::process::Output {
     use std::process::Stdio;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(Stdio::piped())

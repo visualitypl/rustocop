@@ -10,7 +10,7 @@ const COP: &str = "Style/ExactRegexpMatch";
 const SOURCE: &str = "\"x\".match?(/\\Ax\\z/)\n";
 const AFTER: &str = "\"x\" == 'x'\n";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -185,7 +185,7 @@ fn canonical_fixes_preserve_runtime_and_peer_fixes_stabilize() {
         for _ in 0..5 {
             let before = fs::read(&path).unwrap();
             assert!(seen.insert(before.clone()));
-            let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut command = crate::support::cli::command();
             command.current_dir(d.path());
             if let Some(only) = &only {
                 command.args(["--only", only]);

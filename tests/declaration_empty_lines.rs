@@ -226,7 +226,7 @@ fn directives_stdin_and_parse_errors() {
         (ACCESSOR, "attr :a\nx\n", "virtual.rb:1:1: C: "),
         (MODIFIER, "x\npublic\ny\n", "virtual.rb:2:1: C: "),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "virtual.rb"])
             .stdin(Stdio::piped())

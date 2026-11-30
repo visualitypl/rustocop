@@ -1,12 +1,12 @@
 //! Shared scalar mapping through real cop dispatch, output and byte corrections.
 use crate::support::cli::project;
-use std::{fs, process::Command};
+use std::fs;
 
 const ONLY: &str =
     "Lint/Debugger,Style/MethodDefParentheses,Style/AmbiguousEndlessMethodDefinition";
 
 fn cli(dir: &std::path::Path, args: &[&str], status: i32) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

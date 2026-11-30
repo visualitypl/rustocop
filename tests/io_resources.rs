@@ -27,7 +27,7 @@ const CASES: &[(&str, &str, &str, bool)] = &[
     ),
 ];
 fn cli(cwd: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(cwd)
         .args(args)
         .output()
@@ -149,7 +149,7 @@ fn directives_excludes_and_stdin_do_not_write() {
             (before.to_string(), 1),
             (format!("# rubocop:disable {cop}\n{before}"), 0),
         ] {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path().join("lib"))
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(Stdio::piped())
@@ -284,7 +284,7 @@ fn style_layout_interactions_stabilize_in_bounded_explicit_passes() {
     .unwrap();
     let only = "Style/StderrPuts,Style/GlobalStdStream,Style/StringLiterals,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Style/HashSyntax,Layout";
     for _ in 0..4 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "lib/a.rb"])
             .output()

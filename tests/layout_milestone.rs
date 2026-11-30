@@ -22,7 +22,7 @@ fn project(source: &[u8], config: &str) -> tempfile::TempDir {
 }
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()

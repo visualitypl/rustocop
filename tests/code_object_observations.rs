@@ -15,7 +15,7 @@ fn ruby(path: &Path) -> Vec<u8> {
 }
 
 fn cli(dir: &Path, cop: &str, fix: bool, code: i32) -> String {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+    let mut command = crate::support::cli::command();
     command.current_dir(dir).args(["--only", cop]);
     if fix {
         command.arg("--fix");

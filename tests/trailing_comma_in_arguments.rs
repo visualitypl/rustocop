@@ -12,7 +12,7 @@ const BEFORE: &str = "f(1,)\n";
 const AFTER: &str = "f(1)\n";
 
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -122,7 +122,7 @@ fn config_relative_excludes_and_stdin_have_no_write_side_effects() {
                 0,
             );
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path().join("lib"))
             .args(["--only", COP, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -266,7 +266,7 @@ fn available_call_forwarding_lambda_and_layout_peers_compose() {
             if let Some(only) = only {
                 args.extend(["--only", only]);
             }
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(args)
                 .output()
@@ -308,7 +308,7 @@ fn forwarding_peer_atomic_rewrite_and_comma_deletion_do_not_partially_apply() {
         .ok();
     let only = format!("{COP},Style/ArgumentsForwarding,Style/BlockDelimiters,Layout");
     for _ in 0..4 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &only, "--fix", "lib/a.rb"])
             .output()
@@ -342,7 +342,7 @@ fn incompatible_heredoc_layout_peer_is_exercised_when_available() {
     fs::write(&path, "p(<<~TEXT,)\n  literal,\nTEXT\n").unwrap();
     let only = format!("{COP},{peer}");
     for _ in 0..4 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &only, "--fix", "lib/a.rb"])
             .output()

@@ -287,7 +287,7 @@ fn encoded_defaults_config_paths_directives_and_stdin_keep_projected_positions()
             let out = run(&dir.path().join("lib"), &["encoded.jb"]);
             assert_ne!(out.status.code(), Some(2), "{out:?}");
             assert_encoded_diagnostics(&out, &row, "lib/encoded.jb", &enabled);
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--stdin", "lib/encoded.jb"])
                 .stdin(Stdio::piped())
@@ -504,7 +504,7 @@ fn supplied_paths_exclusions_and_stdin_are_provenance_not_write_targets() {
         .unwrap();
         fs::write(dir.path().join("lib/a.rb"), b"sentinel\n").unwrap();
         let old = fs::metadata(dir.path().join("lib/a.rb")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", BOTH, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())

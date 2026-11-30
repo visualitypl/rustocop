@@ -207,7 +207,7 @@ fn source_file_literal_uses_supplied_stdin_path_not_display_or_disk_contents() {
             b"untouched",
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", COPS[0], "--stdin", path])
             .stdin(Stdio::piped())

@@ -17,7 +17,7 @@ fn project() -> tempfile::TempDir {
     dir
 }
 fn run(root: &Path, args: &[&str]) -> std::process::Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -142,7 +142,7 @@ fn config_relative_excludes_and_directives_prevent_writes() {
     }
     let invalid = "(ready) ? yes :\n";
     fs::write(dir.path().join("lib/a.rb"), invalid).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", COP, "--fix", "lib/a.rb"])
         .output()

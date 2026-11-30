@@ -5,7 +5,7 @@ use rustocop::offense::Offense;
 use std::{
     fs,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 use crate::support::stdin as stdin_support;
@@ -33,7 +33,7 @@ fn unchanged(root: &Path, source: &[u8], args: &[&str], status: i32) -> Output {
 /// `expect_early_error` only for runs whose asserted exit is the early
 /// `--stdin --fix` rejection, which may exit before reading stdin.
 fn stdin(root: &Path, source: &[u8], args: &[&str], expect_early_error: bool) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .stdin(Stdio::piped())

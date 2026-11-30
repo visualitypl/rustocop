@@ -9,7 +9,7 @@ const BRACES: &str = "Style/HashAsLastArrayItem";
 const CONVERSION: &str = "Style/HashConversion";
 const BOTH: &str = "Style/HashAsLastArrayItem,Style/HashConversion";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -31,7 +31,7 @@ fn fixed(s: &[u8], only: &str) -> Vec<u8> {
     let d = project();
     let p = d.path().join("a.rb");
     fs::write(&p, s).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+    let mut c = crate::support::cli::command();
     c.current_dir(d.path());
     if !only.is_empty() {
         c.args(["--only", only]);

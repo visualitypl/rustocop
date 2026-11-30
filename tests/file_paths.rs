@@ -7,7 +7,7 @@ use std::{
 };
 
 fn fix(dir: &Path, cop: &str, path: &str, status: i32) {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(["--only", cop, "--fix", path])
         .output()

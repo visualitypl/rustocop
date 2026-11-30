@@ -11,7 +11,7 @@ const STANDARD: &str = "Style/RescueStandardError";
 const BOTH: &str = "Style/RescueModifier,Style/RescueStandardError";
 const SOURCE: &str = "begin\n  work rescue fallback\nrescue\n  handler\nend\n";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 2]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -154,7 +154,7 @@ fn stdin_reports_both_cops_without_writes_and_rejects_fix() {
     let path = dir.path().join("a.rb");
     fs::write(&path, "untouched\n").unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let mut child = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", BOTH, "--stdin", "a.rb"])
         .stdin(Stdio::piped())
@@ -168,7 +168,7 @@ fn stdin_reports_both_cops_without_writes_and_rejects_fix() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("a.rb:2:3") && text.contains(MODIFIER));
     assert!(text.contains("a.rb:3:1") && text.contains(STANDARD));
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir.path())
         .args(["--only", BOTH, "--fix", "--stdin", "a.rb"])
         .stdin(Stdio::null())

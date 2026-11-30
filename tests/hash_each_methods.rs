@@ -9,7 +9,7 @@ use std::{
 };
 const COP: &str = "Style/HashEachMethods";
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -130,7 +130,7 @@ fn directives_clean_errors_and_stdin_hold_bytes_and_mtime() {
         let p = d.path().join("a.rb");
         fs::write(&p, "disk bytes\n").unwrap();
         let time = fs::metadata(&p).unwrap().modified().unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        let mut c = crate::support::cli::command();
         c.current_dir(d.path())
             .args(["--only", COP, "--stdin", "a.rb"]);
         if fix {

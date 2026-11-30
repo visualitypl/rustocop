@@ -4,7 +4,7 @@ use crate::support::stdin;
 use std::{
     fs,
     io::{self, ErrorKind, Write},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 struct ErrorWriter(ErrorKind);
@@ -68,7 +68,7 @@ fn fix_stdin_rejection_closes_before_write_without_touching_display_path() {
             None
         };
         for args in [["--fix", "--stdin", "x.rb"], ["--stdin", "x.rb", "--fix"]] {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(args)
                 .stdin(Stdio::piped())
@@ -116,7 +116,7 @@ fn large_source() -> Vec<u8> {
 }
 
 fn spawn_stdin_run(dir: &std::path::Path, args: &[&str]) -> std::process::Child {
-    Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .stdin(Stdio::piped())

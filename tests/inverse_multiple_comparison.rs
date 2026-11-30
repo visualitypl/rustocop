@@ -2,10 +2,10 @@
 //! specs (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).
 use crate::support::cli::project;
 use serde::Deserialize;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const COPS: [&str; 2] = ["Style/InverseMethods", "Style/MultipleComparison"];
 fn cli(dir: &Path, args: &[&str], code: i32) -> std::process::Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -34,7 +34,7 @@ fn stdin_never_writes_and_fix_is_explicitly_rejected() {
         .zip(["!foo.none?\n", "a=1; a == 1 || a == 2\n"])
     {
         for fix in [false, true] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut cmd = crate::support::cli::command();
             cmd.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"])
                 .stdin(std::process::Stdio::piped())
@@ -149,7 +149,7 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
             )
             .unwrap();
             fs::write(d.path().join("a.rb"), source).unwrap();
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .arg("a.rb")
                 .output()
@@ -238,7 +238,7 @@ fn mixed_selected_peer_and_default_corrections_stabilize_within_six_explicit_pas
             if let Some(s) = selection {
                 args.extend(["--only", s]);
             }
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

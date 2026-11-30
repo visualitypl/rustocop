@@ -12,7 +12,7 @@ const COP: &str = "Style/IfUnlessModifier";
 const BEFORE: &str = "if ready\n  work\nend\n";
 const AFTER: &str = "work if ready\n";
 fn cli(root: &Path, args: &[&str], status: i32) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -21,7 +21,7 @@ fn cli(root: &Path, args: &[&str], status: i32) {
 }
 fn correct(root: &Path, before: &[u8], after: &[u8], selectors: &str) {
     fs::write(root.join("a.rb"), before).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(root)
         .args(["--only", selectors, "--fix", "--fix-passes", "1", "a.rb"])
         .output()
@@ -105,7 +105,7 @@ fn mixed_style_layout_edits_are_atomic_deterministic_single_passes() {
     let mut previous = fs::read(d.path().join("a.rb")).unwrap();
     let mut stable = false;
     for _ in 0..6 {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let output = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", selected, "--fix", "--fix-passes", "1", "a.rb"])
             .output()
@@ -138,7 +138,7 @@ fn mixed_style_layout_edits_are_atomic_deterministic_single_passes() {
         let mut previous = first.as_bytes().to_vec();
         let mut stable = false;
         for _ in 0..6 {
-            let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let output = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(["--only", selected, "--fix", "--fix-passes", "1", "a.rb"])
                 .output()

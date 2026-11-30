@@ -29,7 +29,7 @@ const CASES: [(&str, &str, &str); 4] = [
     ),
 ];
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let out = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -190,7 +190,7 @@ fn stdin_reports_without_writing_display_path() {
     for (cop, source, _) in CASES {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", cop, "--stdin", "lib/a.rb"])
             .stdin(Stdio::piped())
@@ -627,7 +627,7 @@ fn trailing_method_body_default_style_layout_composition_preserves_runtime_and_s
     let harness = "load ARGV[0]; p [C.new.foo, C.new.bar]";
     let before = has_ruby.then(|| ruby(dir.path(), Some(harness)));
     for _ in 0..6 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--fix", "lib/a.rb"])
             .output()
@@ -657,7 +657,7 @@ fn mixed_style_layout_composition_stabilizes_within_six_explicit_passes() {
         "{ONLY},Style/SingleLineMethods,Style/EndlessMethod,Style/Semicolon,Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/SignalException,Layout"
     );
     for _ in 0..6 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", &only, "--fix", "lib/a.rb"])
             .output()

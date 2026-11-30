@@ -18,7 +18,7 @@ const SOURCES: [&str; 3] = [
     "x >= min && x <= max\n",
 ];
 fn cli(dir: &Path, args: &[&str], code: i32) -> Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(dir)
         .args(args)
         .output()
@@ -162,7 +162,7 @@ fn stdin_read_only_and_fix_rejected() {
     for (i, cop) in COPS.iter().enumerate() {
         for fix in [false, true] {
             fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+            let mut cmd = crate::support::cli::command();
             cmd.current_dir(d.path())
                 .args(["--only", cop, "--stdin", "a.rb"]);
             if fix {
@@ -295,7 +295,7 @@ fn mixed_safe_unsafe_siblings_and_peer_layout_composition_stabilize() {
                 args.extend(["--only", selector.as_str()]);
             }
             args.extend(["--fix", "a.rb"]);
-            let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let o = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(args)
                 .output()

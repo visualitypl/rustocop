@@ -145,7 +145,7 @@ fn opt_in_metadata_selectors_toml_path_and_stdin_provenance() {
         assert_eq!(count(&run(&d.path().join("lib"), &args)), want);
         let mut args = selection;
         args.extend(["--stdin", "lib/a.rb"]);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(args)
             .stdin(Stdio::piped())

@@ -3,7 +3,7 @@ use crate::support::cli::project;
 use std::{fs, path::Path, process::Command};
 
 fn fix(dir: &Path, cop: &str, status: i32) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let output = crate::support::cli::command()
         .current_dir(dir)
         .args(["--only", cop, "--fix", "a.rb"])
         .output()
@@ -232,7 +232,7 @@ fn mixed_safe_cops_and_existing_style_layout_rules_stabilize_in_four_explicit_pa
     fs::write(dir.path().join("a.rb"), source).unwrap();
     let only = "Style/FileWrite,Style/YAMLFileRead,Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Layout";
     for _ in 0..4 {
-        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let out = crate::support::cli::command()
             .current_dir(dir.path())
             .args(["--only", only, "--fix", "a.rb"])
             .output()

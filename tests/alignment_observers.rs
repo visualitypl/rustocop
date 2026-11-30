@@ -1,5 +1,5 @@
 //! Real CLI proofs for every shared alignment correction consumer.
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn unchanged(path: &Path, bytes: &[u8], old: &fs::Metadata) {
     assert_eq!(fs::read(path).unwrap(), bytes);
@@ -218,7 +218,7 @@ fn check(tails: &[&str], hold: bool) {
             }
             let old = fs::metadata(&path).unwrap();
             for fix in [false, true] {
-                let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+                let mut cmd = crate::support::cli::command();
                 cmd.current_dir(d.path());
                 if fix {
                     cmd.arg("--fix");
@@ -246,7 +246,7 @@ fn check(tails: &[&str], hold: bool) {
                 fs::metadata(&path).unwrap().permissions()
             );
             let old = fs::metadata(&path).unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            let out = crate::support::cli::command()
                 .current_dir(d.path())
                 .args(["--fix", "--only", cop, "example.rb"])
                 .output()

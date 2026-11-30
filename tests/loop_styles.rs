@@ -16,7 +16,7 @@ const CASES: [(&str, &str, &str); 3] = [
     (MOD, "while cond\n work\nend\n", "work while cond\n"),
 ];
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
-    let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+    let o = crate::support::cli::command()
         .current_dir(root)
         .args(args)
         .output()
@@ -240,7 +240,7 @@ fn stdin_clean_and_parser_error_paths_never_write() {
     let d = project();
     for (cop, before, _) in CASES {
         fs::write(d.path().join("a.rb"), b"sentinel\n").unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let mut child = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--stdin", "a.rb"])
             .stdin(Stdio::piped())
@@ -264,7 +264,7 @@ fn stdin_clean_and_parser_error_paths_never_write() {
             .unwrap()
             .modified()
             .unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        let o = crate::support::cli::command()
             .current_dir(d.path())
             .args(["--only", cop, "--fix", "a.rb"])
             .output()
