@@ -23,6 +23,7 @@ use serde::Deserialize;
 
 pub mod path_match;
 mod ruby_version;
+pub mod yaml;
 
 use crate::{
     cops::{
