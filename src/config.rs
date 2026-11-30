@@ -308,13 +308,21 @@ impl ResolvedConfig {
         // The quotes that other cops take from Style/StringLiterals: those of
         // its style, and single quotes when the cop is disabled, as in
         // RuboCop.
-        // Whether the configuration enables a cop that others follow: its own
-        // setting, else its department's, else its default.
+        // Whether the configuration enables a cop that others follow, as
+        // RuboCop's `cop_enabled?` sees it: its own setting, else its
+        // default. A department only disables: `enabled = false` turns off
+        // its cops that are on by default
+        // (`override_enabled_for_disabled_departments`), while a pending cop
+        // stays pending, which counts as enabled.
         let own = |name: &str| cop_settings.get(name).and_then(|s| s.enabled);
         let enabled = |name: &str| {
-            own(name)
-                .or_else(|| own(name.split('/').next().unwrap_or(name)))
-                .unwrap_or_else(|| crate::cops::policy::default_enabled(name))
+            own(name).unwrap_or_else(|| {
+                if own(name.split('/').next().unwrap_or(name)) == Some(false) {
+                    crate::cops::policy::pending(name)
+                } else {
+                    crate::cops::policy::default_enabled(name)
+                }
+            })
         };
         let style = |cop: &str| settings.get(cop)?.choice("enforced_style");
         let single_quotes = !enabled("Style/StringLiterals")
@@ -674,6 +682,98 @@ mod tests {
         assert_eq!(operators(table), 0);
         assert_eq!(operators(&format!("{table}enabled = false\n")), 0);
         assert_eq!(operators(""), 1);
+    }
+
+    #[test]
+    fn a_department_only_disables_the_cops_that_others_follow() {
+        let registry = Registry::new();
+        // The cop's offenses on `source` under `toml`, and how many of them
+        // carry a correction.
+        let found = |toml: &str, cop: &str, source: &str| {
+            let config =
+                ResolvedConfig::resolve(toml::from_str(toml).unwrap(), None, &registry).unwrap();
+            let active = crate::cops::select_active(&registry, &config, &[cop.into()], &[]);
+            let offenses = crate::pipeline::lint_str_with_corrections(&active, source);
+            let corrected = offenses.iter().filter(|o| o.correction.is_some()).count();
+            (offenses.len(), corrected)
+        };
+        // `[cops.Lint] enabled = true` leaves the opt-in ConstantResolution
+        // off, so RedundantConstantBase still reports.
+        let base = |toml: &str| found(toml, "Style/RedundantConstantBase", "x = ::Foo\n").0;
+        assert_eq!(base(""), 1);
+        assert_eq!(base("[cops.Lint]\nenabled = true\n"), 1);
+        assert_eq!(
+            base("[cops.\"Lint/ConstantResolution\"]\nenabled = true\n"),
+            0
+        );
+        // `[cops.Style] enabled = true` leaves the opt-in MissingElse off, so
+        // EmptyElse still removes an empty `else`.
+        let empty_else = |toml: &str| found(toml, "Style/EmptyElse", "if a\n  b\nelse\nend\n");
+        assert_eq!(empty_else(""), (1, 1));
+        assert_eq!(empty_else("[cops.Style]\nenabled = true\n"), (1, 1));
+        assert_eq!(
+            empty_else("[cops.\"Style/MissingElse\"]\nenabled = true\n"),
+            (1, 0)
+        );
+        // `[cops.Naming] enabled = false` leaves a pending cop pending, which
+        // counts as enabled: Naming/BlockForwarding's `explicit` still holds.
+        let block = |toml: &str| {
+            found(
+                toml,
+                "Style/ArgumentsForwarding",
+                "def foo(&block)\n  bar(&block)\nend\n",
+            )
+            .0
+        };
+        let explicit = "[cops.\"Naming/BlockForwarding\"]\nenforced_style = \"explicit\"\n";
+        assert_eq!(block(explicit), 0);
+        assert_eq!(
+            block(&format!("[cops.Naming]\nenabled = false\n{explicit}")),
+            0
+        );
+        assert_eq!(block(&format!("{explicit}enabled = false\n")), 2);
+    }
+
+    #[test]
+    fn style_cops_read_the_cops_they_follow_through_their_departments() {
+        let registry = Registry::new();
+        let count = |toml: &str, cop: &str, source: &str| {
+            let config =
+                ResolvedConfig::resolve(toml::from_str(toml).unwrap(), None, &registry).unwrap();
+            let active = crate::cops::select_active(&registry, &config, &[cop.into()], &[]);
+            crate::pipeline::lint_str_with(&active, source).len()
+        };
+        let off = |department: &str| format!("[cops.{department}]\nenabled = false\n");
+        // SafeNavigation: `cop_enabled?('Lint/SafeNavigationChain')`.
+        let chain = |toml: &str| count(toml, "Style/SafeNavigation", "x && x.foo.bar\n");
+        assert_eq!(chain(""), 1);
+        assert_eq!(
+            chain("[cops.\"Lint/SafeNavigationChain\"]\nenabled = false\n"),
+            0
+        );
+        assert_eq!(chain(&off("Lint")), 0);
+        // EmptyMethod: `for_enabled_cop('Style/SingleLineMethods')`.
+        let empty = "[cops.\"Style/SingleLineMethods\"]\nallow_if_method_is_empty = false\n";
+        let method = |toml: &str| count(toml, "Style/EmptyMethod", "def foo\nend\n");
+        assert_eq!(method(empty), 0);
+        assert_eq!(method(&format!("{}{empty}", off("Style"))), 1);
+        // RedundantParentheses: `for_enabled_cop('Style/ParenthesesAroundCondition')`.
+        let multiline =
+            "[cops.\"Style/ParenthesesAroundCondition\"]\nallow_in_multiline_conditions = true\n";
+        let parens = |toml: &str| count(toml, "Style/RedundantParentheses", "x = (a &&\n  b)\n");
+        assert_eq!(parens(multiline), 0);
+        assert_eq!(parens(&format!("{}{multiline}", off("Style"))), 1);
+        // IfUnlessModifier: Layout/LineLength's `max` while it is enabled,
+        // and its `allowed_patterns`.
+        let length = "[cops.\"Layout/LineLength\"]\nmax = 40\n";
+        let source = "puts 'a very long line of output text that goes on' if condition\n";
+        let modifier = |toml: &str| count(toml, "Style/IfUnlessModifier", source);
+        assert_eq!(modifier(length), 1);
+        assert_eq!(
+            modifier(&format!("{length}allowed_patterns = ['^\\s*puts']\n")),
+            0
+        );
+        assert_eq!(modifier(&format!("{}{length}", off("Layout"))), 0);
     }
 
     #[test]

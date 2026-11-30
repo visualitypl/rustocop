@@ -655,25 +655,115 @@ fn unsafe_enclosing_send<'a, 'pr: 'a>(
     ternary: bool,
 ) -> bool {
     let mut child = node;
-    for parent in ancestors {
+    let mut ancestors = ancestors.peekable();
+    while let Some(parent) = ancestors.next() {
         #[cfg(test)]
         STEPS.set(STEPS.get() + 1);
-        if let Some(call) = parent.as_call_node()
-            && !call.is_safe_navigation()
-            && child.as_block_node().is_none()
-            && (call.name().as_slice() == b"!"
-                || nil_method(call.name().as_slice())
-                || (!ternary
-                    && (call.is_attribute_write()
-                        || call
-                            .call_operator_loc()
-                            .is_none_or(|l| l.as_slice() != b"."))))
+        if let Some(send) = parser_send(parent, child, ancestors.peek().copied())
+            && (send.negation_or_nil_method || (!ternary && send.assignment_or_without_dot))
         {
             return true;
         }
         child = parent;
     }
     false
+}
+
+/// What upstream's `unsafe_method?` reads of a `send`.
+struct ParserSend {
+    /// `!`, or a method that `nil` has (`nil_methods`).
+    negation_or_nil_method: bool,
+    /// An assignment, or a call without `.` (an operator, `[]`, `::` or no
+    /// receiver).
+    assignment_or_without_dot: bool,
+}
+
+/// The `send` of parser's tree (with `emit_index` off) that `parent` is,
+/// for a path from below that reaches it through `child`; `None` for any
+/// other node, a `csend` (`&.`) included. A literal block wraps its call in
+/// parser's tree, a compound assignment's value is no argument of its
+/// `send`, and the `=~` of a regexp with named captures (`grandparent`'s
+/// MatchWriteNode) is `match_with_lvasgn`.
+fn parser_send(
+    parent: &Node<'_>,
+    child: &Node<'_>,
+    grandparent: Option<&Node<'_>>,
+) -> Option<ParserSend> {
+    let send = |name: &[u8], dot: Option<ruby_prism::Location<'_>>, assignment: bool| ParserSend {
+        negation_or_nil_method: name == b"!" || nil_method(name),
+        assignment_or_without_dot: assignment || dot.is_none_or(|l| l.as_slice() != b"."),
+    };
+    let not = |value: Node<'_>| {
+        let (a, b) = (child.location(), value.location());
+        (a.start_offset(), a.end_offset()) != (b.start_offset(), b.end_offset())
+    };
+    if let Some(call) = parent.as_call_node() {
+        let match_write = grandparent.is_some_and(|g| g.as_match_write_node().is_some());
+        return (!call.is_safe_navigation() && child.as_block_node().is_none() && !match_write)
+            .then(|| {
+                send(
+                    call.name().as_slice(),
+                    call.call_operator_loc(),
+                    call.is_attribute_write(),
+                )
+            });
+    }
+    // `h[k] ||= v`: `(or_asgn (send h :[] k) v)`.
+    if let Some(write) = parent.as_index_or_write_node() {
+        return (!write.is_safe_navigation() && not(write.value()))
+            .then(|| send(b"[]", write.call_operator_loc(), false));
+    }
+    if let Some(write) = parent.as_index_and_write_node() {
+        return (!write.is_safe_navigation() && not(write.value()))
+            .then(|| send(b"[]", write.call_operator_loc(), false));
+    }
+    if let Some(write) = parent.as_index_operator_write_node() {
+        return (!write.is_safe_navigation() && not(write.value()))
+            .then(|| send(b"[]", write.call_operator_loc(), false));
+    }
+    // `a.b ||= v`: `(or_asgn (send a :b) v)`.
+    if let Some(write) = parent.as_call_or_write_node() {
+        return (!write.is_safe_navigation() && not(write.value())).then(|| {
+            send(
+                write.read_name().as_slice(),
+                write.call_operator_loc(),
+                false,
+            )
+        });
+    }
+    if let Some(write) = parent.as_call_and_write_node() {
+        return (!write.is_safe_navigation() && not(write.value())).then(|| {
+            send(
+                write.read_name().as_slice(),
+                write.call_operator_loc(),
+                false,
+            )
+        });
+    }
+    if let Some(write) = parent.as_call_operator_write_node() {
+        return (!write.is_safe_navigation() && not(write.value())).then(|| {
+            send(
+                write.read_name().as_slice(),
+                write.call_operator_loc(),
+                false,
+            )
+        });
+    }
+    // Multiple-assignment targets: `(send h :[]= k)` and `(send a :b=)`,
+    // without the operator that makes a `send` an assignment.
+    if let Some(target) = parent.as_index_target_node() {
+        return (!target.is_safe_navigation()).then(|| send(b"[]=", None, false));
+    }
+    if let Some(target) = parent.as_call_target_node() {
+        return (!target.is_safe_navigation()).then(|| {
+            send(
+                target.name().as_slice(),
+                Some(target.call_operator_loc()),
+                false,
+            )
+        });
+    }
+    None
 }
 /// The guarded calls after the first (`calls` runs from the outermost call
 /// down to the one on the checked receiver) hold a `send`: a call without
@@ -684,20 +774,16 @@ fn sends_in_chain(calls: &[CallNode<'_>]) -> bool {
         .any(|call| !call.is_safe_navigation())
 }
 
-/// Whether `node` has a `send` ancestor in parser's tree: a call without
-/// `&.`, unless reached from the call's literal block, which wraps the call
-/// there. `ancestors` are the node's, innermost first.
+/// Whether `node` has a `send` ancestor in parser's tree (see
+/// [`parser_send`]). `ancestors` are the node's, innermost first.
 fn send_ancestor<'a, 'pr: 'a>(
     node: &'a Node<'pr>,
     ancestors: impl Iterator<Item = &'a Node<'pr>>,
 ) -> bool {
     let mut child = node;
-    for parent in ancestors {
-        if parent
-            .as_call_node()
-            .is_some_and(|call| !call.is_safe_navigation())
-            && child.as_block_node().is_none()
-        {
+    let mut ancestors = ancestors.peekable();
+    while let Some(parent) = ancestors.next() {
+        if parser_send(parent, child, ancestors.peek().copied()).is_some() {
             return true;
         }
         child = parent;
@@ -897,6 +983,26 @@ mod tests {
             // A literal block wraps its call: the call is not an ancestor.
             ("foo.bar { x && x.baz }\n", 1, 1),
             ("x && x.foo { |a| a }.bar\n", 1, 0),
+            // Compound assignments hold a `send`, which their value is not
+            // an argument of; `h[k]` is a `send` of `[]`, without a dot.
+            ("h[(x && x.foo)] ||= 1\n", 0, 0),
+            ("h[(x && x.foo)] &&= 1\n", 0, 0),
+            ("h[(x && x.foo)] += 1\n", 0, 0),
+            ("h[(x.foo if x)] ||= 1\n", 0, 0),
+            ("h.k[(x && x.foo)] ||= 1\n", 0, 0),
+            ("(x && x.foo)[k] ||= 1\n", 0, 0),
+            ("h[k] ||= (x && x.foo)\n", 1, 1),
+            ("h[k] += (x && x.foo)\n", 1, 1),
+            ("(x && x.foo).bar ||= 1\n", 1, 0),
+            ("(x && x.foo).bar += 1\n", 1, 0),
+            ("a.b ||= (x && x.foo)\n", 1, 1),
+            // Multiple-assignment targets are `send`s too.
+            ("h[(x && x.foo)], b = 1, 2\n", 0, 0),
+            ("(x && x.foo).bar, c = 1, 2\n", 1, 0),
+            // `=~` with named captures is `match_with_lvasgn`, not a `send`.
+            ("/(?<n>.)/ =~ (x && x.foo)\n", 1, 1),
+            ("/(?<n>.)/ =~ (x.foo if x)\n", 1, 1),
+            ("y =~ (x && x.foo)\n", 0, 0),
         ] {
             assert_eq!(
                 found(&SafeNavigation::default(), source),
