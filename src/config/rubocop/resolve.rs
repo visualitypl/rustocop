@@ -365,7 +365,9 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     let declared = get(&all_cops, "TargetRubyVersion")
         .filter(|version| !version.is_null())
         .map(to_f);
-    let gemspec_target = crate::config::target_ruby::target_ruby_version(declared, &root, &cwd);
+    let prism = get(&all_cops, "ParserEngine") == Some(&Node::from("parser_prism"));
+    let gemspec_target =
+        crate::config::target_ruby::target_ruby_version(declared, &root, &cwd, prism);
     let mut config = ResolvedConfig::finish(
         Parts {
             root,

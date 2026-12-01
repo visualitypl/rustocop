@@ -487,8 +487,8 @@ impl ResolvedConfig {
         let mut global_excludes = builtin_excludes(&cwd);
         global_excludes.extend(Patterns::globs(compile_globs(&raw.exclude, "exclude")?));
         // `ruby_version`, else the target that RuboCop finds.
-        let gemspec_target =
-            declared_version.unwrap_or_else(|| target_ruby::target_ruby_version(None, &root, &cwd));
+        let gemspec_target = declared_version
+            .unwrap_or_else(|| target_ruby::target_ruby_version(None, &root, &cwd, false));
         let mut config = ResolvedConfig::finish(
             Parts {
                 root,

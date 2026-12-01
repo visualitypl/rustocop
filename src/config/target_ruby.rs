@@ -21,8 +21,14 @@ const DEFAULT_VERSION: f64 = 2.7;
 
 /// The target version, as Ruby's `Float#to_s` writes it, of a config whose
 /// `TargetRubyVersion` is `declared`, with its paths relative to `base_dir`,
-/// in a run from `cwd`.
-pub(crate) fn target_ruby_version(declared: Option<f64>, base_dir: &Path, cwd: &Path) -> String {
+/// in a run from `cwd`. `prism` is `ParserEngine: parser_prism`, with which
+/// RuboCop reads the gemspec as Ruby 3.3 instead of 2.7.
+pub(crate) fn target_ruby_version(
+    declared: Option<f64>,
+    base_dir: &Path,
+    cwd: &Path,
+    prism: bool,
+) -> String {
     let version = std::env::var("RUBOCOP_TARGET_RUBY_VERSION")
         .ok()
         .map(|text| to_f(&text))
@@ -32,7 +38,7 @@ pub(crate) fn target_ruby_version(declared: Option<f64>, base_dir: &Path, cwd: &
             std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .stack_size(crate::cops::depth::STACK_SIZE)
-                    .spawn_scoped(scope, || gemspec(base_dir, cwd))
+                    .spawn_scoped(scope, || gemspec(base_dir, cwd, prism))
                     .ok()?
                     .join()
                     .ok()
@@ -100,7 +106,7 @@ fn lock_file(base_dir: &Path) -> Option<f64> {
 /// `GemspecFile`: the oldest known Ruby that the `required_ruby_version` of
 /// the gemspec takes, the only one in the first folder from `base_dir` up
 /// to the project root that has exactly one.
-fn gemspec(base_dir: &Path, cwd: &Path) -> Option<f64> {
+fn gemspec(base_dir: &Path, cwd: &Path, prism: bool) -> Option<f64> {
     let root = super::rubocop::project_root(cwd);
     let mut file = None;
     for dir in base_dir.ancestors() {
@@ -127,8 +133,40 @@ fn gemspec(base_dir: &Path, cwd: &Path) -> Option<f64> {
         return None;
     }
     crate::cops::depth::check(&result.node().as_program_node()?).ok()?;
+    // RuboCop's default engine reads it as Ruby 2.7, which rejects these.
+    if !prism && newer_than_2_7(&result.node()) {
+        return None;
+    }
     let requirements = required_ruby_version(&result.node())?;
     minimal_known_ruby(&requirements)
+}
+
+/// Whether `root` has syntax that Ruby 2.7 rejects: an endless method,
+/// a value left out of a hash or keyword argument, an anonymous `*`, `**`
+/// or `&` argument, or a rightward pattern match.
+fn newer_than_2_7(root: &Node<'_>) -> bool {
+    struct Finder(bool);
+    impl<'pr> NodeVisitor<'pr> for Finder {
+        fn enter(&mut self, node: Node<'pr>) {
+            self.0 |= node
+                .as_def_node()
+                .is_some_and(|def| def.equal_loc().is_some())
+                || node.as_implicit_node().is_some()
+                || node
+                    .as_splat_node()
+                    .is_some_and(|splat| splat.expression().is_none())
+                || node
+                    .as_assoc_splat_node()
+                    .is_some_and(|splat| splat.value().is_none())
+                || node
+                    .as_block_argument_node()
+                    .is_some_and(|block| block.expression().is_none())
+                || node.as_match_required_node().is_some();
+        }
+    }
+    let mut finder = Finder(false);
+    walk(&mut finder, root);
+    finder.0
 }
 
 /// The requirements of the first `required_ruby_version=` of a gemspec
@@ -323,12 +361,20 @@ mod tests {
             "a.gemspec",
             "Gem::Specification.new do |s|\n  s.required_ruby_version = Gem::Requirement.new(['>= 3.1'])\nend\n",
         );
-        assert_eq!(target_ruby_version(None, &root, &root), "3.1");
-        assert_eq!(target_ruby_version(Some(3.3), &root, &root), "3.3");
+        assert_eq!(target_ruby_version(None, &root, &root, false), "3.1");
+        assert_eq!(target_ruby_version(Some(3.3), &root, &root, false), "3.3");
+        // A gemspec that Ruby 2.7 does not parse is skipped, unless RuboCop
+        // reads it with Prism.
+        write(
+            "a.gemspec",
+            "x = 1\nh = {x:}\nGem::Specification.new do |s|\n  s.required_ruby_version = '>= 3.1'\nend\n",
+        );
+        assert_eq!(target_ruby_version(None, &root, &root, false), "2.7");
+        assert_eq!(target_ruby_version(None, &root, &root, true), "3.1");
         write("b.gemspec", "");
         write(".ruby-version", "ruby-3.2.2\n");
-        assert_eq!(target_ruby_version(None, &root, &root), "3.2");
+        assert_eq!(target_ruby_version(None, &root, &root, false), "3.2");
         std::fs::remove_file(root.join(".ruby-version")).unwrap();
-        assert_eq!(target_ruby_version(None, &root, &root), "2.7");
+        assert_eq!(target_ruby_version(None, &root, &root, false), "2.7");
     }
 }
