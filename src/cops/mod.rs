@@ -355,7 +355,7 @@ pub struct Companions {
     /// enabled or not, for SpaceAroundOperators.
     pub hash_rocket_table: bool,
     /// RuboCop's `target_ruby_version` for Gemspec/RequiredRubyVersion, as
-    /// `to_s` writes it (see [`crate::config::target_ruby`]); a
+    /// `to_s` writes it (RuboCop's `TargetRuby#version`); a
     /// `rustocop.toml`'s `ruby_version` when it has one.
     pub gemspec_target: String,
 }
