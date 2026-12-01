@@ -141,26 +141,46 @@ fn gemspec(base_dir: &Path, cwd: &Path, prism: bool) -> Option<f64> {
     minimal_known_ruby(&requirements)
 }
 
-/// Whether `root` has syntax that Ruby 2.7 rejects: an endless method,
-/// a value left out of a hash or keyword argument, an anonymous `*`, `**`
-/// or `&` argument, or a rightward pattern match.
+/// Whether `root` has syntax that Ruby 2.7 rejects: an endless method, a
+/// value left out of a hash or keyword argument, an anonymous `*`, `**` or
+/// `&` argument or `&` parameter, or a rightward pattern match.
 fn newer_than_2_7(root: &Node<'_>) -> bool {
     struct Finder(bool);
     impl<'pr> NodeVisitor<'pr> for Finder {
         fn enter(&mut self, node: Node<'pr>) {
+            // An anonymous `**` and a left-out value, in a hash or keywords.
+            let pairs = |elements: ruby_prism::NodeList<'pr>| {
+                elements.iter().any(|element| {
+                    element
+                        .as_assoc_splat_node()
+                        .is_some_and(|splat| splat.value().is_none())
+                        || element
+                            .as_assoc_node()
+                            .is_some_and(|pair| pair.value().as_implicit_node().is_some())
+                })
+            };
             self.0 |= node
                 .as_def_node()
                 .is_some_and(|def| def.equal_loc().is_some())
-                || node.as_implicit_node().is_some()
                 || node
-                    .as_splat_node()
-                    .is_some_and(|splat| splat.expression().is_none())
+                    .as_hash_node()
+                    .is_some_and(|hash| pairs(hash.elements()))
                 || node
-                    .as_assoc_splat_node()
-                    .is_some_and(|splat| splat.value().is_none())
+                    .as_keyword_hash_node()
+                    .is_some_and(|hash| pairs(hash.elements()))
+                || node.as_arguments_node().is_some_and(|arguments| {
+                    arguments.arguments().iter().any(|argument| {
+                        argument
+                            .as_splat_node()
+                            .is_some_and(|splat| splat.expression().is_none())
+                    })
+                })
                 || node
                     .as_block_argument_node()
                     .is_some_and(|block| block.expression().is_none())
+                || node
+                    .as_block_parameter_node()
+                    .is_some_and(|block| block.name().is_none())
                 || node.as_match_required_node().is_some();
         }
     }
