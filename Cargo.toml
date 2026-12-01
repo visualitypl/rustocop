@@ -45,6 +45,12 @@ path = "tests/main.rs"
 [profile.dev]
 opt-level = 1
 
+# About 5 % faster than the defaults; see docs/performance.md.
+# Keep `panic` at its default, "unwind": src/isolation.rs catches cop panics.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 [patch.crates-io]
 ruby-prism = { path = "vendor/ruby-prism" }
 ruby-prism-sys = { path = "vendor/ruby-prism-sys" }
