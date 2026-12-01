@@ -798,7 +798,11 @@ module Oracle
         toml["Lint/AssignmentInCondition"] = { "enabled" => false }
       end
       run = FixedPolicy.run_ruby(target)
-      toml["ruby_version"] = run.to_s unless run == FixedPolicy::TARGET_RUBY
+      # Gemspec/RequiredRubyVersion compares with the target, which a config
+      # without one takes from the gemspec, as RuboCop does.
+      if run != FixedPolicy::TARGET_RUBY || cop == "Gemspec/RequiredRubyVersion"
+        toml["ruby_version"] = run.to_s
+      end
       sections = { cop => {} }.merge(config)
       # Another cop's setting that the cop reads, left at RuboCop's default
       # where rustocop's fixed setting differs.

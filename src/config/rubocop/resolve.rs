@@ -362,7 +362,10 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     }
 
     let root = base_dir_for_path_parameters(&path, home.as_deref(), &cwd);
-    let gemspec_target = target_ruby_version(&all_cops, &root);
+    let declared = get(&all_cops, "TargetRubyVersion")
+        .filter(|version| !version.is_null())
+        .map(to_f);
+    let gemspec_target = crate::config::target_ruby::target_ruby_version(declared, &root, &cwd);
     let mut config = ResolvedConfig::finish(
         Parts {
             root,
@@ -381,31 +384,6 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     config.warnings = warnings;
     config.rubocop_file = Some(path);
     Ok(config)
-}
-
-/// RuboCop's `TargetRuby#version`, as `to_s` writes it, from its sources in
-/// their order: `TargetRubyVersion`, the gemspec in the config's folder
-/// (`None`: Gemspec/RequiredRubyVersion then compares a requirement with
-/// itself), the version files, and 2.7.
-fn target_ruby_version(all_cops: &Map, root: &std::path::Path) -> Option<String> {
-    if let Some(version) = get(all_cops, "TargetRubyVersion").filter(|v| !v.is_null()) {
-        return Some(format!("{:?}", to_f(version)));
-    }
-    let gemspec = std::fs::read_dir(root).ok().is_some_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "gemspec"))
-    });
-    if gemspec {
-        return None;
-    }
-    let declared = ruby_version::detect(root).map(|detected| detected.declared);
-    let version = declared
-        .as_deref()
-        .map(|text| to_f(&Node::Str(text.trim_start_matches("ruby-").to_owned())))
-        .filter(|version| *version > 0.0)
-        .unwrap_or(2.7);
-    Some(format!("{version:?}"))
 }
 
 /// `merge_with_default`: `config` over `defaults`, with

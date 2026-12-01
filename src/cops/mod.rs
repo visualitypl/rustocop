@@ -355,9 +355,9 @@ pub struct Companions {
     /// enabled or not, for SpaceAroundOperators.
     pub hash_rocket_table: bool,
     /// RuboCop's `target_ruby_version` for Gemspec/RequiredRubyVersion, as
-    /// `to_s` writes it: the config's, else (for a `.rubocop.yml`) that of
-    /// the project's gemspec, `None` here, or its version files, or 2.7.
-    pub gemspec_target: Option<String>,
+    /// `to_s` writes it (see [`crate::config::target_ruby`]); a
+    /// `rustocop.toml`'s `ruby_version` when it has one.
+    pub gemspec_target: String,
 }
 
 /// Which delimiters Layout/HashAlignment aligns by their separators.

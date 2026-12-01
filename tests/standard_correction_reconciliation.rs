@@ -224,7 +224,8 @@ fn every_detection_only_and_non_source_cop_never_writes() {
         (
             "Gemspec/RequiredRubyVersion",
             "x.gemspec",
-            gemspec("  spec.required_ruby_version = '>= 2.0'\n"),
+            // No known Ruby is 4.2, so RuboCop's target is its default, 2.7.
+            gemspec("  spec.required_ruby_version = '>= 4.2'\n"),
         ),
         (
             "Gemspec/RubyVersionGlobalsUsage",

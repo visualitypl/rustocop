@@ -1,5 +1,5 @@
-//! `Gemspec/RequiredRubyVersion`, against the target Ruby version of the
-//! config (3.4 unless it says otherwise; see [`Companions::gemspec_target`]):
+//! `Gemspec/RequiredRubyVersion`, against the target Ruby version that
+//! RuboCop finds for the config (see [`Companions::gemspec_target`]):
 //!
 //! * a location-free finding when the supplied gemspec has no
 //!   `(send _ :required_ruby_version= _)` anywhere, empty and comment-only
@@ -24,15 +24,14 @@ use crate::{
 };
 
 pub struct RequiredRubyVersion {
-    /// RuboCop's `target_ruby_version`, as `to_s` writes it; `None` when it
-    /// is the gemspec's own, which every requirement equals.
-    target: Option<String>,
+    /// RuboCop's `target_ruby_version`, as `to_s` writes it.
+    target: String,
 }
 
 impl Default for RequiredRubyVersion {
     fn default() -> Self {
         RequiredRubyVersion {
-            target: Some("3.4".to_owned()),
+            target: "3.4".to_owned(),
         }
     }
 }
@@ -100,9 +99,7 @@ impl Cop for RequiredRubyVersion {
         if dynamic(&value) {
             return;
         }
-        let Some(target) = &self.target else {
-            return;
-        };
+        let target = &self.target;
         if extract(&value, file).as_deref() == Some(target.as_str()) {
             return;
         }

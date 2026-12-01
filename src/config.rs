@@ -26,6 +26,7 @@ pub mod path_match;
 pub mod patterns;
 pub mod rubocop;
 pub(crate) mod ruby_version;
+pub(crate) mod target_ruby;
 pub mod yaml;
 
 use self::patterns::Patterns;
@@ -396,6 +397,7 @@ impl ResolvedConfig {
                 config_path.map_or_else(|| CONFIG_FILE_NAME.into(), Path::to_path_buf),
             ),
         };
+        let declared_version = raw.ruby_version.clone();
         let ruby_version = match raw.ruby_version {
             None => DEFAULT_RUBY_VERSION,
             Some(text) => SUPPORTED_RUBY_VERSIONS
@@ -484,6 +486,9 @@ impl ResolvedConfig {
         let cwd = std::env::current_dir().unwrap_or_else(|_| root.clone());
         let mut global_excludes = builtin_excludes(&cwd);
         global_excludes.extend(Patterns::globs(compile_globs(&raw.exclude, "exclude")?));
+        // `ruby_version`, else the target that RuboCop finds.
+        let gemspec_target =
+            declared_version.unwrap_or_else(|| target_ruby::target_ruby_version(None, &root, &cwd));
         let mut config = ResolvedConfig::finish(
             Parts {
                 root,
@@ -493,8 +498,7 @@ impl ResolvedConfig {
                 global_excludes,
                 cop_settings,
                 settings,
-                // `ruby_version`, else 3.4.
-                gemspec_target: Some(ruby_version.to_string()),
+                gemspec_target,
             },
             registry,
         )?;
@@ -794,7 +798,7 @@ pub(crate) struct Parts {
     pub(crate) cop_settings: BTreeMap<String, CopSettings>,
     pub(crate) settings: BTreeMap<String, Values>,
     /// See [`crate::cops::Companions::gemspec_target`].
-    pub(crate) gemspec_target: Option<String>,
+    pub(crate) gemspec_target: String,
 }
 
 /// Find `rustocop.toml` walking up from the cwd to the git root, first hit wins.
