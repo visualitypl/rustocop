@@ -17,8 +17,16 @@ docker build \
     --tag "$image" \
     .
 
+# In a git worktree, .git names the main checkout's git directory by its
+# host path. Mount that directory at the same path, so that git works.
+git_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+case $git_dir in
+    "" | "$PWD"/*) set -- "$image" "$@" ;;
+    *) set -- --volume "$git_dir:$git_dir:ro" "$image" "$@" ;;
+esac
+
 exec docker run --rm \
     --volume "$PWD:/work:ro" \
     --volume rustocop-test-target:/target \
     --volume rustocop-test-registry:/usr/local/cargo/registry \
-    "$image" "$@"
+    "$@"

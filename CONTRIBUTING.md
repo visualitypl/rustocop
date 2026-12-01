@@ -122,13 +122,26 @@ pull requests, and weekly:
   `tools/check.sh`, the last three in the test image: the tests on x86_64
   and arm64 Linux, the architectures of the Linux binaries. Reproduce a step
   with `tools/docker-test.sh tools/check.sh <step>`.
+- **instructions** builds the release binary of the revision before the
+  change (the commit before a push, a pull request's base) and of the
+  change, and counts with valgrind the instructions each executes on
+  RuboCop's `lib/`: parsing, linting and `-A`. More than 2 % more in any of
+  them fails a pull request; on master it marks the job failed without
+  failing CI. Each push is compared with the one before, so smaller rises
+  can add up unnoticed. `tools/docker-test.sh tools/instructions.sh
+  origin/master` compares the working tree with master as last fetched
+  (about 7 minutes). From a worktree, give it a target directory of its
+  own, as for any build there: `tools/docker-test.sh env
+  CARGO_TARGET_DIR=/target/<name> tools/instructions.sh origin/master`.
 - **build (macOS)** builds the code of the macOS binaries and lints a file
   with it; **build (stable Rust)** builds with the latest Rust, which users
   who build from source usually have.
 - **cargo deny** checks the dependencies against security advisories, and
   their licenses and sources against `deny.toml`.
 - **workflows and scripts** runs actionlint, zizmor and shellcheck.
-- **CI** passes when all of them do.
+- **CI** passes when all of them do, except `instructions` on master and
+  the advisories check on pull requests, which only mark their own job
+  failed.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`: CI on the tagged
 commit, then the release with binaries for Linux and macOS. Dependabot

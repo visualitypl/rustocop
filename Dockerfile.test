@@ -74,6 +74,12 @@ RUN gem install --no-document --ignore-dependencies \
     && gem install --no-document --conservative rubocop:1.92.0 \
     && ruby -e 'gem "rubocop", "1.92.0"; require "rubocop"'
 
+# For tools/instructions.sh. After the Rubies, whose configure would find
+# valgrind's headers and build differently.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends valgrind \
+    && rm -rf /var/lib/apt/lists/*
+
 ARG NEXTEST_VERSION=0.9.151
 RUN case "$(uname -m)" in aarch64) platform=linux-arm ;; *) platform=linux ;; esac \
     && curl -fsSL "https://get.nexte.st/${NEXTEST_VERSION}/${platform}" \

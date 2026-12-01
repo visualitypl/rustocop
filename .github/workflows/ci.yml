@@ -51,7 +51,8 @@ jobs:
 
   # The steps of tools/check.sh that need the test image: the pinned Rubies
   # and RuboCop checkout. Each job runs one step, as `tools/docker-test.sh
-  # tools/check.sh <step>` does locally.
+  # tools/check.sh <step>` does locally. `instructions` runs
+  # tools/instructions.sh instead.
   test:
     name: ${{ matrix.step }} (${{ matrix.runner }})
     strategy:
@@ -64,15 +65,46 @@ jobs:
           # The Ruby tools and generators are independent of the architecture.
           - runner: ubuntu-24.04
             step: tools
+          # Instruction counts against the revision before the change.
+          - runner: ubuntu-24.04
+            step: instructions
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
+    # More instructions fail a pull request. On master, where the change is
+    # already in, the job shows as failed without failing CI.
+    continue-on-error: ${{ matrix.step == 'instructions' && github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          # instructions builds the base revision from the history.
+          fetch-depth: ${{ matrix.step == 'instructions' && '0' || '1' }}
+
+      # The commit before a push, or for a pull request the base that the
+      # tested merge commit was made on (`pull_request.base.sha` can be
+      # older). Weekly, manual and release runs have none, and a force
+      # push's may be gone.
+      - name: Find the revision to compare with
+        id: base
+        if: matrix.step == 'instructions'
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case $EVENT in
+            pull_request) base=$(git rev-parse HEAD^1) ;;
+            push) base=$BEFORE ;;
+            *) base= ;;
+          esac
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "revision=$base" >>"$GITHUB_OUTPUT"
+          else
+            echo "No revision to compare with."
+          fi
 
       - name: Read the build arguments of the test image
+        if: matrix.step != 'instructions' || steps.base.outputs.revision
         id: image
         # As tools/docker-test.sh reads them.
         run: |
@@ -86,8 +118,10 @@ jobs:
           echo "rubocop-revision=$rubocop_revision" >>"$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: matrix.step != 'instructions' || steps.base.outputs.revision
 
       - name: Build the test image
+        if: matrix.step != 'instructions' || steps.base.outputs.revision
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -106,12 +140,21 @@ jobs:
             && format('type=gha,mode=max,scope=test-image-{0}', runner.arch) || '' }}
 
       - name: tools/check.sh ${{ matrix.step }}
+        if: matrix.step != 'instructions'
         env:
           STEP: ${{ matrix.step }}
         run: >-
           docker run --rm --volume "$PWD:/work:ro"
           --env CARGO_TERM_COLOR --env NEXTEST_PROFILE=ci
           rustocop-test tools/check.sh "$STEP"
+
+      - name: tools/instructions.sh ${{ steps.base.outputs.revision }}
+        if: steps.base.outputs.revision
+        env:
+          BASE: ${{ steps.base.outputs.revision }}
+        run: >-
+          docker run --rm --volume "$PWD:/work:ro" --env CARGO_TERM_COLOR
+          rustocop-test tools/instructions.sh "$BASE"
 
   # The test suite needs the Linux test image; this checks that the code
   # builds for the macOS release binaries and that the binary works.
