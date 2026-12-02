@@ -19,7 +19,7 @@ use ruby_prism::Node;
 
 use crate::{
     cops::{Cop, NodeContext},
-    directives::comments::{hits, registered_names},
+    directives::comments::{department, hits},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -145,7 +145,7 @@ impl Cop for DepartmentName {
                 };
                 let piece = &rest[..len];
                 let trimmed = ruby_strip(piece);
-                if !valid_content_token(trimmed) {
+                if !valid_content_token(trimmed, file) {
                     // Upstream starts the range at the untrimmed piece and
                     // gives it the trimmed length.
                     let start = range.start + header + position;
@@ -160,7 +160,7 @@ impl Cop for DepartmentName {
                         col,
                         correction: cx
                             .corrections_requested()
-                            .then(|| qualify(&file.bytes[start..end]))
+                            .then(|| qualify(&file.bytes[start..end], file.cop_names()))
                             .flatten()
                             .map(|replacement| Correction {
                                 range: start..end,
@@ -223,34 +223,37 @@ fn ruby_strip(text: &[u8]) -> &[u8] {
 
 /// `valid_content_token?`: a non-word character, the unanchored
 /// `[A-Za-z]+/[A-Za-z]+|all` token pattern, or a department of the actual
-/// registry.
-fn valid_content_token(token: &[u8]) -> bool {
+/// registry, the config's extensions' included. When an extension's cops
+/// are unknown, any name that is not one of rustocop's departments or cops
+/// may be one of its departments.
+fn valid_content_token(token: &[u8], file: &SourceFile) -> bool {
+    let names = file.cop_names();
     token.iter().any(|&b| !is_word(b))
         || token.windows(3).any(|w| w == b"all")
-        || registered_names()
-            .iter()
-            .any(|cop| cop.split('/').next().map(str::as_bytes) == Some(token))
+        || names.iter().any(|cop| department(cop).as_bytes() == token)
+        || std::str::from_utf8(token).is_ok_and(|token| {
+            file.extension_cops().may_name(token)
+                && !names
+                    .iter()
+                    .any(|cop| cop.rsplit('/').next() == Some(token))
+        })
 }
 
 /// The upstream replacement for the highlighted source, kept only when it
 /// selects exactly what the original token selects.
-fn qualify(source: &[u8]) -> Option<String> {
+fn qualify(source: &[u8], names: &[&str]) -> Option<String> {
     let name = std::str::from_utf8(source).ok()?;
-    let qualified = qualified_cop_name(name)?;
-    selects_same_cops(name, &qualified).then_some(qualified)
+    let qualified = qualified_cop_name(name, names)?;
+    selects_same_cops(name, &qualified, names).then_some(qualified)
 }
 
 /// `Registry#qualified_cop_name(name, nil, warn: false)` for a single,
 /// department-less name, falling back to `qualified_legacy_cop_name`.
 /// `None` where upstream has no department to add (its replacement is
 /// `nil`, an empty edit) or raises `AmbiguousCopName`.
-fn qualified_cop_name(name: &str) -> Option<String> {
-    let badge = if name == "rspec" {
-        "RSpec".to_owned()
-    } else {
-        crate::cops::lint::cop_directive_syntax::camel_case(name)
-    };
-    let mut candidates = registered_names()
+fn qualified_cop_name(name: &str, names: &[&str]) -> Option<String> {
+    let badge = crate::cops::lint::cop_directive_syntax::camel_case(name);
+    let mut candidates = names
         .iter()
         .filter(|cop| cop.rsplit('/').next() == Some(badge.as_str()));
     match (candidates.next(), candidates.next()) {
@@ -265,9 +268,9 @@ fn qualified_cop_name(name: &str) -> Option<String> {
 
 /// Whether directive name `new` selects the same registered cops as `old`,
 /// both for suppression ranges and for the source opt-in of `enable`.
-fn selects_same_cops(old: &str, new: &str) -> bool {
+fn selects_same_cops(old: &str, new: &str, names: &[&str]) -> bool {
     let opts_in = |name: &str, cop: &str| name == cop || Some(name) == cop.rsplit('/').next();
-    registered_names()
+    names
         .iter()
         .all(|cop| hits(old, cop) == hits(new, cop) && opts_in(old, cop) == opts_in(new, cop))
 }

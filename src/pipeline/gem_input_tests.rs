@@ -624,7 +624,7 @@ fn actual_registry_and_config_admit_no_future_names() {
             } else {
                 options.only.push(name.into());
             }
-            assert!(validate_selections(&options, &registry).is_err());
+            assert!(validate_selections(&options, &registry, &ResolvedConfig::default()).is_err());
         }
         let raw = toml::from_str(&format!("[cops.\"{name}\"]\nenabled = true\n")).unwrap();
         assert!(ResolvedConfig::resolve(raw, None, &registry).is_err());

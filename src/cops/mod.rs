@@ -387,6 +387,9 @@ pub struct InvestigatedCop {
     /// Investigation ran without a cop panic. Incomplete evidence must not be
     /// mistaken for an absence of offenses.
     pub completed: bool,
+    /// A cop of an extension the config loads: RuboCop runs it when it is
+    /// enabled, rustocop never does.
+    pub extension: bool,
 }
 
 /// Pipeline-only post-investigation inputs, borrowed for one callback. Raw

@@ -72,6 +72,9 @@ pub struct Loaded {
     pub defaults: Map,
     /// Whether the config was found rather than named with `--config`.
     pub discovered: bool,
+    /// Whether an extension's cops are unknown: its gem was not found, or
+    /// it is a local file.
+    pub open_extensions: bool,
 }
 
 /// RuboCop's `ConfigFinder.find_config_path(dir)`: the config for the files
@@ -142,6 +145,7 @@ pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> R
         warnings,
         defaults: loader.defaults,
         discovered,
+        open_extensions: loader.open_extensions,
     })
 }
 
@@ -657,7 +661,11 @@ end
 $stdout = out
 ARGV.each do |name|
   spec = specs && specs[name].first
-  dir = spec ? spec.full_gem_path : (Gem::Specification.find_by_name(name).gem_dir rescue nil)
+  dir = begin
+    spec ? spec.full_gem_path : Gem::Specification.find_by_name(name).gem_dir
+  rescue StandardError, LoadError
+    nil
+  end
   puts dir.to_s
 end
 ";

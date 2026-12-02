@@ -192,14 +192,24 @@ impl RunReport {
     }
 }
 
+/// Whether CLI selector `name` names `cop` or its department.
+fn selects(name: &str, cop: &str) -> bool {
+    name == cop || name == crate::directives::comments::department(cop)
+}
+
 /// Reject every selector that matches no registered cop, even if other
-/// selectors match or configuration would disable the selected cops.
-fn validate_selections(options: &RunOptions, registry: &Registry) -> Result<()> {
+/// selectors match or configuration would disable the selected cops. The
+/// cops of the config's extensions are registered in RuboCop.
+fn validate_selections(
+    options: &RunOptions,
+    registry: &Registry,
+    config: &ResolvedConfig,
+) -> Result<()> {
+    let extension = &config.extension_cops;
     for (flag, names) in [("--only", &options.only), ("--except", &options.except)] {
         for name in names {
-            let matches = registry.cops().iter().any(|cop| {
-                cop.name() == name || cop.name().split('/').next() == Some(name.as_str())
-            });
+            let matches = registry.cops().iter().any(|cop| selects(name, cop.name()))
+                || extension.cops.iter().any(|cop| selects(name, cop.name));
             if !matches {
                 let suggestion = registry
                     .suggest_name(name)
@@ -240,7 +250,7 @@ pub fn run(
             },
         )
     });
-    validate_selections(options, registry)?;
+    validate_selections(options, registry, config)?;
     let active = CopSelection::new(registry, config, &options.only, &options.except);
 
     let cwd = config.cwd()?;
@@ -453,6 +463,11 @@ struct CopSelection<'a> {
     universe: Vec<&'a dyn crate::cops::Cop>,
     universe_facts: Vec<UniverseFact>,
     name_slots: HashMap<&'static str, usize>,
+    // The config's extensions' cops, which never run: their facts for the
+    // directive cops, and those the config turns off, which a source
+    // `disable` finds already disabled.
+    extension: Vec<crate::cops::InvestigatedCop>,
+    extension_disabled: Vec<&'static str>,
 }
 
 struct UniverseFact {
@@ -540,6 +555,8 @@ impl<'a> CopSelection<'a> {
             universe,
             universe_facts,
             name_slots,
+            extension: Vec::new(),
+            extension_disabled: Vec::new(),
         }
     }
     /// RuboCop's HashLookupMethod leaves `ENV` to Style/FetchEnvVar when
@@ -574,6 +591,14 @@ impl<'a> CopSelection<'a> {
             .iter()
             .filter(|c| !crate::cops::configured_enabled(c.as_ref(), config))
             .map(|c| c.name().to_owned())
+            .chain(
+                config
+                    .extension_cops
+                    .cops
+                    .iter()
+                    .filter(|c| !c.enabled)
+                    .map(|c| c.name.to_owned()),
+            )
             .collect()
     }
     fn new(
@@ -611,13 +636,30 @@ impl<'a> CopSelection<'a> {
         let directive_disabled = Self::configured_disabled(registry, config);
         let enabled = Self::with_named_fetch_env_var(enabled, config, only);
         let disabled = Self::with_named_fetch_env_var(disabled, config, only);
-        Self::assemble(
+        let mut selection = Self::assemble(
             enabled,
             disabled,
             directive_disabled,
             registry.cops().iter().map(|c| c.as_ref()).collect(),
             config,
-        )
+        );
+        for cop in &config.extension_cops.cops {
+            let selected = (only.is_empty() || only.iter().any(|name| selects(name, cop.name)))
+                && !except.iter().any(|name| selects(name, cop.name));
+            selection.extension.push(crate::cops::InvestigatedCop {
+                name: cop.name,
+                configured_enabled: cop.enabled,
+                pending_held_back: cop.pending_held_back,
+                available: selected,
+                investigated: false,
+                completed: false,
+                extension: true,
+            });
+            if selected && !cop.enabled {
+                selection.extension_disabled.push(cop.name);
+            }
+        }
+        selection
     }
 }
 
@@ -860,7 +902,13 @@ fn lint_file(
     file.record_raw_tokens(result.tokens.take().unwrap_or_default());
     file.record_data_start(&result);
     file.record_directive_disabled(&active.directive_disabled);
-    let disabled: Vec<_> = active.disabled.iter().map(|c| c.name()).collect();
+    file.record_extension_cops(config.extension_cops.clone());
+    let disabled: Vec<_> = active
+        .disabled
+        .iter()
+        .map(|c| c.name())
+        .chain(active.extension_disabled.iter().copied())
+        .collect();
     let directives = file.directives_with_disabled(&result, &disabled);
     let running: Vec<_> = enabled()
         .chain(
@@ -931,8 +979,20 @@ fn lint_file(
                             .internal_errors
                             .iter()
                             .any(|e| e.cop == Some(fact.name)),
+                    extension: false,
                 }
             })
+            // A source `enable` mobilizes a config-off one, as it does a
+            // cop of rustocop's, but rustocop has no findings of it.
+            .chain(
+                active
+                    .extension
+                    .iter()
+                    .map(|&cop| crate::cops::InvestigatedCop {
+                        investigated: cop.investigated || directives.opts_in(cop.name),
+                        ..cop
+                    }),
+            )
             .collect();
         let cx = crate::cops::PostInvestigation {
             raw_offenses: &offenses,

@@ -40,7 +40,11 @@ copy of RuboCop's own `config/default.yml`, as RuboCop does:
 - **`DisabledByDefault`, `EnabledByDefault` and `Preview`.**
 - **Extensions.** The default config of each gem that `plugins` or `require`
   names joins RuboCop's, as it does in RuboCop: rubocop-rails' default
-  excludes apply, for example. Their cops do not run.
+  excludes apply, for example. Their cops do not run, but directives may
+  name them, as in RuboCop. Since rustocop cannot tell whether such a cop
+  would find something, a disable of one that RuboCop runs is reported as
+  unnecessary only when the cop is already disabled there; a disable of
+  one that the config turns off is reported as RuboCop reports it.
 - **Obsolete config.** Renamed, removed and extracted cops and parameters get
   RuboCop's errors and warnings, and a renamed cop's old section still
   applies to it, as do the old names of `AllowedMethods` and
@@ -63,7 +67,8 @@ What rustocop leaves out, with a warning on stderr where the config uses it:
 - **An extension whose gem is not found**: its defaults are left out. A
   config that loads such an extension, or a local file with `require`, may
   name a cop that rustocop does not know, as a custom cop would, so that is
-  a warning instead of an error.
+  a warning instead of an error. Directives may then name any cop outside
+  rustocop's departments.
 
 `inherit_gem`, `plugins` and `require` run `ruby` to find their gems, with
 Bundler when the project has a `Gemfile`, else with RubyGems. Without Ruby

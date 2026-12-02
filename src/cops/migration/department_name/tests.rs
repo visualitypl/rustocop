@@ -475,7 +475,11 @@ fn qualification_preserves_suppression_and_opt_in_exactly() {
         ("MultipleComparison", "Lint/MultipleComparison", false),
         ("alias", "Style/Alias", false),
     ] {
-        assert_eq!(selects_same_cops(old, new), same, "{old} -> {new}");
+        assert_eq!(
+            selects_same_cops(old, new, crate::directives::comments::registered_names()),
+            same,
+            "{old} -> {new}"
+        );
     }
     // End to end: the corrected file suppresses exactly what it did.
     let source = "# rubocop:disable Semicolon\nfoo; bar\n# rubocop:enable Semicolon\nfoo; bar\n";

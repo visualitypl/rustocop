@@ -112,6 +112,8 @@ pub struct SourceFile {
     directives: OnceLock<crate::directives::Directives>,
     /// Configured-off cop universe, before CLI force-selection/exclusion.
     directive_disabled: OnceLock<Vec<String>>,
+    /// The cops that the config's extensions add to RuboCop's registry.
+    extension_cops: OnceLock<std::sync::Arc<crate::config::ExtensionCops>>,
     /// Parsed directive tokens, shared by the two directive Style policies.
     directive_records: OnceLock<Vec<crate::directives::comments::DirectiveComment>>,
     /// Last textual `__LINE__` boundary, shared by newline-changing fixes.
@@ -160,6 +162,7 @@ impl SourceFile {
             raw_tokens: OnceLock::new(),
             directives: OnceLock::new(),
             directive_disabled: OnceLock::new(),
+            extension_cops: OnceLock::new(),
             directive_records: OnceLock::new(),
             line_value_boundary: OnceLock::new(),
             diagnostics: OnceLock::new(),
@@ -276,6 +279,27 @@ impl SourceFile {
 
     pub(crate) fn directive_disabled(&self) -> &[String] {
         self.directive_disabled.get_or_init(Vec::new)
+    }
+
+    pub(crate) fn record_extension_cops(&self, cops: std::sync::Arc<crate::config::ExtensionCops>) {
+        let _ = self.extension_cops.set(cops);
+    }
+
+    /// The cops that the config's extensions add to RuboCop's registry,
+    /// which directives may name.
+    pub(crate) fn extension_cops(&self) -> &crate::config::ExtensionCops {
+        self.extension_cops.get_or_init(Default::default)
+    }
+
+    /// The cop names of RuboCop's registry for the file's config: rustocop's
+    /// and its extensions'.
+    pub(crate) fn cop_names(&self) -> &[&'static str] {
+        let extension = self.extension_cops();
+        if extension.names.is_empty() {
+            crate::directives::comments::registered_names()
+        } else {
+            &extension.names
+        }
     }
 
     /// Whether no directive disables `cop` on any line of `first..=last`

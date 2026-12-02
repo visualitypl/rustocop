@@ -3,7 +3,7 @@
 use crate::{
     cops::{Cop, PostInvestigation, name_similarity},
     directives::{
-        comments::{DirectiveComment, hits},
+        comments::{DirectiveComment, department as department_of, hits},
         syntax,
     },
     offense::{Correction, Offense},
@@ -32,7 +32,9 @@ impl Cop for RedundantCopDisableDirective {
         // Token indices preserve multiplicity: a duplicate spelling must not
         // cause the necessary surviving suppression to be reported/deleted.
         let mut redundant: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-        let known: Vec<_> = cx.cops.iter().map(|c| c.name).collect();
+        let extension = file.extension_cops();
+        let cops = cx.cops;
+        let known: Vec<_> = cops.iter().map(|c| c.name).collect();
         let mut selectors = BTreeMap::new();
         let mut evaluated_broad_ranges = BTreeSet::new();
         let own = cx.directives.disabled_ranges(NAME);
@@ -43,10 +45,10 @@ impl Cop for RedundantCopDisableDirective {
                 // never once per expanded cop and attributed range.
                 let selector = selectors.entry(n.as_str()).or_insert_with(|| {
                     let all = n == "all";
-                    let department = known.iter().any(|c| c.split('/').next() == Some(n));
+                    let department = known.iter().any(|c| department_of(c) == n);
                     let registered = known.iter().any(|c| hits(n, c));
                     let targets = || {
-                        cx.cops.iter().filter(|c| {
+                        cops.iter().filter(|c| {
                             hits(n, c.name)
                                 && (!(all || department) || !matches!(c.name, NAME | "Lint/Syntax"))
                         })
@@ -67,6 +69,7 @@ impl Cop for RedundantCopDisableDirective {
                 // directive rescans for arbitrarily many unknown selectors.
                 if matches!(d.mode, "disable" | "todo" | "disable-next" | "todo-next")
                     && !selector.2
+                    && !extension.may_name(n)
                     && seen_unknown.insert(n)
                     && !cx
                         .directives
@@ -101,7 +104,7 @@ impl Cop for RedundantCopDisableDirective {
                 );
             }
         }
-        for fact in cx.cops {
+        for fact in cops {
             let cop = fact.name;
             if cop == "Lint/Syntax" {
                 continue;
@@ -123,9 +126,7 @@ impl Cop for RedundantCopDisableDirective {
                     .or_else(|| {
                         // Only a fully qualified target overrides a department;
                         // an alias expanded alongside it keeps department semantics.
-                        d.names
-                            .iter()
-                            .position(|n| Some(n.as_str()) == cop.split('/').next())
+                        d.names.iter().position(|n| n == department_of(cop))
                     })
                     .or_else(|| {
                         d.names
@@ -138,10 +139,6 @@ impl Cop for RedundantCopDisableDirective {
                 };
                 let target = d.names[index].as_str();
                 let &(all, department, _, complete) = &selectors[target];
-                // A partial/failed investigation is NOT proof of no offenses.
-                if !complete {
-                    continue;
-                }
                 let already = i > 0 && ranges[i - 1].last == r.first;
                 // The pin keeps an interval for every expanded token. Plain
                 // repeated disables close/reopen on the comment line, so their
@@ -158,6 +155,18 @@ impl Cop for RedundantCopDisableDirective {
                         .iter()
                         .enumerate()
                         .any(|(other, n)| other != index && hits(n, cop));
+                // A partial/failed investigation is NOT proof of no offenses.
+                // An extension's cop never runs here, but RuboCop reports a
+                // disable of one that is already disabled whatever it finds.
+                let unjudged_extension = fact.extension
+                    && fact.available
+                    && !fact.pending_held_back
+                    && !all
+                    && !department
+                    && (already || duplicated);
+                if !complete && !unjudged_extension {
+                    continue;
+                }
                 // Configured-off rules can be judged only for a repeated disable
                 // or a bounded range; an intentional final re-disable is kept.
                 if !already && !duplicated && !fact.configured_enabled && r.last == u32::MAX {
@@ -174,10 +183,24 @@ impl Cop for RedundantCopDisableDirective {
                 {
                     continue;
                 }
+                // RuboCop's `find_redundant_department` takes the offenses
+                // of the cops that start with the first part of the name.
+                // Those of an extension's cop that runs are unknown here.
+                let first_part = cop.split('/').next().unwrap_or(cop);
+                if department
+                    && cops.iter().any(|c| {
+                        c.extension
+                            && c.available
+                            && (c.configured_enabled || c.investigated)
+                            && c.name.starts_with(first_part)
+                    })
+                {
+                    continue;
+                }
                 let global_present = r.first <= 1
                     && cx.raw_global_offenses.iter().any(|o| {
                         all || if department {
-                            o.cop.split('/').next() == Some(target)
+                            o.cop.starts_with(first_part)
                         } else {
                             o.cop == cop
                         }
@@ -185,7 +208,7 @@ impl Cop for RedundantCopDisableDirective {
                 let absent = !global_present
                     && !cx.raw_offenses.iter().any(|o| {
                         (all || if department {
-                            o.cop.split('/').next() == Some(target)
+                            o.cop.starts_with(first_part)
                         } else {
                             o.cop == cop
                         }) && o.line <= r.last
@@ -218,8 +241,9 @@ impl Cop for RedundantCopDisableDirective {
                 if name == "all" {
                     return "all cops".to_owned();
                 }
-                if known.iter().any(|c| c.split('/').next() == Some(name)) {
-                    return format!("`{name}` department");
+                // Named by its first part, as RuboCop's `add_department_marker`.
+                if known.iter().any(|c| department_of(c) == name) {
+                    return format!("`{}` department", name.split('/').next().unwrap_or(name));
                 }
                 let resolved = known
                     .iter()
@@ -425,6 +449,7 @@ mod tests {
                         || (row["config"][name]["Enabled"] == "pending"
                             && row["config"]["AllCops"]["NewCops"] != "enable"),
                     available: row["unavailable"].as_str() != Some(name),
+                    extension: false,
                     investigated: row["unrun"].as_str() != Some(name),
                     completed: row["failed"].as_str() != Some(name)
                         && row["unrun"].as_str() != Some(name),

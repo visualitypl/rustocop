@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     config::{
-        CopSettings, Parts, ResolvedConfig, RubyVersionSource,
+        CopSettings, ExtensionCop, ExtensionCops, Parts, ResolvedConfig, RubyVersionSource,
         patterns::{Pattern, Patterns},
         ruby_version,
         yaml::Node,
@@ -106,6 +106,7 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         mut warnings,
         defaults,
         discovered,
+        open_extensions,
         ..
     } = loaded;
     let shown = smart_path(&path, &cwd);
@@ -361,6 +362,54 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         }
     }
 
+    // The extensions' cops: the sections of their defaults that name a cop
+    // RuboCop's own defaults lack, run as `Registry#enabled?` says. A
+    // section that other sections are under, such as rubocop-capybara's
+    // `Capybara/RSpec`, is a department.
+    let mut extension_cops = ExtensionCops {
+        open: open_extensions,
+        ..ExtensionCops::default()
+    };
+    for (key, _) in &defaults {
+        let Some(name) = key.as_str() else {
+            continue;
+        };
+        if !name.contains('/')
+            || get(core, name).is_some()
+            || registry.has_cop(name)
+            || defaults
+                .iter()
+                .any(|(key, _)| key.as_str().and_then(department_of) == Some(name))
+        {
+            continue;
+        }
+        let department = match get(&config, department_of(name).unwrap_or(name)) {
+            Some(Node::Map(department)) => Some(department),
+            _ => None,
+        };
+        let options = section(&config, name);
+        let (enabled, pending_held_back) = match enable_cop(name, &options, department, &all_cops) {
+            Node::Bool(enabled) => (enabled, false),
+            Node::Str(value) if value == "preview" => (preview, false),
+            Node::Str(value) if value == "pending" => {
+                let enabled = enabled_new_cop(&options, department, &all_cops);
+                (enabled, !enabled)
+            }
+            _ => (false, false),
+        };
+        extension_cops.cops.push(ExtensionCop {
+            name: intern(name),
+            enabled,
+            pending_held_back,
+        });
+    }
+    if !extension_cops.cops.is_empty() {
+        extension_cops.names = registry.cops().iter().map(|cop| cop.name()).collect();
+        extension_cops
+            .names
+            .extend(extension_cops.cops.iter().map(|cop| cop.name));
+    }
+
     let root = base_dir_for_path_parameters(&path, home.as_deref(), &cwd);
     let declared = get(&all_cops, "TargetRubyVersion")
         .filter(|version| !version.is_null())
@@ -385,7 +434,29 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     config.cwd = cwd;
     config.warnings = warnings;
     config.rubocop_file = Some(path);
+    config.extension_cops = std::sync::Arc::new(extension_cops);
     Ok(config)
+}
+
+/// RuboCop's department of cop `name`: all but its last part.
+fn department_of(name: &str) -> Option<&str> {
+    name.rsplit_once('/').map(|(department, _)| department)
+}
+
+/// `name`, for the life of the process: the cop names of the extensions
+/// that the configs of a run load, each kept once.
+fn intern(name: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut names = NAMES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(&interned) = names.get(name) {
+        return interned;
+    }
+    let interned: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.insert(interned);
+    interned
 }
 
 /// `merge_with_default`: `config` over `defaults`, with

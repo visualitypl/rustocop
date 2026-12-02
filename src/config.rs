@@ -16,6 +16,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use anyhow::{Context, Result, bail};
@@ -128,6 +129,43 @@ pub struct ResolvedConfig {
     /// named in `--only` as running. The pipeline's cop selection uses it.
     /// `None` when that changes nothing.
     pub hash_lookup_with_fetch_env_var: Option<Box<dyn Cop>>,
+    /// The cops of the extensions the `.rubocop.yml` loads, for directives.
+    pub extension_cops: Arc<ExtensionCops>,
+}
+
+/// The cops that the extensions a `.rubocop.yml` loads (`plugins`,
+/// `require`) add to RuboCop's registry, which rustocop does not have. A
+/// directive may name them: they are not unknown cops.
+#[derive(Debug, Default)]
+pub struct ExtensionCops {
+    /// From the extensions' default configs, in their order.
+    pub cops: Vec<ExtensionCop>,
+    /// rustocop's cops, then `cops`: RuboCop's registry for the config.
+    pub names: Vec<&'static str>,
+    /// Whether an extension's cops could not be listed: its gem was not
+    /// found, or it is a local file. Then a name outside rustocop's
+    /// departments may be one of them.
+    pub open: bool,
+}
+
+/// A cop of [`ExtensionCops`].
+#[derive(Debug, Clone, Copy)]
+pub struct ExtensionCop {
+    pub name: &'static str,
+    /// Whether RuboCop runs it (`Registry#enabled?`).
+    pub enabled: bool,
+    /// Pending, and not run without `NewCops: enable`.
+    pub pending_held_back: bool,
+}
+
+impl ExtensionCops {
+    /// Whether `name`, which names no cop of the registry, may name a cop of
+    /// an extension whose cops are unknown: its department is not one of
+    /// rustocop's.
+    pub fn may_name(&self, name: &str) -> bool {
+        self.open
+            && crate::offense::Department::parse(name.split('/').next().unwrap_or(name)).is_none()
+    }
 }
 
 /// RuboCop's `ConfigStore`: the config of each folder of a run, the run's
@@ -270,6 +308,7 @@ impl Default for ResolvedConfig {
             settings: BTreeMap::new(),
             configured: BTreeMap::new(),
             hash_lookup_with_fetch_env_var: None,
+            extension_cops: Arc::default(),
         }
     }
 }
@@ -784,6 +823,7 @@ impl ResolvedConfig {
             settings,
             configured,
             hash_lookup_with_fetch_env_var,
+            extension_cops: Arc::default(),
         })
     }
 }

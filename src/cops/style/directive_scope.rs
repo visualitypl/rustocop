@@ -1,11 +1,7 @@
 //! `Style/DirectiveScope`: prefer statement-scoped directives; unsafe correction.
 use crate::{
     cops::{Cop, NodeContext},
-    directives::{
-        comment_attachments,
-        comments::{DirectiveComment, registered_names},
-        statement_ends,
-    },
+    directives::{comment_attachments, comments::DirectiveComment, statement_ends},
     offense::Offense,
     source::SourceFile,
 };
@@ -54,7 +50,8 @@ impl Cop for DirectiveScope {
         )
         .into_iter()
         .collect();
-        let analysis = Analysis::build(records, &ends, &comment_attachments(file));
+        let analysis =
+            Analysis::build(records, &ends, &comment_attachments(file), file.cop_names());
         let by_line: HashMap<_, _> = records
             .iter()
             .enumerate()
@@ -202,8 +199,9 @@ impl Analysis {
         records: &[DirectiveComment],
         ends: &HashMap<u32, u32>,
         attachments: &HashMap<u32, u32>,
+        names: &[&str],
     ) -> Self {
-        let selectors = Selectors::new(records);
+        let selectors = Selectors::new(records, names);
         let mut tree = RangeTree::new(selectors.len);
         // State stores 0 for disabled, 1 for enabled; touches store the most
         // recent potential interruption's source index. Both use persistent
@@ -326,9 +324,12 @@ struct Selectors {
     len: usize,
 }
 impl Selectors {
-    fn new(records: &[DirectiveComment]) -> Self {
+    /// The selectors of `records`, among `names`, RuboCop's registry for
+    /// the file's config.
+    fn new(records: &[DirectiveComment], names: &[&str]) -> Self {
+        let registered: std::collections::HashSet<&str> = names.iter().copied().collect();
         let mut vocabulary: std::collections::BTreeSet<String> =
-            registered_names().iter().map(|n| (*n).to_owned()).collect();
+            names.iter().map(|n| (*n).to_owned()).collect();
         for d in records {
             for n in d.names.iter().chain(d.signed.iter().map(|(_, n)| n)) {
                 if n != "all" {
@@ -339,9 +340,11 @@ impl Selectors {
         let len = vocabulary.len().max(1);
         let mut indices: HashMap<String, Vec<usize>> = HashMap::new();
         for (id, name) in vocabulary.into_iter().enumerate() {
-            if let Some((department, short)) = name.split_once('/') {
+            // A cop's department is all but its last part, as an
+            // extension's `Capybara/RSpec`.
+            if let Some((department, short)) = name.rsplit_once('/') {
                 indices.entry(department.into()).or_default().push(id);
-                if registered_names().contains(&name.as_str()) {
+                if registered.contains(name.as_str()) {
                     indices.entry(short.into()).or_default().push(id);
                 }
             }
@@ -457,6 +460,7 @@ mod tests {
     //! Ported from RuboCop's style/directive_scope_spec.rb (MIT,
     //! Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
+    use crate::directives::comments::registered_names;
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
@@ -568,7 +572,12 @@ mod tests {
         let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
         let parse = ruby_prism::parse(&file.bytes);
         file.record_comments(&parse);
-        let a = Analysis::build(file.directive_records(), &HashMap::new(), &HashMap::new());
+        let a = Analysis::build(
+            file.directive_records(),
+            &HashMap::new(),
+            &HashMap::new(),
+            registered_names(),
+        );
         assert!(!a.closed_all.last().unwrap());
         assert!(a.allocated_nodes < 1000);
     }
@@ -600,7 +609,12 @@ mod tests {
                 let file = SourceFile::new("test.rb".into(), source.into_bytes());
                 let parse = ruby_prism::parse(&file.bytes);
                 file.record_comments(&parse);
-                let a = Analysis::build(file.directive_records(), &HashMap::new(), &HashMap::new());
+                let a = Analysis::build(
+                    file.directive_records(),
+                    &HashMap::new(),
+                    &HashMap::new(),
+                    registered_names(),
+                );
                 // Structural work bound, not a flaky wall-clock assertion:
                 // logarithmic point updates, constant-size wildcard transitions
                 // and root snapshots (even when repeatedly restoring mixed state).

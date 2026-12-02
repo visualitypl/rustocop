@@ -1,10 +1,7 @@
 //! `Lint/CopDirectiveSyntax`: validate source directive comments.
 use crate::{
     cops::{Cop, NodeContext},
-    directives::{
-        comments::registered_names,
-        syntax::{self, Match},
-    },
+    directives::syntax::{self, Match},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -100,7 +97,7 @@ impl Cop for CopDirectiveSyntax {
                 {
                     Some("A `-next` directive must be on its own line, above the statement it applies to.".into())
                 } else {
-                    unknown_name(m)
+                    unknown_name(m, file)
                 }
             } else {
                 None
@@ -210,17 +207,18 @@ fn trim(text: &[u8]) -> &[u8] {
         .map_or(start, |i| i + 1);
     &text[start..end]
 }
-fn unknown_name(m: &Match<'_>) -> Option<String> {
+fn unknown_name(m: &Match<'_>, file: &SourceFile) -> Option<String> {
     if m.mode == "pop" || m.names == ["all"] {
         return None;
     }
     let signed = matches!(m.mode, "push" | "next");
+    let names = file.cop_names();
     let name = m
         .names
         .iter()
         .map(|name| if signed { &name[1..] } else { *name })
-        .find(|name| !known_name(name))?;
-    let similar = crate::cops::name_similarity::find_similar_name(name, registered_names());
+        .find(|name| !known_name(name, names) && !file.extension_cops().may_name(name))?;
+    let similar = crate::cops::name_similarity::find_similar_name(name, names);
     Some(format!(
         "Unknown cop name `{name}`{}.",
         similar
@@ -229,11 +227,10 @@ fn unknown_name(m: &Match<'_>) -> Option<String> {
     ))
 }
 
-/// Validate like the reference registry's Badge/qualified_cop_name, bounded
-/// to landed cops. Qualification is diagnostic-only: suppression and merge
-/// safety must continue to use the original, literal selectors.
-fn known_name(name: &str) -> bool {
-    let names = registered_names();
+/// Validate like the reference registry's Badge/qualified_cop_name, among
+/// `names`. Qualification is diagnostic-only: suppression and merge safety
+/// must continue to use the original, literal selectors.
+fn known_name(name: &str, names: &[&str]) -> bool {
     if names
         .iter()
         .any(|cop| name != "all" && crate::directives::comments::hits(name, cop))
@@ -255,9 +252,13 @@ fn known_name(name: &str) -> bool {
     candidates.next().is_some() && candidates.next().is_none()
 }
 
-/// RuboCop Badge.camel_case: uppercase an initial lowercase letter and replace
-/// underscore + lowercase pairs (not arbitrary underscore or case folding).
+/// RuboCop Badge.camel_case: `rspec` is `RSpec`; otherwise uppercase an
+/// initial lowercase letter and replace underscore + lowercase pairs (not
+/// arbitrary underscore or case folding).
 pub(crate) fn camel_case(part: &str) -> String {
+    if part == "rspec" {
+        return "RSpec".to_owned();
+    }
     let mut result = String::with_capacity(part.len());
     let mut bytes = part.bytes().enumerate().peekable();
     while let Some((i, byte)) = bytes.next() {
@@ -288,6 +289,13 @@ mod tests {
             .filter(|o| o.cop == CopDirectiveSyntax.name())
             .collect()
     }
+    #[test]
+    fn camel_case_follows_rubocops_badge() {
+        assert_eq!(camel_case("rspec"), "RSpec");
+        assert_eq!(camel_case("line_length"), "LineLength");
+        assert_eq!(camel_case("Layout"), "Layout");
+    }
+
     #[test]
     fn malformed_comments_have_exact_positions_and_messages() {
         for prefix in ["rubocop", "rustocop"] {

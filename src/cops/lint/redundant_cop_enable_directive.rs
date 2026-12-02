@@ -6,7 +6,7 @@ use crate::{
     cops::{Cop, NodeContext},
     directives::{
         self,
-        comments::{hits, registered_names, suppression_records},
+        comments::{department, hits, suppression_records},
         syntax,
     },
     offense::{Correction, Offense},
@@ -91,7 +91,7 @@ impl Cop for RedundantCopEnableDirective {
                 }
             } else {
                 for raw in &d.names {
-                    let expanded = expand(raw);
+                    let expanded = expand(raw, file.cop_names());
                     for name in expanded {
                         if d.disabled() {
                             counts.disable(name);
@@ -112,7 +112,7 @@ impl Cop for RedundantCopEnableDirective {
             let all = redundant.contains("all")
                 || d.names
                     .iter()
-                    .flat_map(|raw| expand(raw))
+                    .flat_map(|raw| expand(raw, file.cop_names()))
                     .all(|name| redundant.contains(name));
             let selectors: HashSet<_> = d.names.iter().map(String::as_str).collect();
             let redundant: HashSet<_> = redundant
@@ -121,7 +121,7 @@ impl Cop for RedundantCopEnableDirective {
                     if selectors.contains(name.as_str()) {
                         return name;
                     }
-                    let department = name.split('/').next().expect("cop name");
+                    let department = department(&name);
                     if selectors.contains(department) {
                         department.to_owned()
                     } else {
@@ -153,13 +153,20 @@ impl Cop for RedundantCopEnableDirective {
                 if !redundant.contains(name) || !seen.insert(name) {
                     continue;
                 }
+                // RuboCop names and highlights a department by its first
+                // part: `Fake` of an extension's `Fake/Sub`.
+                let shown = if file.cop_names().iter().any(|cop| department(cop) == name) {
+                    name.split('/').next().unwrap_or(name)
+                } else {
+                    name
+                };
                 self.report(
                     file,
                     d.range.start + start,
-                    d.range.start + start + name.len(),
+                    d.range.start + start + shown.len(),
                     format!(
                         "Unnecessary enabling of {}.",
-                        if name == "all" { "all cops" } else { name }
+                        if name == "all" { "all cops" } else { shown }
                     ),
                     cx.corrections_requested().then(|| {
                         if all {
@@ -239,18 +246,14 @@ impl Pairing {
     }
 }
 
-fn expand(name: &str) -> Vec<&str> {
+fn expand<'a>(name: &'a str, names: &[&'static str]) -> Vec<&'a str> {
     // DirectiveComment#parsed_cop_names excludes mandatory parser diagnostics.
     // This is diagnostic pairing only, not registration or suppression policy.
     if name == "Lint/Syntax" {
         return vec![];
     }
-    if name == "all"
-        || registered_names()
-            .iter()
-            .any(|cop| cop.split('/').next() == Some(name))
-    {
-        registered_names()
+    if name == "all" || names.iter().any(|cop| department(cop) == name) {
+        names
             .iter()
             .filter(|cop| hits(name, cop))
             .copied()

@@ -495,6 +495,187 @@ fn a_plugins_defaults_join_rubocops() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 
+/// The lines of `out` from the cops that check directives.
+fn directive_offenses(out: &Output) -> Vec<String> {
+    const COPS: [&str; 5] = [
+        "Lint/CopDirectiveSyntax",
+        "Lint/MissingCopEnableDirective",
+        "Lint/RedundantCopDisableDirective",
+        "Lint/RedundantCopEnableDirective",
+        "Migration/DepartmentName",
+    ];
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| COPS.iter().any(|cop| line.ends_with(&format!("({cop})"))))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn directives_may_name_the_cops_of_a_loaded_plugin() {
+    let mut files: Vec<(String, String)> = vec![
+        (".rubocop.yml".into(), "plugins:\n  - rubocop-fake\n".into()),
+        // RuboCop runs Fake/On: whether the disable is needed is unknown.
+        ("a.rb".into(), "foo # rubocop:disable Fake/On\n".into()),
+        ("b.rb".into(), "foo # rubocop:disable Fake/Onn\n".into()),
+        (
+            "c.rb".into(),
+            "# rubocop:disable Fake/Off\nfoo\n# rubocop:enable Fake/Off\n".into(),
+        ),
+        ("d.rb".into(), "foo # rubocop:disable Fake\n".into()),
+        ("e.rb".into(), "# rubocop:disable Fake/On\nfoo\n".into()),
+        (
+            "f.rb".into(),
+            "# rubocop:disable Fake/New\nfoo\n# rubocop:enable Fake/New\n".into(),
+        ),
+        ("g.rb".into(), "foo # rubocop:disable On\n".into()),
+        // Fake/Off is off, so a source disable finds it already disabled,
+        // and an enable pairs with that.
+        ("h.rb".into(), "foo\n# rubocop:enable Fake/Off\n".into()),
+        ("i.rb".into(), "# rubocop:disable Fake/Off\nfoo\n".into()),
+        // A repeated disable is reported whatever Fake/On finds.
+        (
+            "j.rb".into(),
+            "# rubocop:disable Fake/On\nfoo\n# rubocop:disable Fake/On\nbar\n# rubocop:enable Fake/On\n"
+                .into(),
+        ),
+        // Fake/Sub/Thing is in department Fake/Sub, which is on.
+        (
+            "k.rb".into(),
+            "# rubocop:disable Fake/Sub/Thing\nfoo\n# rubocop:enable Fake/Sub/Thing\n".into(),
+        ),
+        ("l.rb".into(), "foo # rubocop:disable Fake/Sub\n".into()),
+        // The source enable runs Fake/Off, which may then find something.
+        (
+            "m.rb".into(),
+            "# rubocop:enable Fake/Off\nfoo\n# rubocop:disable Fake/Off\nfoo\n# rubocop:enable Fake/Off\n"
+                .into(),
+        ),
+        // RuboCop names a department by its first part.
+        ("n.rb".into(), "foo\n# rubocop:enable Fake/Sub\n".into()),
+        ("o.rb".into(), "# rubocop:disable Fake/Sub\nfoo\n".into()),
+    ];
+    files.extend(gem(
+        "rubocop-fake",
+        &[(
+            "config/default.yml",
+            "Fake/On:\n  Enabled: true\nFake/Off:\n  Enabled: false\nFake/New:\n  Enabled: pending\nFake/Sub:\n  Enabled: true\nFake/Sub/Thing:\n  Enabled: true\n",
+        )],
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let dir = bare_project(&files);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.output().unwrap();
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        directive_offenses(&out),
+        [
+            "b.rb:1:5: W: Unknown cop name `Fake/Onn` (did you mean `Fake/On`?). (Lint/CopDirectiveSyntax)",
+            "b.rb:1:5: W: Unnecessary disabling of `Fake/Onn` (did you mean `Fake/On`?). (Lint/RedundantCopDisableDirective)",
+            "c.rb:1:1: W: Unnecessary disabling of `Fake/Off`. (Lint/RedundantCopDisableDirective)",
+            "e.rb:1:1: W: Re-enable Fake/On cop with `# rubocop:enable` after disabling it. (Lint/MissingCopEnableDirective)",
+            "g.rb:1:23: C: Department name is missing. (Migration/DepartmentName)",
+            "i.rb:1:1: W: Unnecessary disabling of `Fake/Off`. (Lint/RedundantCopDisableDirective)",
+            "j.rb:3:1: W: Unnecessary disabling of `Fake/On`. (Lint/RedundantCopDisableDirective)",
+            "n.rb:2:18: W: Unnecessary enabling of Fake. (Lint/RedundantCopEnableDirective)",
+            "o.rb:1:1: W: Re-enable Fake department with `# rubocop:enable` after disabling it. (Lint/MissingCopEnableDirective)",
+        ],
+        "{out:?}"
+    );
+    // `--only` leaves the plugin's cops out, as it does rustocop's.
+    let out = with_gems(dir.path())
+        .unwrap()
+        .args(["--only", "Lint", "c.rb", "i.rb", "j.rb"])
+        .output()
+        .unwrap();
+    assert_eq!(directive_offenses(&out), Vec::<String>::new(), "{out:?}");
+    // RuboCop has the plugin's cops, so `--only` and `--except` may name them.
+    for selector in [["--except", "Fake/Off"], ["--only", "Fake"]] {
+        let out = with_gems(dir.path())
+            .unwrap()
+            .args(selector)
+            .arg("a.rb")
+            .output()
+            .unwrap();
+        assert_ne!(out.status.code(), Some(2), "{out:?}");
+    }
+    // A department that is off turns off the cops under it, those of a
+    // department in it too (`override_enabled_for_disabled_departments`).
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        "plugins:\n  - rubocop-fake\nFake:\n  Enabled: false\n",
+    )
+    .unwrap();
+    let out = with_gems(dir.path())
+        .unwrap()
+        .args(["a.rb", "k.rb"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        directive_offenses(&out),
+        [
+            "a.rb:1:5: W: Unnecessary disabling of `Fake/On`. (Lint/RedundantCopDisableDirective)",
+            "k.rb:1:1: W: Unnecessary disabling of `Fake/Sub/Thing`. (Lint/RedundantCopDisableDirective)",
+        ],
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_gem_that_is_not_found_leaves_the_next_one_found() {
+    let mut files: Vec<(String, String)> = vec![
+        (
+            ".rubocop.yml".into(),
+            "plugins:\n  - rubocop-nowhere\n  - rubocop-fake\n".into(),
+        ),
+        ("a.rb".into(), SOURCE.into()),
+    ];
+    files.extend(gem(
+        "rubocop-fake",
+        &[("config/default.yml", "Fake/Cop:\n  Enabled: true\n")],
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let dir = bare_project(&files);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.output().unwrap();
+    assert_eq!(
+        stderr(&out),
+        "Warning: rustocop could not find the gem rubocop-nowhere that `plugins` names in .rubocop.yml; its defaults are left out.\n"
+    );
+}
+
+#[test]
+fn directives_may_name_any_cop_of_a_plugin_that_is_not_found() {
+    let dir = bare_project(&[
+        (".rubocop.yml", "plugins:\n  - rubocop-nowhere\n"),
+        (
+            "a.rb",
+            "foo # rubocop:disable Nowhere/Cop, Style/Foo\nbar # rubocop:disable Nowhere, Debugger\n",
+        ),
+    ]);
+    let out = lint(dir.path(), &[], None);
+    assert_eq!(
+        directive_offenses(&out),
+        [
+            "a.rb:1:5: W: Unknown cop name `Style/Foo` (did you mean `Style/Not`?). (Lint/CopDirectiveSyntax)",
+            "a.rb:1:36: W: Unnecessary disabling of `Style/Foo` (did you mean `Style/Not`?). (Lint/RedundantCopDisableDirective)",
+            "a.rb:2:32: W: Unnecessary disabling of `Lint/Debugger`. (Lint/RedundantCopDisableDirective)",
+            "a.rb:2:32: C: Department name is missing. (Migration/DepartmentName)",
+        ],
+        "{out:?}"
+    );
+}
+
 #[test]
 fn write_baseline_leaves_a_rubocop_yml_alone() {
     let dir = bare_project(&[(".rubocop.yml", ""), ("a.rb", SOURCE)]);

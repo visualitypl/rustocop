@@ -4,7 +4,7 @@ use crate::{
     cops::Cop,
     directives::{
         comment_attachments,
-        comments::{BAN, hits, registered_names, signed_hits},
+        comments::{BAN, department, hits, signed_hits},
     },
     offense::Offense,
     source::SourceFile,
@@ -32,7 +32,7 @@ impl Cop for MissingCopEnableDirective {
         // The vocabulary is registry-bounded, not source-sized. Retain each
         // cop's first analysis insertion order, as CommentConfig does, since
         // Base reports only the first finding on a given comment range.
-        for &cop in registered_names() {
+        for &cop in file.cop_names() {
             // Syntax's fatal gate cannot be disabled, so there is no ordinary
             // open suppression to close (also excluded by pinned directives).
             if disabled.contains(cop) || cop == BAN || cop == "Lint/Syntax" {
@@ -113,9 +113,14 @@ impl Cop for MissingCopEnableDirective {
             if !reported.insert(d.range.start) {
                 continue;
             }
-            let department = cop.split('/').next().expect("qualified cop");
-            let (target, kind) = if d.names.iter().any(|n| n == department) {
-                (department, "department")
+            // A department is named by its first part, as in RuboCop.
+            let first_part = cop.split('/').next().expect("qualified cop");
+            let (target, kind) = if d
+                .names
+                .iter()
+                .any(|n| n == department(cop) || n == first_part)
+            {
+                (first_part, "department")
             } else {
                 (cop, "cop")
             };

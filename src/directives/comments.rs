@@ -145,8 +145,12 @@ pub(crate) fn signed_hits(name: &str, cop: &str) -> bool {
     (name != "all" || cop == "all") && hits(name, cop)
 }
 pub(crate) fn hits(name: &str, cop: &str) -> bool {
-    name == "all"
-        || name == cop
-        || Some(name) == cop.split('/').next()
-        || Some(name) == cop.rsplit('/').next()
+    name == "all" || name == cop || name == department(cop) || Some(name) == cop.rsplit('/').next()
+}
+
+/// RuboCop's department of `cop`: all but its last part, such as an
+/// extension's `Capybara/RSpec`.
+pub(crate) fn department(cop: &str) -> &str {
+    cop.rsplit_once('/')
+        .map_or(cop, |(department, _)| department)
 }
