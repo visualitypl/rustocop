@@ -1630,10 +1630,14 @@ fn ns10_root_stdin_reports_exact_basename_without_writes_and_rejects_fix() {
             );
             assert_eq!(run.status.code(), Some(1), "{file}: {run:?}");
             assert!(run.stderr.is_empty(), "{run:?}");
+            // RuboCop walks a folder named so; rustocop lints the input under
+            // that name, shown as Ruby's `File.expand_path` gives it, which
+            // keeps the leading slashes.
+            let shown = if file == "/./" { "/" } else { file };
             assert_eq!(
                 String::from_utf8(run.stdout).unwrap(),
                 format!(
-                    "/:1:1: C: The name of this source file (`/`) should use snake_case. ({FILE_NAME})\n\n1 file inspected, 1 offense detected\n"
+                    "{shown}:1:1: C: The name of this source file (`/`) should use snake_case. ({FILE_NAME})\n\n1 file inspected, 1 offense detected\n"
                 )
             );
             rejecting_stdin(
@@ -4281,7 +4285,9 @@ fn ns06_atomic_disabled_anchors_comments_stdin_provenance_and_no_write() {
             .unwrap();
             let run = cli(dir.path(), "lib", &["--stdin", "a.rb"], Some(&source));
             assert!(
-                String::from_utf8_lossy(&run.stdout).contains("lib/a.rb:4:1: C:"),
+                String::from_utf8_lossy(&run.stdout)
+                    .lines()
+                    .any(|line| line.starts_with("a.rb:4:1: C:")),
                 "{run:?}"
             );
             let run = cli(
@@ -4311,7 +4317,7 @@ fn ns06_atomic_disabled_anchors_comments_stdin_provenance_and_no_write() {
         Some(source),
     );
     assert!(
-        String::from_utf8_lossy(&run.stdout).contains("lib/a.rb:3:1"),
+        String::from_utf8_lossy(&run.stdout).starts_with("a.rb:3:1"),
         "{run:?}"
     );
     rejecting_stdin(

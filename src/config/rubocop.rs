@@ -701,7 +701,10 @@ pub(crate) fn smart_path(path: &Path, cwd: &Path) -> String {
 /// RuboCop's `PathUtil.relative_path(path, base_dir)`.
 pub(crate) fn relative_path(path: &str, base_dir: &str) -> String {
     if let Some(rest) = path.strip_prefix(base_dir) {
-        return rest.get(1..).unwrap_or_default().to_owned();
+        // Ruby cuts off one character after the base, not one byte.
+        let mut rest = rest.chars();
+        rest.next();
+        return rest.as_str().to_owned();
     }
     let path = expand_path(path, Path::new(base_dir));
     let from: Vec<&str> = base_dir.split('/').filter(|c| !c.is_empty()).collect();
@@ -1089,6 +1092,21 @@ impl From<&str> for Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_path_cuts_one_character_after_the_base() {
+        assert_eq!(relative_path("/x/ab/c.rb", "/x/ab"), "c.rb");
+        // RuboCop's string-prefix quirk, with a character of two bytes.
+        assert_eq!(relative_path("/x/abé/c.rb", "/x/ab"), "/c.rb");
+        assert_eq!(
+            smart_path(Path::new("/x/abé/c.rb"), Path::new("/x/ab")),
+            "/c.rb"
+        );
+        assert_eq!(
+            smart_path(Path::new("/y/c.rb"), Path::new("/x/ab")),
+            "/y/c.rb"
+        );
+    }
 
     #[test]
     fn the_copies_of_rubocops_configs_match_the_pinned_ones() {

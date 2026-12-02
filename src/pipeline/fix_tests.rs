@@ -346,7 +346,9 @@ fn fixture_pairs_apply_safe_fixes_and_report_remaining_offenses() {
 
 #[test]
 fn detection_only_never_rewrites_even_when_cops_supply_safe_fixes() {
-    let (dir, config) = project("before\nrisky\n");
+    let (dir, mut config) = project("before\nrisky\n");
+    // Run from the project, which the output's paths are relative to.
+    config.cwd = dir.path().to_path_buf();
     let report = run_project(dir.path(), &config, &registry(), false);
     assert_eq!(report.offense_count(), 2);
     assert_eq!(report.corrections_applied, 0);
@@ -533,6 +535,7 @@ fn encoded_columns_do_not_change_correction_byte_ranges_or_output() {
         fs::write(&path, &source).unwrap();
         let collected = lint_one_in_mode(
             &path,
+            Path::new("x.rb"),
             Path::new("x.rb"),
             SourceInput::Memory(&source),
             &CopSelection::explicit(
@@ -994,6 +997,7 @@ fn write_failure_reports_an_error_and_leaves_original_offenses() {
     // exercise the same write-error path without depending on user privileges.
     let report = lint_one_with_fix(
         dir.path(),
+        Path::new("x.rb"),
         Path::new("x.rb"),
         Some(b"before\n"),
         &CopSelection::new(&registry(), &config, &[], &[]),

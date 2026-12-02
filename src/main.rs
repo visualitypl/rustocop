@@ -53,7 +53,7 @@ struct Cli {
     #[arg(long, value_name = "N", requires = "fixing")]
     fix_passes: Option<usize>,
 
-    /// Read source from stdin, using PATH as the display name.
+    /// Read source from stdin, as the file at PATH.
     #[arg(long, value_name = "PATH")]
     stdin: Option<PathBuf>,
 

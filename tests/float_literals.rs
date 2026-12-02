@@ -286,7 +286,7 @@ fn encoded_defaults_config_paths_directives_and_stdin_keep_projected_positions()
             let old = fs::metadata(&path).unwrap();
             let out = run(&dir.path().join("lib"), &["encoded.jb"]);
             assert_ne!(out.status.code(), Some(2), "{out:?}");
-            assert_encoded_diagnostics(&out, &row, "lib/encoded.jb", &enabled);
+            assert_encoded_diagnostics(&out, &row, "encoded.jb", &enabled);
             let mut child = crate::support::cli::command()
                 .current_dir(dir.path())
                 .args(["--stdin", "lib/encoded.jb"])

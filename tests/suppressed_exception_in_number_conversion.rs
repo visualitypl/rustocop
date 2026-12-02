@@ -275,7 +275,7 @@ fn supplied_file_stdin_path_provenance_and_no_writes() {
             let out = run(&dir.path().join("lib"), &["--only", cop, "a.rb"]);
             assert_eq!(count(&out, cop), n);
             if n != 0 {
-                assert!(String::from_utf8_lossy(&out.stdout).starts_with("lib/a.rb:"));
+                assert!(String::from_utf8_lossy(&out.stdout).starts_with("a.rb:"));
             }
             fs::write(dir.path().join("lib/a.rb"), b"sentinel\n").unwrap();
             let old = fs::metadata(dir.path().join("lib/a.rb")).unwrap();

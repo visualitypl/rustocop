@@ -83,7 +83,8 @@ impl<T: Any + Send + Sync> Fact<T> {
 
 /// A Ruby source file: its display path, raw bytes, and a line index.
 pub struct SourceFile {
-    /// The path as reported in output (relative to the config root when possible).
+    /// The display path: relative to the config root when possible. Path
+    /// policies read it; messages name the file by its `shown_path`.
     pub path: PathBuf,
     /// The raw file bytes.
     pub bytes: Vec<u8>,
@@ -93,6 +94,8 @@ pub struct SourceFile {
     read_path: Option<PathBuf>,
     /// Captured from the opened disk input, never looked up through a filename.
     supplied_input_metadata: Option<SuppliedInputMetadata>,
+    /// The path the output shows, for messages that name the file.
+    shown_path: Option<PathBuf>,
     /// Supplied parser filename, including stdin's virtual name. Unlike `path`,
     /// this is not rebased for display; unlike `read_path`, it grants no I/O.
     source_path: Option<PathBuf>,
@@ -153,6 +156,7 @@ impl SourceFile {
             ruby_version: crate::cops::policy::DEFAULT_RUBY_VERSION,
             read_path: None,
             supplied_input_metadata: None,
+            shown_path: None,
             source_path: None,
             noncanonical_load_path: OnceLock::new(),
             line_starts: std::sync::Arc::new(line_starts),
@@ -206,6 +210,18 @@ impl SourceFile {
     pub(crate) fn with_source_path(mut self, path: &std::path::Path) -> Self {
         self.source_path = Some(path.to_path_buf());
         self
+    }
+
+    pub(crate) fn with_shown_path(mut self, path: &std::path::Path) -> Self {
+        self.shown_path = Some(path.to_path_buf());
+        self
+    }
+
+    /// The path the output shows: RuboCop's `smart_path` of the file's
+    /// expanded path, relative to the current directory or absolute outside
+    /// it. The display path when the pipeline gave none.
+    pub(crate) fn shown_path(&self) -> &std::path::Path {
+        self.shown_path.as_deref().unwrap_or(&self.path)
     }
 
     pub(crate) fn source_path(&self) -> &std::path::Path {

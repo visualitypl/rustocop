@@ -92,6 +92,9 @@ offenses are refactors (`R`); the rest are conventions (`C`).
 | `offenses` | The number of offenses per cop, most first |
 | `json` | The schema of RuboCop's `--format json` |
 
+Every format shows a file's path as RuboCop does: relative to the current
+directory when the file is in it, else absolute.
+
 The JSON output differs from RuboCop's in these ways:
 
 - An offense records where it starts and not where it ends. Each `location`

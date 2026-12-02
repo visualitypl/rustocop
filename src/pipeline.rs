@@ -62,7 +62,8 @@ pub struct RunReport {
     pub fix: bool,
     /// Number of corrections successfully written to disk.
     pub corrections_applied: usize,
-    /// Offense lists, one per inspected file (sorted by path).
+    /// Offense lists, one per inspected file with findings, in the order of
+    /// the run's targets.
     pub results: Vec<FileResult>,
     /// Errors encountered while linting (io, syntax), sorted by path.
     pub errors: Vec<LintError>,
@@ -79,8 +80,12 @@ pub struct RunReport {
 /// Offenses for one file.
 #[derive(Debug)]
 pub struct FileResult {
-    /// The file's display path.
+    /// The file's display path: relative to the config's folder, or as
+    /// given for a file outside it.
     pub path: PathBuf,
+    /// The path the output shows: relative to the current directory, or
+    /// absolute outside it, as RuboCop shows it.
+    pub shown: PathBuf,
     /// The offenses found in it, sorted by (line, column, cop name, message).
     pub offenses: Vec<Offense>,
     /// Nonfatal whole-file findings, with no invented source positions or edits.
@@ -91,7 +96,7 @@ pub struct FileResult {
 /// An error for one file (read failure, syntax or excessive AST depth). The run continues.
 #[derive(Debug)]
 pub struct LintError {
-    /// The file's display path.
+    /// The file's path, as the output shows it.
     pub path: PathBuf,
     /// The 1-based (line, column) of a syntax/depth error; `None` for a read
     /// failure, which concerns the whole file.
@@ -105,7 +110,7 @@ pub struct LintError {
 /// the other cops' offenses are reported as usual.
 #[derive(Debug)]
 pub struct InternalError {
-    /// The file's display path.
+    /// The file's path, as the output shows it.
     pub path: PathBuf,
     /// The cop that panicked; `None` for a panic outside any cop.
     pub cop: Option<&'static str>,
@@ -157,6 +162,7 @@ impl FileReport {
             corrections_applied: 0,
             result: FileResult {
                 path: display_path.to_path_buf(),
+                shown: display_path.to_path_buf(),
                 offenses: Vec::new(),
                 global_offenses: Vec::new(),
             },
@@ -318,6 +324,22 @@ pub fn run(
     let mut results = Vec::with_capacity(targets.len());
     let mut errors = Vec::new();
     let mut internal_errors = Vec::new();
+    // RuboCop's formatters show `smart_path` of each file's expanded path.
+    // A `--stdin` name of the current directory itself, which RuboCop would
+    // walk as a folder, keeps its display path rather than none.
+    let shown: Vec<PathBuf> = targets
+        .iter()
+        .map(|(read_path, display_path, _)| {
+            let absolute =
+                crate::config::path_match::expand_path(&read_path.to_string_lossy(), &cwd);
+            let shown = crate::config::rubocop::smart_path(Path::new(&absolute), &cwd);
+            if shown.is_empty() {
+                display_path.clone()
+            } else {
+                PathBuf::from(shown)
+            }
+        })
+        .collect();
     groups
         .par_iter()
         .flat_map_iter(|group| {
@@ -330,6 +352,7 @@ pub fn run(
                 return vec![lint_one_with_fix(
                     read_path,
                     display_path,
+                    &shown[group[0]],
                     bytes.as_deref(),
                     active,
                     config,
@@ -354,6 +377,7 @@ pub fn run(
                     lint_one_in_mode(
                         if original.is_ok() { load_path } else { path },
                         display,
+                        &shown[index],
                         original
                             .as_ref()
                             .ok()
@@ -424,8 +448,9 @@ pub fn run(
 
 /// Lint one file. Public for cop test seams.
 ///
-/// `read_path` is where the bytes come from; `display_path` is what output
-/// shows. Offense filtering (inline directives, per-cop excludes) happens
+/// `read_path` is where the bytes come from; `display_path` is the
+/// config-relative path that path policies match, which the report shows
+/// too. Offense filtering (inline directives, per-cop excludes) happens
 /// here, so cops can stay simple and report everything they see.
 ///
 /// Never panics: a panicking cop is reported as an internal error and sits
@@ -440,6 +465,7 @@ pub fn lint_one(
 ) -> FileReport {
     lint_one_with_fix(
         read_path,
+        display_path,
         display_path,
         bytes,
         &CopSelection::explicit(active, config),
@@ -696,6 +722,7 @@ impl<'a> From<Option<&'a [u8]>> for SourceInput<'a> {
 fn lint_one_with_fix(
     read_path: &Path,
     display_path: &Path,
+    shown: &Path,
     bytes: Option<&[u8]>,
     active: &CopSelection<'_>,
     config: &ResolvedConfig,
@@ -704,6 +731,7 @@ fn lint_one_with_fix(
     lint_one_in_mode(
         read_path,
         display_path,
+        shown,
         bytes.into(),
         active,
         config,
@@ -711,29 +739,33 @@ fn lint_one_with_fix(
     )
 }
 
+/// `shown` is the path the output shows, which messages that name the
+/// file use.
 fn lint_one_in_mode(
     read_path: &Path,
     display_path: &Path,
+    shown: &Path,
     input: SourceInput<'_>,
     active: &CopSelection<'_>,
     config: &ResolvedConfig,
     mode: CorrectionMode,
 ) -> FileReport {
     let _quiet = QuietPanics::enter();
-    guard_file(display_path, || {
-        lint_file(read_path, display_path, input, active, config, mode)
+    guard_file(display_path, shown, || {
+        lint_file(read_path, display_path, shown, input, active, config, mode)
     })
 }
 
 /// Run `lint` for the file at `display_path`, turning a panic that escapes
 /// it (one outside any cop: parsing, directives, filtering) into an internal
 /// error for the file.
-fn guard_file(display_path: &Path, lint: impl FnOnce() -> FileReport) -> FileReport {
+fn guard_file(display_path: &Path, shown: &Path, lint: impl FnOnce() -> FileReport) -> FileReport {
     // Cops recurse once per AST level, up to `MAX_AST_DEPTH`.
     catch(|| stacker::grow(crate::cops::depth::STACK_SIZE, lint)).unwrap_or_else(|panic| {
         let mut report = FileReport::empty(display_path);
+        report.result.shown = shown.to_path_buf();
         report.internal_errors.push(InternalError {
-            path: display_path.to_path_buf(),
+            path: shown.to_path_buf(),
             cop: None,
             position: None,
             panic,
@@ -746,12 +778,14 @@ fn guard_file(display_path: &Path, lint: impl FnOnce() -> FileReport) -> FileRep
 fn lint_file(
     read_path: &Path,
     display_path: &Path,
+    shown: &Path,
     input: SourceInput<'_>,
     active: &CopSelection<'_>,
     config: &ResolvedConfig,
     mode: CorrectionMode,
 ) -> FileReport {
     let mut report = FileReport::empty(display_path);
+    report.result.shown = shown.to_path_buf();
     // The same config-relative path drives pinned policies, user exclusions,
     // explicit files and stdin. Never canonicalize symlinks for eligibility.
     let relative = display_path
@@ -787,7 +821,7 @@ fn lint_file(
             Ok(snapshot) => snapshot,
             Err(err) => {
                 report.errors.push(LintError {
-                    path: display_path.to_path_buf(),
+                    path: shown.to_path_buf(),
                     position: None,
                     message: format!("could not read file: {err}"),
                 });
@@ -803,7 +837,7 @@ fn lint_file(
                 catch(|| cop.check_filename(relative, &mut report.result.global_offenses))
             {
                 report.internal_errors.push(InternalError {
-                    path: display_path.to_path_buf(),
+                    path: shown.to_path_buf(),
                     cop: Some(cop.name()),
                     position: None,
                     panic,
@@ -816,6 +850,7 @@ fn lint_file(
     let file = SourceFile::new(display_path.to_path_buf(), bytes)
         .with_ruby_version(config.ruby_version)
         .with_source_path(read_path)
+        .with_shown_path(shown)
         .with_supplied_input_metadata(metadata);
     let file = if from_disk {
         file.with_read_path(read_path)
@@ -829,7 +864,7 @@ fn lint_file(
     let diagnostics = file.diagnostics();
     if let Some(message) = &diagnostics.buffer_error {
         report.errors.push(LintError {
-            path: file.path.clone(),
+            path: shown.to_path_buf(),
             position: None,
             message: message.clone(),
         });
@@ -837,7 +872,7 @@ fn lint_file(
         let positions = file.line_cols(diagnostics.errors.iter().map(|d| d.range.start));
         for (diagnostic, (line, col)) in diagnostics.errors.iter().zip(positions) {
             report.errors.push(LintError {
-                path: file.path.clone(),
+                path: shown.to_path_buf(),
                 position: Some((line, col)),
                 message: format!("syntax error on line {line}: {}", diagnostic.message),
             });
@@ -868,7 +903,7 @@ fn lint_file(
                                 format!("{} ({})", finding.message, cop.name())
                             };
                             LintError {
-                                path: file.path.clone(),
+                                path: shown.to_path_buf(),
                                 position,
                                 message,
                             }
@@ -877,7 +912,7 @@ fn lint_file(
                 }
                 Ok(()) => {}
                 Err(panic) => report.internal_errors.push(InternalError {
-                    path: file.path.clone(),
+                    path: shown.to_path_buf(),
                     cop: Some(cop.name()),
                     position: None,
                     panic,
@@ -890,7 +925,7 @@ fn lint_file(
 
     if let Some(error) = result.depth_error() {
         report.errors.push(LintError {
-            path: file.path.clone(),
+            path: shown.to_path_buf(),
             position: Some(file.line_col(error.offset)),
             message: error.to_string(),
         });
@@ -931,7 +966,7 @@ fn lint_file(
         }) {
             Ok(()) => live.push(cop),
             Err(panic) => report.internal_errors.push(InternalError {
-                path: file.path.clone(),
+                path: shown.to_path_buf(),
                 cop: Some(cop.name()),
                 position: None,
                 panic,
@@ -949,7 +984,7 @@ fn lint_file(
     report
         .internal_errors
         .extend(panics.into_iter().map(|panic| InternalError {
-            path: file.path.clone(),
+            path: shown.to_path_buf(),
             cop: Some(panic.cop),
             position: panic.position,
             panic: panic.panic,
@@ -1006,7 +1041,7 @@ fn lint_file(
         report
             .internal_errors
             .extend(panics.into_iter().map(|panic| InternalError {
-                path: file.path.clone(),
+                path: shown.to_path_buf(),
                 cop: Some(panic.cop),
                 position: panic.position,
                 panic: panic.panic,
@@ -1113,7 +1148,7 @@ fn correct_files(
     {
         return reports;
     }
-    let display_path = reports[0].result.path.clone();
+    let shown = reports[0].result.shown.clone();
     let max_passes = passes.max;
     let mut seen = HashSet::from([content_key(original)]);
     let mut accepted: Option<(Vec<u8>, Vec<FileReport>)> = None;
@@ -1187,6 +1222,7 @@ fn correct_files(
                     lint_one_in_mode(
                         read_path,
                         &report.result.path,
+                        &report.result.shown,
                         SourceInput::DiskSnapshot(bytes, metadata),
                         active,
                         config,
@@ -1214,7 +1250,7 @@ fn correct_files(
         accepted = Some((bytes, next));
     }
     let withheld = (!withheld.is_empty()).then(|| LintError {
-        path: display_path.clone(),
+        path: shown.clone(),
         position: None,
         message: format!(
             "corrections of {} failed validation and were not applied",
@@ -1222,7 +1258,7 @@ fn correct_files(
         ),
     });
     let stopped = stopped.map(|message| LintError {
-        path: display_path.clone(),
+        path: shown.clone(),
         position: None,
         message,
     });
@@ -1235,7 +1271,7 @@ fn correct_files(
     };
     if let Err(error) = write_corrected(read_path, original, &bytes) {
         reports[0].errors.push(LintError {
-            path: display_path,
+            path: shown,
             position: None,
             message: format!("could not write corrections: {error:#}"),
         });
@@ -1383,6 +1419,7 @@ pub(crate) fn lint_str_at(
     let report = lint_one_in_mode(
         Path::new("test.rb"),
         Path::new("test.rb"),
+        Path::new("test.rb"),
         SourceInput::Memory(source.as_bytes()),
         &CopSelection::explicit(active, &config),
         &config,
@@ -1411,6 +1448,7 @@ pub(crate) fn lint_path_with_corrections(
 ) -> Vec<Offense> {
     let config = ResolvedConfig::default();
     let report = lint_one_in_mode(
+        Path::new(path),
         Path::new(path),
         Path::new(path),
         SourceInput::Memory(source.as_bytes()),
@@ -1443,6 +1481,7 @@ fn lint_str_selected(
 ) -> Vec<Offense> {
     let config = ResolvedConfig::default();
     let report = lint_one_in_mode(
+        Path::new("test.rb"),
         Path::new("test.rb"),
         Path::new("test.rb"),
         SourceInput::Memory(source.as_bytes()),
@@ -2147,6 +2186,7 @@ mod tests {
         let mut config = ResolvedConfig::default();
         let tmp = tempfile::tempdir().unwrap();
         config.root = tmp.path().to_path_buf();
+        config.cwd = tmp.path().to_path_buf();
         for (name, source) in files {
             let path = tmp.path().join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2259,7 +2299,9 @@ mod tests {
     #[test]
     fn a_panic_outside_any_cop_is_an_internal_error_for_the_file() {
         let _quiet = crate::isolation::QuietPanics::enter();
-        let report = guard_file(Path::new("lib/x.rb"), || panic!("directive parser bug"));
+        let report = guard_file(Path::new("lib/x.rb"), Path::new("lib/x.rb"), || {
+            panic!("directive parser bug")
+        });
         assert!(report.result.offenses.is_empty());
         assert!(report.errors.is_empty());
         assert_eq!(report.internal_errors.len(), 1);
@@ -2286,6 +2328,7 @@ mod tests {
         report.results.push(FileResult {
             global_offenses: Vec::new(),
             path: PathBuf::from("a.rb"),
+            shown: PathBuf::from("a.rb"),
             offenses: lint_str("binding.pry\n"),
         });
         assert_eq!(report.exit_code(), EXIT_OFFENSES);

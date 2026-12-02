@@ -217,6 +217,7 @@ fn selected(
     lint_one_with_fix(
         Path::new(path),
         Path::new(path),
+        Path::new(path),
         Some(bytes),
         &active,
         config,
@@ -544,6 +545,7 @@ fn run_keeps_global_only_results_and_fix_revalidation_retains_them() {
     ]);
     let config = ResolvedConfig {
         root: directory.path().to_path_buf(),
+        cwd: directory.path().to_path_buf(),
         ..ResolvedConfig::default()
     };
     let options = RunOptions {

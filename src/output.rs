@@ -38,7 +38,7 @@ pub fn render_text(report: &RunReport) -> String {
             let _ = writeln!(
                 out,
                 "{}: {}: {} ({})",
-                result.path.display(),
+                result.shown.display(),
                 offense.severity.letter(),
                 offense.message,
                 offense.cop
@@ -48,7 +48,7 @@ pub fn render_text(report: &RunReport) -> String {
             let _ = writeln!(
                 out,
                 "{}:{}:{}: {}: {} ({})",
-                result.path.display(),
+                result.shown.display(),
                 offense.line,
                 offense.col,
                 offense.severity.letter(),
@@ -192,7 +192,7 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
     type Found<'a> = (Vec<JsonOffense<'a>>, Vec<String>);
     let mut files: Vec<(&Path, Found<'_>)> = Vec::new();
     let mut slots: std::collections::HashMap<&Path, usize> = std::collections::HashMap::new();
-    let paths = (report.results.iter().map(|r| r.path.as_path()))
+    let paths = (report.results.iter().map(|r| r.shown.as_path()))
         .chain(report.errors.iter().map(|e| e.path.as_path()))
         .chain(report.internal_errors.iter().map(|e| e.path.as_path()));
     for path in paths {
@@ -202,7 +202,7 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
         });
     }
     for result in &report.results {
-        let slot = slots[result.path.as_path()];
+        let slot = slots[result.shown.as_path()];
         let (offenses, _) = &mut files[slot].1;
         for found in &result.global_offenses {
             let severity = found.severity.as_str();
@@ -295,7 +295,7 @@ fn push_errors_and_summary(out: &mut String, report: &RunReport) {
 pub fn render_github(report: &RunReport) -> String {
     let mut out = String::new();
     for result in &report.results {
-        let path = result.path.display().to_string();
+        let path = result.shown.display().to_string();
         let file = escape_property(&path);
         for offense in &result.global_offenses {
             let title = escape_property(offense.cop);
@@ -442,6 +442,7 @@ mod tests {
             results: vec![FileResult {
                 global_offenses: Vec::new(),
                 path: PathBuf::from("app/models/user.rb"),
+                shown: PathBuf::from("app/models/user.rb"),
                 offenses: vec![Offense {
                     correction: None,
                     cop: "Lint/Debugger",
@@ -646,6 +647,7 @@ mod tests {
             results: vec![FileResult {
                 global_offenses: Vec::new(),
                 path: PathBuf::from(path),
+                shown: PathBuf::from(path),
                 offenses: vec![Offense {
                     correction: None,
                     cop: "Lint/Void",
@@ -794,6 +796,7 @@ mod tests {
             fix: true,
             results: vec![FileResult {
                 path: PathBuf::from("a,b:100%\n/gems.locked"),
+                shown: PathBuf::from("a,b:100%\n/gems.locked"),
                 offenses: Vec::new(),
                 global_offenses: vec![crate::offense::GlobalOffense {
                     cop: "Bundler/GemFilename",

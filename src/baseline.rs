@@ -232,6 +232,7 @@ mod tests {
     fn result(path: &str, cops: &[&'static str]) -> FileResult {
         FileResult {
             path: PathBuf::from(path),
+            shown: PathBuf::from(path),
             offenses: cops
                 .iter()
                 .map(|cop| Offense {

@@ -794,7 +794,7 @@ impl<'pr> Walker<'_, 'pr> {
         {
             return;
         }
-        let path = self.file.path.display();
+        let path = self.file.shown_path().display();
         let method_name = if self.file.match_pattern_binary() {
             let raw: Vec<u8> = method_name.chars().map(|c| c as u8).collect();
             super::deprecated_class_methods::diagnostic_bytes(&raw)

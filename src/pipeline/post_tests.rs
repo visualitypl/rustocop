@@ -157,6 +157,7 @@ fn selected_snapshot(
     let report = lint_one_in_mode(
         Path::new(path),
         Path::new(path),
+        Path::new(path),
         SourceInput::Memory(source.as_bytes()),
         &active,
         &config,

@@ -135,6 +135,7 @@ fn disk_snapshot_never_restats_a_replaced_or_missing_path() {
         let report = lint_one_in_mode(
             &path,
             Path::new("display.rb"),
+            Path::new("display.rb"),
             SourceInput::DiskSnapshot(&bytes, metadata),
             &selection,
             &config,
@@ -180,6 +181,7 @@ fn script_permission_consumes_held_fd_snapshot_not_current_path_metadata() {
             }
             let report = lint_one_in_mode(
                 &path,
+                display,
                 display,
                 SourceInput::DiskSnapshot(&bytes, metadata),
                 &selection,

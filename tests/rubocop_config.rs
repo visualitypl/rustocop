@@ -343,9 +343,13 @@ fn a_folder_without_a_config_runs_with_rubocops_defaults() {
         ("other/x.rb", SOURCE),
     ]);
     let out = lint(&dir.path().join("proj"), &[".", "../other"], None);
+    // Outside the current directory, RuboCop shows the absolute path.
+    let other = std::fs::canonicalize(dir.path())
+        .unwrap()
+        .join("other/x.rb");
     assert_eq!(
         reported(&out, "Lint/Debugger"),
-        ["../other/x.rb"],
+        [other.display().to_string()],
         "{out:?}"
     );
 }
@@ -674,6 +678,119 @@ fn directives_may_name_any_cop_of_a_plugin_that_is_not_found() {
         ],
         "{out:?}"
     );
+}
+
+#[test]
+fn paths_are_shown_relative_to_the_current_directory() {
+    let dir = bare_project(&[(".rubocop.yml", ""), ("a.rb", SOURCE), ("sub/b.rb", SOURCE)]);
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let sub = root.join("sub");
+    let only = ["--only", "Lint/Debugger"];
+    let out = lint(&sub, &only, None);
+    assert_eq!(reported(&out, "Lint/Debugger"), ["b.rb"], "{out:?}");
+    // Outside the current directory, a path is absolute.
+    let out = lint(&sub, &[&only[..], &[".."]].concat(), None);
+    let a = root.join("a.rb").display().to_string();
+    assert_eq!(reported(&out, "Lint/Debugger"), [a.as_str(), "b.rb"]);
+    let out = lint(
+        &sub,
+        &[&only[..], &["--stdin", "../a.rb"]].concat(),
+        Some(SOURCE),
+    );
+    assert_eq!(reported(&out, "Lint/Debugger"), [a.as_str()]);
+    let out = lint(
+        &sub,
+        &[&only[..], &["--format", "json", "../a.rb"]].concat(),
+        None,
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["files"][0]["path"], a.as_str());
+    // Errors and the GitHub format show the same paths.
+    std::fs::write(sub.join("bad.rb"), "def\n").unwrap();
+    let out = lint(&sub, &[&only[..], &["bad.rb", "b.rb"]].concat(), None);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        text.lines().any(|line| line.starts_with("bad.rb: error: ")),
+        "{text}"
+    );
+    let out = lint(
+        &sub,
+        &[&only[..], &["--format", "github", "b.rb"]].concat(),
+        None,
+    );
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        text.starts_with("::error file=b.rb,line=2,col=1,"),
+        "{text}"
+    );
+    // A message that names the file names it as shown, each spelling its own.
+    let dup = "class A\n  def f; end\n  def f; end\nend\n";
+    std::fs::write(root.join("dup.rb"), dup).unwrap();
+    let out = lint(
+        &sub,
+        &["--only", "Lint/DuplicateMethods", "../dup.rb"],
+        None,
+    );
+    let shown = root.join("dup.rb").display().to_string();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        text.contains(&format!("defined at both {shown}:2 and {shown}:3.")),
+        "{text}"
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("dup.rb"), root.join("link.rb")).unwrap();
+        let args = ["-a", "--only", "Lint/DuplicateMethods", "dup.rb", "link.rb"];
+        let out = lint(&root, &args, None);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        for name in ["dup.rb", "link.rb"] {
+            let line =
+                format!("{name}:3:3: W: Method `A#f` is defined at both {name}:2 and {name}:3.");
+            assert!(text.contains(&line), "{text}");
+        }
+        // A name through a symlink to the config's folder has the same path
+        // relative to it, yet its errors keep its own shown path.
+        let links = tempfile::tempdir().unwrap();
+        let link = links.path().join("l");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        std::fs::write(root.join("broken.rb"), "def (\n").unwrap();
+        let other = link.join("broken.rb").display().to_string();
+        let args = ["-a", "--only", "Lint/Debugger", "broken.rb", other.as_str()];
+        let out = lint(&root, &args, None);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let errors = |name: &str| {
+            let prefix = format!("{name}: error: ");
+            text.lines().filter(|l| l.starts_with(&prefix)).count()
+        };
+        assert!(errors("broken.rb") > 0, "{text}");
+        assert_eq!(errors("broken.rb"), errors(&other), "{text}");
+    }
+    // Two files of one path relative to the config's folder keep their own.
+    let dir = bare_project(&[
+        ("foo.rb", SOURCE),
+        ("r/foo.rb", SOURCE),
+        ("r/.rubocop.yml", ""),
+    ]);
+    let args = ["-c", "r/.rubocop.yml", "foo.rb", "r/foo.rb"];
+    let out = lint(dir.path(), &[&only[..], &args].concat(), None);
+    assert_eq!(
+        reported(&out, "Lint/Debugger"),
+        ["foo.rb", "r/foo.rb"],
+        "{out:?}"
+    );
+    let out = lint(
+        dir.path(),
+        &[&only[..], &args, &["--format", "json"]].concat(),
+        None,
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let paths: Vec<_> = json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].clone())
+        .collect();
+    assert_eq!(paths, ["foo.rb", "r/foo.rb"]);
 }
 
 #[test]
