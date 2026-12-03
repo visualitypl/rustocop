@@ -4,8 +4,10 @@
 use super::Cop;
 
 mod bind_call;
+mod caller;
 
 pub use bind_call::BindCall;
+pub use caller::Caller;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -70,5 +72,5 @@ pub const NAMES: &[&str] = &[
 
 /// The department's cops.
 pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
-    vec![Box::new(BindCall)]
+    vec![Box::new(BindCall), Box::new(Caller)]
 }

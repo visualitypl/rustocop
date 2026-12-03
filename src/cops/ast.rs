@@ -2320,6 +2320,8 @@ pub(crate) struct IndexGetter<'pr> {
     pub receiver: Node<'pr>,
     pub arguments: Vec<Node<'pr>>,
     pub safe_navigation: bool,
+    /// The end of the closing `]`: of the getter's source.
+    pub closing_end: usize,
 }
 pub(crate) fn compound_index_getter<'pr>(node: &Node<'pr>) -> Option<IndexGetter<'pr>> {
     macro_rules! getter {
@@ -2336,6 +2338,7 @@ pub(crate) fn compound_index_getter<'pr>(node: &Node<'pr>) -> Option<IndexGetter
                 receiver: n.receiver()?,
                 arguments,
                 safe_navigation: n.is_safe_navigation(),
+                closing_end: n.closing_loc().end_offset(),
             }
         }};
     }
