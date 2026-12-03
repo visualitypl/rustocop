@@ -148,10 +148,7 @@ impl Cop for Debugger {
         // send source stops before it (but includes a block argument).
         let end = ast::source_end(node);
         let start = call.location().start_offset();
-        let entry_point = super::ambiguous_block_association::reference_source(
-            &call.location().as_slice()[..end - start],
-            file,
-        );
+        let entry_point = file.reference_source(&call.location().as_slice()[..end - start]);
         let (line, col) = file.line_col(call.location().start_offset());
         out.push(Offense {
             correction: None,

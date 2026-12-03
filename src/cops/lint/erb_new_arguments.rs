@@ -57,8 +57,7 @@ impl Cop for ErbNewArguments {
             // legacy argument/identifier data must survive in the suggestion.
             // The existing renderer projects declared encodings and explicitly
             // escapes bytes without a Unicode mapping; it never changes edits.
-            let value =
-                super::ambiguous_block_association::reference_source(location.as_slice(), file);
+            let value = file.reference_source(location.as_slice());
             let message = match i {
                 0 => "Passing safe_level with the 2nd argument of `ERB.new` is deprecated. Do not use it, and specify other arguments as keyword arguments.".into(),
                 1 => format!("Passing trim_mode with the 3rd argument of `ERB.new` is deprecated. Use keyword argument like `ERB.new(str, trim_mode: {value})` instead."),

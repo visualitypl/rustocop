@@ -92,6 +92,19 @@ class DifferentialTest < Minitest::Test
     refute File.exist?(rc.fetch("cwd")), "temporary corpus should be removed"
   end
 
+  def test_a_plugin_cop_runs_with_its_plugin_loaded_in_both
+    source("a.rb", "# both\n")
+    _out, err, status = run_check("--only", "Performance/BindCall,Lint/Debugger")
+    assert_equal 0, status.exitstatus, err
+    performance = calls.select { |call| call.fetch("args").include?("Performance/BindCall") }
+    assert_equal ["rubocop-performance"],
+                 performance.find { |call| call["tool"] == "rubocop" }.dig("config", "plugins")
+    assert_equal "plugins = [\"rubocop-performance\"]\nnew_cops = \"enable\"\n",
+                 performance.find { |call| call["tool"] == "rustocop" }.fetch("toml")
+    debugger = calls.find { |call| call["tool"] == "rubocop" && call.fetch("args").include?("Lint/Debugger") }
+    assert_nil debugger.dig("config", "plugins")
+  end
+
   def test_directory_names_with_glob_metacharacters_are_literal
     renamed = "#{@corpus} [literal]"
     FileUtils.mv(@corpus, renamed)

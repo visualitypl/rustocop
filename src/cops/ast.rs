@@ -2394,6 +2394,35 @@ pub(crate) fn send_end(call: &Node<'_>) -> Option<usize> {
     Some(call.as_forwarding_super_node()?.location().start_offset() + "super".len())
 }
 
+/// Read-side send of a compound attribute assignment (`a.b += 1`, `a.b ||=
+/// 1`, `a.b &&= 1`), which Prism fuses into one write node while RuboCop's
+/// AST keeps the getter `(send a :b)` inside it.
+pub(crate) struct CallGetter<'pr> {
+    pub receiver: Option<Node<'pr>>,
+    pub name: ruby_prism::ConstantId<'pr>,
+    pub message_loc: Option<ruby_prism::Location<'pr>>,
+    pub safe_navigation: bool,
+}
+pub(crate) fn compound_call_getter<'pr>(node: &Node<'pr>) -> Option<CallGetter<'pr>> {
+    macro_rules! getter {
+        ($access:ident) => {{
+            let n = node.$access().unwrap();
+            CallGetter {
+                receiver: n.receiver(),
+                name: n.read_name(),
+                message_loc: n.message_loc(),
+                safe_navigation: n.is_safe_navigation(),
+            }
+        }};
+    }
+    Some(match node {
+        Node::CallOperatorWriteNode { .. } => getter!(as_call_operator_write_node),
+        Node::CallOrWriteNode { .. } => getter!(as_call_or_write_node),
+        Node::CallAndWriteNode { .. } => getter!(as_call_and_write_node),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -23,6 +23,8 @@ module Differential
   # Keep aligned with the defaults in docs/migrating-from-rubocop.md and tools/oracle/settings.rb.
   # Unlisted settings are RuboCop's defaults (including settings read from
   # other cops). Do not use DisabledByDefault: that changes those semantics.
+  # The plugins whose departments rustocop has, by department.
+  PLUGINS = { "Performance" => "rubocop-performance" }.freeze
   CONFIG = {
     "AllCops" => {
       "NewCops" => "enable", "TargetRubyVersion" => 3.4,
@@ -64,14 +66,19 @@ module Differential
           FileUtils.cp(path, File.join(tmp, staged))
           [staged, path]
         end
-        # The pending cops run in both, as `NewCops: enable` says for RuboCop.
-        File.write(File.join(tmp, "rustocop.toml"), "new_cops = \"enable\"\n")
         checksums = mapping.keys.to_h { |path| [path, Digest::SHA256.file(File.join(tmp, path)).hexdigest] }
         results = cops.to_h do |cop|
           # Force only the cop under test, including explicit upstream opt-ins.
           # Other cops retain fixed defaults because matchers can read them.
           reference = CONFIG.merge(cop => CONFIG.fetch(cop, {}).merge("Enabled" => true))
+          # A plugin's cop runs with the plugin loaded in both.
+          plugin = PLUGINS[cop.split("/").first]
+          reference = { "plugins" => [plugin] }.merge(reference) if plugin
           File.write(File.join(tmp, ".rubocop.yml"), YAML.dump(reference))
+          # The pending cops run in both, as `NewCops: enable` says for RuboCop.
+          toml = "new_cops = \"enable\"\n"
+          toml = "plugins = [#{plugin.dump}]\n#{toml}" if plugin
+          File.write(File.join(tmp, "rustocop.toml"), toml)
           [cop, %w[rubocop rustocop].to_h do |tool|
             [tool, run_tool(tool, options.fetch(tool.to_sym), cop, mapping.keys, tmp)]
           end]

@@ -378,6 +378,23 @@ impl SourceFile {
         self.parsed_encoding().word(bytes, projected)
     }
 
+    /// `bytes` as RuboCop's source buffer quotes them in a message
+    /// (`node.source`): line breaks as `\n`, and bytes that are no character
+    /// escaped (`\xFF`), not replaced.
+    pub(crate) fn reference_source(&self, bytes: &[u8]) -> String {
+        self.match_pattern_source(bytes)
+            .utf8_chunks()
+            .map(|chunk| {
+                let mut text = chunk.valid().to_owned();
+                for b in chunk.invalid() {
+                    text.push_str(&format!("\\x{b:02X}"));
+                }
+                text
+            })
+            .collect::<String>()
+            .replace("\r\n", "\n")
+    }
+
     /// Bounded reference-buffer projection for DuplicateMatchPattern identities,
     /// DuplicateMagicComment header tokens and column counts, not diagnostic
     /// text or a global decoded source view.

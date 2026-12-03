@@ -152,8 +152,8 @@ impl Cop for AmbiguousBlockAssociation {
                 message: format!(
                     "Parenthesize the param `{}` to make sure that the block will be \
                      associated with the `{}` method call.",
-                    reference_source(param.source, file),
-                    reference_source(param.method, file),
+                    file.reference_source(param.source),
+                    file.reference_source(param.method),
                 ),
                 line,
                 end_line: file.line_of(source_end(node).saturating_sub(1)),
@@ -171,8 +171,8 @@ impl Cop for AmbiguousBlockAssociation {
                 message: format!(
                     "`{}` is called without a block because the `do` block binds to `{}`. \
                      Use braces or extract to a variable.",
-                    reference_source(inner.name().as_slice(), file),
-                    reference_source(call.name().as_slice(), file),
+                    file.reference_source(inner.name().as_slice()),
+                    file.reference_source(call.name().as_slice()),
                 ),
                 line,
                 end_line: file.line_of(source_end(&inner.as_node()).saturating_sub(1)),
@@ -180,22 +180,6 @@ impl Cop for AmbiguousBlockAssociation {
             });
         }
     }
-}
-
-/// Source-buffer text quoted by the two existing call-message cops. Binary
-/// bytes are escaped explicitly, not silently replaced in UTF8 diagnostics.
-pub(super) fn reference_source(bytes: &[u8], file: &SourceFile) -> String {
-    file.match_pattern_source(bytes)
-        .utf8_chunks()
-        .map(|chunk| {
-            let mut text = chunk.valid().to_owned();
-            for b in chunk.invalid() {
-                text.push_str(&format!("\\x{b:02X}"));
-            }
-            text
-        })
-        .collect::<String>()
-        .replace("\r\n", "\n")
 }
 
 /// An argument that carries a literal block.

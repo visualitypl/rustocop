@@ -111,6 +111,14 @@ module Oracle
         warn "oracle: unknown or unimplemented cops: #{unknown.join(', ')}"
         return 2
       end
+      unless performance_src
+        plugin = cops.select { |cop| cop.start_with?("Performance/") }
+        unless plugin.empty?
+          warn "oracle: no rubocop-performance source (set RUBOCOP_PERFORMANCE_SRC); " \
+               "skipping #{plugin.join(', ')}"
+          cops -= plugin
+        end
+      end
       src = locate_rubocop(options.rubocop)
       baseline = read_baseline
       require_pinned_revision(src, baseline[:revision]) if options.pinned
@@ -193,10 +201,28 @@ module Oracle
       require File.join(src, "spec", "support",
                         "multiline_literal_brace_layout_trailing_comma_examples")
       require_relative "settings"
+      load_performance
     rescue LoadError => e
       warn "oracle: could not load RuboCop from #{src}/lib (#{e.message}).\n  " \
            "Install its runtime gems: `bundle install` in #{src}, or `gem install rubocop`."
       exit EXIT_UNAVAILABLE
+    end
+
+    # The checkout of rubocop-performance whose cops rustocop ports, if any.
+    def performance_src
+      src = ENV.fetch("RUBOCOP_PERFORMANCE_SRC", nil)
+      src if src && File.directory?(File.join(src, "spec", "rubocop", "cop", "performance"))
+    end
+
+    # The plugin, with its defaults joined to RuboCop's, as a config that
+    # loads it has them.
+    def load_performance
+      src = performance_src or return
+      $LOAD_PATH.unshift(File.join(src, "lib"))
+      require "rubocop-performance"
+      # Named by its class: the checkout is not an installed gem.
+      plugin = { "rubocop-performance" => { "plugin_class_name" => "RuboCop::Performance::Plugin" } }
+      RuboCop::Plugin.integrate_plugins(RuboCop::Config.new, [plugin])
     end
 
     # The cops the live registry implements.
@@ -251,6 +277,8 @@ module Oracle
     # Non-Style cops retain conventional discovery. The reference table is
     # path data only: it never selects cops.
     def source_and_specs(src, cop)
+      # A plugin's cops and specs are in its own checkout.
+      src = performance_src if cop.start_with?("Performance/")
       records = JSON.parse(File.read(STYLE_INVENTORY)).fetch("cops")
       record = records.find { |entry| entry.fetch("name") == cop }
       if record
@@ -401,6 +429,8 @@ module Oracle
       cases.group_by { |c| toml_text(c.toml) }.each_with_index do |(toml, group), index|
         root = File.join(dir, "config#{index}")
         FileUtils.mkdir_p(File.join(root, ".git"))
+        # A plugin's cops run when the config loads the plugin.
+        toml = "plugins = [\"rubocop-performance\"]\n#{toml}" if cop.start_with?("Performance/")
         File.write(File.join(root, "rustocop.toml"), toml) unless toml.empty?
         group.each_with_index do |kase, number|
           kase.path = File.join("e#{number}", snippet_name(kase.expectation.file))

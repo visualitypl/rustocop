@@ -24,6 +24,10 @@ ruby tools/oracle/test/oracle_test.rb           # shim regression tests (checkou
 ```
 
 The checkout is `--rubocop PATH`, else `$RUBOCOP_SRC`, else `~/.cache/rubocop`.
+The cops of rubocop-performance are checked against the specs of a checkout of
+the plugin at the version rustocop ports, `$RUBOCOP_PERFORMANCE_SRC` (the test
+image has one); without it the oracle skips them. Their examples run with
+`plugins = ["rubocop-performance"]` in their `rustocop.toml`.
 The binary is `--binary PATH`, else a fresh `cargo build` in
 `${CARGO_TARGET_DIR:-target}/debug`. The set of cops comes from the live Rust
 registry (`cargo run --example list_cops`).

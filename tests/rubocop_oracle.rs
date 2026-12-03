@@ -72,7 +72,9 @@ fn oracle_machinery_passes_its_own_tests() {
 
 #[test]
 fn rubocop_spec_examples_match_or_are_known_deviations() {
-    let registry = Registry::new();
+    // The plugins' cops too: the oracle takes their specs from the plugins'
+    // checkouts, and skips them without one.
+    let registry = Registry::with_plugins(Registry::PLUGINS);
     let mut args = vec![
         "--pinned",
         "--quiet",
