@@ -4,6 +4,22 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use ruby_prism::Node;
+
+use crate::{
+    cops::{
+        settings::{Kind, Setting},
+        style::correction,
+    },
+    source::SourceFile,
+};
+
+/// The mixin's `SafeMultiline` setting: `^` and `$` match at any line
+/// break, so only `\A` and `\z` count unless it is off.
+pub(crate) const SAFE_MULTILINE: Setting = Setting {
+    name: "safe_multiline",
+    kind: Kind::Flag,
+};
 
 /// RuboCop's `Util::LITERAL_REGEX`: one character that only matches itself.
 /// Ruby's `\w` and `\s` are ASCII.
@@ -48,6 +64,49 @@ pub(crate) fn drop_end_metacharacter(source: &str) -> &str {
         chars.next_back();
         chars.as_str()
     })
+}
+
+/// `(regexp (str $text) (regopt))`: the text of a regexp literal without
+/// options, which the pinned translator makes one `str` of Prism's decoded
+/// source, unless a line break other than a continuation splits it.
+pub(crate) fn literal_text(node: &Node<'_>) -> Option<String> {
+    let regexp = node.as_regular_expression_node()?;
+    if regexp.closing_loc().as_slice().len() != 1 || !one_line(regexp.content_loc().as_slice()) {
+        return None;
+    }
+    String::from_utf8(regexp.unescaped().to_vec()).ok()
+}
+
+/// Whether a regexp's raw content is one line: no line break, other than a
+/// `\`-continuation, with more after it.
+fn one_line(raw: &[u8]) -> bool {
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            // A continuation is `\` and a line break, `\r\n` too.
+            b'\\' if raw[i + 1..].starts_with(b"\r\n") => i += 3,
+            b'\\' => i += 2,
+            b'\n' if i + 1 < raw.len() => return false,
+            _ => i += 1,
+        }
+    }
+    true
+}
+
+/// The value of the anchor-less `text`, `interpret_string_escapes`, encoded as
+/// Ruby's `gsub` encodes it: `None` where Ruby raises, and RuboCop's
+/// correction with it.
+pub(crate) fn interpreted(text: &str, file: &SourceFile) -> Option<(Vec<u8>, bool)> {
+    correction::interpret_string_escapes(text, file.match_pattern_binary())
+}
+
+/// `to_string_literal` of an [`interpreted`] value; `None` where rustocop
+/// cannot write it.
+pub(crate) fn string_literal(
+    (value, binary): &(Vec<u8>, bool),
+    file: &SourceFile,
+) -> Option<String> {
+    correction::to_string_literal_as(value, file, *binary)
 }
 
 #[cfg(test)]

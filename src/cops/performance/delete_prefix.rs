@@ -5,12 +5,11 @@
 //! which shares its code.
 use ruby_prism::Node;
 
-use super::regexp_metacharacter as metacharacter;
+use super::regexp_metacharacter::{self as metacharacter, SAFE_MULTILINE};
 use crate::{
     cops::{
         Cop, NodeContext, ast,
-        settings::{Kind, Setting, Values},
-        style::correction,
+        settings::{Setting, Values},
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -29,11 +28,6 @@ impl Default for DeletePrefix {
         }
     }
 }
-
-pub(super) const SAFE_MULTILINE: Setting = Setting {
-    name: "safe_multiline",
-    kind: Kind::Flag,
-};
 
 /// Which end of the string a cop deletes.
 #[derive(Clone, Copy)]
@@ -127,21 +121,12 @@ pub(super) fn check<'pr>(
     {
         return;
     }
-    // `(regexp (str ...) (regopt))`: no options, and one `str`, which the
-    // pinned translator makes of Prism's decoded source unless a line break
-    // other than a continuation splits it.
-    let Some(regexp) = regexp.as_regular_expression_node() else {
-        return;
-    };
-    if regexp.closing_loc().as_slice().len() != 1 || !one_line(regexp.content_loc().as_slice()) {
-        return;
-    }
-    let Ok(source) = std::str::from_utf8(regexp.unescaped()) else {
+    let Some(source) = metacharacter::literal_text(regexp) else {
         return;
     };
     let literal = match affix {
-        Affix::Prefix => metacharacter::literal_at_start(source, safe_multiline),
-        Affix::Suffix => metacharacter::literal_at_end(source, safe_multiline),
+        Affix::Prefix => metacharacter::literal_at_start(&source, safe_multiline),
+        Affix::Suffix => metacharacter::literal_at_end(&source, safe_multiline),
     };
     if !literal {
         return;
@@ -149,22 +134,31 @@ pub(super) fn check<'pr>(
     let Some(selector) = call.message_loc() else {
         return;
     };
-    let correction = cx.corrections_requested().then(|| {
-        let text = match affix {
-            Affix::Prefix => metacharacter::drop_start_metacharacter(source),
-            Affix::Suffix => metacharacter::drop_end_metacharacter(source),
-        };
-        let (value, binary) =
-            correction::interpret_string_escapes(text, file.match_pattern_binary())?;
-        let literal = correction::to_string_literal_as(&value, file, binary)?;
-        let dot = call.call_operator_loc()?;
-        let receiver = String::from_utf8_lossy(receiver.location().as_slice());
-        let dot = String::from_utf8_lossy(dot.as_slice());
-        Some(Correction {
-            range: node.location().start_offset()..ast::source_end(node),
-            replacement: format!("{receiver}{dot}{good}({literal})"),
-        })
-    });
+    let text = match affix {
+        Affix::Prefix => metacharacter::drop_start_metacharacter(&source),
+        Affix::Suffix => metacharacter::drop_end_metacharacter(&source),
+    };
+    // RuboCop's correction raises where Ruby cannot interpret the text, and
+    // the offense is lost, on a line where the cop is enabled.
+    let value = metacharacter::interpreted(text, file);
+    let line = file.line_of(selector.start_offset());
+    if value.is_none() && file.cop_enabled_for_lines(cop.name(), line, line) {
+        return;
+    }
+    let correction = value
+        .filter(|_| cx.corrections_requested())
+        .and_then(|value| {
+            let literal = metacharacter::string_literal(&value, file)?;
+            let dot = call.call_operator_loc()?;
+            // A receiver that is not UTF-8 is not rewritten, rather than
+            // written with replacement characters.
+            let receiver = std::str::from_utf8(receiver.location().as_slice()).ok()?;
+            let dot = String::from_utf8_lossy(dot.as_slice());
+            Some(Correction {
+                range: node.location().start_offset()..ast::source_end(node),
+                replacement: format!("{receiver}{dot}{good}({literal})"),
+            })
+        });
     let (line, col) = file.line_col(selector.start_offset());
     out.push(Offense {
         cop: cop.name(),
@@ -176,24 +170,8 @@ pub(super) fn check<'pr>(
             "Use `{good}` instead of `{}`.",
             String::from_utf8_lossy(bad)
         ),
-        correction: correction.flatten(),
+        correction,
     });
-}
-
-/// Whether a regexp's raw content is one line: no line break, other than a
-/// `\`-continuation, with more after it.
-fn one_line(raw: &[u8]) -> bool {
-    let mut i = 0;
-    while i < raw.len() {
-        match raw[i] {
-            // A continuation is `\` and a line break, `\r\n` too.
-            b'\\' if raw[i + 1..].starts_with(b"\r\n") => i += 3,
-            b'\\' => i += 2,
-            b'\n' if i + 1 < raw.len() => return false,
-            _ => i += 1,
-        }
-    }
-    true
 }
 
 #[cfg(test)]
@@ -201,6 +179,7 @@ mod tests {
     use super::*;
     use crate::cops::{
         performance::DeleteSuffix,
+        style::correction,
         testing::{assert_correction, correction_offenses},
     };
 

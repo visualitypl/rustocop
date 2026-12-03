@@ -4,7 +4,10 @@
 //! Copyright (c) 2012-26 Bozhidar Batsov); the code is `DeletePrefix`'s.
 use ruby_prism::Node;
 
-use super::delete_prefix::{Affix, SAFE_MULTILINE, check};
+use super::{
+    delete_prefix::{Affix, check},
+    regexp_metacharacter::SAFE_MULTILINE,
+};
 use crate::{
     cops::{
         Cop, NodeContext,
