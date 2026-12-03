@@ -335,6 +335,9 @@ pub struct Companions {
     /// Style/CollectionMethods' `preferred_methods` entry for `map`,
     /// enabled or not, for MapIntoArray.
     pub collection_map_method: Option<String>,
+    /// `for_cop('Style/CollectionMethods')['PreferredMethods']['detect'] ||
+    /// 'detect'`, enabled or not, for Performance/Detect: `find` by default.
+    pub collection_detect_method: String,
     /// Style/SingleLineMethods is enabled with `allow_if_method_is_empty =
     /// false`: EmptyMethod's `compact` style reports nothing.
     pub single_line_methods_disallow_empty: bool,

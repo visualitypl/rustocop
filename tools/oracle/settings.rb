@@ -705,7 +705,7 @@ module Oracle
     "Layout/LineLength" => { "max" => :all, "allowed_patterns" => %w[Style/IfUnlessModifier] },
     "Style/SingleLineMethods" => { "allow_if_method_is_empty" => %w[Style/EmptyMethod] },
     "Style/ParenthesesAroundCondition" => { "allow_in_multiline_conditions" => %w[Style/RedundantParentheses] },
-    "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray] },
+    "Style/CollectionMethods" => { "preferred_methods" => %w[Style/MapIntoArray Performance/Detect] },
     "Style/CommentAnnotation" => { "keywords" => %w[Style/Documentation Style/DocumentationMethod] },
     "Style/PercentLiteralDelimiters" => {
       "preferred_delimiters" => %w[Style/RegexpLiteral Style/CommandLiteral Style/WordArray Style/SymbolArray]

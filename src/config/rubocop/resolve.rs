@@ -293,6 +293,19 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
                 "allowed_patterns" => value = allowed_patterns(&badge, value),
                 _ => {}
             }
+            // A `nil` entry has removed a default one from the merged table
+            // (`unset_nil`); it stays a removal, which a table read as
+            // `table['key'] || fallback` tells from an entry never set.
+            if setting.kind == Kind::Table
+                && let (Some(Node::Map(table)), Some(Node::Map(defaults))) =
+                    (&mut value, key.and_then(|key| get(&default, key)))
+            {
+                for (entry, _) in defaults {
+                    if !table.iter().any(|(k, _)| k == entry) {
+                        table.push((entry.clone(), Node::Null));
+                    }
+                }
+            }
             let Some(value) = value else {
                 continue;
             };

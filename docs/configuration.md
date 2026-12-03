@@ -642,7 +642,8 @@ preferred_methods = { "reduce" = "inject" }
   (`"reduce" = "inject"` keeps `inject`). Its `methods_accepting_symbol`
   (`["inject", "reduce"]`) are checked with a final symbol argument, too.
   `Style/MapIntoArray` writes the `map` entry, enabled or not, instead of
-  `map`.
+  `map`, and `Performance/Detect` the `detect` entry (`find` by default;
+  `detect` when the entry is removed) instead of `detect`.
 - `Style/InverseMethods`: `inverse_methods` (`:any?` ↔ `:none?`, `:even?` ↔
   `:odd?`, `:==` ↔ `:!=`, `:=~` ↔ `:!~`, `:<` ↔ `:>=`, `:>` ↔ `:<=`) and
   `inverse_blocks` (`:select` ↔ `:reject`, `:select!` ↔ `:reject!`). Each

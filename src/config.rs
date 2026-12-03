@@ -723,8 +723,20 @@ impl ResolvedConfig {
             .and_then(|table| table.iter().rev().find(|(key, _)| key == "map"))
             .and_then(|(_, value)| value.as_deref())
             .map(|value| value.strip_prefix(':').unwrap_or(value).to_owned());
+        // `...['PreferredMethods']['detect'] || 'detect'`, over RuboCop's
+        // default table, whose `detect` is `find`.
+        let collection_detect_method = match settings
+            .get("Style/CollectionMethods")
+            .and_then(|values| values.table("preferred_methods"))
+            .and_then(|table| table.iter().rev().find(|(key, _)| key == "detect"))
+        {
+            Some((_, Some(value))) => value.strip_prefix(':').unwrap_or(value).to_owned(),
+            Some((_, None)) => "detect".to_owned(),
+            None => "find".to_owned(),
+        };
         let companions = crate::cops::Companions {
             collection_map_method,
+            collection_detect_method,
             line_length_limit: enabled("Layout/LineLength").then(|| {
                 settings
                     .get("Layout/LineLength")

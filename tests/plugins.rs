@@ -230,3 +230,21 @@ fn a_misspelt_selector_suggests_the_plugins_cops() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_nil_entry_removes_a_default_of_a_cop_table() {
+    // `PreferredMethods: {detect: ~}` removes RuboCop's `detect: find`, so
+    // Performance/Detect falls back to `detect`, as in RuboCop.
+    let yml = "plugins:\n  - rubocop-performance\nStyle/CollectionMethods:\n  PreferredMethods:\n    detect: ~\n";
+    let dir = bare_project(&[
+        (".rubocop.yml", yml),
+        ("a.rb", "x.select { |i| i }.first\n"),
+    ]);
+    let out = run_unforced(dir.path(), &["--only", "Performance/Detect"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout
+            .contains("a.rb:1:3: C: Use `detect` instead of `select.first`. (Performance/Detect)"),
+        "{out:?}"
+    );
+}
