@@ -49,6 +49,7 @@ use super::heredoc::{CallType, Role, call_parent, call_type, has_literal_block};
 use crate::{
     cops::{
         Cop, NodeContext,
+        style::correction::blank_start,
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -505,23 +506,6 @@ fn trailing_comma_end(bytes: &[u8], end: usize) -> Option<usize> {
         }
     }
     (bytes.get(pos) == Some(&b',')).then_some(pos + 1)
-}
-
-/// The start of the spaces and tabs, then line breaks, before `start`
-/// (`range_with_surrounding_space(side: :left)`); `\r\n` is one break, as in
-/// RuboCop's normalized buffer.
-fn blank_start(bytes: &[u8], start: usize) -> usize {
-    let mut pos = start;
-    while pos > 0 && matches!(bytes[pos - 1], b' ' | b'\t') {
-        pos -= 1;
-    }
-    while pos > 0 && bytes[pos - 1] == b'\n' {
-        pos -= 1;
-        if pos > 0 && bytes[pos - 1] == b'\r' {
-            pos -= 1;
-        }
-    }
-    pos
 }
 
 /// Whether `gap` holds only whitespace, real comments and the given heredoc

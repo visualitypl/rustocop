@@ -85,7 +85,7 @@ mod multiline_method_parameter_line_breaks;
 mod multiline_operation_indentation;
 mod operator_spacing;
 mod parameter_alignment;
-mod parser_block;
+pub(crate) mod parser_block;
 pub(crate) mod preceding_following;
 mod redundant_line_break;
 mod rescue_ensure_alignment;

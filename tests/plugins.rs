@@ -18,6 +18,31 @@ fn directive_offenses(out: &Output) -> Vec<String> {
         .collect()
 }
 
+/// The directive offenses of `file`, holding [`SOURCE`], know the plugin's
+/// `Performance/Count`, which may run or not, and suggest it for a typo.
+fn assert_knows_the_plugins_names(out: &Output, file: &str) {
+    let found: Vec<String> = directive_offenses(out)
+        .into_iter()
+        .filter(|line| line.starts_with(&format!("{file}:")))
+        .collect();
+    assert!(
+        !found.iter().any(|line| line.contains("`Performance/Count`")
+            && line.contains("unknown cop")
+            || line.contains("Unknown cop name `Performance/Count`")),
+        "{found:?}"
+    );
+    for line in [
+        format!(
+            "{file}:2:5: W: Unknown cop name `Performance/Cuont` (did you mean `Performance/Count`?). (Lint/CopDirectiveSyntax)"
+        ),
+        format!(
+            "{file}:2:5: W: Unnecessary disabling of `Performance/Cuont` (did you mean `Performance/Count`?). (Lint/RedundantCopDisableDirective)"
+        ),
+    ] {
+        assert!(found.contains(&line), "{found:?}");
+    }
+}
+
 const SOURCE: &str =
     "foo # rubocop:disable Performance/Count\nbar # rubocop:disable Performance/Cuont\n";
 
@@ -48,14 +73,7 @@ fn a_rubocop_yml_loads_the_plugin_without_its_gem() {
                 )
             );
         }
-        assert_eq!(
-            directive_offenses(&out),
-            [
-                "a.rb:2:5: W: Unknown cop name `Performance/Cuont` (did you mean `Performance/Count`?). (Lint/CopDirectiveSyntax)",
-                "a.rb:2:5: W: Unnecessary disabling of `Performance/Cuont` (did you mean `Performance/Count`?). (Lint/RedundantCopDisableDirective)",
-            ],
-            "{key}: {out:?}"
-        );
+        assert_knows_the_plugins_names(&out, "a.rb");
         for selector in [["--only", "Performance"], ["--except", "Performance/Count"]] {
             let out = run_unforced(dir.path(), &selector);
             assert_ne!(out.status.code(), Some(2), "{out:?}");
@@ -85,12 +103,7 @@ fn a_rustocop_toml_loads_the_plugin() {
     let dir = bare_project(&[("rustocop.toml", toml), ("a.rb", SOURCE)]);
     let out = run_unforced(dir.path(), &[]);
     assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{out:?}");
-    assert_eq!(directive_offenses(&out).len(), 2, "{out:?}");
-    assert!(
-        directive_offenses(&out)
-            .iter()
-            .all(|l| l.contains("Performance/Cuont"))
-    );
+    assert_knows_the_plugins_names(&out, "a.rb");
     for (toml, error) in [
         (
             "plugins = [\"rubocop-rails\"]\n",
@@ -193,11 +206,8 @@ fn a_folder_config_knows_the_plugin_that_it_or_the_run_loads() {
     .unwrap();
     std::fs::write(dir.path().join("b.rb"), SOURCE).unwrap();
     let out = run_unforced(dir.path(), &[]);
+    assert_knows_the_plugins_names(&out, "sub/a.rb");
     let found = directive_offenses(&out);
-    assert!(
-        found.iter().all(|line| !line.starts_with("sub/a.rb:1:")),
-        "{found:?}"
-    );
     assert!(
         found
             .iter()

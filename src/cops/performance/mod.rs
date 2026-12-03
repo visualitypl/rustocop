@@ -6,10 +6,12 @@ use super::Cop;
 mod bind_call;
 mod caller;
 mod compare_with_block;
+mod count;
 
 pub use bind_call::BindCall;
 pub use caller::Caller;
 pub use compare_with_block::CompareWithBlock;
+pub use count::Count;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -78,5 +80,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(BindCall),
         Box::new(Caller),
         Box::new(CompareWithBlock),
+        Box::new(Count),
     ]
 }

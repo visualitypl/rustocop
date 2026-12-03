@@ -545,14 +545,11 @@ module Oracle
       __rubocop_correction(:none, true)
     end
 
-    # The empty-call spec includes a batched performance fixture without caret
-    # annotations. Obtain its expected positions from the pinned reference cop;
+    # Fixtures without caret annotations: the empty-call spec's batched
+    # performance fixture, and rubocop-performance's `not_to raise_error`
+    # checks. Obtain their expected positions from the pinned reference cop;
     # this does not execute the Ruby snippet or emulate RSpec timing assertions.
     def inspect_source(source)
-      unless cop_class.cop_name == 'Style/MethodCallWithoutArgsParentheses'
-        raise Unsupported, '`inspect_source` is only emulated for empty-call batch fixtures'
-      end
-
       processed = RuboCop::ProcessedSource.new(source, ruby_version, nil, parser_engine: :parser_prism)
       found = RuboCop::Cop::Team.new([cop], config, {}).investigate(processed).offenses
       expected = found.map do |offense|

@@ -2,6 +2,23 @@
 
 use crate::{offense::Correction, source::SourceFile};
 
+/// The start of the spaces and tabs, then line breaks, before `start`
+/// (`range_with_surrounding_space(side: :left)`); `\r\n` is one break, as in
+/// RuboCop's normalized buffer.
+pub(crate) fn blank_start(bytes: &[u8], start: usize) -> usize {
+    let mut pos = start;
+    while pos > 0 && matches!(bytes[pos - 1], b' ' | b'\t') {
+        pos -= 1;
+    }
+    while pos > 0 && bytes[pos - 1] == b'\n' {
+        pos -= 1;
+        if pos > 0 && bytes[pos - 1] == b'\r' {
+            pos -= 1;
+        }
+    }
+    pos
+}
+
 /// Comment rewrites must not activate, deactivate or change a magic header.
 /// Conservatively protect these spellings even outside Ruby's header positions.
 pub(crate) fn contains_magic_comment_key(bytes: &[u8]) -> bool {

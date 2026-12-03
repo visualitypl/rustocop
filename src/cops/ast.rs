@@ -2404,6 +2404,7 @@ pub(crate) struct CallGetter<'pr> {
     pub receiver: Option<Node<'pr>>,
     pub name: ruby_prism::ConstantId<'pr>,
     pub message_loc: Option<ruby_prism::Location<'pr>>,
+    pub call_operator_loc: Option<ruby_prism::Location<'pr>>,
     pub safe_navigation: bool,
 }
 pub(crate) fn compound_call_getter<'pr>(node: &Node<'pr>) -> Option<CallGetter<'pr>> {
@@ -2414,6 +2415,7 @@ pub(crate) fn compound_call_getter<'pr>(node: &Node<'pr>) -> Option<CallGetter<'
                 receiver: n.receiver(),
                 name: n.read_name(),
                 message_loc: n.message_loc(),
+                call_operator_loc: n.call_operator_loc(),
                 safe_navigation: n.is_safe_navigation(),
             }
         }};

@@ -106,7 +106,7 @@ fn range(node: &Node<'_>) -> Range<usize> {
 /// parser's `rescue`/`ensure` node, whose map (`eh_keyword_map`) starts at
 /// the statements (or the first clause's keyword) and ends at the last
 /// clause's body (or keyword).
-fn body_range(body: &Node<'_>) -> Option<Range<usize>> {
+pub(crate) fn body_range(body: &Node<'_>) -> Option<Range<usize>> {
     let Some(begin) = body.as_begin_node() else {
         return Some(range(body));
     };
