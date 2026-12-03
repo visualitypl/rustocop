@@ -2313,6 +2313,128 @@ pub fn is_global_const(node: &Node<'_>, names: &[&str]) -> bool {
     top_level && short_const_name(node).is_some_and(|name| names.contains(&name.as_str()))
 }
 
+/// RuboCop's `Node#pure?`, conservatively: literals, variables, constants,
+/// `defined?` and `__FILE__`/`__LINE__` are pure, and so are arrays, hashes,
+/// ranges, interpolations, parentheses, conditionals, loops and `begin`
+/// without `rescue` whose parts are; anything else (a send, a block, a
+/// splat, an assignment) is not.
+pub(crate) fn is_pure(node: &Node<'_>) -> bool {
+    fn all<'pr>(nodes: impl IntoIterator<Item = Node<'pr>>) -> bool {
+        nodes.into_iter().all(|node| is_pure(&node))
+    }
+    fn statements(node: Option<ruby_prism::StatementsNode<'_>>) -> bool {
+        node.is_none_or(|s| all(s.body().iter()))
+    }
+    match node {
+        Node::SourceFileNode { .. }
+        | Node::SourceLineNode { .. }
+        // `__ENCODING__` is `Encoding::UTF_8`, a `const`.
+        | Node::SourceEncodingNode { .. }
+        | Node::ConstantReadNode { .. }
+        | Node::ConstantPathNode { .. }
+        | Node::ClassVariableReadNode { .. }
+        | Node::DefinedNode { .. }
+        | Node::FalseNode { .. }
+        | Node::FloatNode { .. }
+        | Node::GlobalVariableReadNode { .. }
+        | Node::IntegerNode { .. }
+        | Node::InstanceVariableReadNode { .. }
+        | Node::LocalVariableReadNode { .. }
+        | Node::ItLocalVariableReadNode { .. }
+        | Node::NilNode { .. }
+        | Node::StringNode { .. }
+        | Node::SymbolNode { .. }
+        | Node::TrueNode { .. }
+        | Node::RegularExpressionNode { .. } => true,
+        Node::CallNode { .. } => {
+            // `- 1` is the literal -1 in RuboCop's AST.
+            negated_numeric_literal(node).is_some_and(|literal| {
+                matches!(literal, Node::IntegerNode { .. } | Node::FloatNode { .. })
+            })
+        }
+        Node::AndNode { .. } => {
+            let n = node.as_and_node().unwrap();
+            is_pure(&n.left()) && is_pure(&n.right())
+        }
+        Node::OrNode { .. } => {
+            let n = node.as_or_node().unwrap();
+            is_pure(&n.left()) && is_pure(&n.right())
+        }
+        Node::ArrayNode { .. } => all(node.as_array_node().unwrap().elements().iter()),
+        Node::HashNode { .. } => all(node.as_hash_node().unwrap().elements().iter()),
+        Node::KeywordHashNode { .. } => all(node.as_keyword_hash_node().unwrap().elements().iter()),
+        Node::AssocNode { .. } => {
+            let n = node.as_assoc_node().unwrap();
+            is_pure(&n.key()) && is_pure(&n.value())
+        }
+        Node::ImplicitNode { .. } => is_pure(&node.as_implicit_node().unwrap().value()),
+        Node::ParenthesesNode { .. } => node.as_parentheses_node().unwrap().body().is_none_or(|b| is_pure(&b)),
+        Node::StatementsNode { .. } => all(node.as_statements_node().unwrap().body().iter()),
+        Node::InterpolatedStringNode { .. } => {
+            all(node.as_interpolated_string_node().unwrap().parts().iter())
+        }
+        Node::InterpolatedSymbolNode { .. } => {
+            all(node.as_interpolated_symbol_node().unwrap().parts().iter())
+        }
+        Node::InterpolatedRegularExpressionNode { .. } => {
+            all(node.as_interpolated_regular_expression_node().unwrap().parts().iter())
+        }
+        Node::EmbeddedStatementsNode { .. } => {
+            statements(node.as_embedded_statements_node().unwrap().statements())
+        }
+        Node::EmbeddedVariableNode { .. } => {
+            is_pure(&node.as_embedded_variable_node().unwrap().variable())
+        }
+        Node::RangeNode { .. } => {
+            let n = node.as_range_node().unwrap();
+            n.left().is_none_or(|l| is_pure(&l)) && n.right().is_none_or(|r| is_pure(&r))
+        }
+        Node::FlipFlopNode { .. } => {
+            let n = node.as_flip_flop_node().unwrap();
+            n.left().is_none_or(|l| is_pure(&l)) && n.right().is_none_or(|r| is_pure(&r))
+        }
+        Node::IfNode { .. } => {
+            let n = node.as_if_node().unwrap();
+            is_pure(&n.predicate())
+                && statements(n.statements())
+                && n.subsequent().is_none_or(|s| is_pure(&s))
+        }
+        Node::UnlessNode { .. } => {
+            let n = node.as_unless_node().unwrap();
+            is_pure(&n.predicate())
+                && statements(n.statements())
+                && n.else_clause().is_none_or(|e| statements(e.statements()))
+        }
+        Node::ElseNode { .. } => statements(node.as_else_node().unwrap().statements()),
+        Node::CaseNode { .. } => {
+            let n = node.as_case_node().unwrap();
+            n.predicate().is_none_or(|p| is_pure(&p))
+                && all(n.conditions().iter())
+                && n.else_clause().is_none_or(|e| statements(e.statements()))
+        }
+        Node::WhenNode { .. } => {
+            let n = node.as_when_node().unwrap();
+            all(n.conditions().iter()) && statements(n.statements())
+        }
+        Node::WhileNode { .. } => {
+            let n = node.as_while_node().unwrap();
+            is_pure(&n.predicate()) && statements(n.statements())
+        }
+        Node::UntilNode { .. } => {
+            let n = node.as_until_node().unwrap();
+            is_pure(&n.predicate()) && statements(n.statements())
+        }
+        // `kwbegin`, or `ensure`; a `rescue` is not pure.
+        Node::BeginNode { .. } => {
+            let n = node.as_begin_node().unwrap();
+            n.rescue_clause().is_none()
+                && statements(n.statements())
+                && n.ensure_clause().is_none_or(|e| statements(e.statements()))
+        }
+        _ => false,
+    }
+}
+
 /// Read-side `[]` send of a compound index assignment. Plain setters and
 /// multiple-assignment targets have no getter. This borrows the original AST;
 /// in particular it must not be used as a correctable literal expression.

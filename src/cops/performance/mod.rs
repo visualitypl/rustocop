@@ -10,6 +10,7 @@ mod count;
 mod delete_prefix;
 mod delete_suffix;
 mod detect;
+mod double_start_end_with;
 mod regexp_metacharacter;
 
 pub use bind_call::BindCall;
@@ -19,6 +20,7 @@ pub use count::Count;
 pub use delete_prefix::DeletePrefix;
 pub use delete_suffix::DeleteSuffix;
 pub use detect::Detect;
+pub use double_start_end_with::DoubleStartEndWith;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -91,5 +93,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(DeletePrefix::default()),
         Box::new(DeleteSuffix::default()),
         Box::new(Detect::default()),
+        Box::new(DoubleStartEndWith::default()),
     ]
 }
