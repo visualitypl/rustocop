@@ -166,7 +166,13 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
         start_line: u32,
     }
 
-    let cops = registry.cops().iter();
+    // A folder config may load a plugin that the run's registry lacks.
+    let plugin_cops = crate::cops::performance::cops();
+    let cops = registry.cops().iter().chain(
+        plugin_cops
+            .iter()
+            .filter(|cop| registry.cop(cop.name()).is_none()),
+    );
     let correctable: HashSet<&str> = cops
         .filter(|cop| (cop.safe_fixes() || cop.unsafe_fixes()) && config.autocorrects(cop.name()))
         .map(|cop| cop.name())

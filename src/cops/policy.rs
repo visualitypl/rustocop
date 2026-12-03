@@ -63,6 +63,9 @@ const OPT_IN: &[&str] = &[
 ];
 
 pub(crate) fn default_enabled(name: &str) -> bool {
+    if let Some(enabled) = crate::config::rubocop::plugin_cop_enabled(name) {
+        return enabled != "false";
+    }
     !OPT_IN.contains(&name)
 }
 
@@ -240,6 +243,7 @@ const PENDING: &[&str] = &[
 /// config asks for new cops.
 pub(crate) fn pending(name: &str) -> bool {
     PENDING.binary_search(&name).is_ok()
+        || crate::config::rubocop::plugin_cop_enabled(name).is_some_and(|e| e == "pending")
 }
 
 /// A Ruby minor version. A run targets one: it selects the parser grammar and

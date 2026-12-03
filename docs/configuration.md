@@ -40,9 +40,11 @@ copy of RuboCop's own `config/default.yml`, as RuboCop does:
 - **`DisabledByDefault`, `EnabledByDefault` and `Preview`.**
 - **Extensions.** The default config of each gem that `plugins` or `require`
   names joins RuboCop's, as it does in RuboCop: rubocop-rails' default
-  excludes apply, for example. Their cops do not run, but directives may
-  name them, as in RuboCop. Since rustocop cannot tell whether such a cop
-  would find something, a disable of one that RuboCop runs is reported as
+  excludes apply, for example. rustocop has its own copy of
+  rubocop-performance's, so that gem need not be installed, and runs the
+  Performance cops it has ported. The cops of other extensions do not run,
+  but directives may name them, as in RuboCop. Since rustocop cannot tell
+  whether such a cop would find something, a disable of one that RuboCop runs is reported as
   unnecessary only when the cop is already disabled there; a disable of
   one that the config turns off is reported as RuboCop reports it.
 - **Obsolete config.** Renamed, removed and extracted cops and parameters get
@@ -85,6 +87,7 @@ the current directory to the git root, and takes the place of any
 ```toml
 exclude = ["bin/**", "spec/fixtures/**"]
 ruby_version = "4.0"
+plugins = ["rubocop-performance"]
 
 [cops."Style"]
 enabled = false
@@ -103,9 +106,14 @@ max = 25
 enforced_style = "double_quotes"
 ```
 
-Validation is strict: unknown keys, unknown cops or departments, invalid globs
-and unsupported Ruby versions are errors before any linting. Department tables
-accept only `enabled`. Every cop table accepts `enabled`, `exclude`, `include`
+`plugins` loads RuboCop plugins whose cops rustocop has; so far that is
+rubocop-performance. Its `Performance` department and the cops rustocop has
+ported then run with the plugin's defaults, as in a `.rubocop.yml` that loads
+it; a table for one of its cops not ported yet is an error.
+
+Validation is strict: unknown keys, plugins, cops or departments, invalid
+globs and unsupported Ruby versions are errors before any linting. Department
+tables accept only `enabled`. Every cop table accepts `enabled`, `exclude`, `include`
 and `autocorrect`. `include` is RuboCop's `Include` of a cop: the cop checks only the
 files that one of its globs matches, as in
 

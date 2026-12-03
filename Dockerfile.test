@@ -85,6 +85,16 @@ RUN case "$(uname -m)" in aarch64) platform=linux-arm ;; *) platform=linux ;; es
     && curl -fsSL "https://get.nexte.st/${NEXTEST_VERSION}/${platform}" \
     | tar -xz -C "$CARGO_HOME/bin"
 
+# rubocop-performance, whose cops rustocop ports (MIT): the gem, to run
+# RuboCop with the plugin, and its source at that version for the oracle.
+ARG RUBOCOP_PERFORMANCE_VERSION=1.27.0
+ARG RUBOCOP_PERFORMANCE_REVISION=c07064ddee3fbac9e18f0e22727813cab6522043
+ENV RUBOCOP_PERFORMANCE_SRC=/opt/rubocop-performance
+RUN gem install --no-document --ignore-dependencies "rubocop-performance:$RUBOCOP_PERFORMANCE_VERSION" \
+    && git init -q "$RUBOCOP_PERFORMANCE_SRC" \
+    && git -C "$RUBOCOP_PERFORMANCE_SRC" fetch -q --depth 1 https://github.com/rubocop/rubocop-performance.git "$RUBOCOP_PERFORMANCE_REVISION" \
+    && git -C "$RUBOCOP_PERFORMANCE_SRC" checkout -q FETCH_HEAD
+
 ARG RUBOCOP_REVISION
 RUN git init -q "$RUBOCOP_SRC" \
     && git -C "$RUBOCOP_SRC" fetch -q --depth 1 https://github.com/rubocop/rubocop.git "$RUBOCOP_REVISION" \

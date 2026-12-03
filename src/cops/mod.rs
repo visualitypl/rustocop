@@ -27,6 +27,7 @@ pub mod metrics;
 pub mod migration;
 pub mod name_similarity;
 pub mod naming;
+pub mod performance;
 pub mod policy;
 pub(crate) mod reparse;
 pub mod security;
@@ -465,6 +466,9 @@ impl std::fmt::Debug for dyn Cop + '_ {
 /// All registered cops.
 pub struct Registry {
     cops: Vec<Box<dyn Cop>>,
+    /// The plugins whose cops it has, as RuboCop's registry has them once
+    /// a config loads them.
+    plugins: Vec<&'static str>,
 }
 
 impl Registry {
@@ -1086,6 +1090,7 @@ impl Registry {
                 Box::new(layout::SpaceInsideStringInterpolation),
                 Box::new(layout::ClassStructure),
             ],
+            plugins: Vec::new(),
         }
     }
 
@@ -1093,7 +1098,30 @@ impl Registry {
     /// registry does not ship.
     #[cfg(test)]
     pub(crate) fn from_cops(cops: Vec<Box<dyn Cop>>) -> Self {
-        Registry { cops }
+        Registry {
+            cops,
+            plugins: Vec::new(),
+        }
+    }
+
+    /// The plugins rustocop has cops of.
+    pub const PLUGINS: &[&str] = &[performance::PLUGIN];
+
+    /// RuboCop's own cops and those of `plugins` that rustocop has.
+    pub fn with_plugins<S: AsRef<str>>(plugins: &[S]) -> Self {
+        let mut registry = Registry::new();
+        for &plugin in Self::PLUGINS {
+            if plugins.iter().any(|name| name.as_ref() == plugin) {
+                registry.cops.extend(performance::cops());
+                registry.plugins.push(plugin);
+            }
+        }
+        registry
+    }
+
+    /// The plugins whose cops it has.
+    pub fn plugins(&self) -> &[&'static str] {
+        &self.plugins
     }
 
     /// The registered cops.
@@ -1106,21 +1134,48 @@ impl Registry {
         self.cops.iter().any(|cop| cop.name() == name)
     }
 
+    /// The departments of RuboCop's and the loaded plugins' cops.
+    fn departments(&self) -> Vec<&'static str> {
+        Department::ALL
+            .iter()
+            .filter(|department| {
+                department
+                    .plugin()
+                    .is_none_or(|plugin| self.plugins.contains(&plugin))
+            })
+            .map(|department| department.as_str())
+            .collect()
+    }
+
     /// A plausible correction for an unknown cop or department name.
     pub fn suggest_name(&self, name: &str) -> Option<&'static str> {
         let mut names: Vec<_> = self.cops.iter().map(|cop| cop.name()).collect();
-        names.extend(Department::ALL.iter().map(|department| department.as_str()));
+        names.extend(self.departments());
+        // A loaded plugin's cops that rustocop has not ported are names too.
+        if self.plugins.contains(&performance::PLUGIN) {
+            names.extend(performance::NAMES);
+        }
         // Stable tie-breaking independent of registration order.
         names.sort_unstable();
+        names.dedup();
         name_similarity::find_similar_name(name, &names)
     }
 
     /// RuboCop's suggestion for an unknown cop or department in a config
     /// (`ConfigValidator#suggestion`), if it has one.
     pub fn config_suggestion(&self, name: &str) -> Option<String> {
-        let departments: Vec<&str> = Department::ALL.iter().map(|d| d.as_str()).collect();
+        let departments = self.departments();
         let mut names = departments.clone();
-        names.extend(self.cops.iter().map(|cop| cop.name()));
+        // A plugin's cops, ported or not, follow RuboCop's.
+        names.extend(
+            self.cops
+                .iter()
+                .map(|cop| cop.name())
+                .filter(|name| !name.starts_with("Performance/")),
+        );
+        if self.plugins.contains(&performance::PLUGIN) {
+            names.extend(performance::NAMES);
+        }
         let similar = name_similarity::find_similar_names(name, &names);
         if !similar.is_empty() {
             return Some(format!("Did you mean `{}`?", similar.join("`, `")));

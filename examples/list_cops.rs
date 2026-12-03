@@ -6,7 +6,7 @@ use rustocop::cops::{Registry, settings::Kind};
 
 fn main() {
     let settings = std::env::args().any(|arg| arg == "--settings");
-    for cop in Registry::new().cops() {
+    for cop in Registry::with_plugins(Registry::PLUGINS).cops() {
         if !settings {
             println!("{}", cop.name());
         }

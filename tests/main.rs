@@ -219,6 +219,7 @@ mod parentheses_as_grouped_expression;
 mod parser_diagnostics;
 mod percent_arrays;
 mod percent_literals;
+mod plugins;
 mod predicate_with_kind;
 mod proc_lambda_calls;
 mod redundant_assignments;

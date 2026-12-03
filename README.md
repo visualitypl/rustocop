@@ -119,8 +119,11 @@ rustocop, and the known deviations are listed in
   `.rubocop.yml` or `rustocop.toml`; a `.rubocop.yml` that sets another one
   gets a warning.
 - **Ruby 3.4 and 4.0** syntax. Older target versions are checked as 3.4.
-- **Each file is linted on its own**, there is no result cache or server mode,
-  and extension gems such as rubocop-rails and rubocop-rspec are not supported.
+- **Each file is linted on its own**, and there is no result cache or server
+  mode.
+- **Extensions:** the cops of rubocop-performance are being ported, and run
+  when the config loads the plugin; those of other extension gems, such as
+  rubocop-rails and rubocop-rspec, do not.
 
 The [migration guide](docs/migrating-from-rubocop.md#differences-from-rubocop)
 has the details.

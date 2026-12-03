@@ -46,12 +46,23 @@ pub struct Import {
     /// Whether the config inherits from a gem or a URL. Those are not read,
     /// so what the config leaves unsaid is not known to be RuboCop's default.
     base_unread: bool,
+    /// The plugins that `plugins` and `require` load of those rustocop has
+    /// cops of.
+    plugins: Vec<String>,
 }
 
 /// Import the RuboCop config at `path` and the files it inherits from.
 pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
     let mut import = Import::default();
     let mut sections = load(path, 0, &mut import)?;
+    // The cops of the plugins the config loads are known too.
+    let with_plugins;
+    let registry = if import.plugins.is_empty() {
+        registry
+    } else {
+        with_plugins = Registry::with_plugins(&import.plugins);
+        &with_plugins
+    };
     let mut settings = String::new();
     let mut unknown = Vec::new();
     // `AllCops: NewCops`, once read: whether pending cops run. Without the
@@ -63,7 +74,10 @@ pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
     for (name, section) in all_cops.into_iter().chain(sections) {
         let top = name == "AllCops";
         let cop = registry.has_cop(&name);
-        if !top && !cop && Department::parse(&name).is_none() {
+        // A plugin's department is one only when the config loads it.
+        let department = Department::parse(&name)
+            .filter(|d| d.plugin().is_none_or(|p| registry.plugins().contains(&p)));
+        if !top && !cop && department.is_none() {
             unknown.push(name);
             continue;
         }
@@ -172,6 +186,10 @@ pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
             "not rustocop cops or departments: {}",
             unknown.join(", ")
         ));
+    }
+    if !import.plugins.is_empty() {
+        let quoted: Vec<_> = import.plugins.iter().map(|p| format!("{p:?}")).collect();
+        settings.insert_str(0, &format!("plugins = [{}]\n", quoted.join(", ")));
     }
     if !settings.is_empty() {
         import.toml = format!(
@@ -428,6 +446,42 @@ fn load(path: &Path, depth: usize, import: &mut Import) -> Result<Sections> {
             Yaml::Hash(section) if name.starts_with(char::is_uppercase) => {
                 let pair = |(key, value): (Yaml, Yaml)| Some((key.into_string()?, value));
                 own.insert(name, section.into_iter().filter_map(pair).collect());
+            }
+            // A plugin whose cops rustocop has carries over.
+            value if matches!(name.as_str(), "plugins" | "require") => {
+                let entries = match value {
+                    Yaml::Array(entries) => entries,
+                    other => vec![other],
+                };
+                let mut others = false;
+                for entry in entries {
+                    let plugin = match &entry {
+                        // `enabled: false` (or nil) leaves the plugin unloaded.
+                        Yaml::Hash(options) => match options.iter().next() {
+                            Some((_, Yaml::Hash(o)))
+                                if matches!(
+                                    o.get(&Yaml::String("enabled".into())),
+                                    Some(Yaml::Boolean(false) | Yaml::Null)
+                                ) =>
+                            {
+                                continue;
+                            }
+                            first => first.and_then(|(name, _)| name.as_str()),
+                        },
+                        other => other.as_str(),
+                    };
+                    match plugin {
+                        Some(plugin) if Registry::PLUGINS.contains(&plugin) => {
+                            if !import.plugins.iter().any(|p| p == plugin) {
+                                import.plugins.push(plugin.to_owned());
+                            }
+                        }
+                        _ => others = true,
+                    }
+                }
+                if others && !import.dropped.contains(&name) {
+                    import.dropped.push(name);
+                }
             }
             _ => {
                 import.base_unread |= name == "inherit_gem";

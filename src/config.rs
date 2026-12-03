@@ -60,6 +60,9 @@ pub struct RawConfig {
     /// Glob patterns for paths to skip, relative to the config file, besides
     /// RuboCop's default ones.
     pub exclude: Vec<String>,
+    /// RuboCop's `plugins`: the plugins whose cops run, of those rustocop
+    /// has (`rubocop-performance`).
+    pub plugins: Vec<String>,
     /// Per-cop or per-department settings, keyed by full cop name (`Lint/Debugger`)
     /// or department name (`Style`).
     pub cops: BTreeMap<String, RawCopSettings>,
@@ -131,6 +134,8 @@ pub struct ResolvedConfig {
     pub hash_lookup_with_fetch_env_var: Option<Box<dyn Cop>>,
     /// The cops of the extensions the `.rubocop.yml` loads, for directives.
     pub extension_cops: Arc<ExtensionCops>,
+    /// The plugins the config loads that rustocop has cops of.
+    pub plugins: Vec<String>,
 }
 
 /// The cops that the extensions a `.rubocop.yml` loads (`plugins`,
@@ -179,8 +184,9 @@ pub struct FolderConfigs<'a> {
     by_dir: HashMap<PathBuf, Option<usize>>,
     /// The slot in `configs` of each `.rubocop.yml` loaded.
     by_file: HashMap<PathBuf, usize>,
-    /// The configs of the folders that have their own, with their files.
-    configs: Vec<(PathBuf, ResolvedConfig)>,
+    /// The configs of the folders that have their own, with their files,
+    /// and the registry of one that loads a plugin the run does not.
+    configs: Vec<(PathBuf, ResolvedConfig, Option<Registry>)>,
 }
 
 impl<'a> FolderConfigs<'a> {
@@ -216,14 +222,12 @@ impl<'a> FolderConfigs<'a> {
             Some(match self.by_file.get(&key) {
                 Some(&slot) => slot,
                 None => {
-                    let config = match &file {
-                        Some(file) => {
-                            ResolvedConfig::from_rubocop(file, &self.cwd, self.registry, true)?
-                        }
-                        None => ResolvedConfig::defaults(self.registry)?,
+                    let (config, registry) = match &file {
+                        Some(file) => self.load(file)?,
+                        None => (ResolvedConfig::defaults(self.registry)?, None),
                     };
                     self.by_file.insert(key.clone(), self.configs.len());
-                    self.configs.push((key, config));
+                    self.configs.push((key, config, registry));
                     self.configs.len() - 1
                 }
             })
@@ -242,14 +246,34 @@ impl<'a> FolderConfigs<'a> {
         self.slot(path.parent().unwrap_or(&path))
     }
 
+    /// The config of the `.rubocop.yml` at `file`, with a registry of its
+    /// own when it loads a plugin the run does not: RuboCop's registry then
+    /// gains the plugin's cops, which only the configs that load it enable.
+    fn load(&self, file: &Path) -> Result<(ResolvedConfig, Option<Registry>)> {
+        let loaded = rubocop::load(file, &self.cwd, self.registry, true)?;
+        let run = self.registry.plugins();
+        let registry = loaded
+            .plugins
+            .iter()
+            .any(|p| !run.contains(&p.as_str()))
+            .then(|| {
+                let mut plugins: Vec<&str> = run.to_vec();
+                plugins.extend(loaded.plugins.iter().map(String::as_str));
+                Registry::with_plugins(&plugins)
+            });
+        let config =
+            ResolvedConfig::from_loaded(loaded, registry.as_ref().unwrap_or(self.registry), true)?;
+        Ok((config, registry))
+    }
+
     /// The config of `slot`.
     pub fn get(&self, slot: Option<usize>) -> &ResolvedConfig {
         slot.map_or(self.run, |slot| &self.configs[slot].1)
     }
 
     /// The configs of the folders that have their own, with the
-    /// `.rubocop.yml` each is read from, by slot.
-    pub fn into_configs(self) -> Vec<(PathBuf, ResolvedConfig)> {
+    /// `.rubocop.yml` each is read from and its own registry, by slot.
+    pub fn into_configs(self) -> Vec<(PathBuf, ResolvedConfig, Option<Registry>)> {
         self.configs
     }
 }
@@ -309,6 +333,7 @@ impl Default for ResolvedConfig {
             configured: BTreeMap::new(),
             hash_lookup_with_fetch_env_var: None,
             extension_cops: Arc::default(),
+            plugins: Vec::new(),
         }
     }
 }
@@ -318,13 +343,23 @@ impl ResolvedConfig {
     /// the `rustocop.toml` found, else the `.rubocop.yml` that RuboCop would
     /// read, else RuboCop's defaults. Without a Ruby version in the config,
     /// it comes from the project's version files, and is the default when
-    /// there are none.
-    pub fn load(registry: &Registry, file: Option<&Path>) -> Result<ResolvedConfig> {
+    /// there are none. The registry of the run comes with it: RuboCop's cops
+    /// and those of the plugins the config loads.
+    pub fn load(file: Option<&Path>) -> Result<(ResolvedConfig, Registry)> {
         let cwd = std::env::current_dir().context("could not determine the current directory")?;
-        let toml = |path: &Path, raw: RawConfig| -> Result<ResolvedConfig> {
+        let toml = |path: &Path, raw: RawConfig| -> Result<(ResolvedConfig, Registry)> {
             let version_is_set = raw.ruby_version.is_some();
-            let config = ResolvedConfig::resolve(raw, Some(path), registry)?;
-            Ok(config.with_detected_version(version_is_set))
+            let registry = Registry::with_plugins(&raw.plugins);
+            let config = ResolvedConfig::resolve(raw, Some(path), &registry)?;
+            Ok((config.with_detected_version(version_is_set), registry))
+        };
+        // The plugins a `.rubocop.yml` loads come with their defaults, so
+        // their cops' settings check out before the registry has the cops.
+        let rubocop = |path: &Path, discovered: bool| -> Result<(ResolvedConfig, Registry)> {
+            let loaded = rubocop::load(path, &cwd, &Registry::new(), discovered)?;
+            let registry = Registry::with_plugins(&loaded.plugins);
+            let config = ResolvedConfig::from_loaded(loaded, &registry, discovered)?;
+            Ok((config, registry))
         };
         match file {
             Some(path) => {
@@ -332,16 +367,19 @@ impl ResolvedConfig {
                 if path.extension().is_some_and(|ext| ext == "toml") {
                     toml(&path, read_toml(&path)?)
                 } else {
-                    ResolvedConfig::from_rubocop(&path, &cwd, registry, false)
+                    rubocop(&path, false)
                 }
             }
             None => match find_config_from(&cwd)? {
                 Some((path, raw)) => toml(&path, raw),
                 None => match rubocop::find(&cwd, &cwd) {
-                    Some(path) => ResolvedConfig::from_rubocop(&path, &cwd, registry, true),
+                    Some(path) => rubocop(&path, true),
                     // No config file means what an empty one means: the
                     // same resolution, rooted at the current directory.
-                    None => ResolvedConfig::defaults(registry),
+                    None => {
+                        let registry = Registry::new();
+                        Ok((ResolvedConfig::defaults(&registry)?, registry))
+                    }
                 },
             },
         }
@@ -365,6 +403,15 @@ impl ResolvedConfig {
         discovered: bool,
     ) -> Result<ResolvedConfig> {
         let loaded = rubocop::load(path, cwd, registry, discovered)?;
+        ResolvedConfig::from_loaded(loaded, registry, discovered)
+    }
+
+    /// [`ResolvedConfig::from_rubocop`] of a loaded `.rubocop.yml`.
+    fn from_loaded(
+        loaded: rubocop::Loaded,
+        registry: &Registry,
+        discovered: bool,
+    ) -> Result<ResolvedConfig> {
         let mut config = rubocop::resolve(loaded, registry)?;
         config.per_folder = discovered;
         let version_is_set = matches!(
@@ -465,11 +512,39 @@ impl ResolvedConfig {
             ),
         };
 
+        let shown =
+            || config_path.map_or_else(|| CONFIG_FILE_NAME.into(), |p| p.display().to_string());
+        for plugin in &raw.plugins {
+            if !Registry::PLUGINS.contains(&plugin.as_str()) {
+                bail!(
+                    "unknown plugin `{plugin}` in {}; rustocop has the cops of {}",
+                    shown(),
+                    Registry::PLUGINS.join(", ")
+                );
+            }
+        }
+        let plugins = raw.plugins;
+
         let mut cop_settings = BTreeMap::new();
         let mut settings = BTreeMap::new();
         for (key, raw) in raw.cops {
             let is_cop = registry.has_cop(&key);
-            let is_department = Department::parse(&key).is_some();
+            // A plugin's department is one when the config loads the plugin.
+            let loaded = |name: &str| {
+                Department::parse(name).is_some_and(|department| {
+                    department
+                        .plugin()
+                        .is_none_or(|plugin| registry.plugins().contains(&plugin))
+                })
+            };
+            let is_department = loaded(&key);
+            let department = key.split('/').next().unwrap_or(&key);
+            if !is_cop && loaded(department) && rubocop::plugin_cop_enabled(&key).is_some() {
+                bail!(
+                    "`{key}` in {} is a cop that rustocop has not ported yet",
+                    shown()
+                );
+            }
             if !is_cop && !is_department {
                 let suggestion = registry
                     .suggest_name(&key)
@@ -477,8 +552,7 @@ impl ResolvedConfig {
                     .unwrap_or_default();
                 bail!(
                     "unknown cop or department `{key}` in {}{suggestion}",
-                    config_path
-                        .map_or_else(|| CONFIG_FILE_NAME.into(), |p| p.display().to_string())
+                    shown()
                 );
             }
             if is_department && raw.exclude.is_some() {
@@ -528,6 +602,36 @@ impl ResolvedConfig {
         // `ruby_version`, else the target that RuboCop finds.
         let gemspec_target = declared_version
             .unwrap_or_else(|| target_ruby::target_ruby_version(None, &root, &cwd, false));
+        // The plugin's cops that rustocop does not have yet, from its
+        // defaults, as a `.rubocop.yml` gets them.
+        let mut extension_cops = ExtensionCops::default();
+        for plugin in registry.plugins() {
+            for (name, enabled) in rubocop::plugin_cops(plugin) {
+                if registry.has_cop(name) {
+                    continue;
+                }
+                let department = name.split('/').next().unwrap_or(name);
+                let off = cop_settings
+                    .get(department)
+                    .is_some_and(|settings: &CopSettings| settings.enabled == Some(false));
+                let (enabled, pending_held_back) = match enabled.as_str() {
+                    "true" => (!off, false),
+                    "pending" => (new_cops && !off, !new_cops && !off),
+                    _ => (false, false),
+                };
+                extension_cops.cops.push(ExtensionCop {
+                    name,
+                    enabled,
+                    pending_held_back,
+                });
+            }
+        }
+        if !registry.plugins().is_empty() {
+            extension_cops.names = registry.cops().iter().map(|cop| cop.name()).collect();
+            extension_cops
+                .names
+                .extend(extension_cops.cops.iter().map(|cop| cop.name));
+        }
         let mut config = ResolvedConfig::finish(
             Parts {
                 root,
@@ -542,6 +646,8 @@ impl ResolvedConfig {
             registry,
         )?;
         config.cwd = cwd;
+        config.plugins = plugins;
+        config.extension_cops = Arc::new(extension_cops);
         Ok(config)
     }
 
@@ -824,6 +930,7 @@ impl ResolvedConfig {
             configured,
             hash_lookup_with_fetch_env_var,
             extension_cops: Arc::default(),
+            plugins: Vec::new(),
         })
     }
 }
@@ -1313,7 +1420,8 @@ enabled = false
 
     #[test]
     fn rejects_department_exclude_even_when_empty() {
-        let registry = Registry::new();
+        // Every department, the Performance plugin's too.
+        let registry = Registry::with_plugins(Registry::PLUGINS);
         for department in Department::ALL {
             for exclude in ["[]", "[\"x.rb\"]"] {
                 let raw: RawConfig =

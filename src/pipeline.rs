@@ -291,11 +291,20 @@ pub fn run(
         .iter()
         .map(|(path, _, _)| folders.slot_of_file(path))
         .collect::<Result<Vec<_>>>()?;
-    let (folder_files, folder_configs): (Vec<PathBuf>, Vec<ResolvedConfig>) =
-        folders.into_configs().into_iter().unzip();
+    let (mut folder_files, mut folder_configs, mut folder_registries) =
+        (Vec::new(), Vec::new(), Vec::new());
+    for (file, folder, own) in folders.into_configs() {
+        folder_files.push(file);
+        folder_configs.push(folder);
+        folder_registries.push(own);
+    }
     let selections: Vec<CopSelection<'_>> = folder_configs
         .iter()
-        .map(|folder| CopSelection::new(registry, folder, &options.only, &options.except))
+        .zip(&folder_registries)
+        .map(|(folder, own)| {
+            let registry = own.as_ref().unwrap_or(registry);
+            CopSelection::new(registry, folder, &options.only, &options.except)
+        })
         .collect();
     let mut config_warnings: Vec<String> = Vec::new();
     for warning in folder_configs.iter().flat_map(|folder| &folder.warnings) {

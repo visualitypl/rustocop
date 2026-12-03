@@ -28,6 +28,68 @@ pub use resolve::resolve;
 /// Copyright (c) 2012-26 Bozhidar Batsov).
 const DEFAULT_YML: &str = include_str!("rubocop/default.yml");
 
+/// rubocop-performance's `config/default.yml`, a copy of v1.27.0's (MIT
+/// License, Copyright (c) 2012-26 Bozhidar Batsov).
+const PERFORMANCE_YML: &str = include_str!("rubocop/performance.yml");
+
+/// The default config of `plugin`, a plugin that rustocop has cops of.
+fn plugin_defaults(plugin: &str) -> Option<Map> {
+    let (text, name) = match plugin {
+        crate::cops::performance::PLUGIN => {
+            (PERFORMANCE_YML, "rubocop-performance/config/default.yml")
+        }
+        _ => return None,
+    };
+    match yaml::load(text, name)
+        .expect("a plugin's default.yml is valid")
+        .root
+    {
+        Node::Map(map) => Some(map),
+        _ => None,
+    }
+}
+
+/// The cops of `plugin`'s defaults, rustocop's copy, each with its
+/// `Enabled`: `true`, `false` or `pending`.
+pub(crate) fn plugin_cops(plugin: &str) -> &'static [(String, String)] {
+    static PERFORMANCE: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+        let map = plugin_defaults(crate::cops::performance::PLUGIN).unwrap_or_default();
+        let keys: Vec<&str> = map.iter().filter_map(|(key, _)| key.as_str()).collect();
+        map.iter()
+            .filter_map(|(key, value)| {
+                let name = key.as_str()?;
+                // A section that others are under is a department.
+                let department = keys
+                    .iter()
+                    .any(|key| key.rsplit_once('/').is_some_and(|(d, _)| d == name));
+                if !name.contains('/') || department {
+                    return None;
+                }
+                let enabled = match value.get("Enabled") {
+                    Some(Node::Bool(enabled)) => enabled.to_string(),
+                    Some(Node::Str(value)) => value.clone(),
+                    _ => "true".to_owned(),
+                };
+                Some((name.to_owned(), enabled))
+            })
+            .collect()
+    });
+    match plugin {
+        crate::cops::performance::PLUGIN => &PERFORMANCE,
+        _ => &[],
+    }
+}
+
+/// The `Enabled` of a plugin's cop `name` in rustocop's copy of the plugin's
+/// defaults. `None` for another cop.
+pub(crate) fn plugin_cop_enabled(name: &str) -> Option<&'static str> {
+    let department = crate::offense::Department::parse(name.split_once('/')?.0)?;
+    plugin_cops(department.plugin()?)
+        .iter()
+        .find(|(cop, _)| cop == name)
+        .map(|(_, enabled)| enabled.as_str())
+}
+
 /// RuboCop's default config, as its `config/default.yml` gives it.
 pub(crate) fn default_config() -> &'static Map {
     static DEFAULT: LazyLock<Map> = LazyLock::new(|| {
@@ -72,6 +134,8 @@ pub struct Loaded {
     pub defaults: Map,
     /// Whether the config was found rather than named with `--config`.
     pub discovered: bool,
+    /// The plugins among `extensions` that rustocop has cops of.
+    pub plugins: Vec<String>,
     /// Whether an extension's cops are unknown: its gem was not found, or
     /// it is a local file.
     pub open_extensions: bool,
@@ -125,7 +189,16 @@ pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> R
         defaults,
         configured_all_cops: Vec::new(),
         open_extensions: false,
+        integrated: Vec::new(),
     };
+    // RuboCop's registry keeps a plugin that a config of the run loads, and
+    // its defaults join the default config of every one.
+    // RuboCop's `loaded_plugins` is global too, so no config of the run
+    // finds a plugin's department extracted.
+    for plugin in registry.plugins() {
+        loader.integrate_plugin(plugin);
+        loader.extensions.push(plugin.to_string());
+    }
     let mut hash = loader.load_file(&path)?;
     if discovered {
         loader.add_excludes_from_files(&mut hash, &path)?;
@@ -136,6 +209,12 @@ pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> R
             warnings.push(warning);
         }
     }
+    let plugins = loader
+        .extensions
+        .iter()
+        .filter(|name| crate::cops::Registry::PLUGINS.contains(&name.as_str()))
+        .cloned()
+        .collect();
     Ok(Loaded {
         hash,
         path,
@@ -143,6 +222,7 @@ pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> R
         home: loader.home,
         extensions: loader.extensions,
         warnings,
+        plugins,
         defaults: loader.defaults,
         discovered,
         open_extensions: loader.open_extensions,
@@ -209,6 +289,8 @@ struct Loader<'a> {
     /// Whether an extension's cops are unknown: its gem was not found, or
     /// it is a local file.
     open_extensions: bool,
+    /// The plugins whose default config rustocop's copy has laid over.
+    integrated: Vec<&'static str>,
 }
 
 impl Loader<'_> {
@@ -248,13 +330,25 @@ impl Loader<'_> {
             if let Some(value) = remove(&mut hash, key) {
                 for entry in array(&value) {
                     let name = match &entry {
-                        // A plugin with options is a hash keyed by its name.
-                        Node::Map(map) => map.first().and_then(|(name, _)| name.as_str()),
+                        // A plugin with options is a hash keyed by its name;
+                        // `enabled: false` (or nil) leaves it unloaded.
+                        Node::Map(map) => map.first().and_then(|(name, options)| {
+                            let off = matches!(
+                                options.get("enabled"),
+                                Some(Node::Bool(false) | Node::Null)
+                            );
+                            name.as_str().filter(|_| !off)
+                        }),
                         other => other.as_str(),
                     };
-                    if let Some(name) = name {
-                        extensions.push((key, name.to_owned()));
+                    let Some(name) = name else { continue };
+                    if key == "require" && crate::cops::Registry::PLUGINS.contains(&name) {
+                        self.warnings.push(format!(
+                            "{name} extension supports plugin, specify `plugins: {name}` instead of `require: {name}` in {}.\nFor more information, see https://docs.rubocop.org/rubocop/plugin_migration_guide.html.",
+                            path.display()
+                        ));
                     }
+                    extensions.push((key, name.to_owned()));
                 }
             }
         }
@@ -306,6 +400,11 @@ impl Loader<'_> {
         }
         self.extensions
             .extend(new.iter().map(|(_, name)| name.clone()));
+        // A plugin that rustocop has cops of comes with its defaults.
+        let new: Vec<(&str, String)> = new
+            .into_iter()
+            .filter(|(_, name)| !self.integrate_plugin(name))
+            .collect();
         // A local file or a path in a gem defines cops rustocop cannot know.
         let gems: Vec<String> = new
             .iter()
@@ -344,7 +443,31 @@ impl Loader<'_> {
     /// defaults, as `ConfigurationIntegrator` does: its `AllCops` lists join
     /// RuboCop's, and its sections merge into RuboCop's.
     fn integrate(&mut self, path: &Path) -> Result<()> {
-        let mut config = self.load_file_checked(path, false)?;
+        let config = self.load_file_checked(path, false)?;
+        self.integrate_map(config);
+        Ok(())
+    }
+
+    /// Lay rustocop's copy of the default config of `plugin` over RuboCop's
+    /// defaults, once. False for a plugin that rustocop has no cops of.
+    fn integrate_plugin(&mut self, plugin: &str) -> bool {
+        let Some(&known) = crate::cops::Registry::PLUGINS
+            .iter()
+            .find(|&&p| p == plugin)
+        else {
+            return false;
+        };
+        if !self.integrated.contains(&known) {
+            self.integrated.push(known);
+            if let Some(config) = plugin_defaults(known) {
+                self.integrate_map(config);
+            }
+        }
+        true
+    }
+
+    /// [`Loader::integrate`] of a loaded default config.
+    fn integrate_map(&mut self, mut config: Map) {
         let mut all_cops = match get(&self.defaults, "AllCops") {
             Some(Node::Map(all_cops)) => all_cops.clone(),
             _ => Map::new(),
@@ -378,7 +501,6 @@ impl Loader<'_> {
             };
             set_node(&mut self.defaults, key, merged);
         }
-        Ok(())
     }
 
     /// RuboCop's `PathUtil.smart_path`: relative to the current directory
@@ -1120,6 +1242,41 @@ mod tests {
             include_str!("rubocop/obsoletion.yml"),
             read("obsoletion.yml")
         );
+    }
+
+    #[test]
+    fn the_copy_of_the_performance_plugins_defaults_matches_the_pinned_one() {
+        let Some(src) = std::env::var_os("RUBOCOP_PERFORMANCE_SRC") else {
+            return;
+        };
+        let pinned = std::fs::read_to_string(Path::new(&src).join("config/default.yml")).unwrap();
+        assert_eq!(PERFORMANCE_YML, pinned);
+        // Its departments are not cops.
+        let cops = plugin_cops(crate::cops::performance::PLUGIN);
+        assert_eq!(cops.len(), 52);
+        assert_eq!(plugin_cop_enabled("Performance/Count"), Some("true"));
+        assert_eq!(
+            plugin_cop_enabled("Performance/MapCompact"),
+            Some("pending")
+        );
+        assert_eq!(plugin_cop_enabled("Performance/Casecmp"), Some("false"));
+        assert_eq!(plugin_cop_enabled("Style/Alias"), None);
+        // The registry order of its cops, as its `performance.rb` registers them.
+        let registers =
+            std::fs::read_to_string(Path::new(&src).join("lib/rubocop/cop/performance.rb"))
+                .unwrap();
+        let required: Vec<String> = registers
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("register_cop :"))
+            .filter_map(|rest| rest.split(',').next())
+            .map(|name| format!("Performance/{name}"))
+            .collect();
+        assert_eq!(crate::cops::performance::NAMES, required);
+        let mut names: Vec<&str> = cops.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        let mut sorted = crate::cops::performance::NAMES.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted);
     }
 
     /// The config at `files[0]`, loaded with `files` in a folder that is the

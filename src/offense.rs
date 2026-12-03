@@ -23,6 +23,8 @@ pub enum Department {
     Gemspec,
     /// Migration aids for directive comments.
     Migration,
+    /// The rubocop-performance plugin's cops.
+    Performance,
 }
 
 impl Department {
@@ -37,6 +39,7 @@ impl Department {
         Department::Bundler,
         Department::Gemspec,
         Department::Migration,
+        Department::Performance,
     ];
 
     /// The department's name, as used in cop names and config keys.
@@ -51,6 +54,16 @@ impl Department {
             Department::Bundler => "Bundler",
             Department::Gemspec => "Gemspec",
             Department::Migration => "Migration",
+            Department::Performance => "Performance",
+        }
+    }
+
+    /// The plugin a config loads for the department's cops, `None` for
+    /// RuboCop's own.
+    pub fn plugin(self) -> Option<&'static str> {
+        match self {
+            Department::Performance => Some(crate::cops::performance::PLUGIN),
+            _ => None,
         }
     }
 

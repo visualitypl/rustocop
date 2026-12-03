@@ -107,6 +107,7 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         defaults,
         discovered,
         open_extensions,
+        plugins,
         ..
     } = loaded;
     let shown = smart_path(&path, &cwd);
@@ -228,7 +229,15 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             }
         }
         let badge = for_badge(department, &options);
-        let default = section(core, name);
+        // A plugin's cops take their defaults from the plugin, merged in.
+        let default = section(
+            if get(core, name).is_some() {
+                core
+            } else {
+                &defaults
+            },
+            name,
+        );
 
         let mut own = CopSettings {
             excludes_replace_pinned: true,
@@ -403,7 +412,9 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             pending_held_back,
         });
     }
-    if !extension_cops.cops.is_empty() {
+    // With a plugin's cops, RuboCop's registry is no longer rustocop's
+    // fixed list of its own.
+    if !extension_cops.cops.is_empty() || !registry.plugins().is_empty() {
         extension_cops.names = registry.cops().iter().map(|cop| cop.name()).collect();
         extension_cops
             .names
@@ -435,6 +446,7 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     config.warnings = warnings;
     config.rubocop_file = Some(path);
     config.extension_cops = std::sync::Arc::new(extension_cops);
+    config.plugins = plugins;
     Ok(config)
 }
 

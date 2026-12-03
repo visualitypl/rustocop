@@ -1,0 +1,70 @@
+//! The Performance department: the cops of the rubocop-performance plugin
+//! (v1.27.0, MIT License, Copyright (c) 2012-26 Bozhidar Batsov), which a
+//! run has when its config loads the plugin.
+use super::Cop;
+
+/// The plugin's name, as `plugins` and `require` give it.
+pub const PLUGIN: &str = "rubocop-performance";
+
+/// All the plugin's cops, ported or not, in the order its
+/// `lib/rubocop/cop/performance.rb` registers them: the order of RuboCop's
+/// registry, which its name suggestions keep.
+pub const NAMES: &[&str] = &[
+    "Performance/AncestorsInclude",
+    "Performance/ArraySemiInfiniteRangeSlice",
+    "Performance/BigDecimalWithNumericArgument",
+    "Performance/BindCall",
+    "Performance/BlockGivenWithExplicitBlock",
+    "Performance/Caller",
+    "Performance/CaseWhenSplat",
+    "Performance/Casecmp",
+    "Performance/CollectionLiteralInLoop",
+    "Performance/CompareWithBlock",
+    "Performance/ConcurrentMonotonicTime",
+    "Performance/ConstantRegexp",
+    "Performance/Count",
+    "Performance/DeletePrefix",
+    "Performance/DeleteSuffix",
+    "Performance/Detect",
+    "Performance/DoubleStartEndWith",
+    "Performance/EndWith",
+    "Performance/FixedSize",
+    "Performance/FlatMap",
+    "Performance/InefficientHashSearch",
+    "Performance/MapCompact",
+    "Performance/MapMethodChain",
+    "Performance/MethodObjectAsBlock",
+    "Performance/OpenStruct",
+    "Performance/RangeInclude",
+    "Performance/IoReadlines",
+    "Performance/RedundantBlockCall",
+    "Performance/RedundantEqualityComparisonBlock",
+    "Performance/RedundantMatch",
+    "Performance/RedundantMerge",
+    "Performance/RedundantSortBlock",
+    "Performance/RedundantSplitRegexpArgument",
+    "Performance/RedundantStringChars",
+    "Performance/RegexpMatch",
+    "Performance/ReverseEach",
+    "Performance/ReverseFirst",
+    "Performance/SelectMap",
+    "Performance/Size",
+    "Performance/SortReverse",
+    "Performance/Squeeze",
+    "Performance/StringBytesize",
+    "Performance/StartWith",
+    "Performance/StringIdentifierArgument",
+    "Performance/StringInclude",
+    "Performance/StringReplacement",
+    "Performance/Sum",
+    "Performance/TimesMap",
+    "Performance/UnfreezeString",
+    "Performance/UriDefaultParser",
+    "Performance/ChainArrayAllocation",
+    "Performance/ZipWithoutBlock",
+];
+
+/// The department's cops.
+pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
+    vec![]
+}

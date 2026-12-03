@@ -84,13 +84,13 @@ fn main() {
 
 fn real_main() -> i32 {
     let cli = Cli::parse();
-    let registry = Registry::new();
 
     let run = || -> anyhow::Result<i32> {
         if cli.import_rubocop_config {
-            return import_rubocop_config(&registry, cli.config.as_deref());
+            return import_rubocop_config(&Registry::new(), cli.config.as_deref());
         }
-        let config = config::ResolvedConfig::load(&registry, cli.config.as_deref())?;
+        // RuboCop's cops and those of the plugins the config loads.
+        let (config, registry) = config::ResolvedConfig::load(cli.config.as_deref())?;
         for warning in &config.warnings {
             eprintln!("{warning}");
         }
@@ -289,7 +289,14 @@ fn import_rubocop_config(
         ));
     } else {
         // The config must be one that rustocop loads.
-        let raw = toml::from_str(&import.toml).context("invalid imported config")?;
+        let raw: config::RawConfig =
+            toml::from_str(&import.toml).context("invalid imported config")?;
+        let with_plugins = Registry::with_plugins(&raw.plugins);
+        let registry = if raw.plugins.is_empty() {
+            registry
+        } else {
+            &with_plugins
+        };
         config::ResolvedConfig::resolve(raw, Some(path), registry)?;
         write_new(path, &import.toml)?;
         print(&format!(

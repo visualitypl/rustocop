@@ -129,7 +129,19 @@ pub(crate) fn validate(
             continue;
         }
         let mut message = format!("unrecognized cop or department {name} found in {shown}");
-        if let Some(suggestion) = checks.registry.config_suggestion(name) {
+        // RuboCop's registry has the cops of the plugins loaded so far.
+        let with_plugins;
+        let registry = if checks
+            .extensions
+            .iter()
+            .any(|e| Registry::PLUGINS.contains(&e.as_str()))
+        {
+            with_plugins = Registry::with_plugins(checks.extensions);
+            &with_plugins
+        } else {
+            checks.registry
+        };
+        if let Some(suggestion) = registry.config_suggestion(name) {
             message = format!("{message}\n{suggestion}");
         }
         unknown.push(message);
