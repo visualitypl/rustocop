@@ -304,3 +304,134 @@ pub(crate) fn value_used<'a, 'pr: 'a>(
     }
     false
 }
+
+/// RuboCop's `interpret_string_escapes` (`StringInterpreter.interpret`):
+/// the escapes of `text` read as in a double-quoted string (`\n`, `\x41`,
+/// `\u0041`, `\u{41 42}`, `\101`), any other escaped character as itself
+/// (`\.` as `.`, and `\cx`, `\C-x`, `\M-x` as RuboCop reads them); and
+/// whether the result is binary, as Ruby's `gsub` encodes it: a `\x` or
+/// octal byte past ASCII makes it binary, a `\u` character past ASCII UTF-8,
+/// and otherwise it keeps `text`'s encoding (binary if `binary_text`).
+/// `None` where Ruby raises: both kinds past ASCII, or a code point that is
+/// no character.
+pub(crate) fn interpret_string_escapes(text: &str, binary_text: bool) -> Option<(Vec<u8>, bool)> {
+    // `String#hex` of the leading digits; 0 for none.
+    let hex = |digits: &str| {
+        digits
+            .chars()
+            .map_while(|c| c.to_digit(16))
+            .fold(0u32, |n, d| n.saturating_mul(16).saturating_add(d))
+    };
+    let mut out = Vec::with_capacity(text.len());
+    // The encoding of the first piece past ASCII, binary or not; another
+    // piece past ASCII must share it.
+    let mut binary: Option<bool> = None;
+    let mut piece = |binary_piece: bool| match binary {
+        Some(seen) => seen == binary_piece,
+        None => {
+            binary = Some(binary_piece);
+            true
+        }
+    };
+    let push =
+        |out: &mut Vec<u8>, c: char| out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        if !rest[..at].is_ascii() && !piece(binary_text) {
+            return None;
+        }
+        out.extend_from_slice(&rest.as_bytes()[..at]);
+        let escape = &rest[at + 1..];
+        let Some(first) = escape.chars().next() else {
+            out.push(b'\\');
+            rest = "";
+            break;
+        };
+        let digits = |max: usize, pred: fn(char) -> bool| {
+            escape[1..]
+                .chars()
+                .take(max)
+                .take_while(|&c| pred(c))
+                .count()
+        };
+        let len = match first {
+            'a' | 'b' | 'e' | 'f' | 'n' | 'r' | 's' | 't' | 'v' => {
+                out.push(match first {
+                    'a' => 0x07,
+                    'b' => 0x08,
+                    'e' => 0x1b,
+                    'f' => 0x0c,
+                    'n' => b'\n',
+                    'r' => b'\r',
+                    's' => b' ',
+                    't' => b'\t',
+                    _ => 0x0b,
+                });
+                1
+            }
+            '\n' => 1,
+            '0'..='9' => {
+                // `\d{1,3}`, read by `to_i(8)` up to a digit that is not octal.
+                let len = 1 + digits(2, |c| c.is_ascii_digit());
+                let value = escape[..len]
+                    .chars()
+                    .map_while(|c| c.to_digit(8))
+                    .fold(0u32, |n, d| n * 8 + d);
+                if value as u8 >= 0x80 && !piece(true) {
+                    return None;
+                }
+                out.push(value as u8);
+                len
+            }
+            'x' if digits(2, |c| c.is_ascii_hexdigit()) > 0 => {
+                let len = 1 + digits(2, |c| c.is_ascii_hexdigit());
+                let byte = hex(&escape[1..len]) as u8;
+                if byte >= 0x80 && !piece(true) {
+                    return None;
+                }
+                out.push(byte);
+                len
+            }
+            'u' if digits(4, |c| c.is_ascii_hexdigit()) == 4 => {
+                let c = char::from_u32(hex(&escape[1..5]))?;
+                if !c.is_ascii() && !piece(false) {
+                    return None;
+                }
+                push(&mut out, c);
+                5
+            }
+            'u' if escape[1..].starts_with('{') && escape.contains('}') => {
+                let close = escape.find('}').unwrap();
+                // `escape[3..].split(/\s+/)`: a leading blank gives an empty
+                // field, trailing ones none.
+                let fields =
+                    escape[2..=close].split(|c: char| c.is_ascii_whitespace() || c == '\u{b}');
+                let fields: Vec<&str> = fields.collect();
+                let last = fields.iter().rposition(|f| !f.is_empty()).unwrap_or(0);
+                for (n, field) in fields[..=last].iter().enumerate() {
+                    if n == 0 || !field.is_empty() {
+                        let c = char::from_u32(hex(field))?;
+                        if !c.is_ascii() && !piece(false) {
+                            return None;
+                        }
+                        push(&mut out, c);
+                    }
+                }
+                close + 1
+            }
+            other => {
+                if !other.is_ascii() && !piece(binary_text) {
+                    return None;
+                }
+                push(&mut out, other);
+                other.len_utf8()
+            }
+        };
+        rest = &escape[len..];
+    }
+    if !rest.is_ascii() && !piece(binary_text) {
+        return None;
+    }
+    out.extend_from_slice(rest.as_bytes());
+    Some((out, binary.unwrap_or(binary_text)))
+}

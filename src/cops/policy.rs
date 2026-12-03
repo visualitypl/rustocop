@@ -289,9 +289,11 @@ pub(crate) fn ruby_versions(name: &str) -> RubyVersions {
         | "Style/FileEmpty"
         | "Style/HashTransformValues"
         | "Style/UnpackFirst" => Some(RubyVersion(2, 4)),
-        "Style/BitwisePredicate" | "Style/HashSlice" | "Style/HashTransformKeys" => {
-            Some(RubyVersion(2, 5))
-        }
+        "Performance/DeletePrefix"
+        | "Performance/DeleteSuffix"
+        | "Style/BitwisePredicate"
+        | "Style/HashSlice"
+        | "Style/HashTransformKeys" => Some(RubyVersion(2, 5)),
         "Lint/ErbNewArguments"
         | "Lint/SuppressedExceptionInNumberConversion"
         | "Style/MapToHash"
