@@ -9,6 +9,7 @@ mod caller;
 mod collection_literal_in_loop;
 mod compare_with_block;
 mod concurrent_monotonic_time;
+mod constant_regexp;
 mod count;
 mod delete_prefix;
 mod delete_suffix;
@@ -38,6 +39,7 @@ pub use caller::Caller;
 pub use collection_literal_in_loop::CollectionLiteralInLoop;
 pub use compare_with_block::CompareWithBlock;
 pub use concurrent_monotonic_time::ConcurrentMonotonicTime;
+pub use constant_regexp::ConstantRegexp;
 pub use count::Count;
 pub use delete_prefix::DeletePrefix;
 pub use delete_suffix::DeleteSuffix;
@@ -130,6 +132,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(CollectionLiteralInLoop::default()),
         Box::new(CompareWithBlock),
         Box::new(ConcurrentMonotonicTime),
+        Box::new(ConstantRegexp),
         Box::new(Count),
         Box::new(DeletePrefix::default()),
         Box::new(DeleteSuffix::default()),

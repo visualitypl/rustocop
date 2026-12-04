@@ -28,6 +28,12 @@ impl Cop for RegexpMatch {
         true
     }
 
+    /// Upstream's `autocorrect_incompatible_with [ConstantRegexp]`: RuboCop's
+    /// Team keeps the corrections of the cop registered first, ConstantRegexp.
+    fn autocorrect_deferred_to(&self) -> &'static [&'static str] {
+        &["Performance/ConstantRegexp"]
+    }
+
     fn wants_node(&self, node: &Node<'_>) -> bool {
         matches!(
             node,
