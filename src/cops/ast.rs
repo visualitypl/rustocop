@@ -2565,6 +2565,51 @@ pub(crate) fn sole_body_of_block<'a, 'pr: 'a>(
     }
 }
 
+/// Whether `parent` (the first ancestor past an `ArgumentsNode`) is a `send`
+/// above `child` in RuboCop's AST: a call (not `&.`), or the synthetic send
+/// of a compound or multiple assignment's receiver and indices, though not of
+/// its value, which belongs to the assignment.
+pub(crate) fn is_send_parent(parent: &Node<'_>, child: &Node<'_>) -> bool {
+    let (value, safe) = match parent {
+        // `/re/ =~ x` is a `match_with_lvasgn`, not a `send`.
+        Node::CallNode { .. } => {
+            let call = parent.as_call_node().unwrap();
+            let match_with_lvasgn = call.name().as_slice() == b"=~"
+                && call.call_operator_loc().is_none()
+                && call
+                    .receiver()
+                    .is_some_and(|r| r.as_regular_expression_node().is_some());
+            return !call.is_safe_navigation() && !match_with_lvasgn;
+        }
+        Node::CallTargetNode { .. } => {
+            return !parent.as_call_target_node().unwrap().is_safe_navigation();
+        }
+        Node::IndexTargetNode { .. } => return true,
+        Node::CallAndWriteNode { .. } => {
+            let n = parent.as_call_and_write_node().unwrap();
+            (n.value(), n.is_safe_navigation())
+        }
+        Node::CallOrWriteNode { .. } => {
+            let n = parent.as_call_or_write_node().unwrap();
+            (n.value(), n.is_safe_navigation())
+        }
+        Node::CallOperatorWriteNode { .. } => {
+            let n = parent.as_call_operator_write_node().unwrap();
+            (n.value(), n.is_safe_navigation())
+        }
+        Node::IndexAndWriteNode { .. } => {
+            (parent.as_index_and_write_node().unwrap().value(), false)
+        }
+        Node::IndexOrWriteNode { .. } => (parent.as_index_or_write_node().unwrap().value(), false),
+        Node::IndexOperatorWriteNode { .. } => (
+            parent.as_index_operator_write_node().unwrap().value(),
+            false,
+        ),
+        _ => return false,
+    };
+    !safe && child.location().end_offset() <= value.location().start_offset()
+}
+
 /// Read-side send of a compound attribute assignment (`a.b += 1`, `a.b ||=
 /// 1`, `a.b &&= 1`), which Prism fuses into one write node while RuboCop's
 /// AST keeps the getter `(send a :b)` inside it.

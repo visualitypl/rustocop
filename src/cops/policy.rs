@@ -280,6 +280,7 @@ pub(crate) fn ruby_versions(name: &str) -> RubyVersions {
         "Style/Dir" | "Style/SymbolArray" => Some(RubyVersion(2, 0)),
         "Lint/SafeNavigationChain"
         | "Layout/HeredocIndentation"
+        | "Performance/UnfreezeString"
         | "Style/FrozenStringLiteralComment"
         | "Style/HashFetchChain"
         | "Style/SafeNavigation" => Some(RubyVersion(2, 3)),

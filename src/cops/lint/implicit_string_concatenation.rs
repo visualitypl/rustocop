@@ -30,7 +30,7 @@ impl Cop for ImplicitStringConcatenation {
         let parent = cx.ancestors().find(|p| p.as_arguments_node().is_none());
         let suffix = if parent.is_some_and(|p| p.as_array_node().is_some()) {
             " Or, if they were intended to be separate array elements, separate them with a comma."
-        } else if parent.is_some_and(|p| send_parent(p, node)) {
+        } else if parent.is_some_and(|p| crate::cops::ast::is_send_parent(p, node)) {
             " Or, if they were intended to be separate method arguments, separate them with a comma."
         } else {
             ""
@@ -76,40 +76,6 @@ impl Cop for ImplicitStringConcatenation {
             });
         }
     }
-}
-
-// Compound and multiple-assignment receivers/indices belong to a synthetic
-// send in the pinned AST. Their RHS belongs to the assignment, not that send.
-fn send_parent(parent: &Node<'_>, child: &Node<'_>) -> bool {
-    let (value, safe) = match parent {
-        Node::CallNode { .. } => return !parent.as_call_node().unwrap().is_safe_navigation(),
-        Node::CallTargetNode { .. } => {
-            return !parent.as_call_target_node().unwrap().is_safe_navigation();
-        }
-        Node::IndexTargetNode { .. } => return true,
-        Node::CallAndWriteNode { .. } => {
-            let n = parent.as_call_and_write_node().unwrap();
-            (n.value(), n.is_safe_navigation())
-        }
-        Node::CallOrWriteNode { .. } => {
-            let n = parent.as_call_or_write_node().unwrap();
-            (n.value(), n.is_safe_navigation())
-        }
-        Node::CallOperatorWriteNode { .. } => {
-            let n = parent.as_call_operator_write_node().unwrap();
-            (n.value(), n.is_safe_navigation())
-        }
-        Node::IndexAndWriteNode { .. } => {
-            (parent.as_index_and_write_node().unwrap().value(), false)
-        }
-        Node::IndexOrWriteNode { .. } => (parent.as_index_or_write_node().unwrap().value(), false),
-        Node::IndexOperatorWriteNode { .. } => (
-            parent.as_index_operator_write_node().unwrap().value(),
-            false,
-        ),
-        _ => return false,
-    };
-    !safe && child.location().end_offset() <= value.location().start_offset()
 }
 
 #[cfg(test)]

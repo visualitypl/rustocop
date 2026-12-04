@@ -26,6 +26,7 @@ mod size;
 mod start_with;
 mod string_replacement;
 mod times_map;
+mod unfreeze_string;
 
 pub use bind_call::BindCall;
 pub use caller::Caller;
@@ -49,6 +50,7 @@ pub use size::Size;
 pub use start_with::StartWith;
 pub use string_replacement::StringReplacement;
 pub use times_map::TimesMap;
+pub use unfreeze_string::UnfreezeString;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -136,5 +138,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(StartWith::default()),
         Box::new(StringReplacement),
         Box::new(TimesMap),
+        Box::new(UnfreezeString),
     ]
 }
