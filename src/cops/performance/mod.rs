@@ -3,6 +3,7 @@
 //! run has when its config loads the plugin.
 use super::Cop;
 
+mod ancestors_include;
 mod bind_call;
 mod caller;
 mod compare_with_block;
@@ -29,6 +30,7 @@ mod times_map;
 mod unfreeze_string;
 mod uri_default_parser;
 
+pub use ancestors_include::AncestorsInclude;
 pub use bind_call::BindCall;
 pub use caller::Caller;
 pub use compare_with_block::CompareWithBlock;
@@ -118,6 +120,7 @@ pub const NAMES: &[&str] = &[
 /// The department's cops.
 pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
     vec![
+        Box::new(AncestorsInclude),
         Box::new(BindCall),
         Box::new(Caller),
         Box::new(CompareWithBlock),
