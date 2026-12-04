@@ -2533,6 +2533,38 @@ pub(crate) fn has_literal_block(node: &Node<'_>) -> bool {
     block.is_some_and(|b| b.as_block_node().is_some())
 }
 
+/// A `block` in RuboCop's AST, not a `numblock` or `itblock`: a literal
+/// block's or lambda's parameters are neither numbered nor `it`.
+pub(crate) fn plain_block_parameters(parameters: Option<Node<'_>>) -> bool {
+    !matches!(
+        parameters,
+        Some(Node::NumberedParametersNode { .. } | Node::ItParametersNode { .. })
+    )
+}
+
+/// Whether a node is the whole body of a `block` in RuboCop's AST (a
+/// literal block or `->`, see [`plain_block_parameters`]): the one
+/// statement of its body. `ancestors` are the node's, innermost first.
+pub(crate) fn sole_body_of_block<'a, 'pr: 'a>(
+    mut ancestors: impl Iterator<Item = &'a Node<'pr>>,
+) -> bool {
+    let Some(statements) = ancestors.next().and_then(|n| n.as_statements_node()) else {
+        return false;
+    };
+    if statements.body().iter().count() != 1 {
+        return false;
+    }
+    match ancestors.next() {
+        Some(node @ Node::BlockNode { .. }) => {
+            plain_block_parameters(node.as_block_node().unwrap().parameters())
+        }
+        Some(node @ Node::LambdaNode { .. }) => {
+            plain_block_parameters(node.as_lambda_node().unwrap().parameters())
+        }
+        _ => false,
+    }
+}
+
 /// Read-side send of a compound attribute assignment (`a.b += 1`, `a.b ||=
 /// 1`, `a.b &&= 1`), which Prism fuses into one write node while RuboCop's
 /// AST keeps the getter `(send a :b)` inside it.

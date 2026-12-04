@@ -55,8 +55,8 @@ impl Cop for Count {
             let parent_is_block = match call.block() {
                 Some(block) => block
                     .as_block_node()
-                    .is_some_and(|block| plain(block.parameters())),
-                None => sole_body_of_block(cx),
+                    .is_some_and(|block| ast::plain_block_parameters(block.parameters())),
+                None => ast::sole_body_of_block(cx.ancestors()),
             };
             if parent_is_block {
                 return;
@@ -112,7 +112,7 @@ impl Cop for Count {
                 Some(Node::BlockNode { .. }) => {
                     let block = select.block().unwrap();
                     let block = block.as_block_node().unwrap();
-                    if !plain(block.parameters()) {
+                    if !ast::plain_block_parameters(block.parameters()) {
                         return;
                     }
                     // `node.receiver.body`: an empty block is not counted.
@@ -202,31 +202,6 @@ impl Cop for Count {
             ),
             correction: correction.flatten(),
         });
-    }
-}
-
-/// A parser `block`: neither numbered parameters nor `it`.
-fn plain(parameters: Option<Node<'_>>) -> bool {
-    !matches!(
-        parameters,
-        Some(Node::NumberedParametersNode { .. } | Node::ItParametersNode { .. })
-    )
-}
-
-/// Whether the node is the whole body of a parser `block` (or `->`): the one
-/// statement of its body.
-fn sole_body_of_block(cx: &NodeContext<'_, '_>) -> bool {
-    let mut ancestors = cx.ancestors();
-    let Some(statements) = ancestors.next().and_then(|n| n.as_statements_node()) else {
-        return false;
-    };
-    if statements.body().iter().count() != 1 {
-        return false;
-    }
-    match ancestors.next() {
-        Some(node @ Node::BlockNode { .. }) => plain(node.as_block_node().unwrap().parameters()),
-        Some(node @ Node::LambdaNode { .. }) => plain(node.as_lambda_node().unwrap().parameters()),
-        _ => false,
     }
 }
 

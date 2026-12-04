@@ -22,6 +22,7 @@ mod redundant_merge;
 mod regexp_match;
 mod regexp_metacharacter;
 mod reverse_each;
+mod size;
 
 pub use bind_call::BindCall;
 pub use caller::Caller;
@@ -41,6 +42,7 @@ pub use redundant_match::RedundantMatch;
 pub use redundant_merge::RedundantMerge;
 pub use regexp_match::RegexpMatch;
 pub use reverse_each::ReverseEach;
+pub use size::Size;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -124,5 +126,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(RedundantMerge::default()),
         Box::new(RegexpMatch),
         Box::new(ReverseEach),
+        Box::new(Size),
     ]
 }
