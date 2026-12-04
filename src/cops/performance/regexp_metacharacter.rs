@@ -77,6 +77,14 @@ pub(crate) fn literal_text(node: &Node<'_>) -> Option<String> {
     String::from_utf8(regexp.unescaped().to_vec()).ok()
 }
 
+/// `(regexp (str _) (regopt …))`: a regexp literal whose text the pinned
+/// translator makes exactly one `str` (not empty, not split by a line
+/// break).
+pub(crate) fn one_str(regexp: &ruby_prism::RegularExpressionNode<'_>) -> bool {
+    let raw = regexp.content_loc();
+    !raw.as_slice().is_empty() && one_line(raw.as_slice())
+}
+
 /// Whether a regexp's raw content is one line: no line break, other than a
 /// `\`-continuation, with more after it.
 fn one_line(raw: &[u8]) -> bool {

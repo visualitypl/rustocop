@@ -283,7 +283,8 @@ pub(crate) fn ruby_versions(name: &str) -> RubyVersions {
         | "Style/FrozenStringLiteralComment"
         | "Style/HashFetchChain"
         | "Style/SafeNavigation" => Some(RubyVersion(2, 3)),
-        "Style/CollectionCompact"
+        "Performance/RegexpMatch"
+        | "Style/CollectionCompact"
         | "Style/ComparableClamp"
         | "Style/DirEmpty"
         | "Style/FileEmpty"

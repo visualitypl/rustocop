@@ -19,6 +19,7 @@ mod range_include;
 mod redundant_block_call;
 mod redundant_match;
 mod redundant_merge;
+mod regexp_match;
 mod regexp_metacharacter;
 
 pub use bind_call::BindCall;
@@ -37,6 +38,7 @@ pub use range_include::RangeInclude;
 pub use redundant_block_call::RedundantBlockCall;
 pub use redundant_match::RedundantMatch;
 pub use redundant_merge::RedundantMerge;
+pub use regexp_match::RegexpMatch;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -118,5 +120,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(RedundantBlockCall),
         Box::new(RedundantMatch),
         Box::new(RedundantMerge::default()),
+        Box::new(RegexpMatch),
     ]
 }
