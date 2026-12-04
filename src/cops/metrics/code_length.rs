@@ -87,7 +87,14 @@ pub(super) fn body_length(body: Option<Node<'_>>, file: &SourceFile) -> usize {
     let source = &file.bytes[start..end];
     let mut lines = DescendantLines::new(file);
     // Every heredoc below the body opens with `<<` inside its range.
-    if memchr::memmem::find(source, b"<<").is_some() {
+    let openers = HEREDOC_OPENERS.get(file, || {
+        let bytes = &file.bytes;
+        (memchr::memchr_iter(b'<', bytes))
+            .filter(|&at| bytes.get(at + 1) == Some(&b'<'))
+            .collect()
+    });
+    let next = openers.partition_point(|&at| at < start);
+    if openers.get(next).is_some_and(|&at| at + 2 <= end) {
         body.visit_descendants(&mut lines);
     }
     let first = file.line_of(start);
@@ -110,6 +117,10 @@ pub(super) fn body_length(body: Option<Node<'_>>, file: &SourceFile) -> usize {
     let last = lines.last.max(body.root_additions(file));
     relevant_lines(file, first, last)
 }
+
+/// Where `<<` is in a file, in order: nested bodies would search the same
+/// bytes again and again.
+static HEREDOC_OPENERS: crate::source::Fact<Vec<usize>> = crate::source::Fact::new();
 
 /// The number of relevant lines up to each line of a file, from the first;
 /// nested definitions would count each line again and again.
