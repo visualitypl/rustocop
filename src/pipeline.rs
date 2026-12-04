@@ -15,7 +15,7 @@ use crate::{
     cops::{Registry, run_cops_with_corrections, select_active},
     discovery::collect_files,
     isolation::{CaughtPanic, QuietPanics, catch},
-    offense::{GlobalOffense, Offense, Severity},
+    offense::{Correction, GlobalOffense, Offense, Severity},
     source::{SourceFile, SuppliedInputMetadata},
 };
 
@@ -40,6 +40,32 @@ pub struct RunOptions {
     /// `--force-exclusion`: the config's excludes apply to the files named
     /// and to `--stdin` too.
     pub force_exclusion: bool,
+    /// `-L`: find the files to inspect, and inspect none.
+    pub list_targets: bool,
+    /// `-F`: inspect the files in order and stop after the first that fails
+    /// the run.
+    pub fail_fast: bool,
+    /// `--enable-pending-cops` (`true`) or `--disable-pending-cops`.
+    pub pending_cops: Option<bool>,
+    /// `--fail-level autocorrect`: a correctable offense fails the run.
+    pub fail_on_correctable: bool,
+    /// `--display-only-*`: the offenses shown, which alone fail the run.
+    pub display: Display,
+    /// `--format junit`: the report lists the cops of each file's config.
+    pub list_cops: bool,
+}
+
+/// The offenses a run shows (RuboCop's `offense_displayed?`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Display {
+    #[default]
+    All,
+    /// `--display-only-fail-level-offenses`.
+    FailLevel,
+    /// `--display-only-safe-correctable`.
+    SafeCorrectable,
+    /// `--display-only-correctable`.
+    Correctable,
 }
 
 /// The most correction passes one `--fix` run makes over a file.
@@ -58,8 +84,16 @@ pub const EXIT_ERRORS: i32 = 2;
 pub struct RunReport {
     /// How many files were inspected.
     pub files_inspected: usize,
+    /// How many files the run had to inspect, as RuboCop's formatters count
+    /// them at the start; `-F` may inspect fewer.
+    pub target_count: usize,
+    /// Whether an offense shown fails the run (RuboCop's
+    /// `considered_failure?`).
+    pub failed: bool,
     /// Whether this was a `--fix` run (also controls summary wording).
     pub fix: bool,
+    /// Whether the fixes were `-A`'s, unsafe ones too.
+    pub fix_unsafe: bool,
     /// Number of corrections successfully written to disk.
     pub corrections_applied: usize,
     /// Offense lists, one per inspected file with findings, in the order of
@@ -75,6 +109,17 @@ pub struct RunReport {
     /// The `.rubocop.yml` of the folders that have their own, which the run
     /// used besides its config.
     pub folder_configs: Vec<PathBuf>,
+    /// The paths, as the output shows them, of every file inspected, in the
+    /// order of the run.
+    pub inspected: Vec<PathBuf>,
+    /// With [`RunOptions::list_cops`], the index in `cops` of the config of
+    /// each file in `inspected`.
+    pub inspected_cops: Vec<usize>,
+    /// With [`RunOptions::list_cops`], the cops that each config enables
+    /// ([`enabled_cops`]): the run's, then each folder's.
+    pub cops: Vec<Vec<&'static str>>,
+    /// The source read from stdin, for `--stdin`.
+    pub stdin_source: Option<Vec<u8>>,
     /// The lowest severity of an offense that fails the run, as the config
     /// sets it (`AllCops: FailLevel`); `None` for RuboCop's default,
     /// `refactor`.
@@ -95,6 +140,9 @@ pub struct FileResult {
     /// Nonfatal whole-file findings, with no invented source positions or edits.
     /// Sorted by (cop name, message), rendered before located findings.
     pub global_offenses: Vec<GlobalOffense>,
+    /// The offenses that a fix run corrected, each where it was in the pass
+    /// that corrected it and with its line there, as RuboCop lists them.
+    pub corrected: Vec<(Offense, String)>,
 }
 
 /// An error for one file (read failure, syntax or excessive AST depth). The run continues.
@@ -171,6 +219,7 @@ impl FileReport {
                 shown: display_path.to_path_buf(),
                 offenses: Vec::new(),
                 global_offenses: Vec::new(),
+                corrected: Vec::new(),
             },
             errors: Vec::new(),
             internal_errors: Vec::new(),
@@ -193,23 +242,50 @@ impl RunReport {
         !self.errors.is_empty() || !self.internal_errors.is_empty()
     }
 
-    /// The process exit code: errors win over offenses, which count from the
-    /// fail level up.
+    /// The process exit code: errors win over offenses that fail the run.
     pub fn exit_code(&self) -> i32 {
-        let fail_level = self.fail_level.unwrap_or(Severity::Refactor);
-        let fails = self.results.iter().any(|result| {
-            (result.offenses.iter().map(|o| o.severity))
-                .chain(result.global_offenses.iter().map(|o| o.severity))
-                .any(|severity| severity >= fail_level)
-        });
         if self.has_errors() {
             EXIT_ERRORS
-        } else if fails {
+        } else if self.failed {
             EXIT_OFFENSES
         } else {
             EXIT_CLEAN
         }
     }
+}
+
+/// RuboCop's `registry.enabled(config)`, as `--format junit` lists it: the
+/// cops that the config enables, whatever Ruby they need, and those that
+/// `--only` names, but not `--except`'s, in the order of RuboCop's registry.
+pub fn enabled_cops(
+    registry: &Registry,
+    config: &ResolvedConfig,
+    only: &[String],
+    except: &[String],
+) -> Vec<&'static str> {
+    let order: HashMap<&str, usize> = (crate::source::registry_order::REGISTRY_ORDER.iter())
+        .enumerate()
+        .map(|(index, name)| (*name, index))
+        .collect();
+    // RuboCop's `--only` also names Lint/Syntax.
+    let named =
+        |cop: &str| only.iter().any(|name| name == cop) || !only.is_empty() && cop == "Lint/Syntax";
+    let own = registry
+        .cops()
+        .iter()
+        .filter(|cop| named(cop.name()) || crate::cops::configured_enabled(cop.as_ref(), config));
+    let extension = config.extension_cops.cops.iter().filter(|cop| cop.enabled);
+    let mut cops: Vec<&'static str> = (own.map(|cop| cop.name()))
+        .chain(extension.map(|cop| cop.name))
+        .filter(|cop| {
+            (only.is_empty() || named(cop) || only.iter().any(|name| selects(name, cop)))
+                && !except.iter().any(|name| selects(name, cop))
+        })
+        .collect();
+    // The plugins' cops come after RuboCop's own, in their registry order.
+    cops.sort_by_key(|cop| order.get(cop).copied().unwrap_or(usize::MAX));
+    cops.dedup();
+    cops
 }
 
 /// Whether CLI selector `name` names `cop` or its department.
@@ -274,7 +350,8 @@ pub fn run(
     let active = CopSelection::new(registry, config, &options.only, &options.except);
 
     let cwd = config.cwd()?;
-    let selection = crate::discovery::Selection::of(config, &cwd, options.force_exclusion);
+    let mut selection = crate::discovery::Selection::of(config, &cwd, options.force_exclusion);
+    selection.newest_first = options.fail_fast;
     // RuboCop's `ConfigStore`: a folder walked, and a file, run with the
     // `.rubocop.yml` of their folder, the nearest one, when that is not the
     // run's.
@@ -300,6 +377,7 @@ pub fn run(
             })
             .collect()
     };
+    let stdin_source = targets.iter().find_map(|(_, _, bytes)| bytes.clone());
 
     let config_of = targets
         .iter()
@@ -307,7 +385,8 @@ pub fn run(
         .collect::<Result<Vec<_>>>()?;
     let (mut folder_files, mut folder_configs, mut folder_registries) =
         (Vec::new(), Vec::new(), Vec::new());
-    for (file, folder, own) in folders.into_configs() {
+    for (file, mut folder, own) in folders.into_configs() {
+        folder.pending_cops = options.pending_cops.or(folder.pending_cops);
         folder_files.push(file);
         folder_configs.push(folder);
         folder_registries.push(own);
@@ -355,6 +434,7 @@ pub fn run(
         groups[group].push(index);
     }
     let mut corrections_applied = 0;
+    let mut inspected = Vec::new();
     let mut results = Vec::with_capacity(targets.len());
     let mut errors = Vec::new();
     let mut internal_errors = Vec::new();
@@ -374,96 +454,191 @@ pub fn run(
             }
         })
         .collect();
-    groups
-        .par_iter()
-        .flat_map_iter(|group| {
-            let (read_path, display_path, bytes) = &targets[group[0]];
-            let (active, config) = match config_of[group[0]] {
-                Some(slot) => (&selections[slot], &folder_configs[slot]),
-                None => (&active, config),
-            };
-            if group.len() == 1 {
-                return vec![lint_one_with_fix(
-                    read_path,
-                    display_path,
-                    &shown[group[0]],
-                    bytes.as_deref(),
-                    active,
-                    config,
-                    passes,
-                )];
-            }
-            // Lint all aliases against the same snapshot, retaining path-specific
-            // eligibility. If reading fails, report each alias's own read error.
-            let original = read_disk_input(read_path);
-            // Every merged edit must be safe under every known loading alias,
-            // even an alias excluded for this cop. Use an incompatible path as
-            // the snapshot's provenance for all aliases when one is present.
-            let load_path = group
-                .iter()
-                .map(|&index| &targets[index].0)
-                .find(|path| SourceFile::path_is_noncanonical(path))
-                .unwrap_or(read_path);
-            let reports = group
-                .iter()
-                .map(|&index| {
-                    let (path, display, _) = &targets[index];
-                    lint_one_in_mode(
-                        if original.is_ok() { load_path } else { path },
-                        display,
-                        &shown[index],
-                        original
-                            .as_ref()
-                            .ok()
-                            .map_or(SourceInput::Disk, |(bytes, metadata)| {
-                                SourceInput::DiskSnapshot(bytes, *metadata)
-                            }),
-                        active,
-                        config,
-                        CorrectionMode::Collect,
-                    )
+    // `-L`: the files, as RuboCop lists them (`PathUtil.relative_path`).
+    if options.list_targets {
+        let base = cwd.to_string_lossy();
+        return Ok(RunReport {
+            inspected: (targets.iter())
+                .map(|(read_path, _, _)| {
+                    let absolute =
+                        crate::config::path_match::expand_path(&read_path.to_string_lossy(), &cwd);
+                    PathBuf::from(crate::config::rubocop::relative_path(&absolute, &base))
                 })
-                .collect();
-            match original {
-                Ok((bytes, metadata)) => correct_files(
-                    read_path,
-                    &bytes,
-                    metadata,
-                    reports,
+                .collect(),
+            ..RunReport::default()
+        });
+    }
+    let lint_group = |group: &Vec<usize>| {
+        let (read_path, display_path, bytes) = &targets[group[0]];
+        let (active, config) = match config_of[group[0]] {
+            Some(slot) => (&selections[slot], &folder_configs[slot]),
+            None => (&active, config),
+        };
+        if group.len() == 1 {
+            return vec![lint_one_with_fix(
+                read_path,
+                display_path,
+                &shown[group[0]],
+                bytes.as_deref(),
+                active,
+                config,
+                passes,
+            )];
+        }
+        // Lint all aliases against the same snapshot, retaining path-specific
+        // eligibility. If reading fails, report each alias's own read error.
+        let original = read_disk_input(read_path);
+        // Every merged edit must be safe under every known loading alias,
+        // even an alias excluded for this cop. Use an incompatible path as
+        // the snapshot's provenance for all aliases when one is present.
+        let load_path = group
+            .iter()
+            .map(|&index| &targets[index].0)
+            .find(|path| SourceFile::path_is_noncanonical(path))
+            .unwrap_or(read_path);
+        let reports = group
+            .iter()
+            .map(|&index| {
+                let (path, display, _) = &targets[index];
+                lint_one_in_mode(
+                    if original.is_ok() { load_path } else { path },
+                    display,
+                    &shown[index],
+                    original
+                        .as_ref()
+                        .ok()
+                        .map_or(SourceInput::Disk, |(bytes, metadata)| {
+                            SourceInput::DiskSnapshot(bytes, *metadata)
+                        }),
                     active,
                     config,
-                    passes.expect("alias groups exist only in fix mode"),
-                ),
-                Err(_) => reports,
+                    CorrectionMode::Collect,
+                )
+            })
+            .collect();
+        match original {
+            Ok((bytes, metadata)) => correct_files(
+                read_path,
+                &bytes,
+                metadata,
+                reports,
+                active,
+                config,
+                passes.expect("alias groups exist only in fix mode"),
+            ),
+            Err(_) => reports,
+        }
+    };
+    // RuboCop's `considered_failure?` and `offense_displayed?`: a file keeps
+    // the offenses shown, and fails the run with one that fails it.
+    let correctable = crate::output::correctable_cops(registry, config);
+    let fails = |cop: &str, severity: Severity, corrected: bool| {
+        options.fail_on_correctable && correctable.contains(cop)
+            || !corrected && severity >= config.fail_level
+    };
+    let displayed = |cop: &str, severity: Severity, corrected: bool| match options.display {
+        Display::All => true,
+        Display::FailLevel => fails(cop, severity, corrected),
+        Display::SafeCorrectable => {
+            correctable.contains(cop) && registry.cop(cop).is_some_and(|cop| cop.safe_fixes())
+        }
+        Display::Correctable => correctable.contains(cop),
+    };
+    let settle = |report: &mut FileReport| {
+        // A syntax error is RuboCop's Lint/Syntax offense, which has no
+        // correction.
+        if matches!(
+            options.display,
+            Display::Correctable | Display::SafeCorrectable
+        ) {
+            report.errors.retain(|error| error.position.is_none());
+        }
+        let result = &mut report.result;
+        result
+            .offenses
+            .retain(|o| displayed(o.cop, o.severity, false));
+        result
+            .global_offenses
+            .retain(|o| displayed(o.cop, o.severity, false));
+        result
+            .corrected
+            .retain(|(o, _)| displayed(o.cop, o.severity, true));
+        (result.offenses.iter().map(|o| (o.cop, o.severity, false)))
+            .chain(
+                result
+                    .global_offenses
+                    .iter()
+                    .map(|o| (o.cop, o.severity, false)),
+            )
+            .chain(
+                result
+                    .corrected
+                    .iter()
+                    .map(|(o, _)| (o.cop, o.severity, true)),
+            )
+            .any(|(cop, severity, corrected)| fails(cop, severity, corrected))
+    };
+    // Each file's report with the index of its config: 0 for the run's,
+    // then the folders'.
+    let lint_group = |group: &Vec<usize>| {
+        let config = config_of[group[0]].map_or(0, |slot| slot + 1);
+        lint_group(group)
+            .into_iter()
+            .map(move |report| (config, report))
+    };
+    let mut failed = false;
+    // `-F`: one file after another, until one fails the run.
+    let reports: Vec<(usize, FileReport)> = if options.fail_fast {
+        let mut reports = Vec::new();
+        for group in &groups {
+            let mut group: Vec<_> = lint_group(group).collect();
+            let mut stop = false;
+            for (_, report) in &mut group {
+                stop |= settle(report) || !report.errors.is_empty();
             }
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .for_each(|mut file| {
-            corrections_applied += file.corrections_applied;
-            for warning in file.warnings.drain(..) {
-                if !config_warnings.contains(&warning) {
-                    config_warnings.push(warning);
-                }
+            failed |= stop;
+            reports.extend(group);
+            if stop {
+                break;
             }
-            if file.result.offenses.is_empty()
-                && file.result.global_offenses.is_empty()
-                && file.errors.is_empty()
-                && file.internal_errors.is_empty()
-            {
-                return; // keep quiet on clean files
+        }
+        reports
+    } else {
+        let mut reports: Vec<_> = groups.par_iter().flat_map_iter(lint_group).collect();
+        for (_, report) in &mut reports {
+            failed |= settle(report);
+        }
+        reports
+    };
+    let mut inspected_cops = Vec::new();
+    reports.into_iter().for_each(|(config, mut file)| {
+        corrections_applied += file.corrections_applied;
+        inspected.push(file.result.shown.clone());
+        inspected_cops.push(config);
+        for warning in file.warnings.drain(..) {
+            if !config_warnings.contains(&warning) {
+                config_warnings.push(warning);
             }
-            errors.append(&mut file.errors);
-            internal_errors.append(&mut file.internal_errors);
-            file.result.offenses.dedup_by(|later, kept| {
-                (later.line, later.col, later.cop, &later.message)
-                    == (kept.line, kept.col, kept.cop, &kept.message)
-            });
-            file.result
-                .global_offenses
-                .dedup_by(|later, kept| (later.cop, &later.message) == (kept.cop, &kept.message));
-            results.push(file.result);
+        }
+        if file.result.offenses.is_empty()
+            && file.result.global_offenses.is_empty()
+            && file.result.corrected.is_empty()
+            && file.errors.is_empty()
+            && file.internal_errors.is_empty()
+        {
+            return; // keep quiet on clean files
+        }
+        errors.append(&mut file.errors);
+        internal_errors.append(&mut file.internal_errors);
+        file.result.offenses.dedup_by(|later, kept| {
+            (later.line, later.col, later.cop, &later.message)
+                == (kept.line, kept.col, kept.cop, &kept.message)
         });
+        file.result
+            .global_offenses
+            .dedup_by(|later, kept| (later.cop, &later.message) == (kept.cop, &kept.message));
+        results.push(file.result);
+    });
 
     // The files stay in the order of the run's targets, as in RuboCop.
     errors.sort_by(|a, b| a.path.cmp(&b.path));
@@ -471,12 +646,32 @@ pub fn run(
 
     Ok(RunReport {
         fix: options.fix,
+        fix_unsafe: options.fix_unsafe,
         corrections_applied,
-        files_inspected: targets.len(),
+        files_inspected: inspected.len(),
+        target_count: targets.len(),
+        failed,
+        inspected_cops,
+        cops: if options.list_cops {
+            std::iter::once((config, registry))
+                .chain(
+                    folder_configs.iter().zip(
+                        (folder_registries.iter()).map(|own| own.as_ref().unwrap_or(registry)),
+                    ),
+                )
+                .map(|(config, registry)| {
+                    enabled_cops(registry, config, &options.only, &options.except)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         results,
         errors,
         internal_errors,
         config_warnings,
+        inspected,
+        stdin_source,
         // RuboCop's defaults, for a folder without a config, have no file.
         folder_configs: folder_files
             .into_iter()
@@ -1276,6 +1471,8 @@ fn correct_files(
         }
     };
     warn(&reports);
+    // The offenses that passes corrected, with their lines.
+    let mut fixed: Vec<(Offense, String)> = Vec::new();
     let invalid = |reports: &[FileReport]| {
         reports
             .iter()
@@ -1366,6 +1563,148 @@ fn correct_files(
         total += applied.count;
         done += 1;
         warn(&next);
+        // RuboCop's offense is corrected when its cop corrects it, even where
+        // its edits clash with those of a cop before it in RuboCop's
+        // registry, and is listed again when it comes back. RuboCop's edits
+        // are mostly narrower than rustocop's single ranges, and clash where
+        // rustocop's do not: an edit that lost here is corrected in a later
+        // pass if its cop reports it again. But a cop that RuboCop corrects
+        // by replacing the whole node clashes in RuboCop too: an edit that
+        // lost to one before it in the registry, or a deletion that it
+        // swallows, is corrected in this pass when no edit of a cop before
+        // it clashes with it, and so is such a cop's edit that lost to an
+        // insertion of a cop before it. An edit that another cop made too
+        // was made.
+        let lines: Vec<&[u8]> = source.split(|&b| b == b'\n').collect();
+        let applied_set: HashSet<usize> = applied.applied.iter().copied().collect();
+        let applied_edits: Vec<(&str, &Correction)> = (applied.applied.iter())
+            .filter_map(|&index| Some((safe[index].cop, safe[index].correction.as_ref()?)))
+            .collect();
+        let made: HashSet<(usize, usize, &str)> = (applied_edits.iter())
+            .map(|(_, edit)| (edit.range.start, edit.range.end, edit.replacement.as_str()))
+            .collect();
+        // Whether an edit inserts text, rather than delete it or only take
+        // out spaces, as RuboCop's dedenting `AlignmentCorrector` does.
+        let inserts = |edit: &Correction| {
+            let (old, new) = (&source[edit.range.clone()], edit.replacement.as_bytes());
+            if new.is_empty() || new.len() >= old.len() {
+                return !new.is_empty();
+            }
+            let mut kept = 0;
+            for &b in old {
+                if new.get(kept) == Some(&b) {
+                    kept += 1;
+                } else if b != b' ' && b != b'\t' {
+                    return true;
+                }
+            }
+            kept != new.len()
+        };
+        let applied_inserts: Vec<bool> = applied_edits
+            .iter()
+            .map(|(_, edit)| inserts(edit))
+            .collect();
+        let lost_edits: Vec<(&str, &Correction)> = (safe.iter().enumerate())
+            .filter(|(index, _)| !applied_set.contains(index))
+            .filter_map(|(_, offense)| Some((offense.cop, offense.correction.as_ref()?)))
+            .filter(|(_, edit)| inserts(edit))
+            .collect();
+        // Whether RuboCop keeps the whole-node edit at `index`, once each.
+        let survived: Vec<std::cell::OnceCell<bool>> = applied_edits
+            .iter()
+            .map(|_| std::cell::OnceCell::new())
+            .collect();
+        let survives = |index: usize| {
+            *survived[index].get_or_init(|| {
+                let (won_cop, won) = applied_edits[index];
+                let rank = registry_rank(won_cop);
+                !lost_edits.iter().any(|(cop, edit)| {
+                    overlap(&won.range, &edit.range) && registry_rank(cop) < rank
+                })
+            })
+        };
+        let wins_in_rubocop = |cop: &str, edit: &Correction| {
+            if made.contains(&(edit.range.start, edit.range.end, edit.replacement.as_str())) {
+                return false;
+            }
+            let from = applied_edits
+                .partition_point(|(_, won)| won.range.start <= edit.range.start)
+                .saturating_sub(1);
+            let replaces_node = REPLACE_NODE.contains(&cop);
+            let deletes = !inserts(edit);
+            let rank = registry_rank(cop);
+            (from..applied_edits.len())
+                .take_while(|&index| applied_edits[index].1.range.start <= edit.range.end)
+                .filter(|&index| overlap(&applied_edits[index].1.range, &edit.range))
+                .all(|index| {
+                    let (won_cop, _) = applied_edits[index];
+                    let before = registry_rank(won_cop) < rank;
+                    !(replaces_node && before && applied_inserts[index])
+                        && !(REPLACE_NODE.contains(&won_cop)
+                            && (before || deletes)
+                            && survives(index))
+                })
+        };
+        // The lines that the applied edits before an offset add.
+        let newlines = |bytes: &[u8]| bytes.iter().filter(|&&b| b == b'\n').count() as i64;
+        let mut added = vec![0];
+        for (_, edit) in &applied_edits {
+            let more =
+                newlines(edit.replacement.as_bytes()) - newlines(&source[edit.range.clone()]);
+            added.push(added.last().copied().unwrap_or(0) + more);
+        }
+        let again: HashSet<(&str, &str, i64)> = (next.iter())
+            .flat_map(|report| &report.result.offenses)
+            .map(|o| (o.cop, o.message.as_str(), i64::from(o.line)))
+            .collect();
+        let line_starts: Vec<usize> = std::iter::once(0)
+            .chain(memchr::memchr_iter(b'\n', source).map(|at| at + 1))
+            .collect();
+        // The offense on its line as the edits moved it, which an applied
+        // edit around it may have moved by up to the lines it adds or takes.
+        let reported_again = |offense: &Offense, edit: &Correction| {
+            let at =
+                (line_starts.get(offense.line as usize - 1)).map_or(edit.range.start, |&start| {
+                    // The column counts characters.
+                    let line = &source[start..];
+                    let chars = line
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, b)| (**b & 0xC0) != 0x80);
+                    (chars.map(|(at, _)| start + at))
+                        .nth(offense.col as usize - 1)
+                        .unwrap_or(source.len())
+                });
+            let before = applied_edits.partition_point(|(_, won)| won.range.end <= at);
+            let line = i64::from(offense.line) + added[before];
+            let moved = applied_edits
+                .get(before)
+                .filter(|(_, won)| won.range.start <= at && at < won.range.end)
+                .map_or(0, |_| added[before + 1] - added[before]);
+            (line + moved.min(0)..=line + moved.max(0))
+                .any(|line| again.contains(&(offense.cop, offense.message.as_str(), line)))
+        };
+        let deferred = |offense: &Offense, edit: &Correction| {
+            wins_in_rubocop(offense.cop, edit) && reported_again(offense, edit)
+        };
+        fixed.extend(
+            safe.iter()
+                .enumerate()
+                .filter(|(index, offense)| {
+                    offense
+                        .correction
+                        .as_ref()
+                        .is_some_and(|edit| applied_set.contains(index) || !deferred(offense, edit))
+                })
+                .map(|(_, offense)| {
+                    let line = lines
+                        .get(offense.line as usize - 1)
+                        .copied()
+                        .unwrap_or_default();
+                    let line = line.strip_suffix(b"\r").unwrap_or(line);
+                    (offense.clone(), String::from_utf8_lossy(line).into_owned())
+                }),
+        );
         accepted = Some((bytes, next));
     }
     let withheld = (!withheld.is_empty()).then(|| LintError {
@@ -1397,12 +1736,49 @@ fn correct_files(
         return reports;
     }
     corrected[0].corrections_applied = total;
+    corrected[0].result.corrected = fixed;
     corrected[0]
         .errors
         .extend(withheld.into_iter().chain(stopped));
     corrected[0].internal_errors.append(&mut withheld_panics);
     corrected[0].warnings = warnings;
     corrected
+}
+
+/// Cops whose RuboCop correction replaces a whole node, and so clashes
+/// with any edit inside it.
+const REPLACE_NODE: &[&str] = &[
+    "Layout/HeredocIndentation",
+    "Style/ConditionalAssignment",
+    "Style/EmptyMethod",
+    "Style/IfUnlessModifier",
+    "Style/IfWithSemicolon",
+    "Style/MultilineIfModifier",
+    "Style/MultilineTernaryOperator",
+    "Style/NegatedIfElseCondition",
+    "Style/OneLineConditional",
+    "Style/RedundantCondition",
+    "Style/SingleLineMethods",
+    "Style/WhileUntilModifier",
+];
+
+/// Whether two edits clash, as [`crate::corrections::apply`] decides.
+fn overlap(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
+        || (a.start == b.end || b.start == a.end) && (a.is_empty() || b.is_empty())
+}
+
+/// The cop's place in RuboCop's registry, the order in which RuboCop
+/// merges the cops' corrections.
+fn registry_rank(cop: &str) -> usize {
+    static RANKS: std::sync::LazyLock<HashMap<&'static str, usize>> =
+        std::sync::LazyLock::new(|| {
+            (crate::source::registry_order::REGISTRY_ORDER.iter())
+                .enumerate()
+                .map(|(rank, name)| (*name, rank))
+                .collect()
+        });
+    RANKS.get(cop).copied().unwrap_or(usize::MAX)
 }
 
 /// RuboCop's Parser buffer reads `\r\n` as `\n`, so a corrected file has
@@ -2457,11 +2833,13 @@ mod tests {
         let mut report = RunReport::default();
         assert_eq!(report.exit_code(), EXIT_CLEAN);
         report.results.push(FileResult {
+            corrected: Vec::new(),
             global_offenses: Vec::new(),
             path: PathBuf::from("a.rb"),
             shown: PathBuf::from("a.rb"),
             offenses: lint_str("binding.pry\n"),
         });
+        report.failed = true;
         assert_eq!(report.exit_code(), EXIT_OFFENSES);
         report.internal_errors.push(InternalError {
             path: PathBuf::from("a.rb"),

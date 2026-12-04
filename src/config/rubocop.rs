@@ -104,6 +104,85 @@ pub(crate) fn default_config() -> &'static Map {
     &DEFAULT
 }
 
+/// The `Safe` of cop `name` in RuboCop's defaults, or in those of the plugin
+/// rustocop has: true unless they say `false`.
+pub(crate) fn default_safe(name: &str) -> bool {
+    static PERFORMANCE: LazyLock<Map> =
+        LazyLock::new(|| plugin_defaults(crate::cops::performance::PLUGIN).unwrap_or_default());
+    let section = get(default_config(), name).or_else(|| get(&PERFORMANCE, name));
+    !matches!(section, Some(Node::Map(section)) if get(section, "Safe") == Some(&Node::Bool(false)))
+}
+
+/// The cop's `Details`, and its style guide and reference URLs, in RuboCop's
+/// defaults or those of the plugin rustocop has, as `MessageAnnotator`
+/// appends them with `-E` and `-S`.
+pub(crate) fn cop_annotations(name: &str) -> (Option<String>, Vec<String>) {
+    static PERFORMANCE: LazyLock<Map> =
+        LazyLock::new(|| plugin_defaults(crate::cops::performance::PLUGIN).unwrap_or_default());
+    let defaults = if get(default_config(), name).is_some() {
+        default_config()
+    } else {
+        &*PERFORMANCE
+    };
+    let Some(Node::Map(section)) = get(defaults, name) else {
+        return (None, Vec::new());
+    };
+    let department = name
+        .rsplit_once('/')
+        .map_or(name, |(department, _)| department);
+    let map = |node: Option<&'static Node>| match node {
+        Some(Node::Map(map)) => Some(map),
+        _ => None,
+    };
+    annotations(
+        section,
+        &[
+            map(get(defaults, department)),
+            map(get(defaults, "AllCops")),
+            map(get(default_config(), "AllCops")),
+        ],
+    )
+}
+
+/// RuboCop's `MessageAnnotator`: the `Details` of a cop's config,
+/// `section`, and its style guide URL, joined to the first
+/// `StyleGuideBaseURL` of `bases` (its department's, then `AllCops`'), and
+/// its references.
+pub(crate) fn annotations(section: &Map, bases: &[Option<&Map>]) -> (Option<String>, Vec<String>) {
+    let text = |node: Option<&Node>| match node {
+        Some(Node::Str(text)) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    };
+    let details = text(get(section, "Details"));
+    let mut urls = Vec::new();
+    if let Some(url) = text(get(section, "StyleGuide")) {
+        let base = (bases.iter().flatten()).find_map(|base| text(get(base, "StyleGuideBaseURL")));
+        urls.push(match base {
+            // `URI.join(base, url)`.
+            Some(base) if url.starts_with('#') => {
+                format!("{}{url}", base.split('#').next().unwrap_or(&base))
+            }
+            Some(base) if !url.contains("://") => {
+                let base = base
+                    .rsplit_once('/')
+                    .map_or(base.as_str(), |(base, _)| base);
+                format!("{base}/{}", url.trim_start_matches('/'))
+            }
+            _ => url,
+        });
+    }
+    for key in ["References", "Reference"] {
+        match get(section, key) {
+            Some(Node::Str(url)) if !url.is_empty() => urls.push(url.clone()),
+            Some(Node::Seq(list)) => {
+                urls.extend(list.iter().filter_map(|url| text(Some(url))));
+            }
+            _ => {}
+        }
+    }
+    (details, urls)
+}
+
 /// The name of a RuboCop config file.
 pub const DOTFILE: &str = ".rubocop.yml";
 

@@ -29,6 +29,9 @@ pub struct Selection<'a> {
     /// `--force-exclusion`: the excludes apply to the files named too, and
     /// only Ruby files are taken of them.
     pub force_exclusion: bool,
+    /// `-F`: a folder's files newest first, by their modification time in
+    /// seconds, as RuboCop orders them with `--fail-fast`.
+    pub newest_first: bool,
 }
 
 impl<'a> Selection<'a> {
@@ -40,6 +43,7 @@ impl<'a> Selection<'a> {
             excludes: &config.global_excludes,
             include: config.include.as_ref(),
             force_exclusion,
+            newest_first: false,
         }
     }
 
@@ -283,6 +287,25 @@ fn walk(
     }
     // RuboCop sorts a folder's files by their expanded paths, as strings.
     found.sort_by(|(a, _), (b, _)| a.as_os_str().cmp(b.as_os_str()));
+    if selection.newest_first {
+        // Ties keep RuboCop's glob order: a folder's files, then its
+        // folders', one folder after another.
+        found.sort_by_cached_key(|(_, path)| {
+            let modified = std::fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .ok();
+            let seconds = modified.and_then(|time| {
+                time.duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|age| age.as_secs())
+            });
+            let parts: Vec<_> = path.components().map(|part| part.as_os_str()).collect();
+            let glob: Vec<_> = (parts.iter().enumerate())
+                .map(|(index, part)| (index + 1 < parts.len(), part.to_os_string()))
+                .collect();
+            (std::cmp::Reverse(seconds), glob)
+        });
+    }
     out.extend(found.into_iter().map(|(_, path)| path));
     Ok(())
 }
@@ -466,6 +489,7 @@ mod tests {
             excludes,
             include: None,
             force_exclusion: false,
+            newest_first: false,
         }
     }
 

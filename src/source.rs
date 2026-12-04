@@ -21,6 +21,7 @@ mod literal_ranges;
 pub(crate) use literal_ranges::Heredoc;
 pub(crate) use literal_ranges::literal_interior;
 mod punctuation;
+pub(crate) mod registry_order;
 pub(crate) mod tokens;
 
 pub use diagnostics::{FatalDiagnostic, ParseDiagnostic, ParseDiagnostics, ParseWarning};

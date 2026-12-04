@@ -79,6 +79,7 @@ fn filename_findings_are_nonfatal_and_location_free() {
         );
         let run = RunReport {
             files_inspected: 1,
+            failed: true,
             results: vec![report.result],
             ..RunReport::default()
         };

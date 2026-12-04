@@ -246,6 +246,7 @@ mod tests {
                 })
                 .collect(),
             global_offenses: Vec::new(),
+            corrected: Vec::new(),
         }
     }
 

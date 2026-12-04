@@ -11,17 +11,136 @@ use serde::Serialize;
 
 use crate::{config::ResolvedConfig, cops::Registry, offense::Severity, pipeline::RunReport};
 
-/// The supported output formats.
+pub mod rubocop;
+
+/// The supported output formats, with RuboCop's short names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
     /// Human-readable, RuboCop-inspired text.
     Text,
     /// GitHub Actions workflow commands (`::error ...`).
+    #[value(alias = "g")]
     Github,
     /// The number of offenses per cop, most first.
+    #[value(alias = "o")]
     Offenses,
     /// JSON in the schema of RuboCop's `--format json`.
+    #[value(alias = "j")]
     Json,
+    /// RuboCop's default: a mark per file, then each offense and its line.
+    #[value(alias = "p")]
+    Progress,
+    /// Each offense and its line.
+    #[value(alias = "c")]
+    Clang,
+    /// The offenses of each file.
+    #[value(alias = "s")]
+    Simple,
+    /// `simple`, without the summary of a clean run.
+    #[value(alias = "q")]
+    Quiet,
+    /// One line per offense, with absolute paths.
+    #[value(alias = "e")]
+    Emacs,
+    /// The files with offenses.
+    #[value(alias = "fi")]
+    Files,
+    /// The Test Anything Protocol.
+    #[value(alias = "t")]
+    Tap,
+    /// The number of offenses per file, most first.
+    #[value(alias = "w")]
+    Worst,
+    /// A Markdown report.
+    #[value(alias = "m")]
+    Markdown,
+    /// JUnit XML.
+    #[value(alias = "ju")]
+    Junit,
+    /// RuboCop's HTML report, which rustocop does not have.
+    #[value(alias = "h", hide = true)]
+    Html,
+    /// RuboCop's SARIF report, which rustocop does not have.
+    #[value(alias = "sa", hide = true)]
+    Sarif,
+    /// RuboCop's progress bar, which rustocop does not have.
+    #[value(alias = "fu", hide = true)]
+    Fuubar,
+    /// RuboCop's Pac-Man progress, which rustocop does not have.
+    #[value(alias = "pa", hide = true)]
+    Pacman,
+    /// RuboCop's `--auto-gen-config` output, which rustocop does not have.
+    #[value(alias = "a", hide = true)]
+    Autogenconf,
+}
+
+impl Format {
+    /// Whether the format shows the source lines of offenses.
+    pub fn shows_source(self) -> bool {
+        matches!(
+            self,
+            Format::Progress | Format::Clang | Format::Tap | Format::Markdown
+        )
+    }
+}
+
+/// The report in `format`.
+pub fn render(
+    format: Format,
+    report: &RunReport,
+    registry: &Registry,
+    config: &ResolvedConfig,
+    display_cop_names: bool,
+    annotations: (bool, bool),
+    display_only_failed: bool,
+) -> anyhow::Result<String> {
+    let correctable = correctable_cops(registry, config);
+    let correctable = |cop: &str| correctable.contains(cop);
+    let mut cx = rubocop::Context::new(report, &correctable, config);
+    cx.display_cop_names = display_cop_names;
+    cx.extra_details = annotations.0;
+    cx.display_style_guide = annotations.1;
+    cx.display_only_failed = display_only_failed;
+    Ok(match format {
+        Format::Text => render_text(report),
+        Format::Github => render_github(report),
+        Format::Offenses => render_offenses(report),
+        Format::Json => render_json(report, registry, config, display_cop_names, annotations),
+        Format::Progress => rubocop::progress(&cx),
+        Format::Clang => rubocop::clang(&cx),
+        Format::Simple => rubocop::simple(&cx, false),
+        Format::Quiet => rubocop::simple(&cx, true),
+        Format::Emacs => rubocop::emacs(&cx),
+        Format::Files => rubocop::file_list(&cx),
+        Format::Tap => rubocop::tap(&cx),
+        Format::Worst => rubocop::worst(&cx),
+        Format::Markdown => rubocop::markdown(&cx),
+        Format::Junit => rubocop::junit(&cx),
+        Format::Html | Format::Sarif | Format::Fuubar | Format::Pacman | Format::Autogenconf => {
+            let name = clap::ValueEnum::to_possible_value(&format)
+                .map(|value| value.get_name().to_owned())
+                .unwrap_or_default();
+            anyhow::bail!("rustocop does not have RuboCop's {name} formatter")
+        }
+    })
+}
+
+/// The cops whose offenses are `correctable` for `config`: they have
+/// corrections, safe or not, and the config keeps them.
+pub fn correctable_cops(registry: &Registry, config: &ResolvedConfig) -> HashSet<&'static str> {
+    // A folder config may load a plugin that the run's registry lacks.
+    let plugin_cops = crate::cops::performance::cops();
+    registry
+        .cops()
+        .iter()
+        .chain(
+            plugin_cops
+                .iter()
+                .filter(|cop| registry.cop(cop.name()).is_none()),
+        )
+        .filter(|cop| (cop.safe_fixes() || cop.unsafe_fixes()) && config.autocorrects(cop.name()))
+        .map(|cop| cop.name())
+        .collect()
 }
 
 /// Render the report in RuboCop-inspired text format:
@@ -117,7 +236,13 @@ pub fn render_offenses(report: &RunReport) -> String {
 ///   `fatal`, as in RuboCop. Any other file error, and each internal error,
 ///   is a string in the `errors` of its file and counts in `error_count` of
 ///   the summary. Both keys are absent when there are no such errors.
-pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedConfig) -> String {
+pub fn render_json(
+    report: &RunReport,
+    registry: &Registry,
+    config: &ResolvedConfig,
+    display_cop_names: bool,
+    annotations: (bool, bool),
+) -> String {
     // Typed and borrowed, not a `serde_json::Value` tree: a tree of a million
     // offenses takes gigabytes. Fields are in alphabetical order, the order
     // of RuboCop's keys in rustocop's output since 1.0.
@@ -166,17 +291,7 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
         start_line: u32,
     }
 
-    // A folder config may load a plugin that the run's registry lacks.
-    let plugin_cops = crate::cops::performance::cops();
-    let cops = registry.cops().iter().chain(
-        plugin_cops
-            .iter()
-            .filter(|cop| registry.cop(cop.name()).is_none()),
-    );
-    let correctable: HashSet<&str> = cops
-        .filter(|cop| (cop.safe_fixes() || cop.unsafe_fixes()) && config.autocorrects(cop.name()))
-        .map(|cop| cop.name())
-        .collect();
+    let correctable = correctable_cops(registry, config);
     let offense = |severity, message, cop, (line, column): (u32, u32)| JsonOffense {
         cop_name: cop,
         correctable: correctable.contains(cop),
@@ -194,11 +309,18 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
         severity,
     };
 
-    // The offenses and the errors of each file, in the order of the run.
+    // Every file inspected, in the order of the run, with its offenses:
+    // the corrected ones and the rest, as RuboCop lists them.
+    let correctable_cop = |cop: &str| correctable.contains(cop);
+    let mut cx = rubocop::Context::new(report, &correctable_cop, config);
+    cx.display_cop_names = display_cop_names;
+    cx.extra_details = annotations.0;
+    cx.display_style_guide = annotations.1;
     type Found<'a> = (Vec<JsonOffense<'a>>, Vec<String>);
     let mut files: Vec<(&Path, Found<'_>)> = Vec::new();
     let mut slots: std::collections::HashMap<&Path, usize> = std::collections::HashMap::new();
-    let paths = (report.results.iter().map(|r| r.shown.as_path()))
+    let entries = rubocop::files(&cx);
+    let paths = (entries.iter().map(|file| file.shown))
         .chain(report.errors.iter().map(|e| e.path.as_path()))
         .chain(report.internal_errors.iter().map(|e| e.path.as_path()));
     for path in paths {
@@ -207,29 +329,32 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
             files.len() - 1
         });
     }
-    for result in &report.results {
-        let slot = slots[result.shown.as_path()];
-        let (offenses, _) = &mut files[slot].1;
-        for found in &result.global_offenses {
-            let severity = found.severity.as_str();
-            offenses.push(offense(severity, &found.message, found.cop, (1, 1)));
-        }
-        for found in &result.offenses {
-            let (severity, start) = (found.severity.as_str(), (found.line, found.col));
-            offenses.push(offense(severity, &found.message, found.cop, start));
+    let messages: Vec<(usize, Vec<&rubocop::Entry<'_>>)> = entries
+        .iter()
+        .map(|file| (slots[file.shown], file.entries.iter().collect()))
+        .collect();
+    for (slot, found) in &messages {
+        let (offenses, _) = &mut files[*slot].1;
+        for entry in found {
+            let corrected = entry.status == rubocop::Status::Corrected;
+            offenses.push(JsonOffense {
+                corrected,
+                correctable: corrected || entry.status == rubocop::Status::Correctable,
+                ..offense(
+                    entry.severity.as_str(),
+                    &entry.message,
+                    entry.cop,
+                    (entry.line, entry.col),
+                )
+            });
         }
     }
     for error in &report.errors {
-        let slot = slots[error.path.as_path()];
-        let (offenses, errors) = &mut files[slot].1;
-        match error.position {
-            Some(start) => {
-                // The text formats name the cop in the message.
-                let message = error.message.strip_suffix(" (Lint/Syntax)");
-                let message = message.unwrap_or(&error.message);
-                offenses.push(offense("fatal", message, "Lint/Syntax", start));
-            }
-            None => errors.push(error.message.clone()),
+        if error.position.is_none() {
+            files[slots[error.path.as_path()]]
+                .1
+                .1
+                .push(error.message.clone());
         }
     }
     for error in &report.internal_errors {
@@ -260,7 +385,7 @@ pub fn render_json(report: &RunReport, registry: &Registry, config: &ResolvedCon
             error_count: (error_count > 0).then_some(error_count),
             inspected_file_count: report.files_inspected,
             offense_count,
-            target_file_count: report.files_inspected,
+            target_file_count: report.target_count,
         },
     };
     let mut out = serde_json::to_string(&output).expect("JSON of strings and numbers");
@@ -457,7 +582,9 @@ mod tests {
     fn sample_report() -> RunReport {
         RunReport {
             files_inspected: 2,
+            target_count: 2,
             results: vec![FileResult {
+                corrected: Vec::new(),
                 global_offenses: Vec::new(),
                 path: PathBuf::from("app/models/user.rb"),
                 shown: PathBuf::from("app/models/user.rb"),
@@ -572,6 +699,7 @@ mod tests {
         report
             .internal_errors
             .push(internal_error("lib/gone.rb", Some("Lint/Void"), None, None));
+        report.inspected = vec!["app/models/user.rb".into(), "lib/broken.rb".into()];
 
         let location = |line: u32, column: u32| {
             json!({
@@ -585,7 +713,13 @@ mod tests {
                 "corrected": false, "correctable": correctable, "location": location,
             })
         };
-        let rendered = render_json(&report, &Registry::new(), &ResolvedConfig::default());
+        let rendered = render_json(
+            &report,
+            &Registry::new(),
+            &ResolvedConfig::default(),
+            false,
+            (false, false),
+        );
         assert!(rendered.ends_with("}\n") && rendered.lines().count() == 1);
         let internal = report.internal_errors[0].to_string();
         assert_eq!(
@@ -598,18 +732,18 @@ mod tests {
                         "offenses": [
                             offense("convention", "Bad \"name\".", "Naming/FileName", false, location(1, 1)),
                             offense(
-                                "error",
-                                "Remove debugger entry point `binding.pry`.",
-                                "Lint/Debugger",
-                                false,
-                                location(8, 5),
-                            ),
-                            offense(
                                 "convention",
                                 "Prefer double quotes.",
                                 "Style/StringLiterals",
                                 true,
                                 location(8, 1),
+                            ),
+                            offense(
+                                "error",
+                                "Remove debugger entry point `binding.pry`.",
+                                "Lint/Debugger",
+                                false,
+                                location(8, 5),
                             ),
                         ],
                     },
@@ -642,6 +776,8 @@ mod tests {
             &RunReport::default(),
             &Registry::new(),
             &ResolvedConfig::default(),
+            false,
+            (false, false),
         );
         assert_eq!(
             serde_json::from_str::<Value>(&clean).unwrap(),
@@ -663,6 +799,7 @@ mod tests {
         RunReport {
             files_inspected: 1,
             results: vec![FileResult {
+                corrected: Vec::new(),
                 global_offenses: Vec::new(),
                 path: PathBuf::from(path),
                 shown: PathBuf::from(path),
@@ -753,6 +890,7 @@ mod tests {
     fn github_format_annotates_every_error_in_order() {
         let report = RunReport {
             files_inspected: 2,
+            target_count: 2,
             errors: vec![
                 LintError {
                     path: PathBuf::from("a.rb"),
@@ -811,8 +949,10 @@ mod tests {
     fn global_findings_have_exact_location_free_output_and_escaping() {
         let report = RunReport {
             files_inspected: 1,
+            failed: true,
             fix: true,
             results: vec![FileResult {
+                corrected: Vec::new(),
                 path: PathBuf::from("a,b:100%\n/gems.locked"),
                 shown: PathBuf::from("a,b:100%\n/gems.locked"),
                 offenses: Vec::new(),

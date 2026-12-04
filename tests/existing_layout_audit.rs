@@ -615,7 +615,11 @@ fn related_integration_contexts_replay_through_the_cli_lifecycle() {
         }
     }
     let out = cli(dir.path(), &["--format", "junit", "x.rb"]);
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        out.stdout
+            .starts_with(b"<?xml version='1.0'?>\n<testsuites>\n")
+    );
 }
 
 /// A declared legacy encoding keeps its raw bytes through each audited

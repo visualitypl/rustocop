@@ -19,6 +19,9 @@ rustocop --except Lint/Debugger
 rustocop --format github           # GitHub Actions annotations
 rustocop --format offenses         # the number of offenses per cop
 rustocop --format json             # RuboCop's JSON, for editor plugins
+rustocop -f progress -f json -o rubocop.json  # RuboCop's formats, one to a file
+rustocop --fail-level warning      # fail only on warnings and worse
+rustocop -L                        # list the files that would be inspected
 rustocop -a app lib                # apply safe corrections in place
 rustocop -A app lib                # apply unsafe corrections too
 rustocop -a --fix-passes 1 app     # apply a single correction pass
@@ -29,7 +32,19 @@ rustocop --write-baseline          # silence today's offenses in rustocop.toml
 rustocop --import-rubocop-config   # write a rustocop.toml from .rubocop.yml
 ```
 
-`rustocop --help` lists every option. `--only` and `--except` are described in
+`rustocop --help` lists every option. These are RuboCop's, and do what they do
+in RuboCop: `-f`/`--format` (repeatable), `-o`/`--out`, `--fail-level`,
+`--display-only-fail-level-offenses`, `--display-only-correctable`,
+`--display-only-safe-correctable`, `-D`/`--[no-]display-cop-names`,
+`-E`/`--extra-details`, `-S`/`--display-style-guide`, `-L`/`--list-target-files`,
+`-l`/`--lint`, `-x`/`--fix-layout`, `--safe`, `-F`/`--fail-fast`,
+`--enable-pending-cops`, `--disable-pending-cops`, `--display-only-failed`,
+`--stderr`, `--display-time` and `--no-parallel`. Unlike RuboCop, rustocop
+reads `DisplayCopNames`, `ExtraDetails`, `DisplayStyleGuide` and `AutoCorrect`
+(for `[Correctable]`) from the run's config rather than each file's. `-P`/`--parallel`, `-C`/`--cache`,
+`--cache-root`, `--color`, `--no-color` and `-d`/`--debug` are accepted and
+change nothing; `-r`/`--require` and `--plugin` are accepted with a warning that
+they are not loaded (a config's `plugins` is). `--only` and `--except` are described in
 [cop selection](configuration.md#cop-selection); `--write-baseline` and
 `--import-rubocop-config` in the
 [migration guide](migrating-from-rubocop.md).
@@ -95,9 +110,24 @@ does not make the exit code 1.
 | `github` | GitHub Actions workflow commands, shown as inline annotations |
 | `offenses` | The number of offenses per cop, most first |
 | `json` | The schema of RuboCop's `--format json` |
+| `progress`, `clang`, `simple`, `quiet`, `emacs`, `files`, `tap`, `worst`, `markdown`, `junit` | RuboCop's formats of these names |
+
+The formats take RuboCop's short names too (`p`, `s`, `j`, `ju` and so on).
+`text`, `github` and `offenses` are rustocop's own, and differ from RuboCop's
+formats of the last two names. `--format` may be given more than once, and
+`--out FILE` writes the format before it to a file. RuboCop's `html`, `sarif`,
+`fuubar`, `pacman` and `autogenconf` formats are an error.
 
 Every format shows a file's path as RuboCop does: relative to the current
-directory when the file is in it, else absolute.
+directory when the file is in it, else absolute. RuboCop's formats list the
+offenses that `-a` and `-A` corrected, marked `[Corrected]`, as RuboCop does,
+but where a correction gives way to a wider one of another cop and is made in a
+later pass, it is listed where it was in that pass. More than one format on
+stdout prints each in full in turn, where RuboCop interleaves them.
+`progress`, `clang` and `tap` show each offense's line with a `^` under it,
+which marks one character: an offense records where it starts but not where it
+ends, unless it goes on to a later line, when the mark goes to the end of the
+line, as in RuboCop.
 
 The JSON output differs from RuboCop's in these ways:
 
@@ -105,7 +135,7 @@ The JSON output differs from RuboCop's in these ways:
   is the one character at the start, so an editor marks that character and
   not the whole expression.
 - `correctable` says that the cop has corrections, not that this offense has
-  one. `corrected` is always `false`.
+  one.
 - `metadata` holds `rustocop_version` only, and the summary has an
   `error_count` when there are errors.
 - A syntax error is an offense of `Lint/Syntax` with the severity `fatal`, as

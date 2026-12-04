@@ -3,8 +3,8 @@
 use std::{io::Write as _, path::PathBuf};
 
 use anyhow::Context as _;
-use clap::Parser;
-use rustocop::{baseline, config, cops::Registry, import, output, pipeline};
+use clap::{CommandFactory as _, FromArgMatches as _, Parser};
+use rustocop::{baseline, config, cops::Registry, import, offense, output, pipeline};
 
 #[derive(Parser)]
 #[command(
@@ -31,9 +31,121 @@ struct Cli {
     #[arg(short = 'c', long, value_name = "FILE")]
     config: Option<PathBuf>,
 
-    /// Output format.
-    #[arg(long, value_enum, default_value_t = output::Format::Text)]
-    format: output::Format,
+    /// Output format, RuboCop's or rustocop's `text` (the default); repeat for several.
+    #[arg(short = 'f', long, value_enum)]
+    format: Vec<output::Format>,
+
+    /// Write the output of the format before this option, or of the default one, to FILE.
+    #[arg(short = 'o', long, value_name = "FILE")]
+    out: Vec<PathBuf>,
+
+    /// Start each message with the name of its cop (RuboCop's default, but in JSON).
+    #[arg(short = 'D', long, overrides_with = "no_display_cop_names")]
+    display_cop_names: bool,
+
+    /// Leave the cop's name out of each message.
+    #[arg(long, overrides_with = "display_cop_names")]
+    no_display_cop_names: bool,
+
+    /// End each message with its cop's details.
+    #[arg(short = 'E', long)]
+    extra_details: bool,
+
+    /// End each message with its cop's style guide and reference links.
+    #[arg(short = 'S', long)]
+    display_style_guide: bool,
+
+    /// The lowest severity that fails the run (`info` … `fatal`, or its initial), or `autocorrect` (A): any correctable offense.
+    #[arg(long, value_name = "SEVERITY")]
+    fail_level: Option<String>,
+
+    /// Show only the offenses that fail the run.
+    #[arg(long)]
+    display_only_fail_level_offenses: bool,
+
+    /// Show only the offenses that have corrections.
+    #[arg(long)]
+    display_only_correctable: bool,
+
+    /// Show only the offenses that have safe corrections.
+    #[arg(long)]
+    display_only_safe_correctable: bool,
+
+    /// With `--format junit`, list only the cops that report.
+    #[arg(long)]
+    display_only_failed: bool,
+
+    /// List the files to inspect, and inspect none.
+    #[arg(short = 'L', long)]
+    list_target_files: bool,
+
+    /// Run only the Lint cops.
+    #[arg(short = 'l', long)]
+    lint: bool,
+
+    /// Run only the Layout cops, correcting them as -a does.
+    #[arg(short = 'x', long)]
+    fix_layout: bool,
+
+    /// Run only the cops that RuboCop marks safe.
+    #[arg(long)]
+    safe: bool,
+
+    /// Inspect the files in order, and stop after the first that fails the run.
+    #[arg(short = 'F', long)]
+    fail_fast: bool,
+
+    /// Run the cops that RuboCop has pending, whatever the config says.
+    #[arg(long, conflicts_with = "disable_pending_cops")]
+    enable_pending_cops: bool,
+
+    /// Do not run the cops that RuboCop has pending, whatever the config says.
+    #[arg(long)]
+    disable_pending_cops: bool,
+
+    /// Write the output to stderr.
+    #[arg(long)]
+    stderr: bool,
+
+    /// Print how long the run took.
+    #[arg(long)]
+    display_time: bool,
+
+    /// Inspect files on one thread.
+    #[arg(long, overrides_with = "parallel")]
+    no_parallel: bool,
+
+    /// Ignored: files are inspected in parallel unless --no-parallel.
+    #[arg(short = 'P', long, overrides_with = "no_parallel", hide = true)]
+    parallel: bool,
+
+    /// Ignored: rustocop has no result cache.
+    #[arg(short = 'C', long, value_name = "FLAG", hide = true)]
+    cache: Option<String>,
+
+    /// Ignored: rustocop has no result cache.
+    #[arg(long, value_name = "DIR", hide = true)]
+    cache_root: Option<PathBuf>,
+
+    /// Ignored: rustocop does not colour its output.
+    #[arg(long, overrides_with = "no_color", hide = true)]
+    color: bool,
+
+    /// Ignored: rustocop does not colour its output.
+    #[arg(long, overrides_with = "color", hide = true)]
+    no_color: bool,
+
+    /// Ignored, but for showing cop names.
+    #[arg(short = 'd', long, hide = true)]
+    debug: bool,
+
+    /// Not supported: a warning says the file is not loaded.
+    #[arg(short = 'r', long, value_name = "FILE", hide = true)]
+    require: Vec<String>,
+
+    /// Not supported: a warning says the plugin is not loaded; a config's `plugins` is.
+    #[arg(long, value_name = "PLUGIN", hide = true)]
+    plugin: Vec<String>,
 
     /// Apply the corrections of `rubocop -a` and rewrite files in place.
     #[arg(
@@ -54,7 +166,7 @@ struct Cli {
     fix_passes: Option<usize>,
 
     /// Read source from stdin, as the file at PATH.
-    #[arg(long, value_name = "PATH")]
+    #[arg(short = 's', long, value_name = "PATH")]
     stdin: Option<PathBuf>,
 
     /// Skip the files named and --stdin when the config excludes them, and named files that are not Ruby.
@@ -83,31 +195,160 @@ fn main() {
 }
 
 fn real_main() -> i32 {
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(err) => err.exit(),
+    };
+    let outputs = outputs(&cli, &matches);
 
     let run = || -> anyhow::Result<i32> {
         if cli.import_rubocop_config {
             return import_rubocop_config(&Registry::new(), cli.config.as_deref());
         }
+        let started = std::time::Instant::now();
+        // `--fail-level`: a severity, or `autocorrect`, which leaves the
+        // config's as the severity that fails. As RuboCop's option parser
+        // takes them: a name, an initial, or the start of one name.
+        let fail_level = cli.fail_level.as_deref().map(|name| {
+            const LEVELS: [&str; 7] = [
+                "info",
+                "refactor",
+                "convention",
+                "warning",
+                "error",
+                "fatal",
+                "autocorrect",
+            ];
+            let mut started = LEVELS.iter().filter(|level| level.starts_with(name));
+            match (
+                offense::Severity::parse(name),
+                started.next(),
+                started.next(),
+            ) {
+                (Some(severity), ..) => Ok(severity.as_str()),
+                _ if name == "A" => Ok("autocorrect"),
+                (None, Some(level), None) if !name.is_empty() => Ok(*level),
+                _ => Err(anyhow::anyhow!(
+                    "invalid argument: --fail-level {name}\nFor usage information, use --help"
+                )),
+            }
+        });
+        let fail_level = fail_level.transpose()?;
+        let fail_on_correctable = fail_level == Some("autocorrect");
+        // RuboCop's `validate_compatibility`, in its order, before the config.
+        if cli
+            .except
+            .iter()
+            .any(|name| name == "Lint/Syntax" || name == "Syntax")
+        {
+            anyhow::bail!("Syntax checking cannot be turned off.");
+        }
+        if cli.fix && cli.autocorrect_all {
+            anyhow::bail!(
+                "Error: Both safe and unsafe autocorrect options are specified, use only one."
+            );
+        }
+        let last_format = matches
+            .get_raw("format")
+            .and_then(|mut raw| raw.next_back());
+        let display_only_correctable =
+            cli.display_only_correctable || cli.display_only_safe_correctable;
+        if cli.display_only_failed && last_format.is_none_or(|format| format != "junit") {
+            anyhow::bail!("--display-only-failed can only be used together with --format junit.");
+        }
+        if cli.display_only_failed && display_only_correctable {
+            anyhow::bail!(
+                "--display-only-failed cannot be used together with other display options."
+            );
+        }
+        if (cli.fix || cli.autocorrect_all || cli.fix_layout) && display_only_correctable {
+            anyhow::bail!("--autocorrect cannot be used with --display-only-[safe-]correctable.");
+        }
         // RuboCop's cops and those of the plugins the config loads.
-        let (config, registry) = config::ResolvedConfig::load(cli.config.as_deref())?;
+        let (mut config, registry) = config::ResolvedConfig::load(cli.config.as_deref())?;
         for warning in &config.warnings {
             eprintln!("{warning}");
         }
+        for file in cli.require.iter().chain(&cli.plugin) {
+            eprintln!("Warning: rustocop does not load {file}; it is ignored.");
+        }
+        if cli.no_parallel {
+            let _ = rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .build_global();
+        }
+        let pending_cops = if cli.enable_pending_cops {
+            Some(true)
+        } else if cli.disable_pending_cops {
+            Some(false)
+        } else {
+            None
+        };
+        config.pending_cops = pending_cops.or(config.pending_cops);
+        if let Some(level) = fail_level.filter(|level| *level != "autocorrect") {
+            config.fail_level = offense::Severity::parse(level).expect("a severity's name");
+        }
+        let mut only = cli.only.clone();
+        let mut except = cli.except.clone();
+        if cli.lint {
+            only.push("Lint".to_owned());
+        }
+        if cli.fix_layout {
+            only.push("Layout".to_owned());
+        }
+        // `--safe`: not the unsafe cops, but those that `--only` names.
+        if cli.safe {
+            except.extend(
+                (registry.cops().iter())
+                    .map(|cop| cop.name())
+                    .filter(|cop| !config.safe(cop) && !cli.only.iter().any(|name| name == cop))
+                    .map(str::to_owned),
+            );
+        }
         if cli.show_ruby_version {
-            print(&format!("{}\n", config.ruby_version_report()));
+            print(&format!("{}\n", config.ruby_version_report()), false);
             return Ok(pipeline::EXIT_CLEAN);
         }
         let options = pipeline::RunOptions {
-            only: cli.only.clone(),
-            except: cli.except.clone(),
+            only,
+            except,
             stdin: cli.stdin.clone(),
-            fix: cli.fix || cli.autocorrect_all,
-            fix_unsafe: cli.autocorrect_all,
+            fix: cli.fix || cli.autocorrect_all || cli.fix_layout,
+            // `-x` corrects as `-A` does, but only Layout.
+            fix_unsafe: cli.autocorrect_all || cli.fix_layout,
             fix_passes: cli.fix_passes,
             force_exclusion: cli.force_exclusion,
+            list_targets: cli.list_target_files,
+            // A baseline lints every file.
+            fail_fast: cli.fail_fast && !cli.write_baseline,
+            pending_cops,
+            fail_on_correctable,
+            // A baseline silences every offense, shown or not.
+            display: if cli.write_baseline {
+                pipeline::Display::All
+            } else if cli.display_only_fail_level_offenses {
+                pipeline::Display::FailLevel
+            } else if cli.display_only_safe_correctable {
+                pipeline::Display::SafeCorrectable
+            } else if cli.display_only_correctable {
+                pipeline::Display::Correctable
+            } else {
+                pipeline::Display::All
+            },
+            list_cops: outputs
+                .iter()
+                .any(|(format, _)| matches!(format, output::Format::Junit)),
         };
         let report = pipeline::run(&cli.paths, &options, &config, &registry)?;
+        if cli.list_target_files {
+            let mut listed = String::new();
+            for path in &report.inspected {
+                listed.push_str(&format!("{}\n", path.display()));
+            }
+            print(&listed, cli.stderr);
+            return Ok(pipeline::EXIT_CLEAN);
+        }
         for warning in &report.config_warnings {
             eprintln!("{warning}");
         }
@@ -115,13 +356,46 @@ fn real_main() -> i32 {
         if cli.write_baseline {
             return write_baseline(report, &cli.paths, &options, &config, &registry);
         }
-        let rendered = match cli.format {
-            output::Format::Text => output::render_text(&report),
-            output::Format::Github => output::render_github(&report),
-            output::Format::Offenses => output::render_offenses(&report),
-            output::Format::Json => output::render_json(&report, &registry, &config),
+        // RuboCop's `display_cop_names?`: `-D`, else not when the last
+        // `--format` given is spelled `json`, else `DisplayCopNames`.
+        let display_cop_names = if cli.debug || cli.display_cop_names {
+            true
+        } else if cli.no_display_cop_names {
+            false
+        } else {
+            last_format.is_none_or(|format| format != "json") && config.display_cop_names
         };
-        print(&rendered);
+        let annotations = (
+            cli.extra_details || config.extra_details,
+            cli.display_style_guide || config.display_style_guide,
+        );
+        for (format, out) in &outputs {
+            let rendered = output::render(
+                *format,
+                &report,
+                &registry,
+                &config,
+                display_cop_names,
+                annotations,
+                cli.display_only_failed,
+            )?;
+            match out {
+                Some(path) => {
+                    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+                        std::fs::create_dir_all(dir)
+                            .with_context(|| format!("could not create {}", dir.display()))?;
+                    }
+                    std::fs::write(path, rendered)
+                        .with_context(|| format!("could not write {}", path.display()))?;
+                }
+                None => print(&rendered, cli.stderr),
+            }
+        }
+        // RuboCop's `elapsed_time.round(5)`, on stdout.
+        if cli.display_time || cli.debug {
+            let seconds = (started.elapsed().as_secs_f64() * 1e5).round() / 1e5;
+            print(&format!("Finished in {seconds:?} seconds\n"), false);
+        }
         Ok(report.exit_code())
     };
 
@@ -134,17 +408,62 @@ fn real_main() -> i32 {
     }
 }
 
-/// Write `text` to stdout. When the reader has closed the pipe, as `head`
+/// Each format and the file it goes to, as RuboCop pairs them: an `--out`
+/// is for the `--format` before it, or for the default format when it comes
+/// first.
+fn outputs(cli: &Cli, matches: &clap::ArgMatches) -> Vec<(output::Format, Option<PathBuf>)> {
+    let formats: Vec<usize> = matches
+        .indices_of("format")
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    let outs: Vec<usize> = matches
+        .indices_of("out")
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    let mut outputs: Vec<(output::Format, Option<PathBuf>)> = Vec::new();
+    let mut leading = None;
+    let mut next_format = 0;
+    for (index, path) in outs.iter().zip(&cli.out) {
+        while next_format < formats.len() && formats[next_format] < *index {
+            outputs.push((cli.format[next_format], None));
+            next_format += 1;
+        }
+        match outputs.last_mut() {
+            Some((_, out @ None)) => *out = Some(path.clone()),
+            Some(_) => {}
+            None => leading = leading.or(Some(path.clone())),
+        }
+    }
+    outputs.extend(
+        cli.format[next_format..]
+            .iter()
+            .map(|format| (*format, None)),
+    );
+    if outputs.is_empty() {
+        outputs.push((output::Format::Text, leading));
+    }
+    outputs
+}
+
+/// Write `text` to stdout, or to stderr with `--stderr`. When the reader has
+/// closed the pipe, as `head`
 /// does, the text is dropped; `print!` panics there.
-fn print(text: &str) {
-    let mut stdout = std::io::stdout().lock();
-    let written = stdout
-        .write_all(text.as_bytes())
-        .and_then(|()| stdout.flush());
+fn print(text: &str, stderr: bool) {
+    let written = if stderr {
+        let mut stderr = std::io::stderr().lock();
+        stderr
+            .write_all(text.as_bytes())
+            .and_then(|()| stderr.flush())
+    } else {
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(text.as_bytes())
+            .and_then(|()| stdout.flush())
+    };
     if let Err(err) = written
         && err.kind() != std::io::ErrorKind::BrokenPipe
     {
-        panic!("failed printing to stdout: {err}");
+        panic!("failed printing the output: {err}");
     }
 }
 
@@ -213,14 +532,13 @@ fn write_baseline(
         report = pipeline::run(paths, options, &next, registry)?;
     }
     for error in &report.errors {
-        print(&format!(
-            "{}: error: {}\n",
-            error.path.display(),
-            error.message
-        ));
+        print(
+            &format!("{}: error: {}\n", error.path.display(), error.message),
+            false,
+        );
     }
     if baseline.offenses() == 0 {
-        print("No offenses; no baseline is needed.\n");
+        print("No offenses; no baseline is needed.\n", false);
     } else {
         let text = with_baseline(&baseline)?;
         match &existing {
@@ -232,14 +550,13 @@ fn write_baseline(
         } else {
             "Wrote"
         };
-        print(&format!(
-            "{verb} {}: {}.\n",
-            path.display(),
-            baseline.summary()
-        ));
+        print(
+            &format!("{verb} {}: {}.\n", path.display(), baseline.summary()),
+            false,
+        );
         let left = report.offense_count();
         if left > 0 {
-            print(&format!("Still reported: {left}.\n"));
+            print(&format!("Still reported: {left}.\n"), false);
         }
     }
     Ok(if report.has_errors() {
@@ -282,11 +599,14 @@ fn import_rubocop_config(
     let source = file.unwrap_or(std::path::Path::new(import::RUBOCOP_FILE_NAME));
     let import = import::import(source, registry)?;
     if import.toml.is_empty() {
-        print(&format!(
-            "No setting of {} has a rustocop counterpart; no {} is written.\n",
-            import.files.join(" and "),
-            path.display()
-        ));
+        print(
+            &format!(
+                "No setting of {} has a rustocop counterpart; no {} is written.\n",
+                import.files.join(" and "),
+                path.display()
+            ),
+            false,
+        );
     } else {
         // The config must be one that rustocop loads.
         let raw: config::RawConfig =
@@ -299,16 +619,22 @@ fn import_rubocop_config(
         };
         config::ResolvedConfig::resolve(raw, Some(path), registry)?;
         write_new(path, &import.toml)?;
-        print(&format!(
-            "Wrote {} from {}.\n",
-            path.display(),
-            import.files.join(" and ")
-        ));
+        print(
+            &format!(
+                "Wrote {} from {}.\n",
+                path.display(),
+                import.files.join(" and ")
+            ),
+            false,
+        );
     }
     if !import.dropped.is_empty() {
-        print("Not carried over; rustocop has no setting for these:\n");
+        print(
+            "Not carried over; rustocop has no setting for these:\n",
+            false,
+        );
         for line in &import.dropped {
-            print(&format!("  {line}\n"));
+            print(&format!("  {line}\n"), false);
         }
     }
     Ok(pipeline::EXIT_CLEAN)

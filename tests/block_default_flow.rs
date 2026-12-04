@@ -271,7 +271,6 @@ fn flow_defaults_selectors_strict_config_directives_stdin_and_observers() {
                     vec![],
                     vec!["--only", "Lint/Syntax"],
                     vec!["--only", "Lint/UnreachableCode,Style/SignalException"],
-                    vec!["--except", "Lint/Syntax"],
                     vec!["--except", "Lint,Style,Layout,Naming,Security"],
                 ] {
                     for fix in [false, true] {

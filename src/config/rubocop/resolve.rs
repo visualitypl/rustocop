@@ -285,6 +285,7 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         // cop_config.fetch('SafeAutoCorrect', true)`.
         let safe = |key| get(&badge, key).is_none_or(|value| truthy(Some(value)));
         own.safe_autocorrect = Some(safe("Safe") && safe("SafeAutoCorrect"));
+        own.safe = Some(safe("Safe"));
         // `custom_severity`: a name, else a warning, when the cop reports,
         // and the cop's own.
         let severity = get(&badge, "Severity").filter(|value| truthy(Some(value)));
@@ -303,6 +304,9 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
                 to_s(value)
             ));
         }
+        // `MessageAnnotator`'s, from the cop's config, its department's and
+        // `AllCops`.
+        own.annotations = Some(super::annotations(&badge, &[department, Some(&all_cops)]));
         cop_settings.insert(name.to_owned(), own);
 
         // The cop's settings that differ from RuboCop's defaults.
@@ -497,6 +501,9 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     // `active_support_extensions_enabled?` and
     // `string_literals_frozen_by_default?`: the values, read for truth.
     config.active_support_extensions = truthy(get(&all_cops, "ActiveSupportExtensionsEnabled"));
+    config.display_cop_names = truthy(get(&all_cops, "DisplayCopNames"));
+    config.extra_details = truthy(get(&all_cops, "ExtraDetails"));
+    config.display_style_guide = truthy(get(&all_cops, "DisplayStyleGuide"));
     config.string_literals_frozen_by_default = get(&all_cops, "StringLiteralsFrozenByDefault")
         .filter(|value| !value.is_null())
         .map(|value| truthy(Some(value)));

@@ -152,6 +152,15 @@ pub struct ResolvedConfig {
     /// RuboCop's error for `ParserEngine: parser_prism` with a target Ruby
     /// before 3.3, which it raises when it parses a Ruby file.
     pub prism_error: Option<String>,
+    /// `AllCops: DisplayCopNames`: messages start with the cop's name.
+    pub display_cop_names: bool,
+    /// `AllCops: ExtraDetails`: messages end with the cop's `Details`.
+    pub extra_details: bool,
+    /// `AllCops: DisplayStyleGuide`: messages end with the cop's URLs.
+    pub display_style_guide: bool,
+    /// `--enable-pending-cops` (`true`) or `--disable-pending-cops`: whether
+    /// the cops RuboCop has pending run, whatever the config says.
+    pub pending_cops: Option<bool>,
 }
 
 /// The cops that the extensions a `.rubocop.yml` loads (`plugins`,
@@ -342,6 +351,11 @@ pub struct CopSettings {
     /// `.rubocop.yml` decides it: whether `-a` applies the cop's
     /// corrections. Else the cop's own `safe_fixes` decides.
     pub safe_autocorrect: Option<bool>,
+    /// The cop's `Safe`, when a `.rubocop.yml` decides it.
+    pub safe: Option<bool>,
+    /// The `Details` and the style guide and reference URLs that `-E` and
+    /// `-S` append, from a `.rubocop.yml`.
+    pub annotations: Option<(Option<String>, Vec<String>)>,
 }
 
 impl Default for ResolvedConfig {
@@ -367,6 +381,10 @@ impl Default for ResolvedConfig {
             active_support_extensions: false,
             string_literals_frozen_by_default: None,
             prism_error: None,
+            display_cop_names: true,
+            extra_details: false,
+            display_style_guide: false,
+            pending_cops: None,
         }
     }
 }
@@ -497,6 +515,23 @@ impl ResolvedConfig {
         self.cop_settings
             .get(cop)
             .and_then(|settings| settings.severity)
+    }
+
+    /// The cop's `Safe`: its config's, else RuboCop's default (`--safe`).
+    pub fn safe(&self, cop: &str) -> bool {
+        (self
+            .cop_settings
+            .get(cop)
+            .and_then(|settings| settings.safe))
+        .unwrap_or_else(|| rubocop::default_safe(cop))
+    }
+
+    /// The `Details` and the URLs of `cop` that `-E` and `-S` append: from
+    /// the `.rubocop.yml`, else from RuboCop's defaults.
+    pub fn annotations(&self, cop: &str) -> (Option<String>, Vec<String>) {
+        (self.cop_settings.get(cop))
+            .and_then(|settings| settings.annotations.clone())
+            .unwrap_or_else(|| rubocop::cop_annotations(cop))
     }
 
     /// The warning about an invalid `Severity` of `cop`, if it has one.
@@ -1019,6 +1054,10 @@ impl ResolvedConfig {
             active_support_extensions: false,
             string_literals_frozen_by_default: None,
             prism_error: None,
+            display_cop_names: true,
+            extra_details: false,
+            display_style_guide: false,
+            pending_cops: None,
         })
     }
 }

@@ -11,6 +11,8 @@ pub struct AppliedCorrections {
     pub bytes: Vec<u8>,
     /// Number of non-overlapping, non-noop corrections applied.
     pub count: usize,
+    /// The indices of the offenses whose corrections were applied.
+    pub applied: Vec<usize>,
 }
 
 /// Apply corrections already filtered for safety and directives by the caller.
@@ -22,7 +24,7 @@ pub struct AppliedCorrections {
 /// deliberately: Ruby source need not be UTF-8.
 pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> {
     let mut candidates = Vec::new();
-    for offense in offenses {
+    for (index, offense) in offenses.iter().enumerate() {
         let Some(correction) = &offense.correction else {
             continue;
         };
@@ -36,10 +38,10 @@ pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> 
             source.len()
         );
         if source[range.clone()] != *correction.replacement.as_bytes() {
-            candidates.push((offense, correction));
+            candidates.push((index, offense, correction));
         }
     }
-    candidates.sort_by_key(|(offense, correction)| {
+    candidates.sort_by_key(|(_, offense, correction)| {
         (
             correction.range.start,
             correction.range.end,
@@ -50,7 +52,8 @@ pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> 
     });
 
     let mut selected: Vec<&Correction> = Vec::new();
-    for (_, correction) in candidates {
+    let mut applied = Vec::new();
+    for (index, _, correction) in candidates {
         if let Some(last) = selected.last() {
             let a = &last.range;
             let b = &correction.range;
@@ -59,6 +62,7 @@ pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> 
             }
         }
         selected.push(correction);
+        applied.push(index);
     }
     let mut bytes = Vec::new();
     let mut offset = 0;
@@ -71,6 +75,7 @@ pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> 
     Ok(AppliedCorrections {
         bytes,
         count: selected.len(),
+        applied,
     })
 }
 

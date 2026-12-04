@@ -923,10 +923,14 @@ mod tests {
         assert_eq!(report.corrections_applied, 2);
         assert_eq!(fs::read(&target).unwrap(), b"raise \"oops\"\nbinding.pry\n");
         assert!(fs::symlink_metadata(&alias).unwrap().is_symlink());
-        assert_eq!(report.results.len(), 1);
-        assert_eq!(report.results[0].path, std::path::Path::new("z.rb"));
-        assert_eq!(report.results[0].offenses.len(), 1);
-        assert_eq!(report.results[0].offenses[0].cop, "Lint/Debugger");
+        // The other alias lists only what was corrected.
+        let remaining: Vec<_> = (report.results.iter())
+            .filter(|result| !result.offenses.is_empty())
+            .collect();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].path, std::path::Path::new("z.rb"));
+        assert_eq!(remaining[0].offenses.len(), 1);
+        assert_eq!(remaining[0].offenses[0].cop, "Lint/Debugger");
         let stable = run(&[target, alias], &options, &config, &registry).unwrap();
         assert!(!stable.has_errors(), "{stable:?}");
         assert_eq!(stable.corrections_applied, 0);

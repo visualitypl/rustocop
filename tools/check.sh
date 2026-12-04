@@ -74,6 +74,7 @@ constant_uppercase_change generate_constant_lowercase.rb --uppercase-change
 escape_alnum generate_escape_alnum.rb
 heredoc_uppercase generate_heredoc_uppercase.rb
 naming_uppercase generate_constant_lowercase.rb --uppercase
+registry_order generate_registry_order.rb
 source_inspection generate_source_inspection.rb
 word_array_classes generate_word_array_classes.rb
 EOF

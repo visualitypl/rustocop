@@ -254,6 +254,7 @@ mod return_in_void_context;
 mod return_nil;
 mod reverse_find_object_then;
 mod rubocop_config;
+mod rubocop_formats;
 mod rubocop_oracle;
 mod safe_navigation;
 mod safe_navigation_chain;
