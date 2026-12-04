@@ -50,6 +50,15 @@ pub(crate) fn literal_at_end(source: &str, safe_multiline: bool) -> bool {
     anchored(&BACKSLASH_Z, source) || (!safe_multiline && anchored(&DOLLAR, source))
 }
 
+/// StringReplacement's `DETERMINISTIC_REGEX`, `\A(?:LITERAL_REGEX)+\Z`:
+/// literal characters only (`\Z` also before a final newline, which
+/// `LITERAL_REGEX` matches anyway).
+pub(crate) fn deterministic(source: &str) -> bool {
+    static DETERMINISTIC: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\A{LITERAL}+\z")).unwrap());
+    anchored(&DETERMINISTIC, source)
+}
+
 /// `drop_start_metacharacter`: without its `\A` or `^`.
 pub(crate) fn drop_start_metacharacter(source: &str) -> &str {
     source.strip_prefix(r"\A").unwrap_or_else(|| {
@@ -89,7 +98,7 @@ pub(crate) fn one_str(regexp: &ruby_prism::RegularExpressionNode<'_>) -> bool {
 
 /// Whether a regexp's raw content is one line: no line break, other than a
 /// `\`-continuation, with more after it.
-fn one_line(raw: &[u8]) -> bool {
+pub(crate) fn one_line(raw: &[u8]) -> bool {
     let mut i = 0;
     while i < raw.len() {
         match raw[i] {

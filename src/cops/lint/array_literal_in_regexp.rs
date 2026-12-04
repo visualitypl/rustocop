@@ -125,12 +125,17 @@ fn literal_value(node: &Node<'_>, file: &SourceFile) -> Option<(bool, String)> {
                     || l.as_slice().starts_with(b"<<-'")
                     || l.as_slice().starts_with(b"<<~'")
             });
-            let parts = crate::cops::ast::require_literal::parts(
-                s.content_loc().as_slice(),
-                s.unescaped(),
-                single,
-                file,
-            );
+            // A delimited string's children, as the adapter emits them.
+            let parts = if !opening.as_ref().is_none_or(|l| l.as_slice() == b"?") {
+                crate::cops::basic_literal::string_children_values(node, file).unwrap_or_default()
+            } else {
+                crate::cops::ast::require_literal::parts(
+                    s.content_loc().as_slice(),
+                    s.unescaped(),
+                    single,
+                    file,
+                )
+            };
             if parts.len() != 1
                 || (s.unescaped().is_empty()
                     && opening.is_some_and(|l| {
@@ -149,39 +154,11 @@ fn literal_value(node: &Node<'_>, file: &SourceFile) -> Option<(bool, String)> {
         }
         Node::InterpolatedStringNode { .. } => {
             let s = node.as_interpolated_string_node().unwrap();
-            let opening = s.opening_loc()?;
-            if !opening.as_slice().starts_with(b"<<") {
-                return None;
-            }
-            // visit_heredoc drops empty str children and glues adjacent
-            // non-newline-terminated fragments. Prism can retain an empty
-            // continuation part even in a fully static squiggly heredoc.
-            let single = opening.as_slice().ends_with(b"'");
-            let mut children: Vec<Vec<u8>> = vec![];
-            for part in s.parts().iter() {
-                let part = part.as_string_node()?;
-                for value in crate::cops::ast::require_literal::parts(
-                    part.content_loc().as_slice(),
-                    part.unescaped(),
-                    single,
-                    file,
-                ) {
-                    if value.is_empty() {
-                        continue;
-                    }
-                    if let Some(last) = children.last_mut().filter(|last| !last.ends_with(b"\n")) {
-                        last.extend(value);
-                    } else {
-                        children.push(value);
-                    }
-                }
-            }
-            (children.len() == 1).then(|| {
-                (
-                    character_count(&children[0], file) == 1,
-                    String::from_utf8_lossy(&children[0]).into_owned(),
-                )
-            })
+            let value = crate::cops::basic_literal::folded_heredoc_value(&s, file)?;
+            Some((
+                character_count(&value, file) == 1,
+                String::from_utf8_lossy(&value).into_owned(),
+            ))
         }
         Node::SymbolNode { .. } => {
             let s = node.as_symbol_node().unwrap();
@@ -248,14 +225,7 @@ fn regexp_escape(value: &str) -> String {
     out
 }
 fn character_count(value: &[u8], file: &SourceFile) -> usize {
-    if file.match_pattern_binary() {
-        value.len()
-    } else {
-        value
-            .utf8_chunks()
-            .map(|c| c.valid().chars().count() + c.invalid().len())
-            .sum()
-    }
+    crate::cops::basic_literal::character_count(value, file.match_pattern_binary())
 }
 
 #[cfg(test)]
