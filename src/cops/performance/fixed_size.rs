@@ -5,7 +5,10 @@
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext, ast, basic_literal::is_basic_literal},
+    cops::{
+        Cop, NodeContext, ast,
+        basic_literal::{is_basic_literal, is_str},
+    },
     offense::Offense,
     source::SourceFile,
 };
@@ -123,18 +126,6 @@ fn fixed_size(node: &Node<'_>, file: &SourceFile) -> bool {
             .any(|e| e.as_assoc_splat_node().is_some_and(|s| s.value().is_some()));
     }
     is_str(node, file) || node.as_symbol_node().is_some() && is_basic_literal(node, file)
-}
-
-/// A `str` in RuboCop's AST: a string literal without interpolation that the
-/// parser adapter does not split into parts, or `__FILE__`.
-fn is_str(node: &Node<'_>, file: &SourceFile) -> bool {
-    match node {
-        Node::StringNode { .. } | Node::InterpolatedStringNode { .. } => {
-            is_basic_literal(node, file)
-        }
-        Node::SourceFileNode { .. } => true,
-        _ => false,
-    }
 }
 
 #[cfg(test)]

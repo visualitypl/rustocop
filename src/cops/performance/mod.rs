@@ -17,6 +17,7 @@ mod flat_map;
 mod inefficient_hash_search;
 mod range_include;
 mod redundant_block_call;
+mod redundant_match;
 mod regexp_metacharacter;
 
 pub use bind_call::BindCall;
@@ -33,6 +34,7 @@ pub use flat_map::FlatMap;
 pub use inefficient_hash_search::InefficientHashSearch;
 pub use range_include::RangeInclude;
 pub use redundant_block_call::RedundantBlockCall;
+pub use redundant_match::RedundantMatch;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -112,5 +114,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(InefficientHashSearch),
         Box::new(RangeInclude),
         Box::new(RedundantBlockCall),
+        Box::new(RedundantMatch),
     ]
 }

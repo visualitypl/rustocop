@@ -33,6 +33,18 @@ pub(crate) fn is_basic_literal(node: &Node<'_>, file: &SourceFile) -> bool {
     ast::is_basic_literal(node)
 }
 
+/// A `str` in RuboCop's AST: a string literal without interpolation that the
+/// parser adapter does not split into parts, or `__FILE__`.
+pub(crate) fn is_str(node: &Node<'_>, file: &SourceFile) -> bool {
+    match node {
+        Node::StringNode { .. } | Node::InterpolatedStringNode { .. } => {
+            is_basic_literal(node, file)
+        }
+        Node::SourceFileNode { .. } => true,
+        _ => false,
+    }
+}
+
 pub(super) fn is_dstr(node: &Node<'_>, file: &SourceFile) -> bool {
     matches!(
         node,
