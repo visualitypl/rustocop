@@ -236,6 +236,17 @@ pub(crate) fn bracketed_array(
     ))
 }
 
+/// RuboCop's `leading_spaces`: the whitespace (`\s*`) that starts the line
+/// of `offset`.
+pub(crate) fn leading_spaces(file: &SourceFile, offset: usize) -> String {
+    let start = file.line_start(file.line_of(offset));
+    file.bytes[start..]
+        .iter()
+        .take_while(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\x0b'))
+        .map(|&b| b as char)
+        .collect()
+}
+
 /// RuboCop AST's value_used? adapted to Prism's transparent statement lists.
 /// Unknown contexts conservatively consume the value. Ancestor depth is bounded
 /// by the pipeline; no descendant scans or reparsing are needed per offense.

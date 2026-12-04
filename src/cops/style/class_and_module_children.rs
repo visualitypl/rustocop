@@ -9,6 +9,7 @@ use crate::{
     cops::{
         Cop, NodeContext, ast,
         settings::{Kind, Setting, Values},
+        style::correction::leading_spaces,
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -408,16 +409,6 @@ fn inner_comments(
                 || (line == inner_last && c.start >= inner_end)
         })
         .cloned()
-        .collect()
-}
-
-/// `leading_spaces`: the whitespace that starts the line of `offset`.
-fn leading_spaces(file: &SourceFile, offset: usize) -> String {
-    let start = file.line_start(file.line_of(offset));
-    file.bytes[start..]
-        .iter()
-        .take_while(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\x0b'))
-        .map(|&b| b as char)
         .collect()
 }
 
