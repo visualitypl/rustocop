@@ -4,13 +4,13 @@
 //! 2012-26 Bozhidar Batsov).
 use ruby_prism::Node;
 
-use super::regexp_metacharacter::{self as metacharacter, SAFE_MULTILINE};
+use super::regexp_metacharacter::{self as metacharacter, Anchor, SAFE_MULTILINE};
 use crate::{
     cops::{
-        Cop, NodeContext, ast,
+        Cop, NodeContext,
         settings::{Setting, Values},
     },
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 
@@ -59,88 +59,15 @@ impl Cop for EndWith {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(call) = node.as_call_node() else {
-            return;
-        };
-        let method = call.name().as_slice();
-        if !matches!(method, b"match" | b"=~" | b"match?") {
-            return;
-        }
-        let literal = |node: &Node<'_>| {
-            metacharacter::literal_text(node)
-                .filter(|text| metacharacter::literal_at_end(text, self.safe_multiline))
-        };
-        let args = ast::call_arguments(&call);
-        // `(call $!nil? {:match :=~ :match?} (regexp …))`; else `(send
-        // (regexp …) {:match :match?} $_)` or `(send (regexp …) :=~ $_)`;
-        // else `(send (regexp …) $_)`, which captures the method name, whose
-        // `source` RuboCop's correction then raises on.
-        let span = |node: &Node<'_>| node.location().start_offset()..node.location().end_offset();
-        let regexp_receiver = call.receiver();
-        // `/re/ =~ x` with a static regexp is a `match_with_lvasgn` in
-        // RuboCop's AST (with named captures or not), which only `(… (regexp
-        // …) $_)` matches: the regexp on the left counts, not an argument.
-        let match_op = method == b"=~"
-            && call.call_operator_loc().is_none()
-            && regexp_receiver
-                .as_ref()
-                .is_some_and(|r| r.as_regular_expression_node().is_some());
-        let (receiver, text) = if !match_op
-            && let (Some(receiver), [arg]) = (&regexp_receiver, &args[..])
-            && let Some(text) = literal(arg)
-        {
-            (Some(span(receiver)), text)
-        } else if !call.is_safe_navigation()
-            && let Some(regexp) = &regexp_receiver
-            && let Some(text) = literal(regexp)
-        {
-            match &args[..] {
-                [arg] => (Some(span(arg)), text),
-                [] => (None, text),
-                _ => return,
-            }
-        } else {
-            return;
-        };
-        let value = metacharacter::interpreted(metacharacter::drop_end_metacharacter(&text), file);
-        // Where RuboCop's correction raises, the offense is lost, on a line
-        // where the cop is enabled.
-        let location = node.location();
-        let (line, col) = file.line_col(location.start_offset());
-        if (receiver.is_none() || value.is_none())
-            // `enabled_lines?`: every line of the offense.
-            && file.cop_enabled_for_lines(self.name(), line, file.line_of(ast::source_end(node) - 1))
-        {
-            return;
-        }
-        let range = location.start_offset()..ast::source_end(node);
-        let correction = value
-            .zip(receiver)
-            .filter(|_| cx.corrections_requested())
-            .and_then(|(value, receiver)| {
-                let literal = metacharacter::string_literal(&value, file)?;
-                let dot = call
-                    .call_operator_loc()
-                    .map_or(".".into(), |dot| String::from_utf8_lossy(dot.as_slice()));
-                // A receiver that is not UTF-8 is not rewritten, rather than
-                // written with replacement characters.
-                let receiver = std::str::from_utf8(&file.bytes[receiver]).ok()?;
-                Some(Correction {
-                    range: range.clone(),
-                    replacement: format!("{receiver}{dot}end_with?({literal})"),
-                })
-            });
-        out.push(Offense {
-            cop: self.name(),
-            severity: self.severity(),
-            line,
-            col,
-            end_line: file.line_of(range.end - 1),
-            message:
-                "Use `String#end_with?` instead of a regex match anchored to the end of the string."
-                    .to_owned(),
-            correction,
-        });
+        metacharacter::check_anchored_match(
+            self,
+            Anchor::End,
+            self.safe_multiline,
+            node,
+            cx,
+            file,
+            out,
+        );
     }
 }
 

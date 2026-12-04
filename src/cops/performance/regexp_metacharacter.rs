@@ -8,9 +8,11 @@ use ruby_prism::Node;
 
 use crate::{
     cops::{
+        Cop, NodeContext, ast,
         settings::{Kind, Setting},
         style::correction,
     },
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 
@@ -115,6 +117,118 @@ pub(crate) fn string_literal(
     file: &SourceFile,
 ) -> Option<String> {
     correction::to_string_literal_as(value, file, *binary)
+}
+
+/// Which end of the string StartWith and EndWith anchor to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    Start,
+    End,
+}
+
+/// StartWith's and EndWith's `on_send`: a regexp literal anchored to one end
+/// of the string, matched with `match`, `=~` or `match?`, becomes
+/// `start_with?`/`end_with?` of its literal text.
+pub(crate) fn check_anchored_match<'pr>(
+    cop: &dyn Cop,
+    anchor: Anchor,
+    safe_multiline: bool,
+    node: &Node<'pr>,
+    cx: &NodeContext<'_, 'pr>,
+    file: &SourceFile,
+    out: &mut Vec<Offense>,
+) {
+    let Some(call) = node.as_call_node() else {
+        return;
+    };
+    let method = call.name().as_slice();
+    if !matches!(method, b"match" | b"=~" | b"match?") {
+        return;
+    }
+    let (replacement, side) = match anchor {
+        Anchor::Start => ("start_with?", "beginning"),
+        Anchor::End => ("end_with?", "end"),
+    };
+    let anchored = |text: &str| match anchor {
+        Anchor::Start => literal_at_start(text, safe_multiline),
+        Anchor::End => literal_at_end(text, safe_multiline),
+    };
+    let literal = |node: &Node<'_>| literal_text(node).filter(|text| anchored(text));
+    let args = ast::call_arguments(&call);
+    // `(call $!nil? {:match :=~ :match?} (regexp …))`; else `(send
+    // (regexp …) {:match :match?} $_)` or `(send (regexp …) :=~ $_)`;
+    // else, for EndWith, `(send (regexp …) $_)`, which captures the method
+    // name, whose `source` RuboCop's correction then raises on.
+    let span = |node: &Node<'_>| node.location().start_offset()..node.location().end_offset();
+    let regexp_receiver = call.receiver();
+    // `/re/ =~ x` with a static regexp is a `match_with_lvasgn` in
+    // RuboCop's AST (with named captures or not), which only `(… (regexp
+    // …) $_)` matches: the regexp on the left counts, not an argument.
+    let match_op = method == b"=~"
+        && call.call_operator_loc().is_none()
+        && regexp_receiver
+            .as_ref()
+            .is_some_and(|r| r.as_regular_expression_node().is_some());
+    let (receiver, text) = if !match_op
+        && let (Some(receiver), [arg]) = (&regexp_receiver, &args[..])
+        && let Some(text) = literal(arg)
+    {
+        (Some(span(receiver)), text)
+    } else if !call.is_safe_navigation()
+        && let Some(regexp) = &regexp_receiver
+        && let Some(text) = literal(regexp)
+    {
+        match &args[..] {
+            [arg] => (Some(span(arg)), text),
+            [] if anchor == Anchor::End => (None, text),
+            _ => return,
+        }
+    } else {
+        return;
+    };
+    let text = match anchor {
+        Anchor::Start => drop_start_metacharacter(&text),
+        Anchor::End => drop_end_metacharacter(&text),
+    };
+    let value = interpreted(text, file);
+    // Where RuboCop's correction raises, the offense is lost, on a line
+    // where the cop is enabled.
+    let location = node.location();
+    let (line, col) = file.line_col(location.start_offset());
+    if (receiver.is_none() || value.is_none())
+        // `enabled_lines?`: every line of the offense.
+        && file.cop_enabled_for_lines(cop.name(), line, file.line_of(ast::source_end(node) - 1))
+    {
+        return;
+    }
+    let range = location.start_offset()..ast::source_end(node);
+    let correction = value
+        .zip(receiver)
+        .filter(|_| cx.corrections_requested())
+        .and_then(|(value, receiver)| {
+            let literal = string_literal(&value, file)?;
+            let dot = call
+                .call_operator_loc()
+                .map_or(".".into(), |dot| String::from_utf8_lossy(dot.as_slice()));
+            // A receiver that is not UTF-8 is not rewritten, rather than
+            // written with replacement characters.
+            let receiver = std::str::from_utf8(&file.bytes[receiver]).ok()?;
+            Some(Correction {
+                range: range.clone(),
+                replacement: format!("{receiver}{dot}{replacement}({literal})"),
+            })
+        });
+    out.push(Offense {
+        cop: cop.name(),
+        severity: cop.severity(),
+        line,
+        col,
+        end_line: file.line_of(range.end - 1),
+        message: format!(
+            "Use `String#{replacement}` instead of a regex match anchored to the {side} of the string."
+        ),
+        correction,
+    });
 }
 
 #[cfg(test)]
