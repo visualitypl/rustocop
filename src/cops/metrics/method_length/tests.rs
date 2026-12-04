@@ -668,3 +668,26 @@ fn heredoc_bodies_end_at_the_last_parser_descendant() {
     );
     assert_eq!(findings(&source), [(1, 1, 14, msg(11))]);
 }
+
+#[test]
+fn a_body_counts_its_first_and_last_line_from_where_it_starts_and_ends() {
+    // RuboCop counts `body.source.lines`: a line that a string continues
+    // into, read whole, is a comment line, but the body's part is code; a
+    // `%`-literal closed by a space leaves a blank part of the last line.
+    let cop = MethodLength { max: 1 };
+    let lengths = |source: &str| {
+        lint_str_with(&[&cop], source)
+            .into_iter()
+            .filter(|o| o.cop == COP)
+            .map(|o| (o.line, o.message))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lengths("x = \"a\n#\"; def foo; bar\n  baz\nend\n"),
+        [(2, msg(2).replace("/10]", "/1]"))]
+    );
+    assert_eq!(
+        lengths("def foo\n  bar\n  % a\n end\n"),
+        [(1, msg(2).replace("/10]", "/1]"))]
+    );
+}

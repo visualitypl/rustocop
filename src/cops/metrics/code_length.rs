@@ -90,16 +90,47 @@ pub(super) fn body_length(body: Option<Node<'_>>, file: &SourceFile) -> usize {
     if memchr::memmem::find(source, b"<<").is_some() {
         body.visit_descendants(&mut lines);
     }
+    let first = file.line_of(start);
     if !lines.heredoc {
-        return source
-            .split_inclusive(|&b| b == b'\n')
-            .filter(|line| relevant(line))
-            .count();
+        // `body.source.lines`: the first and the last line count from where
+        // the body starts and up to where it ends, the others whole.
+        if source.is_empty() {
+            return 0;
+        }
+        let last = file.line_of(end - 1);
+        if last == first {
+            return usize::from(relevant(source));
+        }
+        let first_line = &file.bytes[start..file.line_start(first + 1)];
+        let last_line = &file.bytes[file.line_start(last)..end];
+        return usize::from(relevant(first_line))
+            + relevant_lines(file, first + 1, last - 1)
+            + usize::from(relevant(last_line));
     }
     let last = lines.last.max(body.root_additions(file));
-    (file.line_of(start)..=last)
-        .filter(|&line| relevant(file.line_text(line)))
-        .count()
+    relevant_lines(file, first, last)
+}
+
+/// The number of relevant lines up to each line of a file, from the first;
+/// nested definitions would count each line again and again.
+static RELEVANT_LINES: crate::source::Fact<Vec<u32>> = crate::source::Fact::new();
+
+/// The number of relevant lines from line `first` to line `last`.
+fn relevant_lines(file: &SourceFile, first: u32, last: u32) -> usize {
+    let counts = RELEVANT_LINES.get(file, || {
+        let mut counts = vec![0];
+        let mut total = 0;
+        for line in file.bytes.split_inclusive(|&b| b == b'\n') {
+            total += u32::from(relevant(line));
+            counts.push(total);
+        }
+        counts
+    });
+    let at = |line: u32| counts[(line as usize).min(counts.len() - 1)];
+    if last < first {
+        return 0;
+    }
+    (at(last) - at(first.saturating_sub(1))) as usize
 }
 
 /// The code length of a `class` or `module` node with this Prism body
