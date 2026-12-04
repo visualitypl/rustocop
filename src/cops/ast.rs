@@ -2519,6 +2519,20 @@ pub(crate) fn send_end(call: &Node<'_>) -> Option<usize> {
     Some(call.as_forwarding_super_node()?.location().start_offset() + "super".len())
 }
 
+/// Whether a call, `super` or `zsuper` has a literal block: in RuboCop's
+/// AST, a `block` node around the send and everything in it.
+pub(crate) fn has_literal_block(node: &Node<'_>) -> bool {
+    let block = match node {
+        Node::CallNode { .. } => node.as_call_node().unwrap().block(),
+        Node::SuperNode { .. } => node.as_super_node().unwrap().block(),
+        Node::ForwardingSuperNode { .. } => {
+            return node.as_forwarding_super_node().unwrap().block().is_some();
+        }
+        _ => None,
+    };
+    block.is_some_and(|b| b.as_block_node().is_some())
+}
+
 /// Read-side send of a compound attribute assignment (`a.b += 1`, `a.b ||=
 /// 1`, `a.b &&= 1`), which Prism fuses into one write node while RuboCop's
 /// AST keeps the getter `(send a :b)` inside it.

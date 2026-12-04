@@ -88,7 +88,7 @@ fn stateful_parent(cx: &NodeContext<'_, '_>) -> bool {
         if node.as_block_node().is_some() {
             return ancestors.next().is_some_and(|n| stateful_class_new(n));
         }
-        if has_literal_block(node) {
+        if ast::has_literal_block(node) {
             return stateful_class_new(node);
         }
     }
@@ -96,17 +96,6 @@ fn stateful_parent(cx: &NodeContext<'_, '_>) -> bool {
         .find_map(|n| n.as_class_node())
         .and_then(|c| c.superclass())
         .is_some_and(|n| !allowed_parent(&n))
-}
-fn has_literal_block(node: &Node<'_>) -> bool {
-    let block = match node {
-        Node::CallNode { .. } => node.as_call_node().unwrap().block(),
-        Node::SuperNode { .. } => node.as_super_node().unwrap().block(),
-        Node::ForwardingSuperNode { .. } => {
-            return node.as_forwarding_super_node().unwrap().block().is_some();
-        }
-        _ => None,
-    };
-    block.is_some_and(|b| b.as_block_node().is_some())
 }
 fn stateful_class_new(node: &Node<'_>) -> bool {
     let Some(call) = node.as_call_node() else {
