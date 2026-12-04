@@ -8,11 +8,11 @@ use super::help::specification;
 use crate::{
     cops::{
         Cop,
+        basic_literal::is_basic_literal,
         bundler::{
             declarations::{parser_order_calls, str_value},
             ordered_gem_node::send_end,
         },
-        lint::reference_basic_literal::is_basic_literal,
     },
     offense::Offense,
     source::SourceFile,

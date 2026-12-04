@@ -9,7 +9,7 @@ use super::declarations::{gem_name, str_value};
 use crate::{
     cops::{
         Cop,
-        lint::reference_basic_literal::is_basic_literal,
+        basic_literal::is_basic_literal,
         settings::{Kind, Setting, Values},
     },
     offense::Offense,

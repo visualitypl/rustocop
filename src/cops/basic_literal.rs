@@ -1,6 +1,7 @@
-//! Pinned main-parse str/sym shape for the three basic-literal consumers.
-//! Prism's static value is not enough: the adapter can emit zero/multiple str
-//! children. This mirrors its child emission, never parses or decodes candidates.
+//! The `str`/`dstr`, `sym`/`dsym` and `xstr` shapes of RuboCop's AST for
+//! Prism's string, symbol and backtick literals. Prism's static value is not
+//! enough: the adapter can emit zero/multiple str children. This mirrors its
+//! child emission, never parses or decodes candidates.
 use ruby_prism::{Node, StringNode};
 
 use crate::{cops::ast, source::SourceFile};
@@ -25,12 +26,9 @@ pub(crate) fn is_basic_literal(node: &Node<'_>, file: &SourceFile) -> bool {
         }
         let raw = symbol.value_loc();
         let raw = raw.as_ref().map_or(symbol.unescaped(), |l| l.as_slice());
-        if raw.is_empty() {
-            return false;
-        }
         let opening = symbol.opening_loc();
         let opening = opening.as_ref().map_or(b"".as_slice(), |l| l.as_slice());
-        return emitted_lines(raw, symbol.unescaped(), opening, file).len() == 1;
+        return content_children(raw, symbol.unescaped(), opening, file) == 1;
     }
     ast::is_basic_literal(node)
 }
@@ -42,7 +40,10 @@ pub(super) fn is_dstr(node: &Node<'_>, file: &SourceFile) -> bool {
     ) && !is_basic_literal(node, file)
 }
 
-fn string_children(node: &Node<'_>, file: &SourceFile) -> usize {
+/// How many `str` children the adapter emits for a delimited `StringNode`:
+/// one makes a `str`, none an empty `dstr`. (0 for an interpolated string
+/// other than a static squiggly heredoc.)
+pub(crate) fn string_children(node: &Node<'_>, file: &SourceFile) -> usize {
     let (opening, strings) = if let Some(string) = node.as_string_node() {
         (string.opening_loc(), vec![string])
     } else if let Some(string) = node.as_interpolated_string_node() {
@@ -83,6 +84,22 @@ fn string_children(node: &Node<'_>, file: &SourceFile) -> usize {
         }
     }
     count
+}
+
+/// How many `str` children the adapter emits for a quoted symbol or a
+/// non-heredoc backtick string with this raw content and value: one makes
+/// a `sym`, none an empty `dsym` or `xstr`.
+pub(crate) fn content_children(
+    raw: &[u8],
+    value: &[u8],
+    opening: &[u8],
+    file: &SourceFile,
+) -> usize {
+    if raw.is_empty() {
+        0
+    } else {
+        emitted_lines(raw, value, opening, file).len()
+    }
 }
 
 fn string_lines(string: &StringNode<'_>, opening: &[u8], file: &SourceFile) -> Vec<bool> {

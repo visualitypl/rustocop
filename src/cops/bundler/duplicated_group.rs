@@ -7,7 +7,7 @@ use ruby_prism::{CallNode, Node};
 
 use super::declarations::{receiverless_calls, source_bytes, str_value, text};
 use crate::{
-    cops::{Cop, ast, lint::reference_basic_literal::is_basic_literal},
+    cops::{Cop, ast, basic_literal::is_basic_literal},
     offense::Offense,
     source::SourceFile,
 };

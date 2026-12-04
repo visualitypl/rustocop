@@ -145,7 +145,7 @@ impl Tracker<'_> {
         // `hash[:key]`, `array[0]`: a non-string literal cannot be a pattern.
         let unaffected = receiver.is_none()
             && first.as_ref().is_some_and(|first| {
-                super::reference_basic_literal::is_basic_literal(first, self.file)
+                crate::cops::basic_literal::is_basic_literal(first, self.file)
                     && !matches!(
                         first,
                         Node::StringNode { .. }

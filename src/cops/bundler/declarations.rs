@@ -9,7 +9,7 @@ use ruby_prism::{CallNode, Node, StatementsNode};
 use crate::{
     cops::{
         ast::{self, Fingerprint},
-        lint::reference_basic_literal::is_basic_literal,
+        basic_literal::is_basic_literal,
         walk::{NodeVisitor, walk},
     },
     source::SourceFile,

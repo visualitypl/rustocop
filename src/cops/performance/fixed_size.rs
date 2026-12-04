@@ -5,7 +5,7 @@
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext, ast, lint::reference_basic_literal::is_basic_literal},
+    cops::{Cop, NodeContext, ast, basic_literal::is_basic_literal},
     offense::Offense,
     source::SourceFile,
 };

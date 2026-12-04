@@ -18,6 +18,7 @@ use crate::{
 use settings::{Setting, Values};
 
 pub mod ast;
+pub(crate) mod basic_literal;
 pub mod bundler;
 pub mod depth;
 pub mod gemspec;

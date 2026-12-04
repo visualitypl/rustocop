@@ -102,7 +102,7 @@ impl Cop for LiteralInInterpolation {
                 .and_then(|b| offending_literal(&b, &context, file))
                 .is_some_and(|(_, v)| v.is_empty() || v.ends_with(b"#"));
             let nested = matches!(literal, Node::InterpolatedStringNode { .. })
-                || super::reference_basic_literal::is_dstr(&literal, file);
+                || crate::cops::basic_literal::is_dstr(&literal, file);
             let correction = (cx.corrections_requested() && !nested && !follows)
                 .then(|| {
                     let replacement = match literal.as_string_node() {
@@ -258,7 +258,7 @@ fn is_special_keyword(node: &Node<'_>) -> bool {
 /// Whether the node prints as its own source: basic literals, and arrays,
 /// hashes and ranges of such.
 fn prints_as_self(node: &Node<'_>, file: &SourceFile) -> bool {
-    if super::reference_basic_literal::is_basic_literal(node, file) {
+    if crate::cops::basic_literal::is_basic_literal(node, file) {
         return true;
     }
     match node {
@@ -339,7 +339,7 @@ fn rendered(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
     let source = node.location().as_slice();
     match node {
         Node::IntegerNode { .. } | Node::FloatNode { .. } => number(node).into_bytes(),
-        Node::StringNode { .. } if !super::reference_basic_literal::is_dstr(node, file) => {
+        Node::StringNode { .. } if !crate::cops::basic_literal::is_dstr(node, file) => {
             let string = node.as_string_node().unwrap();
             let unescaped = string.unescaped();
             if std::str::from_utf8(unescaped).is_ok() {
@@ -348,7 +348,7 @@ fn rendered(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
                 unquoted(source).to_vec()
             }
         }
-        Node::SymbolNode { .. } if super::reference_basic_literal::is_basic_literal(node, file) => {
+        Node::SymbolNode { .. } if crate::cops::basic_literal::is_basic_literal(node, file) => {
             // The source between the delimiters, escapes and all.
             let symbol = node.as_symbol_node().unwrap();
             let location = node.location();
@@ -373,7 +373,7 @@ fn rendered(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
 fn in_hash(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
     match node {
         Node::IntegerNode { .. } | Node::FloatNode { .. } => number(node).into_bytes(),
-        Node::StringNode { .. } if !super::reference_basic_literal::is_dstr(node, file) => {
+        Node::StringNode { .. } if !crate::cops::basic_literal::is_dstr(node, file) => {
             let mut inspected = Vec::new();
             super::duplicate_match_pattern::inspect_source(
                 node.as_string_node().unwrap().unescaped(),
@@ -382,7 +382,7 @@ fn in_hash(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
             );
             escape_content(&inspected)
         }
-        Node::SymbolNode { .. } if super::reference_basic_literal::is_basic_literal(node, file) => {
+        Node::SymbolNode { .. } if crate::cops::basic_literal::is_basic_literal(node, file) => {
             let symbol = node.as_symbol_node().unwrap();
             let value = symbol.unescaped();
             escape_content(&super::symbol_conversion::inspect_symbol(

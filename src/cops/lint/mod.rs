@@ -108,7 +108,6 @@ mod redundant_string_coercion;
 mod redundant_type_conversion;
 mod redundant_with_index;
 mod redundant_with_object;
-pub(crate) mod reference_basic_literal;
 mod refinement_import_methods;
 mod regexp_as_condition;
 mod require_parentheses;

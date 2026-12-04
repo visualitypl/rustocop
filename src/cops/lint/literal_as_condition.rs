@@ -674,7 +674,7 @@ fn check_case_subject(subject: &Node<'_>, reporter: &mut Reporter<'_>) {
     reporter.handle(subject, false);
 }
 
-use super::reference_basic_literal::{is_basic_literal, is_dstr as is_reference_dstr};
+use crate::cops::basic_literal::{is_basic_literal, is_dstr as is_reference_dstr};
 
 /// An array of reference basic literals and such arrays. Physical multiline
 /// strings are dstr, not basic literals, at every nesting level.
