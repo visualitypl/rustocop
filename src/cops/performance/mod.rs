@@ -14,6 +14,7 @@ mod double_start_end_with;
 mod end_with;
 mod fixed_size;
 mod flat_map;
+mod inefficient_hash_search;
 mod regexp_metacharacter;
 
 pub use bind_call::BindCall;
@@ -27,6 +28,7 @@ pub use double_start_end_with::DoubleStartEndWith;
 pub use end_with::EndWith;
 pub use fixed_size::FixedSize;
 pub use flat_map::FlatMap;
+pub use inefficient_hash_search::InefficientHashSearch;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -103,5 +105,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(EndWith::default()),
         Box::new(FixedSize),
         Box::new(FlatMap::default()),
+        Box::new(InefficientHashSearch),
     ]
 }

@@ -572,8 +572,22 @@ module Oracle
       found
     end
 
-    %i[autocorrect_source autocorrect_source_file
-       investigate].each do |name|
+    # CopHelper's `autocorrect_source`, which rubocop-performance's specs
+    # call before asserting the result with `expect(...).to eq`: one
+    # correction pass. The expected positions and corrected source are the
+    # pinned reference cop's, so the spec's own assertion is not checked.
+    def autocorrect_source(source, file = nil)
+      found = __rubocop_investigate(source, file).map do |o|
+        ExpectedOffense.new(o.line, o.column + 1, o.location.size, o.message)
+      end
+      @__example.record(self, source, file, found)
+      corrector = @__rubocop_corrector
+      corrected = corrector.nil? || corrector.empty? ? source : corrector.rewrite
+      @__example.correct(corrected, false)
+      corrected
+    end
+
+    %i[autocorrect_source_file investigate].each do |name|
       define_method(name) do |*_args, **_kwargs|
         raise Unsupported, "`#{name}` is not emulated"
       end
