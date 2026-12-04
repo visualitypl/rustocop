@@ -8,8 +8,7 @@ use std::{
     path::Path,
     process::{Command, Output, Stdio},
 };
-const CASES: [(&str, &[u8]); 7] = [
-    ("Lint/DeprecatedClassMethods", b"File.exists?(x)\n"),
+const CASES: [(&str, &[u8]); 5] = [
     (
         "Lint/DuplicateCaseCondition",
         b"case x; when 1; when 1; end\n",
@@ -24,10 +23,16 @@ const CASES: [(&str, &[u8]); 7] = [
         "Lint/DuplicateRescueException",
         b"begin; x; rescue A; rescue A; end\n",
     ),
-    ("Lint/DuplicateSetElement", b"Set[:a, :a]\n"),
 ];
+/// The rows of the cops that are still detection-only.
 fn rows() -> Vec<serde_json::Value> {
-    serde_json::from_str(include_str!("fixtures/existing_lint_2.json")).unwrap()
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/existing_lint_2.json")).unwrap();
+    rows.into_iter()
+        .filter(|row| {
+            row["cop"] != "Lint/DeprecatedClassMethods" && row["cop"] != "Lint/DuplicateSetElement"
+        })
+        .collect()
 }
 fn unchanged(root: &Path, bytes: &[u8], args: &[&str], status: Option<i32>) -> Output {
     let path = root.join("lib/a.rb");

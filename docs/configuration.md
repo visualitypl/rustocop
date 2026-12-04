@@ -34,7 +34,14 @@ copy of RuboCop's own `config/default.yml`, as RuboCop does:
   unless `inherit_mode` merges them, and a parent folder's `AllCops: Exclude`
   joins a config that has an `AllCops` section.
 - **Departments.** A department's `Enabled`, `Include`, `Exclude`,
-  `AutoCorrect` and `NewCops`.
+  `AutoCorrect`, `Severity`, `Safe`, `SafeAutoCorrect` and `NewCops`.
+- **Severities and safety.** A cop's `Severity` is the severity of its
+  offenses, and `AllCops: FailLevel` the lowest severity that makes the exit
+  code 1. A cop that `Safe: false` or `SafeAutoCorrect: false` marks unsafe
+  is corrected only by `-A`, and `SafeAutoCorrect: true` lets `-a` correct
+  an unsafe one.
+- **`ActiveSupportExtensionsEnabled` and `StringLiteralsFrozenByDefault`**,
+  which the cops that read them follow, as RuboCop's do.
 - **New cops.** `Enabled: pending`, and `NewCops` as `enable`, `disable`,
   `pending` or a version.
 - **`DisabledByDefault`, `EnabledByDefault` and `Preview`.**
@@ -47,6 +54,13 @@ copy of RuboCop's own `config/default.yml`, as RuboCop does:
   whether such a cop would find something, a disable of one that RuboCop runs is reported as
   unnecessary only when the cop is already disabled there; a disable of
   one that the config turns off is reported as RuboCop reports it.
+- **ERB and remote configs.** A config runs through ERB, with `ruby`, in its
+  folder. An `inherit_from` URL is fetched with `ruby` into RuboCop's cache
+  folder and fetched again after a day, as RuboCop does.
+- **The target Ruby version.** A config that is found must target a Ruby
+  that RuboCop knows, whether `TargetRubyVersion`,
+  `RUBOCOP_TARGET_RUBY_VERSION`, the gemspec or a version file names it, and
+  `ParserEngine: parser_prism` takes 3.3 or newer.
 - **Obsolete config.** Renamed, removed and extracted cops and parameters get
   RuboCop's errors and warnings, and a renamed cop's old section still
   applies to it, as do the old names of `AllowedMethods` and
@@ -59,13 +73,10 @@ What rustocop leaves out, with a warning on stderr where the config uses it:
 
 - **Parameters without a rustocop [setting](#settings).** The cop runs with
   RuboCop's default for them.
-- **`Severity`, `Safe`, `SafeAutoCorrect`, `ActiveSupportExtensionsEnabled`
-  and `StringLiteralsFrozenByDefault`**, including where an extension's
-  defaults set them.
+- **An extension's default for a parameter of RuboCop's own cop** that
+  rustocop has no setting for.
 - **Target Ruby versions before 3.4**, which are checked as 3.4 (see
   [Ruby version](#ruby-version)).
-- **A remote `inherit_from` URL**, which is not fetched, and **ERB**, which
-  is an error.
 - **An extension whose gem is not found**: its defaults are left out. A
   config that loads such an extension, or a local file with `require`, may
   name a cop that rustocop does not know, as a custom cop would, so that is
@@ -88,6 +99,7 @@ the current directory to the git root, and takes the place of any
 exclude = ["bin/**", "spec/fixtures/**"]
 ruby_version = "4.0"
 plugins = ["rubocop-performance"]
+active_support_extensions = true
 
 [cops."Style"]
 enabled = false
@@ -105,6 +117,11 @@ max = 25
 [cops."Style/StringLiterals"]
 enforced_style = "double_quotes"
 ```
+
+`active_support_extensions` is RuboCop's `AllCops:
+ActiveSupportExtensionsEnabled` (`false` by default), and
+`string_literals_frozen_by_default` its `StringLiteralsFrozenByDefault`
+(unset by default).
 
 `plugins` loads RuboCop plugins whose cops rustocop has; so far that is
 rubocop-performance. Its `Performance` department and the cops rustocop has

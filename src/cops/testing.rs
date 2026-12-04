@@ -30,9 +30,41 @@ pub(crate) fn fix_until_stable(cop: &dyn Cop, source: &str) -> String {
     source
 }
 
+/// The test config with `AllCops: ActiveSupportExtensionsEnabled: true`.
+pub(crate) fn active_support() -> crate::config::ResolvedConfig {
+    crate::config::ResolvedConfig {
+        active_support_extensions: true,
+        ..crate::config::ResolvedConfig::default()
+    }
+}
+
+/// [`correction_offenses`] under `config`.
+pub(crate) fn offenses_in(
+    config: &crate::config::ResolvedConfig,
+    cop: &dyn Cop,
+    source: &str,
+) -> Vec<Offense> {
+    crate::pipeline::lint_str_in(config, &[cop], source)
+}
+
 /// Assert a cop's single-pass correction, validating both sides with the same
 /// fixed Ruby 3.4 grammar and bounded parser stack/cleanup as production.
 pub(crate) fn assert_correction(cop: &dyn Cop, before: &str, after: &str) {
+    assert_correction_in(
+        &crate::config::ResolvedConfig::default(),
+        cop,
+        before,
+        after,
+    );
+}
+
+/// [`assert_correction`] under `config`.
+pub(crate) fn assert_correction_in(
+    config: &crate::config::ResolvedConfig,
+    cop: &dyn Cop,
+    before: &str,
+    after: &str,
+) {
     assert!(
         cop.safe_fixes() || cop.unsafe_fixes(),
         "{} must opt in to fixes",
@@ -43,7 +75,7 @@ pub(crate) fn assert_correction(cop: &dyn Cop, before: &str, after: &str) {
         0,
         "{before}"
     );
-    let offenses = correction_offenses(cop, before);
+    let offenses = offenses_in(config, cop, before);
     assert!(!offenses.is_empty(), "{}: {before}", cop.name());
     let applied = crate::corrections::apply(before.as_bytes(), &offenses).unwrap();
     assert_eq!(applied.bytes, after.as_bytes(), "{}: {before}", cop.name());

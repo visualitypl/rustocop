@@ -29,28 +29,101 @@ pub(crate) fn target_ruby_version(
     cwd: &Path,
     prism: bool,
 ) -> String {
-    let version = std::env::var("RUBOCOP_TARGET_RUBY_VERSION")
-        .ok()
-        .map(|text| to_f(&text))
-        .or(declared)
-        .or_else(|| {
-            // A deep gemspec recurses as deep as the walk of the cops.
-            std::thread::scope(|scope| {
-                std::thread::Builder::new()
-                    .stack_size(crate::cops::depth::STACK_SIZE)
-                    .spawn_scoped(scope, || gemspec(base_dir, cwd, prism))
-                    .ok()?
-                    .join()
-                    .ok()
-                    .flatten()
-            })
-        })
-        .or_else(|| version_file(base_dir, ".ruby-version", r"\A(?:ruby-)?(\d+\.\d+)"))
-        .or_else(|| version_file(base_dir, "mise.toml", r#"(?m)^ruby = ["'](\d+\.\d+)"#))
-        .or_else(|| version_file(base_dir, ".tool-versions", r"(?m)^(?:ruby )(\d+\.\d+)"))
-        .or_else(|| lock_file(base_dir))
-        .unwrap_or(DEFAULT_VERSION);
-    format!("{version:?}")
+    format!("{:?}", target(declared, "", base_dir, cwd, prism).version)
+}
+
+/// RuboCop's `TargetRuby`: the version and its source's name.
+pub(crate) struct Target {
+    pub version: f64,
+    /// `Source#name`, as `check_target_ruby` names it.
+    pub source: String,
+}
+
+impl Target {
+    /// `check_target_ruby`: RuboCop's error for a version it does not know.
+    pub(crate) fn check(&self) -> anyhow::Result<()> {
+        let version = self.version;
+        if KNOWN_RUBIES.contains(&version) {
+            return Ok(());
+        }
+        let supported: Vec<String> = KNOWN_RUBIES.iter().map(|v| format!("{v:?}")).collect();
+        let source = &self.source;
+        if let Some((_, last)) = OBSOLETE_RUBIES.iter().find(|(o, _)| *o == version) {
+            anyhow::bail!(
+                "RuboCop found unsupported Ruby version {version:?} in {source}. {version:?}-compatible analysis was dropped after version {last}.\nSupported versions: {}",
+                supported.join(", ")
+            );
+        }
+        anyhow::bail!(
+            "RuboCop found unknown Ruby version {version:?} in {source}.\nSupported versions: {}",
+            supported.join(", ")
+        )
+    }
+}
+
+/// The Ruby versions that RuboCop no longer supports, with the last RuboCop
+/// version that did.
+const OBSOLETE_RUBIES: &[(f64, &str)] = &[
+    (1.9, "0.41"),
+    (2.0, "0.50"),
+    (2.1, "0.57"),
+    (2.2, "0.68"),
+    (2.3, "0.81"),
+    (2.4, "1.12"),
+    (2.5, "1.28"),
+    (2.6, "1.50"),
+];
+
+/// [`target_ruby_version`] with the source, in a config shown as `shown`.
+pub(crate) fn target(
+    declared: Option<f64>,
+    shown: &str,
+    base_dir: &Path,
+    cwd: &Path,
+    prism: bool,
+) -> Target {
+    let found = |version: f64, source: String| Target { version, source };
+    if let Ok(text) = std::env::var("RUBOCOP_TARGET_RUBY_VERSION") {
+        return found(
+            to_f(&text),
+            "`RUBOCOP_TARGET_RUBY_VERSION` environment variable".into(),
+        );
+    }
+    if let Some(version) = declared {
+        return found(
+            version,
+            format!("`TargetRubyVersion` parameter (in {shown})"),
+        );
+    }
+    // A deep gemspec recurses as deep as the walk of the cops.
+    let gemspec = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(crate::cops::depth::STACK_SIZE)
+            .spawn_scoped(scope, || gemspec(base_dir, cwd, prism))
+            .ok()?
+            .join()
+            .ok()
+            .flatten()
+    });
+    if let Some((version, file)) = gemspec {
+        return found(
+            version,
+            format!("`required_ruby_version` parameter (in {})", file.display()),
+        );
+    }
+    for (name, pattern) in [
+        (".ruby-version", r"\A(?:ruby-)?(\d+\.\d+)"),
+        ("mise.toml", r#"(?m)^ruby = ["'](\d+\.\d+)"#),
+        (".tool-versions", r"(?m)^(?:ruby )(\d+\.\d+)"),
+    ] {
+        if let Some(version) = version_file(base_dir, name, pattern) {
+            return found(version, format!("`{name}`"));
+        }
+    }
+    if let Some((version, file)) = lock_file(base_dir) {
+        return found(version, format!("`{}`", file.display()));
+    }
+    found(DEFAULT_VERSION, "default".into())
 }
 
 /// Ruby's `String#to_f`.
@@ -86,18 +159,18 @@ fn version_file(base_dir: &Path, name: &str, pattern: &str) -> Option<f64> {
 
 /// `BundlerLockFile`: the `RUBY VERSION` of `Gemfile.lock`, else of
 /// `gems.locked`.
-fn lock_file(base_dir: &Path) -> Option<f64> {
+fn lock_file(base_dir: &Path) -> Option<(f64, PathBuf)> {
     let file = ["Gemfile.lock", "gems.locked"]
         .iter()
         .find_map(|name| find_upwards(name, base_dir))?;
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = std::fs::read_to_string(&file).ok()?;
     let section = Regex::new(r"^\s*RUBY\s*VERSION\s*$").ok()?;
     let version = Regex::new(r"^\s*ruby\s+(\d+\.\d+)[p.\d]*\s*$").ok()?;
     let mut in_section = false;
     for line in text.lines() {
         in_section |= section.is_match(line);
         if in_section && let Some(captures) = version.captures(line) {
-            return Some(to_f(captures.get(1)?.as_str()));
+            return Some((to_f(captures.get(1)?.as_str()), file));
         }
     }
     None
@@ -105,8 +178,8 @@ fn lock_file(base_dir: &Path) -> Option<f64> {
 
 /// `GemspecFile`: the oldest known Ruby that the `required_ruby_version` of
 /// the gemspec takes, the only one in the first folder from `base_dir` up
-/// to the project root that has exactly one.
-fn gemspec(base_dir: &Path, cwd: &Path, prism: bool) -> Option<f64> {
+/// to the project root that has exactly one, and the gemspec.
+fn gemspec(base_dir: &Path, cwd: &Path, prism: bool) -> Option<(f64, PathBuf)> {
     let root = super::rubocop::project_root(cwd);
     let mut file = None;
     for dir in base_dir.ancestors() {
@@ -115,7 +188,13 @@ fn gemspec(base_dir: &Path, cwd: &Path, prism: bool) -> Option<f64> {
                 entries
                     .flatten()
                     .map(|entry| entry.path())
-                    .filter(|path| path.extension().is_some_and(|ext| ext == "gemspec"))
+                    // `Pathname.glob("*.gemspec")`: not a hidden file.
+                    .filter(|path| {
+                        path.extension().is_some_and(|ext| ext == "gemspec")
+                            && !path
+                                .file_name()
+                                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -127,7 +206,8 @@ fn gemspec(base_dir: &Path, cwd: &Path, prism: bool) -> Option<f64> {
             break;
         }
     }
-    let source = std::fs::read(file?).ok()?;
+    let file = file?;
+    let source = std::fs::read(&file).ok()?;
     let result = ruby_prism::parse(&source);
     if result.errors().next().is_some() {
         return None;
@@ -138,7 +218,7 @@ fn gemspec(base_dir: &Path, cwd: &Path, prism: bool) -> Option<f64> {
         return None;
     }
     let requirements = required_ruby_version(&result.node())?;
-    minimal_known_ruby(&requirements)
+    Some((minimal_known_ruby(&requirements)?, file))
 }
 
 /// Whether `root` has syntax that Ruby 2.7 rejects: an endless method, a
@@ -201,7 +281,10 @@ fn required_ruby_version(root: &Node<'_>) -> Option<Vec<String>> {
             let Some(call) = node.as_call_node() else {
                 return;
             };
-            if call.name().as_slice() != b"required_ruby_version=" || call.block().is_some() {
+            if call.name().as_slice() != b"required_ruby_version="
+                || call.block().is_some()
+                || call.is_safe_navigation()
+            {
                 return;
             }
             let arguments: Vec<Node<'pr>> = call
@@ -261,22 +344,41 @@ fn right_hand_side(value: &Node<'_>) -> Option<Vec<String>> {
         .arguments()
         .map(|a| a.arguments().iter().collect())
         .unwrap_or_default();
-    match arguments.as_slice() {
-        [array] if array.as_array_node().is_some() => array
-            .as_array_node()?
-            .elements()
+    // `{$str+ | (send $str :freeze)+ | (array $str+) | (array (send $str
+    // :freeze)+)}`: one or more strings, all frozen or none.
+    let strings = |nodes: &[Node<'_>]| -> Option<Vec<String>> {
+        if nodes.is_empty() {
+            return None;
+        }
+        nodes
             .iter()
-            .map(|e| frozen(&e))
-            .collect(),
-        [] => None,
-        many => many.iter().map(frozen).collect(),
+            .map(string)
+            .collect::<Option<Vec<_>>>()
+            .or_else(|| {
+                nodes
+                    .iter()
+                    .map(|node| {
+                        node.as_string_node()
+                            .is_none()
+                            .then(|| frozen(node))
+                            .flatten()
+                    })
+                    .collect()
+            })
+    };
+    match arguments.as_slice() {
+        [array] if array.as_array_node().is_some() => {
+            let elements: Vec<Node<'_>> = array.as_array_node()?.elements().iter().collect();
+            strings(&elements)
+        }
+        many => strings(many),
     }
 }
 
 /// `find_minimal_known_ruby`: the oldest known Ruby `v` whose `v.99`
 /// satisfies every requirement.
 fn minimal_known_ruby(requirements: &[String]) -> Option<f64> {
-    let parsed: Vec<(String, Vec<u64>)> = requirements
+    let parsed: Vec<(String, Version)> = requirements
         .iter()
         .map(|text| parse_requirement(text))
         .collect::<Option<_>>()?;
@@ -284,12 +386,20 @@ fn minimal_known_ruby(requirements: &[String]) -> Option<f64> {
         let version = parse_version(&format!("{known:?}.99")).unwrap_or_default();
         parsed
             .iter()
-            .all(|(op, wanted)| satisfies(&version, op, wanted))
+            .all(|(op, wanted)| satisfies(&version.segments, op, wanted))
     })
 }
 
+/// A `Gem::Version`: its numbers up to the first letters, and whether it
+/// has letters, which make it a prerelease (`3.0.0.preview1`, `3.2.0-rc1`).
+#[derive(Default)]
+struct Version {
+    segments: Vec<u64>,
+    prerelease: bool,
+}
+
 /// A `Gem::Requirement` string: its operator and version.
-fn parse_requirement(text: &str) -> Option<(String, Vec<u64>)> {
+fn parse_requirement(text: &str) -> Option<(String, Version)> {
     let text = text.trim();
     let op = ["~>", ">=", "<=", "!=", "=", ">", "<"]
         .iter()
@@ -300,16 +410,35 @@ fn parse_requirement(text: &str) -> Option<(String, Vec<u64>)> {
     Some((op.to_owned(), parse_version(rest)?))
 }
 
-/// The numeric segments of a version, without trailing zeros.
-fn parse_version(text: &str) -> Option<Vec<u64>> {
-    let mut segments: Vec<u64> = text
-        .split('.')
-        .map(|part| part.parse().ok())
-        .collect::<Option<_>>()?;
-    while segments.len() > 1 && segments.last() == Some(&0) {
-        segments.pop();
+/// A version that `Gem::Version` takes, as its segments
+/// (`scan(/[0-9]+|[a-z]+/i)`) give it.
+fn parse_version(text: &str) -> Option<Version> {
+    static PATTERN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"\A[0-9]+(?:\.[0-9a-zA-Z]+)*(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z")
+            .expect("a valid pattern")
+    });
+    if !PATTERN.is_match(text) {
+        return None;
     }
-    Some(segments)
+    let mut version = Version::default();
+    let mut digits = String::new();
+    for c in text.chars().chain(std::iter::once('.')) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        if !digits.is_empty() {
+            if !version.prerelease {
+                version.segments.push(digits.parse().ok()?);
+            }
+            digits.clear();
+        }
+        // `-` is `.pre.`: a prerelease.
+        if c.is_ascii_alphabetic() || c == '-' {
+            version.prerelease = true;
+        }
+    }
+    Some(version)
 }
 
 fn compare(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
@@ -321,9 +450,15 @@ fn compare(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
         .unwrap_or(std::cmp::Ordering::Equal)
 }
 
-fn satisfies(version: &[u64], op: &str, wanted: &[u64]) -> bool {
+/// Whether a release `version` satisfies `op wanted`: a release that
+/// `wanted`'s numbers lead to is newer than its prerelease.
+fn satisfies(version: &[u64], op: &str, wanted: &Version) -> bool {
     use std::cmp::Ordering::{Equal, Greater, Less};
-    let ordering = compare(version, wanted);
+    let ordering = match compare(version, &wanted.segments) {
+        Equal if wanted.prerelease => Greater,
+        ordering => ordering,
+    };
+    let wanted = &wanted.segments;
     match op {
         "=" => ordering == Equal,
         "!=" => ordering != Equal,
@@ -365,6 +500,64 @@ mod tests {
         assert_eq!(known(&["~> 3.1.2"]), Some(3.1));
         assert_eq!(known(&[">= 2.7", "< 4"]), Some(2.7));
         assert_eq!(known(&["3.2.1"]), None);
+        // Prereleases, as `Gem::Version` orders them.
+        assert_eq!(known(&[">= 3.0.0.preview1"]), Some(3.0));
+        assert_eq!(known(&[">= 3.2.0-rc1"]), Some(3.2));
+        assert_eq!(known(&["~> 3.1.0.rc"]), Some(3.1));
+        assert_eq!(known(&["> 3.3.0.a"]), Some(3.3));
+        assert_eq!(known(&[">= 2.7, < 4"]), None);
+    }
+
+    #[test]
+    fn requirement_shapes_and_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        write("Gemfile", "");
+        let gemspec = |value: &str| {
+            write(
+                "a.gemspec",
+                &format!(
+                    "Gem::Specification.new do |s|\n  s.required_ruby_version = {value}\nend\n"
+                ),
+            );
+            target(None, "", &root, &root, false).version
+        };
+        assert_eq!(gemspec("Gem::Requirement.new([])"), 2.7);
+        assert_eq!(gemspec("[]"), 2.0);
+        assert_eq!(gemspec("Gem::Requirement.new('>= 3.1'.freeze, '< 4')"), 2.7);
+        assert_eq!(
+            gemspec("Gem::Requirement.new('>= 3.1'.freeze, '< 4'.freeze)"),
+            3.1
+        );
+        assert_eq!(gemspec("'>= 3.2.0-rc1'"), 3.2);
+        let found = target(None, "", &root, &root, false);
+        assert_eq!(
+            found.source,
+            format!(
+                "`required_ruby_version` parameter (in {})",
+                root.join("a.gemspec").display()
+            )
+        );
+        // A hidden gemspec is not one of `*.gemspec`.
+        write(".b.gemspec", "");
+        assert_eq!(gemspec("'>= 3.3'"), 3.3);
+        std::fs::remove_file(root.join("a.gemspec")).unwrap();
+        write(".ruby-version", "1.9.3\n");
+        let found = target(None, "", &root, &root, false);
+        assert_eq!(
+            (found.version, found.source.as_str()),
+            (1.9, "`.ruby-version`")
+        );
+        assert_eq!(
+            found.check().unwrap_err().to_string(),
+            "RuboCop found unsupported Ruby version 1.9 in `.ruby-version`. 1.9-compatible analysis was dropped after version 0.41.\nSupported versions: 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 3.0, 3.1, 3.2, 3.3, 3.4, 4.0, 4.1"
+        );
+        let found = target(Some(3.9), ".rubocop.yml", &root, &root, false);
+        assert_eq!(
+            found.check().unwrap_err().to_string(),
+            "RuboCop found unknown Ruby version 3.9 in `TargetRubyVersion` parameter (in .rubocop.yml).\nSupported versions: 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 3.0, 3.1, 3.2, 3.3, 3.4, 4.0, 4.1"
+        );
     }
 
     #[test]

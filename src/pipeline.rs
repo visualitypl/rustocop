@@ -15,7 +15,7 @@ use crate::{
     cops::{Registry, run_cops_with_corrections, select_active},
     discovery::collect_files,
     isolation::{CaughtPanic, QuietPanics, catch},
-    offense::{GlobalOffense, Offense},
+    offense::{GlobalOffense, Offense, Severity},
     source::{SourceFile, SuppliedInputMetadata},
 };
 
@@ -75,6 +75,10 @@ pub struct RunReport {
     /// The `.rubocop.yml` of the folders that have their own, which the run
     /// used besides its config.
     pub folder_configs: Vec<PathBuf>,
+    /// The lowest severity of an offense that fails the run, as the config
+    /// sets it (`AllCops: FailLevel`); `None` for RuboCop's default,
+    /// `refactor`.
+    pub fail_level: Option<Severity>,
 }
 
 /// Offenses for one file.
@@ -153,6 +157,8 @@ pub struct FileReport {
     pub errors: Vec<LintError>,
     /// Panics caught while linting the file.
     pub internal_errors: Vec<InternalError>,
+    /// Warnings about the config that the file's offenses bring out.
+    pub warnings: Vec<String>,
 }
 
 impl FileReport {
@@ -168,6 +174,7 @@ impl FileReport {
             },
             errors: Vec::new(),
             internal_errors: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 }
@@ -186,11 +193,18 @@ impl RunReport {
         !self.errors.is_empty() || !self.internal_errors.is_empty()
     }
 
-    /// The process exit code: errors win over offenses.
+    /// The process exit code: errors win over offenses, which count from the
+    /// fail level up.
     pub fn exit_code(&self) -> i32 {
+        let fail_level = self.fail_level.unwrap_or(Severity::Refactor);
+        let fails = self.results.iter().any(|result| {
+            (result.offenses.iter().map(|o| o.severity))
+                .chain(result.global_offenses.iter().map(|o| o.severity))
+                .any(|severity| severity >= fail_level)
+        });
         if self.has_errors() {
             EXIT_ERRORS
-        } else if self.offense_count() > 0 {
+        } else if fails {
             EXIT_OFFENSES
         } else {
             EXIT_CLEAN
@@ -306,6 +320,17 @@ pub fn run(
             CopSelection::new(registry, folder, &options.only, &options.except)
         })
         .collect();
+    // RuboCop's Prism parser fails on a Ruby file of a config that targets
+    // a Ruby before 3.3, which ends the run.
+    for ((path, _, _), slot) in targets.iter().zip(&config_of) {
+        if let Some(message) = &slot
+            .map_or(config, |slot| &folder_configs[slot])
+            .prism_error
+            && !crate::discovery::is_filename_only(path)
+        {
+            bail!("{message}");
+        }
+    }
     let mut config_warnings: Vec<String> = Vec::new();
     for warning in folder_configs.iter().flat_map(|folder| &folder.warnings) {
         if !config.warnings.contains(warning) && !config_warnings.contains(warning) {
@@ -416,6 +441,11 @@ pub fn run(
         .into_iter()
         .for_each(|mut file| {
             corrections_applied += file.corrections_applied;
+            for warning in file.warnings.drain(..) {
+                if !config_warnings.contains(&warning) {
+                    config_warnings.push(warning);
+                }
+            }
             if file.result.offenses.is_empty()
                 && file.result.global_offenses.is_empty()
                 && file.errors.is_empty()
@@ -452,6 +482,7 @@ pub fn run(
             .into_iter()
             .filter(|file| !file.as_os_str().is_empty())
             .collect(),
+        fail_level: Some(config.fail_level),
     })
 }
 
@@ -853,11 +884,43 @@ fn lint_file(
                 });
             }
         }
+        apply_severities(
+            config,
+            &mut report.result.global_offenses,
+            &mut report.warnings,
+        );
         sort_global_offenses(&mut report.result.global_offenses);
         return report;
     }
+    // `Config#file_to_exclude?` and `Config#allowed_camel_case_file?`, which
+    // Naming/FileName reads only of a name that is not in snake case.
+    let basename = display_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let (excluded, camel_case) = if basename
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.'))
+    {
+        (false, false)
+    } else {
+        let include = config.include.as_ref();
+        (
+            config.global_excludes.excludes_file(&file, &cwd),
+            (include.unwrap_or(&crate::discovery::DEFAULT_INCLUDE)).includes_file_by(
+                &file,
+                &cwd,
+                crate::config::patterns::uppercase,
+            ),
+        )
+    };
     let file = SourceFile::new(display_path.to_path_buf(), bytes)
         .with_ruby_version(config.ruby_version)
+        .with_config_paths(excluded, camel_case)
+        .with_all_cops(
+            config.active_support_extensions,
+            config.string_literals_frozen_by_default,
+        )
         .with_source_path(read_path)
         .with_shown_path(shown)
         .with_supplied_input_metadata(metadata);
@@ -1057,14 +1120,28 @@ fn lint_file(
             }));
         offenses.extend(post);
     }
+    // RuboCop's `add_offense` finds the severity, warning of an invalid one,
+    // before it checks the directives.
+    for cop in globals
+        .iter()
+        .map(|o| o.cop)
+        .chain(offenses.iter().map(|o| o.cop))
+    {
+        warn_of_severity(config, cop, &mut report.warnings);
+    }
     // RuboCop's NO_LOCATION findings consult directive line1, but that is a
     // suppression anchor only: neither output nor the model claims a location.
     globals.retain(|offense| directives.is_enabled(offense.cop, 1));
+    apply_severities(config, &mut globals, &mut report.warnings);
     sort_global_offenses(&mut globals);
     report.result.global_offenses = globals;
     offenses.retain(|offense| {
         directives.is_enabled_for_lines(offense.cop, offense.line, offense.end_line)
     });
+    // A config's `Severity` for a cop or its department.
+    for offense in &mut offenses {
+        offense.severity = config.severity(offense.cop).unwrap_or(offense.severity);
+    }
     // `AutoCorrect: false`: RuboCop's offense keeps no correction.
     for offense in &mut offenses {
         if offense.correction.is_some() && !config.autocorrects(offense.cop) {
@@ -1082,9 +1159,9 @@ fn lint_file(
     let applies = |name: &str| {
         running.iter().any(|cop| {
             cop.name() == name
-                && (cop.safe_fixes()
+                && (config.safe_autocorrect(*cop)
                     || matches!(mode, CorrectionMode::Apply(p) if p.unsafe_fixes)
-                        && cop.unsafe_fixes())
+                        && (cop.safe_fixes() || cop.unsafe_fixes()))
         })
     };
     let deferring: Vec<&str> = running
@@ -1121,6 +1198,27 @@ fn lint_file(
     )
     .pop()
     .unwrap()
+}
+
+/// A config's `Severity` for the cops of whole-file offenses.
+fn apply_severities(
+    config: &ResolvedConfig,
+    offenses: &mut [GlobalOffense],
+    warnings: &mut Vec<String>,
+) {
+    for offense in offenses {
+        offense.severity = config.severity(offense.cop).unwrap_or(offense.severity);
+        warn_of_severity(config, offense.cop, warnings);
+    }
+}
+
+/// RuboCop warns of an invalid `Severity` as the cop reports.
+fn warn_of_severity(config: &ResolvedConfig, cop: &str, warnings: &mut Vec<String>) {
+    if let Some(warning) = config.severity_warning(cop)
+        && !warnings.iter().any(|w| w == warning)
+    {
+        warnings.push(warning.to_owned());
+    }
 }
 
 fn sort_global_offenses(offenses: &mut [GlobalOffense]) {
@@ -1168,6 +1266,16 @@ fn correct_files(
     // withheld for the rest of the file, and the other cops' still apply.
     let mut withheld: Vec<&'static str> = Vec::new();
     let mut withheld_panics = Vec::new();
+    // The config warnings of every pass, as RuboCop warns in each.
+    let mut warnings: Vec<String> = Vec::new();
+    let mut warn = |reports: &[FileReport]| {
+        for warning in reports.iter().flat_map(|report| &report.warnings) {
+            if !warnings.contains(warning) {
+                warnings.push(warning.clone());
+            }
+        }
+    };
+    warn(&reports);
     let invalid = |reports: &[FileReport]| {
         reports
             .iter()
@@ -1186,7 +1294,8 @@ fn correct_files(
                 !withheld.contains(&offense.cop)
                     && active.enabled.iter().chain(&active.disabled).any(|cop| {
                         cop.name() == offense.cop
-                            && (cop.safe_fixes() || passes.unsafe_fixes && cop.unsafe_fixes())
+                            && (config.safe_autocorrect(*cop)
+                                || passes.unsafe_fixes && (cop.safe_fixes() || cop.unsafe_fixes()))
                     })
             })
             .cloned()
@@ -1256,6 +1365,7 @@ fn correct_files(
         }
         total += applied.count;
         done += 1;
+        warn(&next);
         accepted = Some((bytes, next));
     }
     let withheld = (!withheld.is_empty()).then(|| LintError {
@@ -1291,6 +1401,7 @@ fn correct_files(
         .errors
         .extend(withheld.into_iter().chain(stopped));
     corrected[0].internal_errors.append(&mut withheld_panics);
+    corrected[0].warnings = warnings;
     corrected
 }
 
@@ -1425,13 +1536,24 @@ pub(crate) fn lint_str_at(
         ruby_version,
         ..ResolvedConfig::default()
     };
+    lint_str_in(&config, active, source)
+}
+
+/// Lint an inline source with these cops and `config`, collecting
+/// corrections.
+#[cfg(test)]
+pub(crate) fn lint_str_in(
+    config: &ResolvedConfig,
+    active: &[&dyn crate::cops::Cop],
+    source: &str,
+) -> Vec<Offense> {
     let report = lint_one_in_mode(
         Path::new("test.rb"),
         Path::new("test.rb"),
         Path::new("test.rb"),
         SourceInput::Memory(source.as_bytes()),
-        &CopSelection::explicit(active, &config),
-        &config,
+        &CopSelection::explicit(active, config),
+        config,
         CorrectionMode::Collect,
     );
     assert!(report.internal_errors.is_empty(), "{source:?}");

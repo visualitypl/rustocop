@@ -75,13 +75,17 @@ as in RuboCop. A cop's own excludes always apply.
 | Code | Meaning |
 | ---: | --- |
 | 0 | No offenses |
-| 1 | Offenses remain |
+| 1 | Offenses remain, of the fail level or above |
 | 2 | Errors: configuration, unreadable or unparseable files, internal cop errors |
 
 Other files continue after a file error, and other cops continue after a cop
 crash. Severities are RuboCop's defaults: Lint and Security offenses, and
 those of the few other cops RuboCop marks so, are warnings (`W`); Metrics
-offenses are refactors (`R`); the rest are conventions (`C`).
+offenses are refactors (`R`); the rest are conventions (`C`). A
+`.rubocop.yml` may set a cop's or a department's `Severity` (`info`,
+`refactor`, `convention`, `warning`, `error` or `fatal`) and the fail level,
+`AllCops: FailLevel`: an offense below it, such as an `info` one by default,
+does not make the exit code 1.
 
 ## Output formats
 

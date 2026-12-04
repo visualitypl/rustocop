@@ -55,21 +55,23 @@ cc58702c1329 Layout/SpaceAroundKeyword error -- invalid Ruby: top-level yield (P
 
 ## Lint/DuplicateMethods
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:189 RuboCop::Cop::Lint::DuplicateMethods behaves like in scope only registers an offense for the second instance of a duplicate instance method in separate files
-36bffeb3d9dd Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+0435efc415ab Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:189 RuboCop::Cop::Lint::DuplicateMethods behaves like in scope only registers an offense for the second instance of a duplicate instance method in separate files
-7b98030e36bc Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+2ea0f2150ae4 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:189 RuboCop::Cop::Lint::DuplicateMethods behaves like in scope only registers an offense for the second instance of a duplicate instance method in separate files
-8deedd43e52b Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+7fee5ba09060 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:189 RuboCop::Cop::Lint::DuplicateMethods behaves like in scope only registers an offense for the second instance of a duplicate instance method in separate files
-960231fbb051 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+ac1dbc9c2183 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:189 RuboCop::Cop::Lint::DuplicateMethods behaves like in scope only registers an offense for the second instance of a duplicate instance method in separate files
-d13222c0110a Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+cae4b5ea52f1 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:189 RuboCop::Cop::Lint::DuplicateMethods behaves like in scope only registers an offense for the second instance of a duplicate instance method in separate files
-d7b0f6e47e8a Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+ec2165f43c59 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:939 RuboCop::Cop::Lint::DuplicateMethods registers an offense when the self-alias trick from a previous file is used without a redefinition in its own file
-e12c66d8b9f5 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+cb1b0c6abbf2 Lint/DuplicateMethods miss 2:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+# spec/rubocop/cop/lint/duplicate_methods_spec.rb:1044 RuboCop::Cop::Lint::DuplicateMethods with Active Support redefinition markers and `ActiveSupportExtensionsEnabled: true` registers an offense when the marker names a different method
+95e031da793a Lint/DuplicateMethods miss 3:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 # spec/rubocop/cop/lint/duplicate_methods_spec.rb:1084 RuboCop::Cop::Lint::DuplicateMethods registers an offense despite `silence_redefinition_of_method` when `ActiveSupportExtensionsEnabled` is disabled
-5497b478a2c1 Lint/DuplicateMethods miss 3:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
+61ad98fac162 Lint/DuplicateMethods miss 3:3 -- intentional file-local detection: stateless cops lint files in parallel without RuboCop's file-order-dependent cross-file state
 
 ## Lint/ParenthesesAsGroupedExpression
 # spec/rubocop/cop/lint/parentheses_as_grouped_expression_spec.rb:145 RuboCop::Cop::Lint::ParenthesesAsGroupedExpression accepts method with `yield` as arg to method without parens

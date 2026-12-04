@@ -26,7 +26,7 @@ impl Cop for HashSlice {
 mod tests {
     //! Ported from RuboCop `spec/rubocop/cop/style/hash_slice_spec.rb` and
     //! HashSubset (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
-    //! Fixed ActiveSupport=false; upstream unsafe edits are never applied.
+    //! Upstream unsafe edits are never applied.
     use crate::{offense::Offense, pipeline::lint_str};
     fn offenses(s: &str) -> Vec<Offense> {
         let parsed = crate::parser::parse(s.as_bytes());

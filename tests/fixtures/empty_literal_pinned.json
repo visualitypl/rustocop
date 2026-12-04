@@ -9,7 +9,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 32,
@@ -24,7 +25,8 @@
       "Use array literal `[]` instead of `Array.new`."
     ],
     "correction": "puts { [] }\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 43,
@@ -36,7 +38,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 47,
@@ -48,7 +51,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 51,
@@ -60,7 +64,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 55,
@@ -72,7 +77,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 59,
@@ -84,7 +90,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 7,
@@ -99,7 +106,8 @@
       "Use array literal `[]` instead of `Array.new()`."
     ],
     "correction": "test = []\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 7,
@@ -114,7 +122,8 @@
       "Use array literal `[]` instead of `Array.new`."
     ],
     "correction": "test = []\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 7,
@@ -129,7 +138,8 @@
       "Use array literal `[]` instead of `::Array.new()`."
     ],
     "correction": "test = []\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 7,
@@ -144,7 +154,8 @@
       "Use array literal `[]` instead of `Array.new([])`."
     ],
     "correction": "test = []\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 7,
@@ -159,7 +170,8 @@
       "Use array literal `[]` instead of `Array[]`."
     ],
     "correction": "test = []\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 7,
@@ -174,7 +186,8 @@
       "Use array literal `[]` instead of `Array([])`."
     ],
     "correction": "test = []\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 86,
@@ -186,7 +199,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 90,
@@ -198,7 +212,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 94,
@@ -210,7 +225,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 98,
@@ -222,7 +238,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 102,
@@ -234,7 +251,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 106,
@@ -246,7 +264,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 110,
@@ -258,7 +277,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 138,
@@ -273,7 +293,8 @@
       "Use hash literal `{}` instead of `Hash.new`."
     ],
     "correction": "puts { {} }\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 149,
@@ -298,7 +319,8 @@
       "Use hash literal `{}` instead of `Hash.new`."
     ],
     "correction": "test = {}\n{}.merge(\"a\" => 3)\nyadayada.map { a }.reduce({}, :merge)\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 166,
@@ -313,7 +335,8 @@
       "Use hash literal `{}` instead of `Hash.new`."
     ],
     "correction": "yadayada.map { a }.reduce({})\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 177,
@@ -328,7 +351,8 @@
       "Use hash literal `{}` instead of `Hash.new`."
     ],
     "correction": "yadayada.map { a }.reduce({}, :merge)\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 189,
@@ -343,7 +367,8 @@
       "Use hash literal `{}` instead of `Hash.new`."
     ],
     "correction": "def foo\n  super({})\nend\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 205,
@@ -358,7 +383,8 @@
       "Use hash literal `{}` instead of `Hash[]`."
     ],
     "correction": "assert_equal({}, foo)\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 217,
@@ -373,7 +399,8 @@
       "Use hash literal `{}` instead of `Hash([])`."
     ],
     "correction": "puts({})\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 229,
@@ -388,7 +415,8 @@
       "Use hash literal `{}` instead of `Hash.new`."
     ],
     "correction": "def foo\n  super({}, something)\nend\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 66,
@@ -403,7 +431,8 @@
       "Use hash literal `{}` instead of `Hash.new()`."
     ],
     "correction": "test = {}\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 66,
@@ -418,7 +447,8 @@
       "Use hash literal `{}` instead of `Hash.new`."
     ],
     "correction": "test = {}\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 66,
@@ -433,7 +463,8 @@
       "Use hash literal `{}` instead of `::Hash.new()`."
     ],
     "correction": "test = {}\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 66,
@@ -448,7 +479,8 @@
       "Use hash literal `{}` instead of `Hash[]`."
     ],
     "correction": "test = {}\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 66,
@@ -463,7 +495,8 @@
       "Use hash literal `{}` instead of `Hash([])`."
     ],
     "correction": "test = {}\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 115,
@@ -475,7 +508,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 119,
@@ -487,7 +521,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 123,
@@ -499,7 +534,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 129,
@@ -511,7 +547,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 133,
@@ -523,7 +560,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 248,
@@ -538,7 +576,8 @@
       "Use string literal `''` instead of `String.new`."
     ],
     "correction": "test = ''\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 259,
@@ -553,7 +592,8 @@
       "Use string literal `''` instead of `String.new`."
     ],
     "correction": "test = ''\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 270,
@@ -568,7 +608,8 @@
       "Use string literal `''` instead of `String.new`."
     ],
     "correction": "test = ''\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 281,
@@ -580,7 +621,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 285,
@@ -592,7 +634,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 294,
@@ -607,7 +650,8 @@
       "Use string literal `\"\"` instead of `String.new`."
     ],
     "correction": "test = \"\"\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 305,
@@ -622,7 +666,8 @@
       "Use string literal `\"\"` instead of `String.new`."
     ],
     "correction": "test = \"\"\n",
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 318,
@@ -634,7 +679,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": false
+    "frozen_comment": false,
+    "frozen_by_default": null
   },
   {
     "spec_line": 330,
@@ -646,7 +692,8 @@
 
     ],
     "correction": null,
-    "frozen_comment": true
+    "frozen_comment": true,
+    "frozen_by_default": null
   },
   {
     "spec_line": 338,
@@ -661,6 +708,94 @@
       "Use string literal `''` instead of `String.new`."
     ],
     "correction": "# frozen_string_literal: false\ntest = ''\n",
-    "frozen_comment": true
+    "frozen_comment": true,
+    "frozen_by_default": null
+  },
+  {
+    "spec_line": 359,
+    "source": "test = String.new\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "frozen_comment": false,
+    "frozen_by_default": true
+  },
+  {
+    "spec_line": 367,
+    "source": "# frozen_string_literal: true\n  test = String.new\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "frozen_comment": false,
+    "frozen_by_default": true
+  },
+  {
+    "spec_line": 376,
+    "source": "# frozen_string_literal: false\ntest = String.new\n",
+    "positions": [
+      [
+        2,
+        8
+      ]
+    ],
+    "messages": [
+      "Use string literal `''` instead of `String.new`."
+    ],
+    "correction": "# frozen_string_literal: false\ntest = ''\n",
+    "frozen_comment": false,
+    "frozen_by_default": true
+  },
+  {
+    "spec_line": 397,
+    "source": "test = String.new\n",
+    "positions": [
+      [
+        1,
+        8
+      ]
+    ],
+    "messages": [
+      "Use string literal `''` instead of `String.new`."
+    ],
+    "correction": "test = ''\n",
+    "frozen_comment": false,
+    "frozen_by_default": false
+  },
+  {
+    "spec_line": 410,
+    "source": "# frozen_string_literal: true\n  test = String.new\n",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "frozen_comment": false,
+    "frozen_by_default": false
+  },
+  {
+    "spec_line": 419,
+    "source": "# frozen_string_literal: false\ntest = String.new\n",
+    "positions": [
+      [
+        2,
+        8
+      ]
+    ],
+    "messages": [
+      "Use string literal `''` instead of `String.new`."
+    ],
+    "correction": "# frozen_string_literal: false\ntest = ''\n",
+    "frozen_comment": false,
+    "frozen_by_default": false
   }
 ]

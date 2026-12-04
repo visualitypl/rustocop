@@ -259,6 +259,8 @@ struct Entry {
     kind: Kind,
     children: Vec<usize>,
     new_scope: bool,
+    /// An `included` `block` under Active Support, which a scope skips.
+    included: bool,
 }
 struct Analysis<'a, 'pr> {
     raw: &'a [Raw<'pr>],
@@ -270,7 +272,13 @@ struct Analysis<'a, 'pr> {
     visits: usize,
 }
 impl Facts {
-    pub(crate) fn build(root: &Node<'_>, cop: &UselessAccessModifier) -> Self {
+    /// `active_support`: `ActiveSupportExtensionsEnabled`, under which an
+    /// `included` block is a scope of its own (`included_block?`).
+    pub(crate) fn build(
+        root: &Node<'_>,
+        cop: &UselessAccessModifier,
+        active_support: bool,
+    ) -> Self {
         let mut tree = Tree::default();
         walk::walk(&mut tree, root);
         let mut analysis = Analysis {
@@ -354,6 +362,7 @@ impl Facts {
                     kind: Kind::Send,
                     children,
                     new_scope: false,
+                    included: false,
                 });
                 children = vec![getter];
                 children.extend(rhs);
@@ -364,8 +373,15 @@ impl Facts {
                 kind,
                 children,
                 new_scope: kind == Kind::Scope || constructor(node),
+                included: false,
             });
-            let final_id = if block.is_some() {
+            // `included_block?`: any block of a method named `included`.
+            let included = active_support
+                && block.is_some()
+                && call
+                    .as_ref()
+                    .is_some_and(|c| c.name().as_slice() == b"included");
+            let final_id = if let Some(block) = &block {
                 let mut children = vec![send_id];
                 children.extend(block_children);
                 let block_id = analysis.entries.len();
@@ -376,13 +392,21 @@ impl Facts {
                     new_scope: constructor(node)
                         || eval_block(node)
                         || context_block(node, &cop.context_creating_methods),
+                    // A scope skips it only as a `block`, not a numblock or
+                    // an itblock.
+                    included: included
+                        && ast::plain_block_parameters(
+                            block.as_block_node().and_then(|b| b.parameters()),
+                        ),
                 });
                 block_id
             } else {
                 send_id
             };
             projected[id] = vec![final_id];
-            if kind == Kind::Scope || block.is_some() && analysis.entries[final_id].new_scope {
+            if kind == Kind::Scope
+                || block.is_some() && (analysis.entries[final_id].new_scope || included)
+            {
                 // The callback checks only body, not the class name, superclass,
                 // send receiver/arguments or block parameters.
                 let body = if let Some(n) = node.as_class_node() {
@@ -480,6 +504,8 @@ impl Analysis<'_, '_> {
             let raw = &self.raw[entry.raw];
             if entry.kind == Kind::Send && (raw.bare || private_class(&raw.node)) {
                 (visibility, unused) = self.send(child, visibility, unused);
+            } else if entry.included {
+                continue;
             } else if entry.kind == Kind::Def
                 || method_creator(&raw.node, entry.kind, self.method_creating_methods)
             {
@@ -619,7 +645,9 @@ impl crate::source::SourceFile {
         root: &ruby_prism::Node<'_>,
         cop: &UselessAccessModifier,
     ) -> &Facts {
-        USELESS_ACCESS_MODIFIERS.get(self, || Facts::build(root, cop))
+        USELESS_ACCESS_MODIFIERS.get(self, || {
+            Facts::build(root, cop, self.active_support_extensions())
+        })
     }
 }
 
@@ -848,6 +876,25 @@ mod tests {
         let source = "class C\n included do\n private\n def f;end\n end\n private\n def g;end\nend";
         let found = offenses(source);
         assert_eq!(found.iter().map(|o| o.line).collect::<Vec<_>>(), [6]);
+    }
+
+    #[test]
+    fn included_blocks_with_active_support_extensions() {
+        use crate::cops::testing::{active_support, offenses_in};
+        let config = active_support();
+        let lines = |source: &str| {
+            offenses_in(&config, &UselessAccessModifier::default(), source)
+                .iter()
+                .map(|o| o.line)
+                .collect::<Vec<_>>()
+        };
+        let source = "class C\n included do\n private\n def f;end\n end\n private\n def g;end\nend";
+        assert_eq!(lines(source), [] as [u32; 0]);
+        let source = "class C\n included do\n private\n private\n def f;end\n end\n private\n private\n def g;end\nend";
+        assert_eq!(lines(source), [4, 8]);
+        // A numbered block is still part of the scope, and its own one too.
+        let source = "class C\n included { _1\n private\n def f;end\n }\n private\n def g;end\nend";
+        assert_eq!(lines(source), [6]);
     }
 
     #[test]

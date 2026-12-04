@@ -523,6 +523,60 @@
   },
   {
     "cop": "Style/RedundantFreeze",
+    "spec_line": 8,
+    "description": "RuboCop::Cop::Style::RedundantFreeze when `AllCops/StringLiteralsFrozenByDefault: true` when the frozen string literal comment is missing behaves like immutable objects registers an offense for frozen \"\"",
+    "source": "CONST = \"\".freeze\n",
+    "positions": [
+      [
+        1,
+        9
+      ]
+    ],
+    "messages": [
+      "Do not freeze immutable objects, as freezing them has no effect."
+    ],
+    "correction": "CONST = \"\"\n",
+    "toml": {
+      "string_literals_frozen_by_default": true
+    }
+  },
+  {
+    "cop": "Style/RedundantFreeze",
+    "spec_line": 8,
+    "description": "RuboCop::Cop::Style::RedundantFreeze when `AllCops/StringLiteralsFrozenByDefault: true` when the frozen string literal comment is true behaves like immutable objects registers an offense for frozen \"\"",
+    "source": "# frozen_string_literal: true\nCONST = \"\".freeze\n",
+    "positions": [
+      [
+        2,
+        9
+      ]
+    ],
+    "messages": [
+      "Do not freeze immutable objects, as freezing them has no effect."
+    ],
+    "correction": "# frozen_string_literal: true\nCONST = \"\"\n",
+    "toml": {
+      "string_literals_frozen_by_default": true
+    }
+  },
+  {
+    "cop": "Style/RedundantFreeze",
+    "spec_line": 37,
+    "description": "RuboCop::Cop::Style::RedundantFreeze when `AllCops/StringLiteralsFrozenByDefault: true` when the frozen string literal comment is false behaves like mutable objects allows \"\" with freeze",
+    "source": "# frozen_string_literal: false\nCONST = \"\".freeze",
+    "positions": [
+
+    ],
+    "messages": [
+
+    ],
+    "correction": null,
+    "toml": {
+      "string_literals_frozen_by_default": true
+    }
+  },
+  {
+    "cop": "Style/RedundantFreeze",
     "spec_line": 37,
     "description": "RuboCop::Cop::Style::RedundantFreeze when `AllCops/StringLiteralsFrozenByDefault: false` when the frozen string literal comment is missing behaves like mutable objects allows \"\" with freeze",
     "source": "CONST = \"\".freeze",
@@ -534,6 +588,7 @@
     ],
     "correction": null,
     "toml": {
+      "string_literals_frozen_by_default": false
     }
   },
   {
@@ -552,6 +607,7 @@
     ],
     "correction": "# frozen_string_literal: true\nCONST = \"\"\n",
     "toml": {
+      "string_literals_frozen_by_default": false
     }
   },
   {
@@ -567,6 +623,7 @@
     ],
     "correction": null,
     "toml": {
+      "string_literals_frozen_by_default": false
     }
   },
   {

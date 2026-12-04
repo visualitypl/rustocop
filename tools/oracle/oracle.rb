@@ -410,10 +410,15 @@ module Oracle
       Digest::SHA256.hexdigest(key.join("\0"))[0, 12]
     end
 
+    # Top-level keys (`ruby_version`, `active_support_extensions`, ...) are
+    # lowercase; the other keys name cops and departments.
+    TOP_LEVEL = /\A[a-z_]+\z/
+
     def toml_text(toml)
-      version = toml["ruby_version"]
-      head = version ? "ruby_version = #{version.inspect}\n" : ""
-      head + toml.reject { |section, _| section == "ruby_version" }.sort.map do |section, values|
+      head = toml.select { |key, _| key.match?(TOP_LEVEL) }.sort.map do |key, value|
+        "#{key} = #{value.to_json}\n"
+      end.join
+      head + toml.reject { |section, _| section.match?(TOP_LEVEL) }.sort.map do |section, values|
         # JSON for a number, a boolean, a string or a list of strings is TOML.
         lines = values.sort.map do |key, value|
           # A table of strings as an inline TOML table.

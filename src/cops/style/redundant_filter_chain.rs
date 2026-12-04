@@ -31,6 +31,9 @@ impl Cop for RedundantFilterChain {
             b"any?" => "any?",
             b"empty?" | b"none?" => "none?",
             b"one?" => "one?",
+            // `RAILS_METHODS`.
+            b"many?" if file.active_support_extensions() => "many?",
+            b"present?" if file.active_support_extensions() => "any?",
             _ => return,
         };
         if predicate
@@ -151,6 +154,27 @@ mod tests {
             "arr.map { it }.none?",
         ] {
             assert!(offenses(s).is_empty(), "{s}");
+        }
+    }
+    #[test]
+    fn many_and_present_with_active_support_extensions() {
+        use crate::cops::testing::{active_support, assert_correction_in, offenses_in};
+        let config = active_support();
+        let cop = super::RedundantFilterChain;
+        for (predicate, prefer) in [("many?", "many?"), ("present?", "any?")] {
+            let source = format!("arr.select {{ |x| x > 1 }}.{predicate}\n");
+            let found = offenses_in(&config, &cop, &source);
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!(
+                found[0].message,
+                format!("Use `{prefer}` instead of `select.{predicate}`.")
+            );
+            assert_correction_in(
+                &config,
+                &cop,
+                &source,
+                &format!("arr.{prefer} {{ |x| x > 1 }}\n"),
+            );
         }
     }
     #[test]

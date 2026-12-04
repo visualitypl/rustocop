@@ -43,10 +43,14 @@ impl Cop for EmptyLiteral {
             };
             parts
         };
+        // `frozen_strings?`: frozen by the file's comment, else by
+        // `StringLiteralsFrozenByDefault`, else by the comment that
+        // Style/FrozenStringLiteralComment would add.
         if matches!(kind, Kind::String)
-            && file
-                .frozen_string_setting()
-                .unwrap_or(!self.frozen_comment_disabled)
+            && file.frozen_string_setting().unwrap_or(
+                file.string_literals_frozen_by_default()
+                    .unwrap_or(!self.frozen_comment_disabled),
+            )
         {
             return;
         }

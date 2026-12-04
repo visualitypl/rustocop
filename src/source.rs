@@ -89,6 +89,13 @@ pub struct SourceFile {
     /// The raw file bytes.
     pub bytes: Vec<u8>,
     ruby_version: crate::cops::policy::RubyVersion,
+    /// The config's `ActiveSupportExtensionsEnabled`.
+    active_support_extensions: bool,
+    /// The config's `StringLiteralsFrozenByDefault`, when set.
+    string_literals_frozen_by_default: Option<bool>,
+    /// See [`SourceFile::with_config_paths`].
+    config_excluded: bool,
+    camel_case_allowed: bool,
     /// Actual disk input, distinct from its display/config path. Absent for stdin
     /// and in-memory fixtures; consulted lazily only by load-path-sensitive fixes.
     read_path: Option<PathBuf>,
@@ -154,6 +161,10 @@ impl SourceFile {
             path,
             bytes,
             ruby_version: crate::cops::policy::DEFAULT_RUBY_VERSION,
+            active_support_extensions: false,
+            string_literals_frozen_by_default: None,
+            config_excluded: false,
+            camel_case_allowed: false,
             read_path: None,
             supplied_input_metadata: None,
             shown_path: None,
@@ -205,6 +216,57 @@ impl SourceFile {
 
     pub fn ruby_version(&self) -> crate::cops::policy::RubyVersion {
         self.ruby_version
+    }
+
+    /// The config's `AllCops` settings that cops read: whether Active
+    /// Support's extensions are known, and whether string literals are frozen
+    /// by default.
+    pub(crate) fn with_all_cops(
+        mut self,
+        active_support_extensions: bool,
+        string_literals_frozen_by_default: Option<bool>,
+    ) -> Self {
+        self.active_support_extensions = active_support_extensions;
+        self.string_literals_frozen_by_default = string_literals_frozen_by_default;
+        self
+    }
+
+    /// What the config says of the file's path: whether `AllCops: Exclude`
+    /// names it (`Config#file_to_exclude?`), and whether an `AllCops:
+    /// Include` pattern with an uppercase letter does
+    /// (`Config#allowed_camel_case_file?`).
+    pub(crate) fn with_config_paths(mut self, excluded: bool, camel_case: bool) -> Self {
+        self.config_excluded = excluded;
+        self.camel_case_allowed = camel_case;
+        self
+    }
+
+    /// `Config#file_to_exclude?` of the file.
+    pub fn config_excluded(&self) -> bool {
+        self.config_excluded
+    }
+
+    /// `Config#allowed_camel_case_file?` of the file, but for its `.gemspec`
+    /// rule.
+    pub fn camel_case_allowed(&self) -> bool {
+        self.camel_case_allowed
+    }
+
+    /// RuboCop's `active_support_extensions_enabled?`.
+    pub fn active_support_extensions(&self) -> bool {
+        self.active_support_extensions
+    }
+
+    /// RuboCop's `frozen_string_literals_enabled?`: the file's
+    /// `frozen_string_literal` comment, else `StringLiteralsFrozenByDefault`.
+    pub fn frozen_string_literals(&self) -> bool {
+        self.frozen_string_setting()
+            .unwrap_or(self.string_literals_frozen_by_default == Some(true))
+    }
+
+    /// The config's `StringLiteralsFrozenByDefault`, when set.
+    pub fn string_literals_frozen_by_default(&self) -> Option<bool> {
+        self.string_literals_frozen_by_default
     }
 
     pub(crate) fn with_source_path(mut self, path: &std::path::Path) -> Self {

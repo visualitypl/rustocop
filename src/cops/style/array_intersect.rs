@@ -30,7 +30,7 @@ impl Cop for ArrayIntersect {
         let captures = if call.block().is_some_and(|b| b.as_block_node().is_some()) {
             block_intersection(&call)
         } else {
-            predicate_intersection(&call)
+            predicate_intersection(&call, file.active_support_extensions())
         };
         let Some((receiver, argument, dot, negated)) = captures else {
             return;
@@ -76,13 +76,23 @@ fn call_dot(call: &CallNode<'_>) -> Option<&'static str> {
 fn no_arguments(call: &CallNode<'_>) -> bool {
     call.arguments().is_none_or(|a| a.arguments().is_empty()) && call.block().is_none()
 }
-fn predicate_intersection<'pr>(call: &CallNode<'pr>) -> Option<Match<'pr>> {
+/// `bad_intersection_check?` with `bad_intersection_predicates`, which
+/// Active Support's `present?` and `blank?` join, or
+/// `intersection_size_check?`.
+fn predicate_intersection<'pr>(call: &CallNode<'pr>, active_support: bool) -> Option<Match<'pr>> {
     let name = call.name().as_slice();
-    let (dot, intersection, negated) = if matches!(name, b"any?" | b"none?" | b"empty?") {
+    let predicate = matches!(name, b"any?" | b"none?" | b"empty?")
+        || active_support && matches!(name, b"present?" | b"blank?");
+    let (dot, intersection, negated) = if predicate {
         if !no_arguments(call) {
             return None;
         }
-        (call_dot(call)?, call.receiver()?, name != b"any?")
+        // `NEGATED_METHODS`.
+        (
+            call_dot(call)?,
+            call.receiver()?,
+            !matches!(name, b"any?" | b"present?"),
+        )
     } else {
         if call.block().is_some() {
             return None;
@@ -213,7 +223,7 @@ fn block_intersection<'pr>(call: &CallNode<'pr>) -> Option<Match<'pr>> {
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop array_intersect_spec.rb (MIT License,
-    //! Copyright (c) 2012-26 Bozhidar Batsov). ActiveSupport stays disabled.
+    //! Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
@@ -236,6 +246,39 @@ mod tests {
             fixes[0].correction.as_ref().unwrap().replacement,
             replacement
         );
+    }
+    #[test]
+    fn present_and_blank_with_active_support_extensions() {
+        use crate::cops::testing::{active_support, assert_correction_in, offenses_in};
+        let config = active_support();
+        for (source, replacement) in [
+            (
+                "([1, 2, 3] & [4, 5, 6]).present?",
+                "[1, 2, 3].intersect?([4, 5, 6])",
+            ),
+            (
+                "(conditions.pluck(\"type\") & %w[customer_country ip_country]).blank?",
+                "!conditions.pluck(\"type\").intersect?(%w[customer_country ip_country])",
+            ),
+            ("a.intersection(b).present?", "a.intersect?(b)"),
+            ("a.intersection(b).blank?", "!a.intersect?(b)"),
+            ("a&.intersection(b)&.present?", "a&.intersect?(b)"),
+        ] {
+            let found = offenses_in(&config, &ArrayIntersect, &format!("{source}\n"));
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!(
+                found[0].message,
+                format!("Use `{replacement}` instead of `{source}`.")
+            );
+            assert_correction_in(
+                &config,
+                &ArrayIntersect,
+                &format!("{source}\n"),
+                &format!("{replacement}\n"),
+            );
+        }
+        let found = offenses_in(&config, &ArrayIntersect, "a&.intersection(b)&.blank?\n");
+        assert!(found.is_empty());
     }
     #[test]
     fn pinned_predicates_and_exact_messages() {

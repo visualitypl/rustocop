@@ -12,8 +12,8 @@
 //! Deviations from RuboCop:
 //! - Single file only: RuboCop's cross-file detection (shared cop state or a
 //!   project index) has no equivalent in rustocop's stateless, parallel cops.
-//! - `AllCops/ActiveSupportExtensionsEnabled` is RuboCop's default (off), so
-//!   `delegate` and Active Support redefinition markers are not recognized.
+//! - Active Support's redefinition markers mark only a redefinition across
+//!   files as intentional, so they change nothing here.
 //! - `def Const.x` where `Const` names no enclosing class or module is not
 //!   tracked (RuboCop keys it on the node's s-expression, an accident).
 
@@ -25,6 +25,7 @@ use crate::{
     cops::{
         Cop, NodeContext,
         ast::{is_const, is_global_const, short_const_name},
+        settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
     offense::Offense,
@@ -32,11 +33,38 @@ use crate::{
 };
 
 /// The `Lint/DuplicateMethods` cop.
-pub struct DuplicateMethods;
+pub struct DuplicateMethods {
+    /// `DelegatingMethods`: under `ActiveSupportExtensionsEnabled`, the
+    /// `delegate`-shaped calls that define methods.
+    delegating_methods: Vec<String>,
+}
+
+impl Default for DuplicateMethods {
+    fn default() -> Self {
+        DuplicateMethods {
+            delegating_methods: vec!["delegate".to_owned()],
+        }
+    }
+}
 
 impl Cop for DuplicateMethods {
     fn name(&self) -> &'static str {
         "Lint/DuplicateMethods"
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        &[Setting {
+            name: "delegating_methods",
+            kind: Kind::Strings,
+        }]
+    }
+
+    fn configure(&self, values: &Values) -> Option<Box<dyn Cop>> {
+        Some(Box::new(DuplicateMethods {
+            delegating_methods: values
+                .strings("delegating_methods")
+                .map_or_else(|| self.delegating_methods.clone(), <[String]>::to_vec),
+        }))
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -356,6 +384,45 @@ fn symbol_value(node: &Node<'_>, file: &SourceFile) -> Option<String> {
 }
 
 /// A `sym` or `str` argument's value, excluding dynamic parser containers.
+/// `delegate_args`: `(send nil? _ ({sym str} $_)+ (hash <(pair (sym :to)
+/// {sym str}) ...>))`, the names it delegates.
+fn delegate_args(arguments: &[Node<'_>], file: &SourceFile) -> Option<Vec<String>> {
+    let (hash, names) = arguments.split_last()?;
+    if names.is_empty() {
+        return None;
+    }
+    let to = delegate_pairs(hash).into_iter().any(|(key, value)| {
+        key.as_symbol_node().is_some_and(|s| s.unescaped() == b"to")
+            && matches!(value, Node::SymbolNode { .. } | Node::StringNode { .. })
+    });
+    if !to {
+        return None;
+    }
+    names
+        .iter()
+        .map(|name| match name {
+            Node::SymbolNode { .. } | Node::StringNode { .. } => sym_or_str_value(name, file),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The key-value pairs of a hash argument, braced or not.
+fn delegate_pairs<'pr>(hash: &Node<'pr>) -> Vec<(Node<'pr>, Node<'pr>)> {
+    let elements = match hash {
+        Node::HashNode { .. } => hash.as_hash_node().unwrap().elements(),
+        Node::KeywordHashNode { .. } => hash.as_keyword_hash_node().unwrap().elements(),
+        _ => return Vec::new(),
+    };
+    elements
+        .iter()
+        .filter_map(|element| {
+            let pair = element.as_assoc_node()?;
+            Some((pair.key(), pair.value()))
+        })
+        .collect()
+}
+
 fn sym_or_str_value(node: &Node<'_>, file: &SourceFile) -> Option<String> {
     use super::literal_assignment_in_condition::{ScopeLiteral, scope_literal};
     match scope_literal(node, file)? {
@@ -878,7 +945,13 @@ impl<'pr> Walker<'_, 'pr> {
             b"def_delegators",
             b"def_instance_delegators",
         ];
-        if call.receiver().is_some() || !DEFINERS.contains(&call.name().as_slice()) {
+        // `delegating_method?`: Active Support's `delegate` and the methods
+        // that `DelegatingMethods` names.
+        let delegating = self.file.active_support_extensions()
+            && (self.cop.delegating_methods)
+                .iter()
+                .any(|m| m.as_bytes() == call.name().as_slice());
+        if call.receiver().is_some() || !DEFINERS.contains(&call.name().as_slice()) && !delegating {
             return;
         }
         // A block-pass participates in exact-arity alias/delegator patterns,
@@ -939,6 +1012,38 @@ impl<'pr> Walker<'_, 'pr> {
                     if writable {
                         self.found_instance_method(node, &format!("{attribute}="));
                     }
+                }
+            }
+            _ if delegating && let Some(names) = delegate_args(&arguments, self.file) => {
+                if self.inside_if() {
+                    return;
+                }
+                // `delegate_prefix`: `prefix: true` takes the target's name.
+                let pairs = delegate_pairs(arguments.last().unwrap());
+                let value = |key: &str| {
+                    pairs
+                        .iter()
+                        .find(|(k, _)| {
+                            k.as_symbol_node()
+                                .is_some_and(|s| s.unescaped() == key.as_bytes())
+                        })
+                        .map(|(_, v)| v)
+                };
+                let prefix = match value("prefix") {
+                    Some(Node::TrueNode { .. }) => {
+                        value("to").and_then(|to| sym_or_str_value(to, self.file))
+                    }
+                    Some(prefix @ (Node::SymbolNode { .. } | Node::StringNode { .. })) => {
+                        sym_or_str_value(prefix, self.file)
+                    }
+                    _ => None,
+                };
+                for name in names {
+                    let name = match &prefix {
+                        Some(prefix) => format!("{prefix}_{name}"),
+                        None => name,
+                    };
+                    self.found_instance_method(node, &name);
                 }
             }
             b"def_delegator" | b"def_instance_delegator" => {
@@ -1690,7 +1795,7 @@ mod tests {
             std::path::Path::new("test.rb"),
             std::path::Path::new("test.rb"),
             Some(bytes),
-            &[&DuplicateMethods],
+            &[&DuplicateMethods::default()],
             &Default::default(),
         );
         assert!(report.errors.is_empty());
@@ -1834,5 +1939,62 @@ mod tests {
         assert_none(
             "def foo; end\n# rubocop:disable Lint/DuplicateMethods\ndef foo; end\n# rubocop:enable Lint/DuplicateMethods\n",
         );
+    }
+
+    #[test]
+    fn delegates_with_active_support_extensions() {
+        use crate::cops::testing::{active_support, offenses_in};
+        let config = active_support();
+        let found = |cop: &DuplicateMethods, call: &str| {
+            let source =
+                format!("class A\n  def some_method\n    implement 1\n  end\n  {call}\nend\n");
+            offenses_in(&config, cop, &source)
+                .into_iter()
+                .map(|o| (o.line, o.col, o.message))
+                .collect::<Vec<_>>()
+        };
+        let cop = DuplicateMethods::default();
+        for call in [
+            "delegate :some_method, to: :foo",
+            "delegate 'some_method', to: :foo",
+            "delegate :some_method, to: 'foo'",
+            "delegate :method, to: :foo, prefix: :some",
+            "delegate :method, to: :foo, prefix: 'some'",
+            "delegate :method, to: :some, prefix: true",
+            "delegate :other_method, :some_method, to: :foo",
+            "delegate :some_method, { to: :foo }",
+        ] {
+            assert_eq!(
+                found(&cop, call),
+                [(
+                    5,
+                    3,
+                    "Method `A#some_method` is defined at both test.rb:2 and test.rb:5.".to_owned()
+                )],
+                "{call}"
+            );
+        }
+        for call in [
+            "delegate :method, prefix: false, to: :some",
+            "%w[a b].each { |type| delegate :method, prefix: true, to: type }",
+            "delegate :method, prefix: some_condition, to: :some",
+            "delegate :other_method, to: :foo",
+            "if x\n    delegate :some_method, to: :foo\n  end",
+            "delegate :some_method, **options",
+            "delegate :some_method",
+            "delegate :some_method, prefix: true",
+            "delegate :some_method, to: :foo, &block",
+            "expose :some_method, to: :foo",
+        ] {
+            assert!(found(&cop, call).is_empty(), "{call}");
+        }
+        let custom = DuplicateMethods {
+            delegating_methods: vec!["delegate".into(), "expose".into()],
+        };
+        assert_eq!(found(&custom, "expose :some_method, to: :foo").len(), 1);
+        assert_eq!(found(&custom, "delegate :some_method, to: :foo").len(), 1);
+        // Without Active Support, no call delegates.
+        let source = "class A\n  def some_method; end\n  delegate :some_method, to: :foo\nend\n";
+        assert_none(source);
     }
 }

@@ -81,7 +81,7 @@ fn immutable(n: &Node<'_>, file: &SourceFile) -> bool {
             | Node::RegularExpressionNode { .. }
             | Node::InterpolatedRegularExpressionNode { .. }
             | Node::RangeNode { .. }
-    ) || (file.frozen_string_setting() == Some(true)
+    ) || (file.frozen_string_literals()
         && (n.as_source_file_node().is_some()
             || n.as_string_node().is_some()
             || n.as_interpolated_string_node()
@@ -194,7 +194,13 @@ mod tests {
         ))
         .unwrap();
         for case in cases.as_array().unwrap() {
-            let found = crate::cops::testing::correction_offenses(
+            let config = crate::config::ResolvedConfig {
+                string_literals_frozen_by_default:
+                    case["toml"]["string_literals_frozen_by_default"].as_bool(),
+                ..crate::config::ResolvedConfig::default()
+            };
+            let found = crate::cops::testing::offenses_in(
+                &config,
                 &RedundantFreeze,
                 case["source"].as_str().unwrap(),
             );

@@ -79,10 +79,13 @@ impl fmt::Display for Department {
     }
 }
 
-/// The severity attached to an offense, as RuboCop names them. rustocop's
-/// exit code treats all offenses the same; severity is informational.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The severity attached to an offense, as RuboCop names them, from the
+/// lowest. Offenses below the run's fail level (`FailLevel`, `refactor` by
+/// default) do not fail it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
+    /// Information only, set by a config's `Severity`.
+    Info,
     /// Code that works but could be structured better (`Metrics`).
     Refactor,
     /// A style or convention offense.
@@ -91,6 +94,8 @@ pub enum Severity {
     Warning,
     /// An error.
     Error,
+    /// A fatal error.
+    Fatal,
 }
 
 impl Severity {
@@ -119,23 +124,45 @@ impl Severity {
         }
     }
 
+    /// The severities, from the lowest.
+    pub const ALL: [Severity; 6] = [
+        Severity::Info,
+        Severity::Refactor,
+        Severity::Convention,
+        Severity::Warning,
+        Severity::Error,
+        Severity::Fatal,
+    ];
+
+    /// The severity of a name, as printed in output, or of its letter
+    /// (RuboCop's `Severity.new`).
+    pub fn parse(name: &str) -> Option<Self> {
+        Severity::ALL
+            .into_iter()
+            .find(|s| s.as_str() == name || name.len() == 1 && name.starts_with(s.letter()))
+    }
+
     /// The severity name, as printed in output.
     pub fn as_str(self) -> &'static str {
         match self {
+            Severity::Info => "info",
             Severity::Refactor => "refactor",
             Severity::Convention => "convention",
             Severity::Warning => "warning",
             Severity::Error => "error",
+            Severity::Fatal => "fatal",
         }
     }
 
     /// The single-letter severity marker, as printed in text output.
     pub fn letter(self) -> char {
         match self {
+            Severity::Info => 'I',
             Severity::Refactor => 'R',
             Severity::Convention => 'C',
             Severity::Warning => 'W',
             Severity::Error => 'E',
+            Severity::Fatal => 'F',
         }
     }
 }
@@ -287,5 +314,9 @@ mod tests {
         }
         assert_eq!(Severity::Refactor.letter(), 'R');
         assert_eq!(Severity::Warning.as_str(), "warning");
+        assert_eq!(Severity::parse("info"), Some(Severity::Info));
+        assert_eq!(Severity::parse("F"), Some(Severity::Fatal));
+        assert_eq!(Severity::parse("f"), None);
+        assert!(Severity::Info < Severity::Refactor && Severity::Error < Severity::Fatal);
     }
 }

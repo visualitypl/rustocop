@@ -1,6 +1,5 @@
 //! `Layout/HeredocIndentation` — heredoc bodies are indented one step (two
-//! spaces) past their opening line, using `<<~`. Fixed defaults:
-//! `ActiveSupportExtensionsEnabled: false` (no `squish` handling) and
+//! spaces) past their opening line, using `<<~`. Fixed default:
 //! `Layout/LineLength` `AllowHeredoc: true` (no long-line exemption).
 use std::ops::Range;
 
@@ -9,7 +8,7 @@ use ruby_prism::Node;
 use super::heredoc::indent_level;
 use crate::{
     cops::{
-        Cop, NodeContext,
+        Cop, NodeContext, ast,
         naming::heredoc::{Heredoc, strip},
         walk::{NodeVisitor, walk},
     },
@@ -41,7 +40,7 @@ impl Cop for HeredocIndentation {
         let Some(heredoc) = Heredoc::of(node, file) else {
             return;
         };
-        let Some(finding) = Finding::of(&heredoc, file) else {
+        let Some(finding) = Finding::of(&heredoc, cx.parent(), file) else {
             return;
         };
         // `within_offending_heredoc?`: earlier offending bodies are those of
@@ -55,9 +54,9 @@ impl Cop for HeredocIndentation {
                 .iter()
                 .any(|b| b.start <= opening.start && opening.end <= b.end)
         };
-        for ancestor in ancestors.iter().rev() {
+        for (index, ancestor) in ancestors.iter().enumerate().rev() {
             if let Some(outer) = Heredoc::of(ancestor, file)
-                && let Some(found) = Finding::of(&outer, file)
+                && let Some(found) = Finding::of(&outer, ancestors.get(index + 1).copied(), file)
                 && !contains(&offending, &outer)
             {
                 offending.push(found.body);
@@ -110,10 +109,14 @@ struct Finding {
     level: usize,
     /// `base_indent_level`: the opening line's indentation.
     base: usize,
+    /// `heredoc_squish?`: a `<<-` or `<<` heredoc that Active Support's
+    /// `squish` is called on, whose body is indented as a `<<~` one's.
+    squish: bool,
 }
 
 impl Finding {
-    fn of(heredoc: &Heredoc<'_>, file: &SourceFile) -> Option<Self> {
+    /// The finding of `heredoc`, whose parent in Prism's tree is `parent`.
+    fn of(heredoc: &Heredoc<'_>, parent: Option<&Node<'_>>, file: &SourceFile) -> Option<Self> {
         let body = &file.bytes[heredoc.body.clone()];
         if strip(body).is_empty() {
             return None;
@@ -126,16 +129,27 @@ impl Finding {
         };
         let opening_line = file.line_of(heredoc.opening.start_offset());
         let base = indent_level(file.line_text(opening_line));
+        // `squish_method?(node.parent)`: `(send _ {:squish :squish!})`.
+        let squish = kind != Kind::Squiggly
+            && file.active_support_extensions()
+            && parent.and_then(Node::as_call_node).is_some_and(|call| {
+                matches!(call.name().as_slice(), b"squish" | b"squish!")
+                    && !call.is_safe_navigation()
+                    && ast::call_arguments(&call).is_empty()
+                    && call.receiver().is_some_and(|r| {
+                        r.location().start_offset() == heredoc.opening.start_offset()
+                    })
+            });
         let offending = match kind {
             Kind::Squiggly => base + WIDTH != level,
-            // `ActiveSupportExtensionsEnabled: false`: never `heredoc_squish?`.
-            Kind::Dash | Kind::Plain => level == 0,
+            Kind::Dash | Kind::Plain => level == 0 || squish,
         };
         offending.then(|| Self {
             body: heredoc.body.clone(),
             kind,
             level,
             base,
+            squish,
         })
     }
 }
@@ -245,7 +259,8 @@ fn correction<'pr>(
         return None;
     }
     let opening = heredoc.opening.start_offset();
-    if finding.kind != Kind::Squiggly {
+    let opening_prefix = if finding.kind == Kind::Dash { 3 } else { 2 };
+    if finding.kind != Kind::Squiggly && !finding.squish {
         // With no nested heredoc, interpolated code line or continuation,
         // every physical line is a string line: a zero upstream level is a
         // zero dedent, so `<<~` keeps the value. Terminators are proved by
@@ -253,9 +268,8 @@ fn correction<'pr>(
         if !subtree.nested.is_empty() {
             return None;
         }
-        let prefix = if finding.kind == Kind::Dash { 3 } else { 2 };
         return Some(Correction {
-            range: opening..opening + prefix,
+            range: opening..opening + opening_prefix,
             replacement: "<<~".into(),
         });
     }
@@ -290,9 +304,21 @@ fn correction<'pr>(
     }
     let end_level = prefix(closing_text).len();
     replacement.extend(std::iter::repeat_n(b' ', end_level.max(finding.base)));
+    let body = heredoc.body.start..closing_start + end_level;
+    let replacement = String::from_utf8(replacement).ok()?;
+    // `adjust_heredoc_squish`: `adjust_squiggly` and `adjust_minus`.
+    if finding.squish {
+        return Correction::from_edits(
+            &file.bytes,
+            vec![
+                (opening..opening + opening_prefix, "<<~".to_owned()),
+                (body, replacement),
+            ],
+        );
+    }
     Some(Correction {
-        range: heredoc.body.start..closing_start + end_level,
-        replacement: String::from_utf8(replacement).ok()?,
+        range: body,
+        replacement,
     })
 }
 

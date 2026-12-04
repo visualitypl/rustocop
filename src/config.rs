@@ -37,7 +37,7 @@ use crate::{
         policy::{DEFAULT_RUBY_VERSION, RubyVersion, SUPPORTED_RUBY_VERSIONS},
         settings::{Value, Values},
     },
-    offense::Department,
+    offense::{Department, Severity},
 };
 
 /// The config file name.
@@ -63,6 +63,13 @@ pub struct RawConfig {
     /// RuboCop's `plugins`: the plugins whose cops run, of those rustocop
     /// has (`rubocop-performance`).
     pub plugins: Vec<String>,
+    /// RuboCop's `AllCops: ActiveSupportExtensionsEnabled`: the cops that
+    /// know Active Support's methods (`many?`, `present?`, `squish`, …)
+    /// treat them as they treat Ruby's.
+    pub active_support_extensions: bool,
+    /// RuboCop's `AllCops: StringLiteralsFrozenByDefault`: whether a string
+    /// literal of a file without a `frozen_string_literal` comment is frozen.
+    pub string_literals_frozen_by_default: Option<bool>,
     /// Per-cop or per-department settings, keyed by full cop name (`Lint/Debugger`)
     /// or department name (`Style`).
     pub cops: BTreeMap<String, RawCopSettings>,
@@ -136,6 +143,15 @@ pub struct ResolvedConfig {
     pub extension_cops: Arc<ExtensionCops>,
     /// The plugins the config loads that rustocop has cops of.
     pub plugins: Vec<String>,
+    /// The lowest severity that fails the run: `AllCops: FailLevel`.
+    pub fail_level: Severity,
+    /// `AllCops: ActiveSupportExtensionsEnabled`.
+    pub active_support_extensions: bool,
+    /// `AllCops: StringLiteralsFrozenByDefault`, when set.
+    pub string_literals_frozen_by_default: Option<bool>,
+    /// RuboCop's error for `ParserEngine: parser_prism` with a target Ruby
+    /// before 3.3, which it raises when it parses a Ruby file.
+    pub prism_error: Option<String>,
 }
 
 /// The cops that the extensions a `.rubocop.yml` loads (`plugins`,
@@ -290,6 +306,9 @@ pub enum RubyVersionSource {
     RubocopConfig { path: PathBuf, declared: String },
     /// A project file that declares `declared`.
     File { path: PathBuf, declared: String },
+    /// The target that RuboCop finds for a `.rubocop.yml` without
+    /// `TargetRubyVersion`: `declared`, in `source` (RuboCop's name of it).
+    RubocopTarget { source: String, declared: String },
 }
 
 /// Validated settings for a cop or department.
@@ -313,6 +332,16 @@ pub struct CopSettings {
     pub includes: Option<Patterns>,
     /// `autocorrect = false`: the cop's offenses carry no corrections.
     pub autocorrect_disabled: bool,
+    /// The `Severity` of the cop's offenses, when a `.rubocop.yml` sets one
+    /// for the cop or its department.
+    pub severity: Option<Severity>,
+    /// RuboCop's warning for a `Severity` that is not one, printed when the
+    /// cop reports an offense.
+    pub severity_warning: Option<String>,
+    /// RuboCop's `safe_autocorrect?` (`Safe` and `SafeAutoCorrect`) when a
+    /// `.rubocop.yml` decides it: whether `-a` applies the cop's
+    /// corrections. Else the cop's own `safe_fixes` decides.
+    pub safe_autocorrect: Option<bool>,
 }
 
 impl Default for ResolvedConfig {
@@ -334,6 +363,10 @@ impl Default for ResolvedConfig {
             hash_lookup_with_fetch_env_var: None,
             extension_cops: Arc::default(),
             plugins: Vec::new(),
+            fail_level: Severity::Refactor,
+            active_support_extensions: false,
+            string_literals_frozen_by_default: None,
+            prism_error: None,
         }
     }
 }
@@ -388,8 +421,19 @@ impl ResolvedConfig {
     /// RuboCop's defaults, rooted at the current directory, which let a
     /// folder with a `.rubocop.yml` of its own run with it.
     pub fn defaults(registry: &Registry) -> Result<ResolvedConfig> {
-        let config = ResolvedConfig::resolve(RawConfig::default(), None, registry)?;
-        let mut config = config.with_detected_version(false);
+        let mut config = ResolvedConfig::resolve(RawConfig::default(), None, registry)?;
+        // RuboCop's target for its default config, from the current
+        // directory.
+        let target = target_ruby::target(None, "", &config.root, &config.root, false);
+        if target.source != "default" {
+            let declared = format!("{:?}", target.version);
+            config.ruby_version =
+                ruby_version::supported(&declared).unwrap_or(DEFAULT_RUBY_VERSION);
+            config.ruby_version_source = RubyVersionSource::RubocopTarget {
+                source: target.source,
+                declared,
+            };
+        }
         config.per_folder = true;
         Ok(config)
     }
@@ -414,11 +458,8 @@ impl ResolvedConfig {
     ) -> Result<ResolvedConfig> {
         let mut config = rubocop::resolve(loaded, registry)?;
         config.per_folder = discovered;
-        let version_is_set = matches!(
-            config.ruby_version_source,
-            RubyVersionSource::RubocopConfig { .. }
-        );
-        Ok(config.with_detected_version(version_is_set))
+        // The version is RuboCop's target, which `resolve` found.
+        Ok(config)
     }
 
     /// The config with the Ruby version of the project's version files,
@@ -451,6 +492,27 @@ impl ResolvedConfig {
             .is_none_or(|settings| !settings.autocorrect_disabled)
     }
 
+    /// The severity of `cop`'s offenses that the config sets, if any.
+    pub fn severity(&self, cop: &str) -> Option<Severity> {
+        self.cop_settings
+            .get(cop)
+            .and_then(|settings| settings.severity)
+    }
+
+    /// The warning about an invalid `Severity` of `cop`, if it has one.
+    pub fn severity_warning(&self, cop: &str) -> Option<&str> {
+        (self.cop_settings.get(cop)).and_then(|settings| settings.severity_warning.as_deref())
+    }
+
+    /// Whether `-a` applies `cop`'s corrections; `-A` applies those of every
+    /// cop that has corrections.
+    pub fn safe_autocorrect(&self, cop: &dyn Cop) -> bool {
+        match (self.cop_settings.get(cop.name())).and_then(|settings| settings.safe_autocorrect) {
+            Some(safe) => safe && (cop.safe_fixes() || cop.unsafe_fixes()),
+            None => cop.safe_fixes(),
+        }
+    }
+
     /// One line that names the Ruby version of the run and where it comes from.
     pub fn ruby_version_report(&self) -> String {
         let source = match &self.ruby_version_source {
@@ -458,6 +520,9 @@ impl ResolvedConfig {
             RubyVersionSource::Config(path) => format!("ruby_version in {}", path.display()),
             RubyVersionSource::RubocopConfig { path, declared } => {
                 format!("TargetRubyVersion {declared} in {}", path.display())
+            }
+            RubyVersionSource::RubocopTarget { source, declared } => {
+                format!("{declared} in {source}")
             }
             RubyVersionSource::File { path, declared } => {
                 format!("{} declares {declared}", path.display())
@@ -524,6 +589,10 @@ impl ResolvedConfig {
             }
         }
         let plugins = raw.plugins;
+        let (active_support_extensions, string_literals_frozen_by_default) = (
+            raw.active_support_extensions,
+            raw.string_literals_frozen_by_default,
+        );
 
         let mut cop_settings = BTreeMap::new();
         let mut settings = BTreeMap::new();
@@ -599,9 +668,10 @@ impl ResolvedConfig {
         let cwd = std::env::current_dir().unwrap_or_else(|_| root.clone());
         let mut global_excludes = builtin_excludes(&cwd);
         global_excludes.extend(Patterns::globs(compile_globs(&raw.exclude, "exclude")?));
-        // `ruby_version`, else the target that RuboCop finds.
+        // `ruby_version`, else the target that RuboCop finds without a
+        // config: from the current directory.
         let gemspec_target = declared_version
-            .unwrap_or_else(|| target_ruby::target_ruby_version(None, &root, &cwd, false));
+            .unwrap_or_else(|| target_ruby::target_ruby_version(None, &cwd, &cwd, false));
         // The plugin's cops that rustocop does not have yet, from its
         // defaults, as a `.rubocop.yml` gets them.
         let mut extension_cops = ExtensionCops::default();
@@ -648,6 +718,8 @@ impl ResolvedConfig {
         config.cwd = cwd;
         config.plugins = plugins;
         config.extension_cops = Arc::new(extension_cops);
+        config.active_support_extensions = active_support_extensions;
+        config.string_literals_frozen_by_default = string_literals_frozen_by_default;
         Ok(config)
     }
 
@@ -943,6 +1015,10 @@ impl ResolvedConfig {
             hash_lookup_with_fetch_env_var,
             extension_cops: Arc::default(),
             plugins: Vec::new(),
+            fail_level: Severity::Refactor,
+            active_support_extensions: false,
+            string_literals_frozen_by_default: None,
+            prism_error: None,
         })
     }
 }

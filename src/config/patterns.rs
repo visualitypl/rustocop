@@ -111,28 +111,42 @@ impl Patterns {
 
     /// RuboCop's `Config#file_to_include?`, for `AllCops: Include`.
     pub fn includes_file(&self, file: &FilePath, cwd: &Path) -> bool {
+        self.includes_file_by(file, cwd, |_| true)
+    }
+
+    /// [`Patterns::includes_file`] by the patterns that `by` keeps, as its
+    /// block does: the check for hidden files reads them all.
+    pub fn includes_file_by(
+        &self,
+        file: &FilePath,
+        cwd: &Path,
+        by: impl Fn(&Pattern) -> bool,
+    ) -> bool {
         let relative = &file.relative;
         let hidden = relative.starts_with('.') && !relative.starts_with("..");
         if hidden && !self.possibly_include_hidden() {
             return false;
         }
-        self.0.iter().any(|pattern| match pattern {
-            Pattern::Glob(glob) => glob_matches(glob, &file.shown),
-            Pattern::Path(path) => {
-                let absolute =
-                    is_absolute(path) || path.starts_with("..") || relative.starts_with("..");
-                let target = if absolute { &file.absolute } else { relative };
-                match_path(path, target, cwd)
-            }
-            Pattern::Regexp(regex) => {
-                let target = if relative.starts_with("..") {
-                    &file.absolute
-                } else {
-                    relative
-                };
-                regex.is_match(target)
-            }
-        })
+        self.0
+            .iter()
+            .filter(|pattern| by(pattern))
+            .any(|pattern| match pattern {
+                Pattern::Glob(glob) => glob_matches(glob, &file.shown),
+                Pattern::Path(path) => {
+                    let absolute =
+                        is_absolute(path) || path.starts_with("..") || relative.starts_with("..");
+                    let target = if absolute { &file.absolute } else { relative };
+                    match_path(path, target, cwd)
+                }
+                Pattern::Regexp(regex) => {
+                    let target = if relative.starts_with("..") {
+                        &file.absolute
+                    } else {
+                        relative
+                    };
+                    regex.is_match(target)
+                }
+            })
     }
 
     /// RuboCop's `possibly_include_hidden?`.
@@ -164,6 +178,17 @@ impl Patterns {
         let root = Path::new("/");
         let file = FilePath::new(Path::new(path), Path::new(path), root, root);
         self.cop_excludes(&file, root)
+    }
+}
+
+/// Whether a pattern has an uppercase letter: one that names files that
+/// need not be in snake case (`Config#allowed_camel_case_file?`).
+pub fn uppercase(pattern: &Pattern) -> bool {
+    let upper = |text: &str| text.bytes().any(|b| b.is_ascii_uppercase());
+    match pattern {
+        Pattern::Glob(glob) => upper(glob.glob().glob()),
+        Pattern::Path(path) => upper(path),
+        Pattern::Regexp(regex) => upper(regex.as_str()),
     }
 }
 

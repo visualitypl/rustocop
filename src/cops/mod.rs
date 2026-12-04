@@ -636,7 +636,7 @@ impl Registry {
                 Box::new(lint::DuplicateSetElement),
                 Box::new(lint::BinaryOperatorWithIdenticalOperands),
                 Box::new(lint::SelfAssignment),
-                Box::new(lint::DuplicateMethods),
+                Box::new(lint::DuplicateMethods::default()),
                 Box::new(lint::EmptyConditionalBody),
                 Box::new(lint::EmptyEnsure),
                 Box::new(lint::EmptyInterpolation),

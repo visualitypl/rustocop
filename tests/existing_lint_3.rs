@@ -113,11 +113,6 @@ fn later_line_directives_follow_exact_cop_ranges_not_whole_enclosing_nodes() {
                 0,
             ),
             (
-                "Lint/EmptyEnsure",
-                "begin\nx\nensure\nend # PREFIX:disable COP\n",
-                1,
-            ),
-            (
                 "Lint/EmptyInterpolation",
                 "\"#{\nnil\n}\" # PREFIX:disable COP\n",
                 0,

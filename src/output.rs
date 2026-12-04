@@ -9,7 +9,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::{config::ResolvedConfig, cops::Registry, pipeline::RunReport};
+use crate::{config::ResolvedConfig, cops::Registry, offense::Severity, pipeline::RunReport};
 
 /// The supported output formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -299,6 +299,15 @@ fn push_errors_and_summary(out: &mut String, report: &RunReport) {
 /// workflow-command syntax requires, so a newline in a message or a comma in a
 /// path cannot end the annotation or split a property early.
 pub fn render_github(report: &RunReport) -> String {
+    // An offense below the fail level is a warning, as in RuboCop.
+    let fail_level = report.fail_level.unwrap_or(Severity::Refactor);
+    let level = |severity: Severity| {
+        if severity < fail_level {
+            "warning"
+        } else {
+            "error"
+        }
+    };
     let mut out = String::new();
     for result in &report.results {
         let path = result.shown.display().to_string();
@@ -306,7 +315,8 @@ pub fn render_github(report: &RunReport) -> String {
         for offense in &result.global_offenses {
             let title = escape_property(offense.cop);
             let data = escape_data(&format!("{path}: {}: {}", offense.cop, offense.message));
-            let _ = writeln!(out, "::error file={file},title={title}::{data}");
+            let level = level(offense.severity);
+            let _ = writeln!(out, "::{level} file={file},title={title}::{data}");
         }
         for offense in &result.offenses {
             let title = escape_property(offense.cop);
@@ -316,8 +326,10 @@ pub fn render_github(report: &RunReport) -> String {
             ));
             let _ = writeln!(
                 out,
-                "::error file={file},line={},col={},title={title}::{data}",
-                offense.line, offense.col,
+                "::{} file={file},line={},col={},title={title}::{data}",
+                level(offense.severity),
+                offense.line,
+                offense.col,
             );
         }
     }

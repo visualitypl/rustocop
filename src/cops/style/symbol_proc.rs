@@ -88,6 +88,24 @@ impl Cop for SymbolProc {
             if let Some(block) = node.as_block_node() {
                 let Some(parent) = cx.parent() else { return };
                 let (name, arguments) = if let Some(call) = parent.as_call_node() {
+                    // Active Support: not a `lambda`, `proc` or `Proc.new`
+                    // (`(send (const {nil? cbase} :Proc) :new)`) block.
+                    if file.active_support_extensions()
+                        && (matches!(call.name().as_slice(), b"lambda" | b"proc")
+                            || (call.name().as_slice() == b"new"
+                                && !call.is_safe_navigation()
+                                && call.arguments().is_none()
+                                && call.receiver().is_some_and(|r| {
+                                    r.as_constant_read_node()
+                                        .is_some_and(|c| c.name().as_slice() == b"Proc")
+                                        || r.as_constant_path_node().is_some_and(|c| {
+                                            c.parent().is_none()
+                                                && c.name().is_some_and(|n| n.as_slice() == b"Proc")
+                                        })
+                                })))
+                    {
+                        return;
+                    }
                     if call.receiver().is_some_and(|r| {
                         (r.as_hash_node().is_some()
                             && matches!(call.name().as_slice(), b"select" | b"reject"))
@@ -117,6 +135,10 @@ impl Cop for SymbolProc {
                     parent.location().start_offset(),
                 )
             } else if let Some(lambda) = node.as_lambda_node() {
+                // Active Support: a lambda literal's dispatch is `lambda`.
+                if file.active_support_extensions() {
+                    return;
+                }
                 (
                     lambda.parameters(),
                     lambda.body(),
@@ -355,6 +377,38 @@ mod tests {
                 format!("Pass `&:{method}` as an argument to `{dispatch}` instead of a block.")
             );
             assert!(o[0].correction.is_none());
+        }
+    }
+    #[test]
+    fn lambdas_and_procs_with_active_support_extensions() {
+        use crate::cops::testing::{active_support, offenses_in};
+        let config = active_support();
+        let cop = super::SymbolProc::default();
+        for source in [
+            "->(x) { x.method }",
+            "proc { |x| x.method }",
+            "Proc.new { |x| x.method }",
+            "::Proc.new { |x| x.method }",
+            "lambda { |x| x.method }",
+            "-> { _1.method }",
+            "proc { _1.method }",
+            "x.lambda { |y| y.method }",
+        ] {
+            assert!(
+                offenses_in(&config, &cop, &format!("{source}\n")).is_empty(),
+                "{source}"
+            );
+        }
+        for source in [
+            "foo { |x| x.method }",
+            "Foo::Proc.new { |x| x.method }",
+            "Proc&.new { |x| x.method }",
+        ] {
+            assert_eq!(
+                offenses_in(&config, &cop, &format!("{source}\n")).len(),
+                1,
+                "{source}"
+            );
         }
     }
     #[test]

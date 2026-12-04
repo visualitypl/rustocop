@@ -190,6 +190,7 @@ pub fn load(path: &Path, cwd: &Path, registry: &Registry, discovered: bool) -> R
         configured_all_cops: Vec::new(),
         open_extensions: false,
         integrated: Vec::new(),
+        remote: HashMap::new(),
     };
     // RuboCop's registry keeps a plugin that a config of the run loads, and
     // its defaults join the default config of every one.
@@ -291,6 +292,8 @@ struct Loader<'a> {
     open_extensions: bool,
     /// The plugins whose default config rustocop's copy has laid over.
     integrated: Vec<&'static str>,
+    /// The URL of each remote config, by the file that caches it.
+    remote: HashMap<PathBuf, String>,
 }
 
 impl Loader<'_> {
@@ -311,13 +314,12 @@ impl Loader<'_> {
             }
             Err(err) => bail!("could not read {}: {err}", path.display()),
         };
-        // RuboCop runs a config through ERB first.
-        if text.contains("<%") {
-            bail!(
-                "{}: the config has ERB (`<%`), which rustocop does not run",
-                self.smart_path(path)
-            );
-        }
+        // RuboCop runs a config through ERB first, in its folder.
+        let text = if text.contains("<%") {
+            erb(&text, path.parent().unwrap_or(path))?
+        } else {
+            text
+        };
         let loaded = yaml::load(&text, &self.smart_path(path))?;
         self.warnings.extend(loaded.warnings);
         let mut hash = match loaded.root {
@@ -542,6 +544,33 @@ impl Loader<'_> {
         Ok(())
     }
 
+    /// RuboCop's `RemoteConfig#file`: the file that caches the config at
+    /// `url`, or at `relative` to it (`inherit_from_remote`), fetched again
+    /// after a day. `ruby` fetches it, as RuboCop does.
+    fn fetch_remote(&mut self, url: &str, relative: Option<&str>) -> Result<PathBuf> {
+        // `CacheConfig.root_dir_from_toplevel_config`: the config of the
+        // current directory may set `CacheRootDirectory`.
+        let toplevel = find(self.cwd, self.cwd).unwrap_or_default();
+        let output = Command::new("ruby")
+            .arg("-e")
+            .arg(REMOTE_CONFIG)
+            .arg(&toplevel)
+            .arg(url)
+            .args(relative)
+            .current_dir(self.cwd)
+            .output()
+            .context("could not run `ruby` to fetch a remote config that `inherit_from` names")?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut lines = stdout.lines();
+        let (Some(url), Some(file), true) = (lines.next(), lines.next(), output.status.success())
+        else {
+            bail!("{}", String::from_utf8_lossy(&output.stderr).trim_end());
+        };
+        let file = PathBuf::from(file);
+        self.remote.insert(file.clone(), url.to_owned());
+        Ok(file)
+    }
+
     /// Find the folders of `names`, as RuboCop's `gem_config_path` does under
     /// Bundler: `ruby` asks Bundler, else RubyGems.
     fn find_gems(&mut self, names: &[String]) -> Result<()> {
@@ -584,12 +613,26 @@ impl Loader<'_> {
                 vec![file]
             };
             for file in files {
-                if file.starts_with("http://") || file.starts_with("https://") {
-                    let warning = format!(
-                        "{}: rustocop does not read the remote config {file} that `inherit_from` names",
-                        self.smart_path(path)
-                    );
-                    self.warnings.push(warning);
+                // A remote config, or a path relative to the URL of a remote
+                // config (`inherited_file`).
+                let remote = if file.starts_with("http://") || file.starts_with("https://") {
+                    Some(self.fetch_remote(&file, None)?)
+                } else if let Some(url) = self.remote.get(path).cloned()
+                    && !is_absolute(&file)
+                {
+                    let cached = self.fetch_remote(&url, Some(&file))?;
+                    // `inherit_from_remote` changes the path of the parent's
+                    // URL too (`URI#dup` is shallow): the next relative file
+                    // is relative to this one.
+                    let url = self.remote[&cached].clone();
+                    self.remote.insert(path.to_path_buf(), url);
+                    Some(cached)
+                } else {
+                    None
+                };
+                if let Some(cached) = remote {
+                    let base = self.load_file(&cached)?;
+                    bases.push((cached, base));
                     continue;
                 }
                 let file = match (file.strip_prefix('~'), &self.home) {
@@ -791,6 +834,165 @@ ARGV.each do |name|
   puts dir.to_s
 end
 ";
+
+/// `ERB.new(text).result`, run by `ruby` in `dir`, as RuboCop runs it: with
+/// the config read as UTF-8, and with the libraries that RuboCop has loaded
+/// by then, RuboCop itself when the config names it and it is installed.
+fn erb(text: &str, dir: &Path) -> Result<String> {
+    let mut child = Command::new("ruby")
+        .args(["-E", "UTF-8:UTF-8"])
+        .args([
+            "-rerb",
+            "-ryaml",
+            "-rjson",
+            "-rpathname",
+            "-rfileutils",
+            "-rdigest",
+        ])
+        .args([
+            "-ropen3",
+            "-rfind",
+            "-rset",
+            "-rEnglish",
+            "-rshellwords",
+            "-rtime",
+        ])
+        .arg("-e")
+        .arg(ERB_RESULT)
+        .arg(if text.contains("RuboCop") {
+            "rubocop"
+        } else {
+            ""
+        })
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("could not run `ruby` to run the ERB of a config")?;
+    let mut stdin = child.stdin.take().expect("a piped stdin");
+    let input = text.to_owned();
+    let writer =
+        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, input.as_bytes()));
+    let output = child.wait_with_output()?;
+    let _ = writer.join();
+    if !output.status.success() {
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim_end());
+    }
+    String::from_utf8(output.stdout).context("the ERB of a config gave text that is not UTF-8")
+}
+
+/// Prints `ERB.new($stdin.read).result`, or the message of what it raises.
+const ERB_RESULT: &str = r"
+begin
+  require ARGV[0] unless ARGV[0].empty?
+rescue LoadError
+  nil
+end
+begin
+  print ERB.new($stdin.read).result
+rescue StandardError, ScriptError => e
+  abort e.message
+end
+";
+
+/// RuboCop's `RemoteConfig` (MIT License, Copyright (c) 2012-26 Bozhidar
+/// Batsov) and `CacheConfig.root_dir_from_toplevel_config`. Arguments: the
+/// config of the current directory, or an empty one, the URL, and a path
+/// relative to it. Prints the URL and the file that caches it.
+const REMOTE_CONFIG: &str = r##"
+require 'digest'
+require 'fileutils'
+require 'net/http'
+require 'time'
+require 'uri'
+
+# RuboCop prints the message of what goes wrong.
+begin
+toplevel, url, relative = ARGV
+root = ENV.fetch('RUBOCOP_CACHE_ROOT', nil)
+root ||= begin
+  text = toplevel.empty? ? '' : File.read(toplevel)
+  if text.include?('CacheRootDirectory')
+    require 'erb'
+    require 'yaml'
+    yaml = YAML.safe_load(ERB.new(text).result, permitted_classes: [Regexp, Symbol], aliases: true)
+    yaml.is_a?(Hash) ? yaml.dig('AllCops', 'CacheRootDirectory') : nil
+  end
+end
+root ||= if ENV.key?('XDG_CACHE_HOME')
+           File.join(ENV.fetch('XDG_CACHE_HOME'), Process.uid.to_s)
+         else
+           File.join(File.realpath(Dir.home), '.cache')
+         end
+cache_root = File.join(root, 'rubocop_cache')
+
+parse = lambda do |text|
+  URI.parse(text)
+rescue URI::InvalidURIError
+  abort "Failed to resolve configuration: '#{text}' is not a valid URI"
+end
+uri = parse.(url)
+if relative
+  uri = uri.dup
+  uri.path.gsub!(%r{/[^/]*$}, "/#{relative.delete_prefix('./')}")
+  uri = parse.(uri.to_s)
+end
+
+filename = File.basename(uri.path).gsub(/\.ya?ml\z/i, '').byteslice(0, 217).scrub('')
+cache_path = File.expand_path("#{filename}-#{Digest::MD5.hexdigest(uri.to_s)}.yml", cache_root)
+exists = File.exist?(cache_path)
+expired = !exists || (Time.now - File.stat(cache_path).mtime).to_f / (24 * 60 * 60) > 1
+
+cloned_url = lambda do
+  clone = uri.clone
+  clone.user = nil if clone.user
+  clone.password = nil if clone.password
+  clone
+end
+
+request = lambda do |target, limit, &block|
+  raise ArgumentError, 'HTTP redirect too deep' if limit.zero?
+
+  http = Net::HTTP.new(target.hostname, target.port)
+  http.use_ssl = target.instance_of?(URI::HTTPS)
+  get = Net::HTTP::Get.new(target.request_uri)
+  get.basic_auth(target.user, target.password) if target.user
+  get['If-Modified-Since'] = File.stat(cache_path).mtime.rfc2822 if exists
+  response = begin
+    http.request(get)
+  rescue SocketError => e
+    e
+  end
+  case response
+  when Net::HTTPSuccess, Net::HTTPNotModified, SocketError
+    block.(response)
+  when Net::HTTPRedirection
+    request.(URI.join(target, response['location']), limit - 1, &block)
+  else
+    begin
+      response.error!
+    rescue StandardError => e
+      abort "#{e.message} while downloading remote config file #{cloned_url.()}"
+    end
+  end
+end
+
+if expired
+  request.(uri, 10) do |response|
+    next if response.is_a?(Net::HTTPNotModified)
+    next if response.is_a?(SocketError)
+
+    FileUtils.mkdir_p(File.dirname(cache_path))
+    File.write(cache_path, response.body)
+  end
+end
+puts uri
+puts cache_path
+rescue StandardError, ScriptError => e
+  abort e.message
+end
+"##;
 
 /// RuboCop's `Config#base_dir_for_path_parameters`: the folder of a
 /// `.rubocop*` file other than `~/.rubocop.yml`, else the current directory.
@@ -1277,6 +1479,32 @@ mod tests {
         let mut sorted = crate::cops::performance::NAMES.to_vec();
         sorted.sort_unstable();
         assert_eq!(names, sorted);
+    }
+
+    #[test]
+    fn the_cops_own_correction_safety_is_rubocops_default() {
+        // A `.rubocop.yml` run reads `Safe` and `SafeAutoCorrect` from the
+        // defaults, which must say what each cop's `safe_fixes` says.
+        let performance = plugin_defaults(crate::cops::performance::PLUGIN).unwrap();
+        let registry = crate::cops::Registry::new();
+        let cops = registry.cops().iter().map(|cop| cop.as_ref());
+        let plugin = crate::cops::performance::cops();
+        let mut wrong = Vec::new();
+        for cop in cops.chain(plugin.iter().map(|cop| cop.as_ref())) {
+            if !cop.safe_fixes() && !cop.unsafe_fixes() {
+                continue;
+            }
+            let section = match get(default_config(), cop.name()).or(get(&performance, cop.name()))
+            {
+                Some(Node::Map(section)) => section,
+                _ => panic!("{} has no defaults", cop.name()),
+            };
+            let safe = |key| get(section, key).is_none_or(|value| truthy(Some(value)));
+            if cop.safe_fixes() != (safe("Safe") && safe("SafeAutoCorrect")) {
+                wrong.push(cop.name());
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// The config at `files[0]`, loaded with `files` in a folder that is the

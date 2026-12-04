@@ -19,7 +19,7 @@ impl Cop for EmptyEnsure {
     fn name(&self) -> &'static str {
         "Lint/EmptyEnsure"
     }
-    fn unsafe_fixes(&self) -> bool {
+    fn safe_fixes(&self) -> bool {
         true
     }
 

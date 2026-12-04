@@ -208,11 +208,11 @@ fn show_ruby_version_prints_the_version_and_its_source_without_linting() {
     );
     assert_eq!(
         show(&[(".ruby-version", "4.0.9\n")], "app"),
-        "Ruby 4.0 (ROOT/.ruby-version declares 4.0.9)\n"
+        "Ruby 4.0 (4.0 in `.ruby-version`)\n"
     );
     assert_eq!(
         show(&[(".tool-versions", "ruby 3.2.2\n")], ""),
-        "Ruby 3.4 (ROOT/.tool-versions declares 3.2.2)\n"
+        "Ruby 3.4 (3.2 in `.tool-versions`)\n"
     );
     assert_eq!(
         show(

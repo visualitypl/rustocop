@@ -762,6 +762,11 @@ module Oracle
   # Ruby applicability is compared separately against the fixed Ruby 3.4
   # contract. Parser-engine tags can still select 3.3 for older spec contexts.
   INERT_ALL_COPS_KEYS = %w[TargetRubyVersion].freeze
+  # The AllCops keys a rustocop.toml says at its top level.
+  ALL_COPS_TOP_LEVEL = {
+    'ActiveSupportExtensionsEnabled' => 'active_support_extensions',
+    'StringLiteralsFrozenByDefault' => 'string_literals_frozen_by_default'
+  }.freeze
 
   class << self
     # Why an example's configuration does not apply to rustocop (a list of
@@ -940,11 +945,13 @@ module Oracle
                           strict: true, mismatches: mismatches, toml: toml)
         elsif section == "AllCops"
           values = values.reject { |key, _| INERT_ALL_COPS_KEYS.include?(key) }
-          # EmptyLiteral tells an unset StringLiteralsFrozenByDefault from
-          # `false` (`string_literals_frozen_by_default?.nil?`); rustocop has
-          # it unset, and the comparison below takes `false` for unset.
-          if cop == 'Style/EmptyLiteral' && values['StringLiteralsFrozenByDefault'] == false
-            mismatches << 'AllCops StringLiteralsFrozenByDefault=false'
+          # Both are top-level keys of a rustocop.toml, written when they
+          # differ from RuboCop's defaults (off, and unset).
+          values = values.reject do |key, value|
+            top = ALL_COPS_TOP_LEVEL[key]
+            set = key == 'StringLiteralsFrozenByDefault' ? !value.nil? : value
+            toml[top] = !!value if top && set
+            top
           end
           if cop == 'Style/HashLookupMethod' && config.dig('Style/FetchEnvVar', 'Enabled') == 'pending'
             values = values.reject { |key, _| key == 'NewCops' && values[key] == 'enable' }

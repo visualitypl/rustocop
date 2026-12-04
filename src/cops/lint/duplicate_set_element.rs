@@ -70,7 +70,7 @@ impl Cop for DuplicateSetElement {
     fn name(&self) -> &'static str {
         "Lint/DuplicateSetElement"
     }
-    fn unsafe_fixes(&self) -> bool {
+    fn safe_fixes(&self) -> bool {
         true
     }
 

@@ -1,4 +1,4 @@
-//! `Style/CollectionQuerying` — fixed ActiveSupportExtensionsEnabled=false.
+//! `Style/CollectionQuerying` — `many?` only with ActiveSupportExtensionsEnabled.
 //! Unsafe/detection-only: predicates can short circuit, change equality, or be absent.
 use crate::{
     cops::{Cop, NodeContext, ast},
@@ -67,6 +67,7 @@ impl Cop for CollectionQuerying {
             (b"positive?", None, true) | (b">" | b"!=", Some(0), true) => "any?",
             (b"zero?", None, true) | (b"==", Some(0), true) => "none?",
             (b"==", Some(1), true) => "one?",
+            (b">", Some(1), true) if file.active_support_extensions() => "many?",
             (b"positive?", None, false) | (b">" | b"!=", Some(0), false) => "!empty?",
             (b"zero?", None, false) | (b"==", Some(0), false) => "empty?",
             _ => return,
@@ -306,6 +307,23 @@ mod tests {
             assert_eq!(found[0].message, format!("Use `{replacement}` instead."));
             assert!(found[0].correction.is_none());
         }
+    }
+    #[test]
+    fn many_with_active_support_extensions() {
+        use crate::cops::testing::{active_support, assert_correction_in, offenses_in};
+        let config = active_support();
+        let found = offenses_in(&config, &CollectionQuerying, "x.count(&:foo?) > 1\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].message, "Use `many?` instead.");
+        assert_eq!((found[0].line, found[0].col), (1, 3));
+        assert_correction_in(
+            &config,
+            &CollectionQuerying,
+            "x.count(&:foo?) > 1\n",
+            "x.many?(&:foo?)\n",
+        );
+        assert!(offenses_in(&config, &CollectionQuerying, "x.count > 1\n").is_empty());
+        assert!(offenses("x.count(&:foo?) > 1\n").is_empty());
     }
     #[test]
     fn bounded_many_candidates_and_argument_work() {

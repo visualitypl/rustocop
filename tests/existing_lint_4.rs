@@ -8,7 +8,7 @@ use std::{
     path::Path,
     process::{Command, Output, Stdio},
 };
-const CASES: [(&str, &[u8]); 5] = [
+const CASES: [(&str, &[u8]); 4] = [
     ("Lint/NestedMethodDefinition", b"def f; def g; end; end\n"),
     (
         "Lint/NonLocalExitFromIterator",
@@ -16,7 +16,6 @@ const CASES: [(&str, &[u8]); 5] = [
     ),
     ("Lint/OutOfRangeRegexpRef", b"$2\n"),
     ("Lint/RaiseException", b"raise Exception\n"),
-    ("Lint/RedundantRequireStatement", b"require \"set\"\n"),
 ];
 /// The rows of the cops that are still detection-only.
 fn rows() -> Vec<serde_json::Value> {
@@ -24,7 +23,14 @@ fn rows() -> Vec<serde_json::Value> {
         serde_json::from_str(include_str!("fixtures/existing_lint_4.json")).unwrap();
     rows.into_iter()
         .filter(|row| {
-            row["cop"] != "Lint/LiteralInInterpolation" && row["cop"] != "Lint/LiteralAsCondition"
+            !matches!(
+                row["cop"].as_str(),
+                Some(
+                    "Lint/LiteralInInterpolation"
+                        | "Lint/LiteralAsCondition"
+                        | "Lint/RedundantRequireStatement"
+                )
+            )
         })
         .collect()
 }

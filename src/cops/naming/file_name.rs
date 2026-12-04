@@ -21,7 +21,11 @@ impl Cop for FileName {
         let basename = basename.to_string_lossy();
         // Fixed IgnoreExecutableScripts=true. A BOM, blank or comment before
         // the shebang does not qualify; permissions and disk state are irrelevant.
-        if file.bytes.starts_with(b"#!") || allowed_basename(&file.path, &basename) {
+        // `Config#file_to_exclude?`: `AllCops: Exclude` names the file.
+        if file.bytes.starts_with(b"#!")
+            || file.config_excluded()
+            || allowed_basename(file, &basename)
+        {
             return;
         }
         // ExpectMatchingDefinition=false: no AST/namespace/acronym checks.
@@ -67,50 +71,14 @@ impl Cop for FileName {
     }
 }
 
-/// Pinned AllCops Include patterns containing uppercase, plus the gemspec
-/// exemption from Config#allowed_camel_case_file?. This is not discovery or a
-/// public Include setting: explicit paths still reach this cop unchanged.
-fn allowed_basename(path: &std::path::Path, name: &str) -> bool {
-    if name
-        .strip_suffix(".gemspec")
+/// `Config#allowed_camel_case_file?`: a `.gemspec`, or a file that an
+/// `AllCops: Include` pattern with an uppercase letter names.
+fn allowed_basename(file: &SourceFile, name: &str) -> bool {
+    name.strip_suffix(".gemspec")
         // File.extname treats any run of leading dots as a hidden-name
         // prefix, not as an extension separator (e.g. `..gemspec`).
         .is_some_and(|stem| stem.chars().any(|c| c != '.'))
-    {
-        return true;
-    }
-    // Pinned Include globs do not traverse hidden directories. Ruby's hidden
-    // filename fallback allows lib/.Fastfile, but not root .Fastfile (its
-    // relative spelling contains no '/.'). Keep that exact path boundary.
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new(""));
-    if parent.components().any(|part| matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.')))
-        || (parent.as_os_str().is_empty() && name.starts_with('.'))
-    {
-        return false;
-    }
-    name.ends_with("Fastfile")
-        || matches!(
-            name,
-            "Appraisals"
-                | "Berksfile"
-                | "Brewfile"
-                | "Buildfile"
-                | "Capfile"
-                | "Dangerfile"
-                | "Deliverfile"
-                | "Gemfile"
-                | "Guardfile"
-                | "Jarfile"
-                | "Mavenfile"
-                | "Podfile"
-                | "Puppetfile"
-                | "Rakefile"
-                | "Schemafile"
-                | "Snapfile"
-                | "Steepfile"
-                | "Thorfile"
-                | "Vagrantfile"
-        )
+        || file.camel_case_allowed()
 }
 
 #[cfg(test)]

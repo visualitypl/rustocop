@@ -78,14 +78,24 @@ pub(super) fn check_subset(
         return;
     }
     let method = comparison.name().as_slice();
-    if !matches!(method, b"==" | b"!=" | b"eql?" | b"include?") {
+    // `supported_subset_method?`: Active Support adds `in?` and `exclude?`.
+    if !matches!(method, b"==" | b"!=" | b"eql?" | b"include?")
+        && !(file.active_support_extensions() && matches!(method, b"in?" | b"exclude?"))
+    {
         return;
     }
-    if method == b"include?"
-        && (rhs.location().as_slice() != key.location().as_slice()
+    // `slices_key?`: the key is the argument of `include?` and `exclude?`,
+    // the receiver of `in?`, and the value is neither.
+    let sliced = match method {
+        b"include?" | b"exclude?" => Some(rhs),
+        b"in?" => Some(&lhs),
+        _ => None,
+    };
+    if sliced.is_some_and(|sliced| {
+        sliced.location().as_slice() != key.location().as_slice()
             || local_named(&lhs, value.name().as_slice())
-            || local_named(rhs, value.name().as_slice()))
-    {
+            || local_named(rhs, value.name().as_slice())
+    }) {
         return;
     }
     if range_receiver(&lhs) || rhs.as_range_node().is_some() {
@@ -107,10 +117,18 @@ pub(super) fn check_subset(
     }
     // Deliberately follow the pinned unsafe detector: negation affects
     // membership only, not comparator polarity.
+    // `included?`: `exclude?` when negated, else `include?` or `in?`.
+    let included = |negated: bool| {
+        if negated {
+            method == b"exclude?"
+        } else {
+            matches!(method, b"include?" | b"in?")
+        }
+    };
     let semantic = if call.name().as_slice() == b"reject" {
-        matches!(method, b"==" | b"eql?") || (method == b"include?" && !negated)
+        matches!(method, b"==" | b"eql?") || included(negated)
     } else {
-        method == b"!=" || (method == b"include?" && negated)
+        method == b"!=" || included(!negated)
     };
     let preferred = match subset {
         Subset::Except if semantic => "except",
@@ -222,7 +240,7 @@ fn key_source(node: &Node<'_>) -> String {
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop `spec/rubocop/cop/style/hash_except_spec.rb` (MIT,
-    //! Copyright (c) 2012-26 Bozhidar Batsov). Fixed ActiveSupport=false.
+    //! Copyright (c) 2012-26 Bozhidar Batsov).
     use crate::{offense::Offense, pipeline::lint_str};
     fn offenses(s: &str) -> Vec<Offense> {
         let parsed = crate::parser::parse(s.as_bytes());
@@ -514,5 +532,63 @@ mod tests {
             6,
             1,
         );
+    }
+    #[test]
+    fn in_and_exclude_with_active_support_extensions() {
+        use crate::cops::testing::{active_support, offenses_in};
+        let config = active_support();
+        let found = |s: &str, cop: &dyn crate::cops::Cop| {
+            offenses_in(&config, cop, &format!("{s}\n"))
+                .into_iter()
+                .map(|o| (o.col, o.message))
+                .collect::<Vec<_>>()
+        };
+        let except = |key: &str| vec![(6, format!("Use `except({key})` instead."))];
+        let slice = |key: &str| vec![(6, format!("Use `slice({key})` instead."))];
+        let slicer = super::super::HashSlice;
+        for (source, except_found, slice_found) in [
+            (
+                "hash.reject { |k,v| k.in?(%i[foo bar]) }",
+                except(":foo, :bar"),
+                vec![],
+            ),
+            (
+                "hash.reject { |k,v| !%i[foo bar].exclude?(k) }",
+                except(":foo, :bar"),
+                vec![],
+            ),
+            (
+                "hash.select { |k,v| %i[foo bar].exclude?(k) }",
+                except(":foo, :bar"),
+                vec![],
+            ),
+            (
+                "hash.select { |k,v| !k.in?(%i[foo bar]) }",
+                except(":foo, :bar"),
+                vec![],
+            ),
+            (
+                "hash.select { |k,v| k.in?(%i[foo bar]) }",
+                vec![],
+                slice(":foo, :bar"),
+            ),
+            (
+                "hash.reject { |k,v| %i[foo bar].exclude?(k) }",
+                vec![],
+                slice(":foo, :bar"),
+            ),
+            (
+                "hash.reject { |k,v| k.in?(array) }",
+                except("*array"),
+                vec![],
+            ),
+            ("hash.reject { |k,v| %i[foo bar].in?(k) }", vec![], vec![]),
+            ("hash.reject { |k,v| k.in?(v) }", vec![], vec![]),
+            ("hash.reject { |k,v| k.in?('a'..'z') }", vec![], vec![]),
+            ("hash.reject { |k,v| k.exclude?('oo') }", vec![], vec![]),
+        ] {
+            assert_eq!(found(source, &super::HashExcept), except_found, "{source}");
+            assert_eq!(found(source, &slicer), slice_found, "{source}");
+        }
     }
 }

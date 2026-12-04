@@ -34,7 +34,7 @@ impl Cop for RedundantRequireStatement {
     fn name(&self) -> &'static str {
         "Lint/RedundantRequireStatement"
     }
-    fn unsafe_fixes(&self) -> bool {
+    fn safe_fixes(&self) -> bool {
         true
     }
 

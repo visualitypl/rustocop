@@ -393,7 +393,8 @@ impl MagicState {
                 result.shareable.push((line, enabled));
             }
         }
-        result.frozen_strings = frozen.unwrap_or(false);
+        result.frozen_strings =
+            frozen.unwrap_or(file.string_literals_frozen_by_default() == Some(true));
         result
     }
     fn shareable_at(&self, line: u32) -> bool {

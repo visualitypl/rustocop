@@ -1769,10 +1769,9 @@ fn ns10_supplied_symlink_names_not_targets_and_permission_bits_are_not_shebangs(
             .unwrap()
             .is_symlink()
     );
-    // Interior parent steps cannot be collapsed without changing aliases:
-    // link/../.Fastfile is outside the root, not root .Fastfile. The basename
-    // is identical; only inherited path eligibility differs from the pin's
-    // lexical File.expand_path (also for lib/../.Fastfile in the matrix).
+    // `AllCops: Include` matches RuboCop's lexical `File.expand_path`:
+    // link/../.Fastfile is root .Fastfile there, a hidden file that no
+    // pattern names, though the link leads outside the root.
     let outside = tempfile::tempdir().unwrap();
     fs::create_dir(outside.path().join("child")).unwrap();
     symlink(outside.path().join("child"), dir.path().join("link")).unwrap();
@@ -1780,7 +1779,7 @@ fn ns10_supplied_symlink_names_not_targets_and_permission_bits_are_not_shebangs(
     let outside_fastfile = outside.path().join(".Fastfile");
     for (path, source, input, flagged) in [
         (&local_fastfile, "print 1\r\n", ".Fastfile", true),
-        (&outside_fastfile, "print 2\r\n", "link/../.Fastfile", false),
+        (&outside_fastfile, "print 2\r\n", "link/../.Fastfile", true),
     ] {
         fs::write(path, source).unwrap();
         let before = fs::metadata(path).unwrap();

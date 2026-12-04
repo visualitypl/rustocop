@@ -3,7 +3,8 @@
 //! example, including the `squish`, `AllowHeredoc: false`, disabled
 //! `Layout/LineLength` and Ruby 2.2 contexts, is replayed at the fixed
 //! defaults; findings, messages and single-pass corrected bytes match the
-//! fixed replay recorded in the pinned RuboCop reference run.
+//! fixed replay recorded in the pinned RuboCop reference run. The `squish`
+//! context with `ActiveSupportExtensionsEnabled: true` is its own test.
 use super::*;
 use crate::{cops::testing::assert_correction, offense::Severity, pipeline::lint_str};
 
@@ -622,4 +623,48 @@ fn deferred_nested_bodies_follow_the_translation_body() {
         source,
         "def f\n  <<~A\n    #{<<~B}\n      b\n    B\n  A\nend\n",
     );
+}
+
+#[test]
+fn squish_with_active_support_extensions() {
+    use crate::cops::testing::{active_support, assert_correction_in, offenses_in};
+    let config = active_support();
+    for quote in ["", "'", "\"", "`"] {
+        for (method, indent) in [
+            ("squish", 12),
+            ("squish", 14),
+            ("squish", 16),
+            ("squish!", 12),
+        ] {
+            let source = format!(
+                "          def foo\n            <<-{quote}RUBY2{quote}.{method}\n{}something\n            RUBY2\n          end\n",
+                " ".repeat(indent)
+            );
+            let found = offenses_in(&config, &HeredocIndentation, &source);
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!((found[0].line, found[0].col), (3, 1));
+            assert_eq!(
+                found[0].message,
+                "Use 2 spaces for indentation in a heredoc by using `<<~` instead of `<<-`."
+            );
+            assert_correction_in(
+                &config,
+                &HeredocIndentation,
+                &source,
+                &format!(
+                    "          def foo\n            <<~{quote}RUBY2{quote}.{method}\n              something\n            RUBY2\n          end\n"
+                ),
+            );
+        }
+    }
+    for source in [
+        "def foo\n  <<-RUBY2&.squish\n  something\n  RUBY2\nend\n",
+        "def foo\n  <<-RUBY2.squish(1)\n  something\n  RUBY2\nend\n",
+        "def foo\n  <<-RUBY2.strip\n  something\n  RUBY2\nend\n",
+    ] {
+        assert!(
+            offenses_in(&config, &HeredocIndentation, source).is_empty(),
+            "{source}"
+        );
+    }
 }

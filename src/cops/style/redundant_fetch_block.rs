@@ -76,7 +76,7 @@ impl Cop for RedundantFetchBlock {
         if body.as_ref().is_some_and(|b| {
             !ast::is_basic_literal(b)
                 || (matches!(b, Node::StringNode { .. } | Node::SourceFileNode { .. })
-                    && file.frozen_string_setting() != Some(true))
+                    && !file.frozen_string_literals())
         }) {
             return;
         }

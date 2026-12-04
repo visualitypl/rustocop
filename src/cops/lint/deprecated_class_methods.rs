@@ -24,7 +24,7 @@ impl Cop for DeprecatedClassMethods {
     fn name(&self) -> &'static str {
         "Lint/DeprecatedClassMethods"
     }
-    fn unsafe_fixes(&self) -> bool {
+    fn safe_fixes(&self) -> bool {
         true
     }
 

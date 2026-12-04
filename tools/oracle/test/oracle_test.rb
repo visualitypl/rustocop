@@ -289,7 +289,7 @@ class FreezeInitializeSelfFixtureTest < Minitest::Test
       corrections[Oracle.recorder.expectations.last.object_id] = source
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [['RedundantFreeze', 'redundant_freeze', 50, 18, 3, 15],
+    [['RedundantFreeze', 'redundant_freeze', 53, 20, 0, 15],
      ['RedundantInitialize', 'redundant_initialize', 22, 5, 1, 0],
      ['RedundantSelf', 'redundant_self', 65, 12, 0, 0]].each do |name, snake, calls, fixes, config_skips, prism_skips|
       cop = "Style/#{name}"
@@ -307,7 +307,7 @@ class FreezeInitializeSelfFixtureTest < Minitest::Test
           assert_equal 'not run on Prism', e.skip
         else
           reasons = Oracle.config_mismatch(cop, e.config, defaults, e.source).first
-          assert_equal [name == 'RedundantFreeze' ? 'AllCops StringLiteralsFrozenByDefault=true' : 'Style/RedundantInitialize AllowComments=false'], reasons
+          assert_equal ['Style/RedundantInitialize AllowComments=false'], reasons
         end
       end
       expected = matching.map do |e|
@@ -388,7 +388,7 @@ class EmptyConstructorsFixtureTest < Minitest::Test
       corrections[Oracle.recorder.expectations.last.object_id] = source
     end
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    [['EmptyLiteral', 'empty_literal', 48, 26, 6],
+    [['EmptyLiteral', 'empty_literal', 54, 29, 0],
      ['EmptyClassDefinition', 'empty_class_definition', 33, 6, 20]].each do |name, snake, calls, fixes, skips|
       cop = "Style/#{name}"
       recorder = Oracle::Recorder.new
@@ -402,19 +402,16 @@ class EmptyConstructorsFixtureTest < Minitest::Test
       skipped.each do |e|
         assert_nil e.skip
         reasons = Oracle.config_mismatch(cop, e.config, defaults, e.source).first
-        if name == 'EmptyLiteral'
-          assert_includes [['AllCops StringLiteralsFrozenByDefault=true'],
-                           ['AllCops StringLiteralsFrozenByDefault=false']], reasons
-        else
-          assert reasons.all? { |r| r.include?('AllowedParentClasses=') || r.include?('EnforcedStyle="class_new"') }, reasons.inspect
-        end
+        assert reasons.all? { |r| r.include?('AllowedParentClasses=') || r.include?('EnforcedStyle="class_new"') }, reasons.inspect
       end
       expected = matching.map do |e|
         _, toml = Oracle.config_mismatch(cop, e.config, defaults, e.source)
-        {'spec_line' => e.spec_line, 'source' => e.source,
-         'positions' => e.offenses.map { |o| [o.line, o.col] },
-         'messages' => e.offenses.map(&:message), 'correction' => corrections[e.object_id],
-         'frozen_comment' => toml.dig('Style/FrozenStringLiteralComment', 'enabled') || false}
+        row = {'spec_line' => e.spec_line, 'source' => e.source,
+               'positions' => e.offenses.map { |o| [o.line, o.col] },
+               'messages' => e.offenses.map(&:message), 'correction' => corrections[e.object_id],
+               'frozen_comment' => toml.dig('Style/FrozenStringLiteralComment', 'enabled') || false}
+        row['frozen_by_default'] = toml['string_literals_frozen_by_default'] if name == 'EmptyLiteral'
+        row
       end
       assert_equal expected, JSON.parse(File.read(File.expand_path("../../../tests/fixtures/#{snake}_pinned.json", __dir__)))
     end
@@ -1689,9 +1686,9 @@ class ExactRegexpMatchShimTest < Minitest::Test
 end
 
 class SymbolProcSettingsTest < Minitest::Test
-  def test_all_assigned_examples_are_evaluated_with_only_active_support_and_version_skips
+  def test_all_assigned_examples_are_evaluated_with_only_version_skips
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    {'Style/SymbolProc' => [77, 9], 'Style/TallyMethod' => [30, 2]}.each do |cop, (matches, skips)|
+    {'Style/SymbolProc' => [86, 0], 'Style/TallyMethod' => [30, 2]}.each do |cop, (matches, skips)|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
@@ -1719,7 +1716,9 @@ class SymbolProcSettingsTest < Minitest::Test
     config = {'AllCops' => {'ActiveSupportExtensionsEnabled' => false}}
     assert_nil Oracle.config_mismatch(cop, config, defaults, '-> { it.foo }').first
     config['AllCops']['ActiveSupportExtensionsEnabled'] = true
-    refute_nil Oracle.config_mismatch(cop, config, defaults, '-> { it.foo }').first
+    reason, toml = Oracle.config_mismatch(cop, config, defaults, '-> { it.foo }')
+    assert_nil reason
+    assert_equal true, toml['active_support_extensions']
   end
 end
 
@@ -1835,7 +1834,7 @@ class ArrayIntersectionSettingsTest < Minitest::Test
   end
 
   def test_all_applicable_array_examples_are_evaluated
-    { 'Style/ArrayCoercion' => 5, 'Style/ArrayFirstLast' => 18, 'Style/ArrayIntersect' => 85 }.each do |cop, count|
+    { 'Style/ArrayCoercion' => 5, 'Style/ArrayFirstLast' => 18, 'Style/ArrayIntersect' => 90 }.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors
@@ -2555,7 +2554,7 @@ class SpecEvaluationTest < Minitest::Test
 
   def test_collection_assigned_specs_have_no_blanket_mapping_skips
     defaults = RuboCop::ConfigLoader.default_configuration.to_h
-    {'Style/CollectionCompact' => 26, 'Style/CollectionMethods' => 68, 'Style/CollectionQuerying' => 28}.each do |cop, count|
+    {'Style/CollectionCompact' => 26, 'Style/CollectionMethods' => 68, 'Style/CollectionQuerying' => 30}.each do |cop, count|
       recorder = Oracle::Recorder.new
       Oracle.evaluate_spec(Oracle.spec_path(Oracle.locate_rubocop(nil), cop), cop, recorder)
       assert_empty recorder.errors

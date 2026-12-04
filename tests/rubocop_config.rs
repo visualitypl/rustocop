@@ -981,3 +981,349 @@ fn json_lists_files_in_the_order_of_the_run() {
         .collect();
     assert_eq!(paths, ["z.rb", "a.rb"]);
 }
+
+/// The cop and severity of each offense in `--format json` output.
+fn severities(out: &Output) -> Vec<(String, String)> {
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| file["offenses"].as_array().unwrap().clone())
+        .map(|o| {
+            let text = |key: &str| o[key].as_str().unwrap().to_owned();
+            (text("cop_name"), text("severity"))
+        })
+        .collect()
+}
+
+#[test]
+fn severity_safety_and_fail_level_follow_the_config() {
+    let header = "AllCops:\n  NewCops: enable\n  SuggestExtensions: false\n";
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            &format!(
+                "{header}Lint/Debugger:\n  Severity: error\nStyle:\n  Severity: info\nStyle/StringLiterals:\n  SafeAutoCorrect: false\nLint/EmptyEnsure:\n  Severity: foo\n"
+            ),
+        ),
+        (
+            "a.rb",
+            "# frozen_string_literal: true\n\nx = \"a\"\nbinding.pry\nbegin\n  x\nensure\nend\n",
+        ),
+    ]);
+    let out = lint(dir.path(), &["--format", "json", "a.rb"], None);
+    assert_eq!(
+        severities(&out),
+        [
+            ("Style/StringLiterals".to_owned(), "info".to_owned()),
+            ("Lint/Debugger".to_owned(), "error".to_owned()),
+            ("Lint/EmptyEnsure".to_owned(), "warning".to_owned()),
+        ],
+        "{out:?}"
+    );
+    assert_eq!(
+        stderr(&out),
+        "Warning: Invalid severity 'foo'. Valid severities are info, refactor, convention, warning, error, fatal.\n"
+    );
+    // `SafeAutoCorrect: false`: only `-A` corrects.
+    let read = || std::fs::read_to_string(dir.path().join("a.rb")).unwrap();
+    lint(
+        dir.path(),
+        &["-a", "--only", "Style/StringLiterals", "a.rb"],
+        None,
+    );
+    assert!(read().contains("x = \"a\""));
+    lint(
+        dir.path(),
+        &["-A", "--only", "Style/StringLiterals", "a.rb"],
+        None,
+    );
+    assert!(read().contains("x = 'a'"));
+    // An info offense fails no run; `FailLevel` raises the bar.
+    let only = |args: &[&str]| lint(dir.path(), args, None).status.code();
+    assert_eq!(only(&["--only", "Style/StringLiterals", "a.rb"]), Some(0));
+    std::fs::write(
+        dir.path().join("a.rb"),
+        "# frozen_string_literal: true\n\nx = \"a\"\nbinding.pry\n",
+    )
+    .unwrap();
+    assert_eq!(only(&["--only", "Style/StringLiterals", "a.rb"]), Some(0));
+    assert_eq!(only(&["a.rb"]), Some(1));
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        format!("{header}  FailLevel: fatal\nLint/Debugger:\n  Severity: error\n"),
+    )
+    .unwrap();
+    assert_eq!(only(&["a.rb"]), Some(0));
+}
+
+#[test]
+fn all_cops_settings_that_cops_read() {
+    let header = "AllCops:\n  NewCops: enable\n  SuggestExtensions: false\n";
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            &format!(
+                "{header}  ActiveSupportExtensionsEnabled: true\n  StringLiteralsFrozenByDefault: true\n"
+            ),
+        ),
+        ("a.rb", "x.count(&:foo?) > 1\nX = \"a\".freeze\n"),
+    ]);
+    let out = lint(dir.path(), &["a.rb"], None);
+    assert_eq!(
+        reported(&out, "Style/CollectionQuerying"),
+        ["a.rb"],
+        "{out:?}"
+    );
+    assert_eq!(reported(&out, "Style/RedundantFreeze"), ["a.rb"]);
+    std::fs::write(dir.path().join(".rubocop.yml"), header).unwrap();
+    let out = lint(dir.path(), &["a.rb"], None);
+    assert!(
+        reported(&out, "Style/CollectionQuerying").is_empty(),
+        "{out:?}"
+    );
+    assert!(reported(&out, "Style/RedundantFreeze").is_empty());
+}
+
+#[test]
+fn the_target_ruby_version_rubocop_finds_must_be_one_it_knows() {
+    let dir = bare_project(&[
+        (".rubocop.yml", "AllCops:\n  SuggestExtensions: false\n"),
+        (".ruby-version", "1.9.3\n"),
+        ("a.rb", "x = 1\n"),
+    ]);
+    let out = lint(dir.path(), &["a.rb"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains(
+            "RuboCop found unsupported Ruby version 1.9 in `.ruby-version`. 1.9-compatible analysis was dropped after version 0.41."
+        ),
+        "{out:?}"
+    );
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        "AllCops:\n  SuggestExtensions: false\n  ParserEngine: parser_prism\n  TargetRubyVersion: 3.1\n",
+    )
+    .unwrap();
+    let out = lint(dir.path(), &["a.rb"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains(
+            "RuboCop supports target Ruby versions 3.3 and above with Prism. Specified target Ruby version: 3.1"
+        ),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn naming_file_name_reads_all_cops_include_and_exclude() {
+    let source = "# frozen_string_literal: true\n\nx = 1\n";
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "AllCops:\n  SuggestExtensions: false\n  Include:\n    - '**/*.rb'\n    - '**/MyFile'\n  Exclude:\n    - Foo.rb\n",
+        ),
+        ("MyFile", source),
+        ("Foo.rb", source),
+        ("Bar.rb", source),
+    ]);
+    let out = lint(dir.path(), &["MyFile", "Foo.rb", "Bar.rb"], None);
+    assert_eq!(reported(&out, "Naming/FileName"), ["Bar.rb"], "{out:?}");
+}
+
+#[test]
+fn an_extensions_value_for_a_core_cop_parameter_rustocop_lacks_is_a_warning() {
+    let mut files: Vec<(String, String)> = vec![
+        (
+            ".rubocop.yml".into(),
+            "plugins:\n  - rubocop-fake\nAllCops:\n  SuggestExtensions: false\n".into(),
+        ),
+        ("a.rb".into(), "x = 1\n".into()),
+    ];
+    files.extend(gem(
+        "rubocop-fake",
+        &[(
+            "config/default.yml",
+            "Style/CollectionCompact:\n  AllowedReceivers:\n    - params\n",
+        )],
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let dir = bare_project(&files);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.output().unwrap();
+    assert_eq!(
+        stderr(&out),
+        "Warning: rustocop does not support Style/CollectionCompact: AllowedReceivers, which an extension's defaults set; it is ignored.\n",
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_config_runs_through_erb_in_its_folder() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "AllCops:\n  SuggestExtensions: false\nLayout/LineLength:\n  Max: <%= YAML.load_file('vals.yml')['max'] %>\nStyle/StringLiterals:\n  EnforcedStyle: <%= 'Größe'.size == 5 ? 'double_quotes' : 'single_quotes' %>\n",
+        ),
+        ("vals.yml", "max: 12\n"),
+        ("a.rb", "# frozen_string_literal: true\n\nx = 'aaaaaaaa'\n"),
+    ]);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command
+        .env_remove("LANG")
+        .env_remove("LC_ALL")
+        .arg("a.rb")
+        .output()
+        .unwrap();
+    assert_eq!(
+        reported(&out, "Layout/LineLength"),
+        ["a.rb", "a.rb"],
+        "{out:?}"
+    );
+    assert_eq!(reported(&out, "Style/StringLiterals"), ["a.rb"]);
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        "AllCops:\n  SuggestExtensions: false\nLayout/LineLength:\n  Max: <%= nope %>\n",
+    )
+    .unwrap();
+    let out = with_gems(dir.path()).unwrap().arg("a.rb").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("undefined local variable or method"),
+        "{out:?}"
+    );
+}
+
+/// A server of `files` on a local port, answering 404 for other paths.
+fn serve(files: &'static [(&'static str, &'static str)]) -> u16 {
+    use std::io::{BufRead, BufReader};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap_or_default();
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+            let path = request.split_whitespace().nth(1).unwrap_or_default();
+            let response = match files.iter().find(|(name, _)| *name == path) {
+                Some((_, body)) => format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ),
+                None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_owned(),
+            };
+            let _ = (&stream).write_all(response.as_bytes());
+        }
+    });
+    port
+}
+
+#[test]
+fn inherit_from_fetches_a_remote_config_and_the_files_it_names() {
+    let port = serve(&[
+        (
+            "/base.yml",
+            "inherit_from: cfg/nested.yml\nStyle/StringLiterals:\n  EnforcedStyle: double_quotes\n",
+        ),
+        ("/cfg/nested.yml", "Lint/Debugger:\n  Enabled: false\n"),
+    ]);
+    let cache = tempfile::tempdir().unwrap();
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            &format!(
+                "inherit_from: http://127.0.0.1:{port}/base.yml\nAllCops:\n  SuggestExtensions: false\n"
+            ),
+        ),
+        ("a.rb", SOURCE),
+    ]);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command
+        .env("RUBOCOP_CACHE_ROOT", cache.path())
+        .arg("a.rb")
+        .output()
+        .unwrap();
+    assert_eq!(reported(&out, "Style/StringLiterals"), ["a.rb"], "{out:?}");
+    assert!(reported(&out, "Lint/Debugger").is_empty());
+    assert!(
+        cache
+            .path()
+            .join("rubocop_cache")
+            .read_dir()
+            .unwrap()
+            .count()
+            == 2
+    );
+    std::fs::write(
+        dir.path().join(".rubocop.yml"),
+        format!("inherit_from: http://127.0.0.1:{port}/nope.yml\n"),
+    )
+    .unwrap();
+    let out = with_gems(dir.path())
+        .unwrap()
+        .env("RUBOCOP_CACHE_ROOT", cache.path())
+        .arg("a.rb")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: 404 \"Not Found\" while downloading remote config file http://127.0.0.1:{port}/nope.yml\n"
+        )
+    );
+}
+
+#[test]
+fn an_invalid_severity_warns_only_of_a_cop_that_reports() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "AllCops:\n  SuggestExtensions: false\nLint/Debugger:\n  Severity: foo\nLint/EmptyEnsure:\n  Severity: bar\nStyle/StringLiterals:\n  Severity: false\n",
+        ),
+        ("a.rb", SOURCE),
+    ]);
+    let out = lint(dir.path(), &["a.rb"], None);
+    assert_eq!(
+        stderr(&out),
+        "Warning: Invalid severity 'foo'. Valid severities are info, refactor, convention, warning, error, fatal.\n"
+    );
+    assert_eq!(reported(&out, "Lint/Debugger"), ["a.rb"]);
+}
+
+#[test]
+fn rubocop_target_ruby_version_comes_before_target_ruby_version() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "AllCops:\n  SuggestExtensions: false\n  NewCops: enable\n  TargetRubyVersion: 3.4\n",
+        ),
+        ("a.rb", "puts([1].reverse.find(&:odd?))\n"),
+    ]);
+    let run = |version: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rustocop"));
+        command.current_dir(dir.path()).arg("a.rb");
+        match version {
+            Some(version) => command.env("RUBOCOP_TARGET_RUBY_VERSION", version),
+            None => command.env_remove("RUBOCOP_TARGET_RUBY_VERSION"),
+        };
+        command.output().unwrap()
+    };
+    assert!(reported(&run(None), "Style/ReverseFind").is_empty());
+    assert_eq!(reported(&run(Some("4.0")), "Style/ReverseFind"), ["a.rb"]);
+}

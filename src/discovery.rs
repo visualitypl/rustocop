@@ -101,7 +101,7 @@ impl<'a> Selection<'a> {
 }
 
 /// RuboCop's default `AllCops: Include`.
-static DEFAULT_INCLUDE: LazyLock<Patterns> = LazyLock::new(|| {
+pub(crate) static DEFAULT_INCLUDE: LazyLock<Patterns> = LazyLock::new(|| {
     let mut include = Patterns::default();
     for ext in RUBY_EXTENSIONS {
         include.push(Pattern::Path(format!("**/*.{ext}")));

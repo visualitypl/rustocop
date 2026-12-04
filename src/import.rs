@@ -158,6 +158,12 @@ pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
                         let _ = write!(lines, "exclude = [\n{kept}]\n");
                     }
                 }
+                ("ActiveSupportExtensionsEnabled", Yaml::Boolean(on)) if top => {
+                    let _ = writeln!(lines, "active_support_extensions = {on}");
+                }
+                ("StringLiteralsFrozenByDefault", Yaml::Boolean(on)) if top => {
+                    let _ = writeln!(lines, "string_literals_frozen_by_default = {on}");
+                }
                 ("TargetRubyVersion", Yaml::Real(version) | Yaml::String(version))
                     if top
                         && SUPPORTED_RUBY_VERSIONS

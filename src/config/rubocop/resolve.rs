@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use globset::Glob;
 
 use super::{
@@ -23,7 +23,7 @@ use crate::{
         Registry, policy,
         settings::{Kind, Values},
     },
-    offense::Department,
+    offense::{Department, Severity},
 };
 
 /// The `AllCops` keys that rustocop follows, or that are about output,
@@ -66,6 +66,9 @@ const ALL_COPS_KEYS: &[&str] = &[
 /// rustocop reads apart from its settings.
 const OWN_KEYS: &[&str] = &[
     "AutoCorrect",
+    "Safe",
+    "SafeAutoCorrect",
+    "Severity",
     "Description",
     "Details",
     "Enabled",
@@ -78,22 +81,6 @@ const OWN_KEYS: &[&str] = &[
     "VersionChanged",
     "VersionRemoved",
     "inherit_mode",
-];
-
-/// The Ruby versions RuboCop 1.92 knows, and those it no longer supports
-/// with the last version that did.
-const KNOWN_RUBIES: &[f64] = &[
-    2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 3.0, 3.1, 3.2, 3.3, 3.4, 4.0, 4.1,
-];
-const OBSOLETE_RUBIES: &[(f64, &str)] = &[
-    (1.9, "0.41"),
-    (2.0, "0.50"),
-    (2.1, "0.57"),
-    (2.2, "0.68"),
-    (2.3, "0.81"),
-    (2.4, "1.12"),
-    (2.5, "1.28"),
-    (2.6, "1.50"),
 ];
 
 /// The config of a run from `loaded`.
@@ -133,12 +120,29 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         }
     }
 
+    // RuboCop's `TargetRuby`, which a config that is found must know
+    // (`check_target_ruby`), and which Prism parses only from 3.3.
+    let root = base_dir_for_path_parameters(&path, home.as_deref(), &cwd);
+    let declared = get(&all_cops, "TargetRubyVersion")
+        .filter(|version| !version.is_null())
+        .map(to_f);
+    let prism = get(&all_cops, "ParserEngine") == Some(&Node::from("parser_prism"));
+    let target = crate::config::target_ruby::target(declared, &shown, &root, &cwd, prism);
+    if discovered {
+        target.check()?;
+    }
+    let prism_error = (prism && target.version < 3.3).then(|| {
+        format!(
+            "RuboCop supports target Ruby versions 3.3 and above with Prism. Specified target Ruby version: {:?}",
+            target.version
+        )
+    });
+    let gemspec_target = format!("{:?}", target.version);
+    // `RUBOCOP_TARGET_RUBY_VERSION` comes before `TargetRubyVersion`.
+    let from_env = target.source.starts_with("`RUBOCOP_TARGET_RUBY_VERSION`");
     let (ruby_version, ruby_version_source) = match get(&all_cops, "TargetRubyVersion") {
-        Some(version) if !version.is_null() => {
+        Some(version) if !version.is_null() && !from_env => {
             let version = to_f(version);
-            if discovered {
-                check_target_ruby(version, &shown)?;
-            }
             let declared = format!("{version:?}");
             let supported =
                 ruby_version::supported(&declared).unwrap_or(policy::DEFAULT_RUBY_VERSION);
@@ -151,6 +155,18 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
                 supported,
                 RubyVersionSource::RubocopConfig {
                     path: path.clone(),
+                    declared,
+                },
+            )
+        }
+        // RuboCop's target from elsewhere: the environment, the gemspec, a
+        // version file.
+        _ if target.source != "default" => {
+            let declared = format!("{:?}", target.version);
+            (
+                ruby_version::supported(&declared).unwrap_or(policy::DEFAULT_RUBY_VERSION),
+                RubyVersionSource::RubocopTarget {
+                    source: target.source.clone(),
                     declared,
                 },
             )
@@ -181,12 +197,6 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         };
         if Department::parse(name).is_none() {
             continue;
-        }
-        let user = section(&hash, name);
-        for key in ["Safe", "SafeAutoCorrect", "Severity"] {
-            if get(&user, key).is_some() {
-                warnings.push(unsupported(&shown, name, key));
-            }
         }
         let enabled = match get(department, "Enabled") {
             Some(Node::Bool(enabled)) => Some(*enabled),
@@ -271,6 +281,28 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         let autocorrect = get(&badge, "AutoCorrect");
         own.autocorrect_disabled = matches!(autocorrect, Some(Node::Bool(false)))
             || autocorrect == Some(&Node::from("disabled"));
+        // `safe_autocorrect?`: `cop_config.fetch('Safe', true) &&
+        // cop_config.fetch('SafeAutoCorrect', true)`.
+        let safe = |key| get(&badge, key).is_none_or(|value| truthy(Some(value)));
+        own.safe_autocorrect = Some(safe("Safe") && safe("SafeAutoCorrect"));
+        // `custom_severity`: a name, else a warning, when the cop reports,
+        // and the cop's own.
+        let severity = get(&badge, "Severity").filter(|value| truthy(Some(value)));
+        own.severity = severity.and_then(|value| match value {
+            Node::Str(name) | Node::Sym(name) => Severity::ALL
+                .into_iter()
+                .find(|severity| severity.as_str() == name),
+            _ => None,
+        });
+        if let Some(value) = severity
+            && own.severity.is_none()
+        {
+            let names = Severity::ALL.map(Severity::as_str).join(", ");
+            own.severity_warning = Some(format!(
+                "Warning: Invalid severity '{}'. Valid severities are {names}.",
+                to_s(value)
+            ));
+        }
         cop_settings.insert(name.to_owned(), own);
 
         // The cop's settings that differ from RuboCop's defaults.
@@ -332,55 +364,63 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         // The parameters that the config changes and rustocop does not
         // follow.
         let user = section(&hash, name);
-        for (key, _) in &user {
-            let Some(key) = key.as_str() else {
-                continue;
-            };
-            // RuboCop's cops read the old names of `AllowedMethods` and
-            // `AllowedPatterns` too.
-            let deprecated = matches!(
+        // RuboCop's cops read the old names of `AllowedMethods` and
+        // `AllowedPatterns` too.
+        let deprecated = |key: &str| {
+            matches!(
                 key,
                 "IgnoredMethods" | "ExcludedMethods" | "IgnoredPatterns"
-            );
+            )
+        };
+        let followed = |key: &str| {
             let read = |setting: &str| declared.iter().any(|s| s.name == setting);
             let read_deprecated = match key {
                 "IgnoredPatterns" => read("allowed_patterns"),
                 _ => read("allowed_methods") || read("allowed_patterns"),
             };
-            let safety = matches!(key, "Safe" | "SafeAutoCorrect" | "Severity");
-            let followed = OWN_KEYS.contains(&key)
-                || (deprecated && read_deprecated)
+            OWN_KEYS.contains(&key)
+                || (deprecated(key) && read_deprecated)
                 || key.starts_with("Supported")
-                || declared.iter().any(|s| s.is_rubocop_key(key));
+                || declared.iter().any(|s| s.is_rubocop_key(key))
+        };
+        // A nil removes the key, which a nil default does not change.
+        let unchanged = |key: &str| {
+            get(&badge, key).filter(|v| !v.is_null()) == get(&default, key).filter(|v| !v.is_null())
+        };
+        for (key, _) in &user {
+            let Some(key) = key.as_str() else {
+                continue;
+            };
             // A parameter that RuboCop's defaults lack has its warning from
             // RuboCop's own check.
-            let unknown = get(&default, key).is_none() && !safety && !deprecated;
-            // A nil removes the key, which a nil default does not change.
-            let unchanged = get(&badge, key).filter(|v| !v.is_null())
-                == get(&default, key).filter(|v| !v.is_null());
-            if followed || unknown || unchanged {
+            let unknown = get(&default, key).is_none() && !deprecated(key);
+            if followed(key) || unknown || unchanged(key) {
                 continue;
             }
             warnings.push(unsupported(&shown, name, key));
         }
-    }
-    for (key, value) in &all_cops {
-        let Some(key) = key.as_str() else {
-            continue;
-        };
-        if matches!(
-            key,
-            "ActiveSupportExtensionsEnabled" | "StringLiteralsFrozenByDefault"
-        ) && get(&core_all_cops, key) != Some(value)
-        {
-            let own = get(&hash, "AllCops").and_then(|all_cops| all_cops.get(key));
-            warnings.push(if own.is_some() {
-                unsupported(&shown, "AllCops", key)
-            } else {
-                format!(
-                    "Warning: rustocop does not support AllCops: {key}, which an extension's defaults set; it is ignored."
-                )
-            });
+        // A parameter of RuboCop's own cop that an extension's defaults
+        // change, and the config leaves: rubocop-rails' `AllowedReceivers`
+        // of Style/CollectionCompact, say.
+        if get(core, name).is_some() {
+            for (key, value) in &section(&defaults, name) {
+                let Some(key) = key.as_str() else {
+                    continue;
+                };
+                if get(&user, key).is_some()
+                    || get(&default, key).is_none_or(|core| core == value)
+                    || followed(key)
+                    || unchanged(key)
+                {
+                    continue;
+                }
+                let warning = format!(
+                    "Warning: rustocop does not support {name}: {key}, which an extension's defaults set; it is ignored."
+                );
+                if !warnings.contains(&warning) {
+                    warnings.push(warning);
+                }
+            }
         }
     }
 
@@ -434,13 +474,6 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             .extend(extension_cops.cops.iter().map(|cop| cop.name));
     }
 
-    let root = base_dir_for_path_parameters(&path, home.as_deref(), &cwd);
-    let declared = get(&all_cops, "TargetRubyVersion")
-        .filter(|version| !version.is_null())
-        .map(to_f);
-    let prism = get(&all_cops, "ParserEngine") == Some(&Node::from("parser_prism"));
-    let gemspec_target =
-        crate::config::target_ruby::target_ruby_version(declared, &root, &cwd, prism);
     let mut config = ResolvedConfig::finish(
         Parts {
             root,
@@ -460,6 +493,19 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     config.rubocop_file = Some(path);
     config.extension_cops = std::sync::Arc::new(extension_cops);
     config.plugins = plugins;
+    config.prism_error = prism_error;
+    // `active_support_extensions_enabled?` and
+    // `string_literals_frozen_by_default?`: the values, read for truth.
+    config.active_support_extensions = truthy(get(&all_cops, "ActiveSupportExtensionsEnabled"));
+    config.string_literals_frozen_by_default = get(&all_cops, "StringLiteralsFrozenByDefault")
+        .filter(|value| !value.is_null())
+        .map(|value| truthy(Some(value)));
+    // Validated: a severity's name.
+    if let Some(Node::Str(level) | Node::Sym(level)) = get(&all_cops, "FailLevel")
+        && let Some(level) = Severity::parse(level)
+    {
+        config.fail_level = level;
+    }
     Ok(config)
 }
 
@@ -673,25 +719,6 @@ fn deprecated_methods(badge: &Map) -> Vec<Node> {
     let mut values = array(get(badge, "IgnoredMethods").unwrap_or(&Node::Null));
     values.extend(array(get(badge, "ExcludedMethods").unwrap_or(&Node::Null)));
     values
-}
-
-/// `check_target_ruby` for `TargetRubyVersion`.
-fn check_target_ruby(version: f64, shown: &str) -> Result<()> {
-    if KNOWN_RUBIES.contains(&version) {
-        return Ok(());
-    }
-    let supported: Vec<String> = KNOWN_RUBIES.iter().map(|v| format!("{v:?}")).collect();
-    let source = format!("`TargetRubyVersion` parameter (in {shown})");
-    if let Some((_, last)) = OBSOLETE_RUBIES.iter().find(|(o, _)| *o == version) {
-        bail!(
-            "RuboCop found unsupported Ruby version {version:?} in {source}. {version:?}-compatible analysis was dropped after version {last}.\nSupported versions: {}",
-            supported.join(", ")
-        );
-    }
-    bail!(
-        "RuboCop found unknown Ruby version {version:?} in {source}.\nSupported versions: {}",
-        supported.join(", ")
-    )
 }
 
 /// Ruby's `to_f` of a `TargetRubyVersion`.
