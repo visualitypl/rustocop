@@ -5,12 +5,6 @@
 # example: <id> <cop> <deviation> -- <reason>.
 # RuboCop revision: 97f30c4fe1ae5c11dd5844bbe00a822c25e6f255
 
-## Gemspec/RequiredRubyVersion
-# spec/rubocop/cop/gemspec/required_ruby_version_spec.rb:86 RuboCop::Cop::Gemspec::RequiredRubyVersion target ruby version > 3.3 registers an offense when `required_ruby_version` is specified with >= and is higher than `TargetRubyVersion`
-c345f1ce2217 Gemspec/RequiredRubyVersion miss 2:32 -- the example sets TargetRubyVersion 3.3; a rustocop.toml cannot say 3.3, so the run targets 3.4, where the 3.4 requirement is equal and not reported (unit-tested)
-# spec/rubocop/cop/gemspec/required_ruby_version_spec.rb:95 RuboCop::Cop::Gemspec::RequiredRubyVersion target ruby version > 3.3 registers an offense when `required_ruby_version` is specified with ~> and is higher than `TargetRubyVersion`
-2bdb38705465 Gemspec/RequiredRubyVersion miss 2:32 -- the example sets TargetRubyVersion 3.3; a rustocop.toml cannot say 3.3, so the run targets 3.4, where the 3.4 requirement is equal and not reported (unit-tested)
-
 ## Layout/HashAlignment
 # spec/rubocop/cop/layout/hash_alignment_spec.rb:124 RuboCop::Cop::Layout::HashAlignment always inspect last argument hash registers an offense and corrects misaligned keys in implicit hash for yield
 81503256148a Layout/HashAlignment miss 2:3; error -- invalid Ruby: top-level yield (Prism and native Ruby 3.4 reject it); the exact method-wrapped diagnostic and correction are tested

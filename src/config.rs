@@ -34,7 +34,7 @@ use self::patterns::Patterns;
 use crate::{
     cops::{
         Cop, Registry,
-        policy::{DEFAULT_RUBY_VERSION, RubyVersion, SUPPORTED_RUBY_VERSIONS},
+        policy::{DEFAULT_RUBY_VERSION, RubyVersion},
         settings::{Value, Values},
     },
     offense::{Department, Severity},
@@ -149,9 +149,9 @@ pub struct ResolvedConfig {
     pub active_support_extensions: bool,
     /// `AllCops: StringLiteralsFrozenByDefault`, when set.
     pub string_literals_frozen_by_default: Option<bool>,
-    /// RuboCop's error for `ParserEngine: parser_prism` with a target Ruby
-    /// before 3.3, which it raises when it parses a Ruby file.
-    pub prism_error: Option<String>,
+    /// RuboCop's error for a target Ruby that its parser engine does not
+    /// parse, which it raises when it parses a Ruby file.
+    pub parser_error: Option<String>,
     /// `AllCops: DisplayCopNames`: messages start with the cop's name.
     pub display_cop_names: bool,
     /// `AllCops: ExtraDetails`: messages end with the cop's `Details`.
@@ -309,12 +309,10 @@ pub enum RubyVersionSource {
     /// No file declares a version.
     #[default]
     Default,
-    /// `ruby_version` in this config file.
-    Config(PathBuf),
+    /// `ruby_version = "declared"` in this config file.
+    Config { path: PathBuf, declared: String },
     /// `TargetRubyVersion` in this `.rubocop.yml`.
     RubocopConfig { path: PathBuf, declared: String },
-    /// A project file that declares `declared`.
-    File { path: PathBuf, declared: String },
     /// The target that RuboCop finds for a `.rubocop.yml` without
     /// `TargetRubyVersion`: `declared`, in `source` (RuboCop's name of it).
     RubocopTarget { source: String, declared: String },
@@ -380,7 +378,7 @@ impl Default for ResolvedConfig {
             fail_level: Severity::Refactor,
             active_support_extensions: false,
             string_literals_frozen_by_default: None,
-            prism_error: None,
+            parser_error: None,
             display_cop_names: true,
             extra_details: false,
             display_style_guide: false,
@@ -393,16 +391,15 @@ impl ResolvedConfig {
     /// Load, discover, and validate the config: `file` (`--config`), else
     /// the `rustocop.toml` found, else the `.rubocop.yml` that RuboCop would
     /// read, else RuboCop's defaults. Without a Ruby version in the config,
-    /// it comes from the project's version files, and is the default when
-    /// there are none. The registry of the run comes with it: RuboCop's cops
+    /// it is the target that RuboCop finds. The registry of the run comes
+    /// with it: RuboCop's cops
     /// and those of the plugins the config loads.
     pub fn load(file: Option<&Path>) -> Result<(ResolvedConfig, Registry)> {
         let cwd = std::env::current_dir().context("could not determine the current directory")?;
         let toml = |path: &Path, raw: RawConfig| -> Result<(ResolvedConfig, Registry)> {
-            let version_is_set = raw.ruby_version.is_some();
             let registry = Registry::with_plugins(&raw.plugins);
             let config = ResolvedConfig::resolve(raw, Some(path), &registry)?;
-            Ok((config.with_detected_version(version_is_set), registry))
+            Ok((config, registry))
         };
         // The plugins a `.rubocop.yml` loads come with their defaults, so
         // their cops' settings check out before the registry has the cops.
@@ -414,7 +411,9 @@ impl ResolvedConfig {
         };
         match file {
             Some(path) => {
-                let path = cwd.join(path);
+                // Normalised, as the folder that the config's target is
+                // found from (`File.expand_path`).
+                let path = PathBuf::from(path_match::expand_path(&path.to_string_lossy(), &cwd));
                 if path.extension().is_some_and(|ext| ext == "toml") {
                     toml(&path, read_toml(&path)?)
                 } else {
@@ -440,18 +439,6 @@ impl ResolvedConfig {
     /// folder with a `.rubocop.yml` of its own run with it.
     pub fn defaults(registry: &Registry) -> Result<ResolvedConfig> {
         let mut config = ResolvedConfig::resolve(RawConfig::default(), None, registry)?;
-        // RuboCop's target for its default config, from the current
-        // directory.
-        let target = target_ruby::target(None, "", &config.root, &config.root, false);
-        if target.source != "default" {
-            let declared = format!("{:?}", target.version);
-            config.ruby_version =
-                ruby_version::supported(&declared).unwrap_or(DEFAULT_RUBY_VERSION);
-            config.ruby_version_source = RubyVersionSource::RubocopTarget {
-                source: target.source,
-                declared,
-            };
-        }
         config.per_folder = true;
         Ok(config)
     }
@@ -478,19 +465,6 @@ impl ResolvedConfig {
         config.per_folder = discovered;
         // The version is RuboCop's target, which `resolve` found.
         Ok(config)
-    }
-
-    /// The config with the Ruby version of the project's version files,
-    /// unless the config sets one.
-    fn with_detected_version(mut self, version_is_set: bool) -> Self {
-        if !version_is_set && let Some(detected) = ruby_version::detect(&self.root) {
-            self.ruby_version = detected.version;
-            self.ruby_version_source = RubyVersionSource::File {
-                path: detected.path,
-                declared: detected.declared,
-            };
-        }
-        self
     }
 
     /// The current directory of the run, as the config has it.
@@ -552,15 +526,14 @@ impl ResolvedConfig {
     pub fn ruby_version_report(&self) -> String {
         let source = match &self.ruby_version_source {
             RubyVersionSource::Default => "default; no file declares a version".into(),
-            RubyVersionSource::Config(path) => format!("ruby_version in {}", path.display()),
+            RubyVersionSource::Config { path, declared } => {
+                format!("ruby_version {declared} in {}", path.display())
+            }
             RubyVersionSource::RubocopConfig { path, declared } => {
                 format!("TargetRubyVersion {declared} in {}", path.display())
             }
             RubyVersionSource::RubocopTarget { source, declared } => {
                 format!("{declared} in {source}")
-            }
-            RubyVersionSource::File { path, declared } => {
-                format!("{} declares {declared}", path.display())
             }
         };
         format!("Ruby {} ({source})", self.ruby_version)
@@ -577,30 +550,46 @@ impl ResolvedConfig {
             _ => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         };
 
-        let ruby_version_source = match &raw.ruby_version {
-            None => RubyVersionSource::Default,
-            Some(_) => RubyVersionSource::Config(
-                config_path.map_or_else(|| CONFIG_FILE_NAME.into(), Path::to_path_buf),
-            ),
+        // A version that RuboCop knows, as `TargetRubyVersion` takes it,
+        // checked as the nearest supported one.
+        let shown =
+            config_path.map_or_else(|| CONFIG_FILE_NAME.into(), |p| p.display().to_string());
+        let mut warnings = Vec::new();
+        let declared_version = match raw.ruby_version.as_deref() {
+            None => None,
+            Some(text) => {
+                let version = (text.parse::<f64>().ok())
+                    .filter(|version| target_ruby::known(*version))
+                    .with_context(|| {
+                        format!(
+                            "unsupported `ruby_version = \"{text}\"` in {shown}; use a Ruby version that RuboCop knows, from \"2.0\" to \"4.1\""
+                        )
+                    })?;
+                Some(format!("{version:?}"))
+            }
         };
-        let declared_version = raw.ruby_version.clone();
-        let ruby_version = match raw.ruby_version {
+        let mut ruby_version_source = match &declared_version {
+            None => RubyVersionSource::Default,
+            Some(declared) => RubyVersionSource::Config {
+                path: config_path.map_or_else(|| CONFIG_FILE_NAME.into(), Path::to_path_buf),
+                declared: declared.clone(),
+            },
+        };
+        let mut ruby_version = match &declared_version {
             None => DEFAULT_RUBY_VERSION,
-            Some(text) => SUPPORTED_RUBY_VERSIONS
-                .into_iter()
-                .find(|version| version.to_string() == text)
-                .with_context(|| {
-                    let supported: Vec<_> = SUPPORTED_RUBY_VERSIONS
-                        .iter()
-                        .map(|version| format!("\"{version}\""))
-                        .collect();
-                    format!(
-                        "unsupported `ruby_version = \"{text}\"` in {}; use {}",
-                        config_path
-                            .map_or_else(|| CONFIG_FILE_NAME.into(), |p| p.display().to_string()),
-                        supported.join(" or ")
-                    )
-                })?,
+            Some(declared) => {
+                let supported = ruby_version::supported(declared).unwrap_or(DEFAULT_RUBY_VERSION);
+                if target_ruby::to_f(declared) < 3.4 {
+                    let shown = match (config_path, std::env::current_dir()) {
+                        (Some(path), Ok(cwd)) => rubocop::smart_path(path, &cwd),
+                        _ => shown.clone(),
+                    };
+                    warnings.push(format!(
+                        "Warning: rustocop checks Ruby 3.4 or newer; ruby_version {declared} (in {shown}) is checked as {supported}, and its corrections may not run on Ruby {declared}."
+                    ));
+                }
+                supported
+            }
         };
 
         let new_cops = match raw.new_cops.as_deref() {
@@ -703,10 +692,29 @@ impl ResolvedConfig {
         let cwd = std::env::current_dir().unwrap_or_else(|_| root.clone());
         let mut global_excludes = builtin_excludes(&cwd);
         global_excludes.extend(Patterns::globs(compile_globs(&raw.exclude, "exclude")?));
-        // `ruby_version`, else the target that RuboCop finds without a
-        // config: from the current directory.
-        let gemspec_target = declared_version
-            .unwrap_or_else(|| target_ruby::target_ruby_version(None, &cwd, &cwd, false));
+        // `ruby_version`, else the target that RuboCop finds for a config in
+        // the folder of this one (the current directory without one): the
+        // Ruby of the run, and the version that Gemspec/RequiredRubyVersion
+        // compares with.
+        let mut parser_error = None;
+        let gemspec_target = match declared_version {
+            Some(declared) => declared,
+            None => {
+                let target = target_ruby::target(None, "", &root, &cwd, false);
+                let declared = format!("{:?}", target.version);
+                // With the default engine, as RuboCop's default config.
+                parser_error = target_ruby::parser_error(target.version, "default");
+                if target.source != "default" {
+                    ruby_version =
+                        ruby_version::supported(&declared).unwrap_or(DEFAULT_RUBY_VERSION);
+                    ruby_version_source = RubyVersionSource::RubocopTarget {
+                        source: target.source,
+                        declared: declared.clone(),
+                    };
+                }
+                declared
+            }
+        };
         // The plugin's cops that rustocop does not have yet, from its
         // defaults, as a `.rubocop.yml` gets them.
         let mut extension_cops = ExtensionCops::default();
@@ -751,10 +759,12 @@ impl ResolvedConfig {
             registry,
         )?;
         config.cwd = cwd;
+        config.warnings.extend(warnings);
         config.plugins = plugins;
         config.extension_cops = Arc::new(extension_cops);
         config.active_support_extensions = active_support_extensions;
         config.string_literals_frozen_by_default = string_literals_frozen_by_default;
+        config.parser_error = parser_error;
         Ok(config)
     }
 
@@ -1053,7 +1063,7 @@ impl ResolvedConfig {
             fail_level: Severity::Refactor,
             active_support_extensions: false,
             string_literals_frozen_by_default: None,
-            prism_error: None,
+            parser_error: None,
             display_cop_names: true,
             extra_details: false,
             display_style_guide: false,
@@ -1332,12 +1342,25 @@ mod tests {
             resolve("ruby_version = \"4.0\"\n").unwrap(),
             RubyVersion(4, 0)
         );
-        for unsupported in ["3.3", "4.1", "4", "4.0.9", "latest", ""] {
+        // A version that RuboCop knows, checked as the nearest supported one.
+        for (known, checked) in [
+            ("3.3", (3, 4)),
+            ("2.7", (3, 4)),
+            ("4.1", (4, 0)),
+            ("4", (4, 0)),
+        ] {
+            assert_eq!(
+                resolve(&format!("ruby_version = \"{known}\"\n")).unwrap(),
+                RubyVersion(checked.0, checked.1),
+                "{known}"
+            );
+        }
+        for unsupported in ["1.9", "4.2", "4.0.9", "latest", ""] {
             let error = resolve(&format!("ruby_version = \"{unsupported}\"\n")).unwrap_err();
             assert_eq!(
                 error.to_string(),
                 format!(
-                    "unsupported `ruby_version = \"{unsupported}\"` in rustocop.toml; use \"3.4\" or \"4.0\""
+                    "unsupported `ruby_version = \"{unsupported}\"` in rustocop.toml; use a Ruby version that RuboCop knows, from \"2.0\" to \"4.1\""
                 )
             );
         }

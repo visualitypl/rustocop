@@ -803,9 +803,11 @@ module Oracle
         toml["Lint/AssignmentInCondition"] = { "enabled" => false }
       end
       run = FixedPolicy.run_ruby(target)
-      # Gemspec/RequiredRubyVersion compares with the target, which a config
-      # without one takes from the gemspec, as RuboCop does.
-      if run != FixedPolicy::TARGET_RUBY || cop == "Gemspec/RequiredRubyVersion"
+      # Gemspec/RequiredRubyVersion compares with the target as the example
+      # gives it, which `ruby_version` takes; the rest run at `run`.
+      if cop == "Gemspec/RequiredRubyVersion" && FixedPolicy::KNOWN_RUBY.include?(target.to_f)
+        toml["ruby_version"] = target.to_f.to_s
+      elsif run != FixedPolicy::TARGET_RUBY || cop == "Gemspec/RequiredRubyVersion"
         toml["ruby_version"] = run.to_s
       end
       sections = { cop => {} }.merge(config)

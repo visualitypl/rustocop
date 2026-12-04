@@ -16,8 +16,11 @@ module FixedPolicy
              .fetch("cops").to_h { |record| [record.fetch("name"), record] }.freeze
   LINT_DEFAULTS = LINT.transform_values { |record| record.fetch("upstream_defaults") }.freeze
   TARGET_RUBY = INVENTORY.fetch("fixed_target_ruby").to_f
-  # The versions `ruby_version` in rustocop.toml accepts; TARGET_RUBY is the default.
+  # The versions rustocop checks; TARGET_RUBY is the default. `ruby_version`
+  # in rustocop.toml takes any of KNOWN_RUBY and checks it as the nearest.
   SUPPORTED_RUBY = [TARGET_RUBY, 4.0].freeze
+  # RuboCop's `TargetRuby::KNOWN_RUBIES`.
+  KNOWN_RUBY = [2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 3.0, 3.1, 3.2, 3.3, 3.4, 4.0, 4.1].freeze
   # These two unchanged upstream defaults are also explicit existing choices.
   EXISTING_KEYS = %w[AllowMultipleReturnValues AllowAsExpressionSeparator].freeze
   OPTIONS = STYLE.to_h do |name, record|

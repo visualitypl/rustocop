@@ -121,22 +121,18 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     }
 
     // RuboCop's `TargetRuby`, which a config that is found must know
-    // (`check_target_ruby`), and which Prism parses only from 3.3.
+    // (`check_target_ruby`), and which its parser engine must parse.
     let root = base_dir_for_path_parameters(&path, home.as_deref(), &cwd);
     let declared = get(&all_cops, "TargetRubyVersion")
         .filter(|version| !version.is_null())
         .map(to_f);
-    let prism = get(&all_cops, "ParserEngine") == Some(&Node::from("parser_prism"));
+    let engine = (get(&all_cops, "ParserEngine").and_then(Node::as_str)).unwrap_or("default");
+    let prism = engine == "parser_prism";
     let target = crate::config::target_ruby::target(declared, &shown, &root, &cwd, prism);
     if discovered {
         target.check()?;
     }
-    let prism_error = (prism && target.version < 3.3).then(|| {
-        format!(
-            "RuboCop supports target Ruby versions 3.3 and above with Prism. Specified target Ruby version: {:?}",
-            target.version
-        )
-    });
+    let parser_error = crate::config::target_ruby::parser_error(target.version, engine);
     let gemspec_target = format!("{:?}", target.version);
     // `RUBOCOP_TARGET_RUBY_VERSION` comes before `TargetRubyVersion`.
     let from_env = target.source.starts_with("`RUBOCOP_TARGET_RUBY_VERSION`");
@@ -497,7 +493,7 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     config.rubocop_file = Some(path);
     config.extension_cops = std::sync::Arc::new(extension_cops);
     config.plugins = plugins;
-    config.prism_error = prism_error;
+    config.parser_error = parser_error;
     // `active_support_extensions_enabled?` and
     // `string_literals_frozen_by_default?`: the values, read for truth.
     config.active_support_extensions = truthy(get(&all_cops, "ActiveSupportExtensionsEnabled"));

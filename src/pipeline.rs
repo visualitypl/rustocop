@@ -399,17 +399,6 @@ pub fn run(
             CopSelection::new(registry, folder, &options.only, &options.except)
         })
         .collect();
-    // RuboCop's Prism parser fails on a Ruby file of a config that targets
-    // a Ruby before 3.3, which ends the run.
-    for ((path, _, _), slot) in targets.iter().zip(&config_of) {
-        if let Some(message) = &slot
-            .map_or(config, |slot| &folder_configs[slot])
-            .prism_error
-            && !crate::discovery::is_filename_only(path)
-        {
-            bail!("{message}");
-        }
-    }
     let mut config_warnings: Vec<String> = Vec::new();
     for warning in folder_configs.iter().flat_map(|folder| &folder.warnings) {
         if !config.warnings.contains(warning) && !config_warnings.contains(warning) {
@@ -417,6 +406,22 @@ pub fn run(
         }
     }
 
+    // RuboCop's parser fails on a Ruby file of a config whose target it does
+    // not parse, which ends the run; `-L` parses none.
+    for ((path, _, _), slot) in targets.iter().zip(&config_of) {
+        if let Some(message) = &slot
+            .map_or(config, |slot| &folder_configs[slot])
+            .parser_error
+            && !options.list_targets
+            && !crate::discovery::is_filename_only(path)
+        {
+            // RuboCop has warned of its configs by then.
+            for warning in &config_warnings {
+                eprintln!("{warning}");
+            }
+            bail!("{message}");
+        }
+    }
     // Preserve every display path's cop exclusions and reporting. In fix mode,
     // coordinate aliases in one worker so they share one correction pass/write.
     let mut groups: Vec<Vec<usize>> = Vec::new();

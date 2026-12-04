@@ -81,7 +81,8 @@ fn ruby_version_in_the_config_selects_the_grammar_and_the_cops() {
         )
     };
 
-    for config in ["", "ruby_version = \"3.4\"\n"] {
+    // An older version that RuboCop knows is checked as 3.4.
+    for config in ["", "ruby_version = \"3.4\"\n", "ruby_version = \"3.3\"\n"] {
         let (code, stdout, stderr) = lint(config);
         assert_eq!(code, Some(2), "{stdout}{stderr}");
         assert!(
@@ -109,7 +110,7 @@ fn ruby_version_in_the_config_selects_the_grammar_and_the_cops() {
         "{stdout}"
     );
 
-    for unsupported in ["3.3", "4.1", "latest"] {
+    for unsupported in ["4.2", "1.9", "3.4.1", "latest"] {
         let (code, stdout, stderr) = lint(&format!("ruby_version = \"{unsupported}\"\n"));
         assert_eq!(code, Some(2), "{stdout}{stderr}");
         assert!(stdout.is_empty(), "{stdout}");
@@ -117,7 +118,10 @@ fn ruby_version_in_the_config_selects_the_grammar_and_the_cops() {
             stderr.contains(&format!("unsupported `ruby_version = \"{unsupported}\"`")),
             "{stderr}"
         );
-        assert!(stderr.contains("use \"3.4\" or \"4.0\""), "{stderr}");
+        assert!(
+            stderr.contains("use a Ruby version that RuboCop knows"),
+            "{stderr}"
+        );
     }
 }
 
@@ -222,7 +226,7 @@ fn show_ruby_version_prints_the_version_and_its_source_without_linting() {
             ],
             "app"
         ),
-        "Ruby 4.0 (ruby_version in ROOT/rustocop.toml)\n"
+        "Ruby 4.0 (ruby_version 4.0 in ROOT/rustocop.toml)\n"
     );
 
     let dir = project(&[("a.rb", "x\n")]);

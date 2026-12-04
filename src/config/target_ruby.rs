@@ -16,21 +16,14 @@ pub(crate) const KNOWN_RUBIES: &[f64] = &[
     2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 3.0, 3.1, 3.2, 3.3, 3.4, 4.0, 4.1,
 ];
 
+/// Whether RuboCop knows `version` (`check_target_ruby`): what
+/// `ruby_version` takes.
+pub(crate) fn known(version: f64) -> bool {
+    KNOWN_RUBIES.contains(&version)
+}
+
 /// RuboCop's `TargetRuby::DEFAULT_VERSION`.
 const DEFAULT_VERSION: f64 = 2.7;
-
-/// The target version, as Ruby's `Float#to_s` writes it, of a config whose
-/// `TargetRubyVersion` is `declared`, with its paths relative to `base_dir`,
-/// in a run from `cwd`. `prism` is `ParserEngine: parser_prism`, with which
-/// RuboCop reads the gemspec as Ruby 3.3 instead of 2.7.
-pub(crate) fn target_ruby_version(
-    declared: Option<f64>,
-    base_dir: &Path,
-    cwd: &Path,
-    prism: bool,
-) -> String {
-    format!("{:?}", target(declared, "", base_dir, cwd, prism).version)
-}
 
 /// RuboCop's `TargetRuby`: the version and its source's name.
 pub(crate) struct Target {
@@ -61,6 +54,30 @@ impl Target {
     }
 }
 
+/// RuboCop's error for a target that its parser engine does not parse
+/// (`ProcessedSource#parser_class`), which a Ruby file of the config raises.
+/// `default` is the `parser` gem before 3.3 and Prism from 3.3.
+pub(crate) fn parser_error(version: f64, engine: &str) -> Option<String> {
+    if !["default", "parser_whitequark", "parser_prism", "prism"].contains(&engine) {
+        return Some(format!(
+            "The keyword argument `parser_engine` accepts `default`, `parser_whitequark`, `parser_prism`, or `prism`, but `{engine}` was passed."
+        ));
+    }
+    let parser = engine == "parser_whitequark" || (engine == "default" && version < 3.3);
+    if parser {
+        const PARSER: &[f64] = &[
+            1.9, 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 3.0, 3.1, 3.2, 3.3, 3.4,
+        ];
+        (!PARSER.contains(&version)).then(|| {
+            format!("RuboCop supports target Ruby versions 3.4 and below with `parser`. Specified target Ruby version: {version:?}")
+        })
+    } else {
+        (![3.3, 3.4, 3.5, 4.0, 4.1].contains(&version)).then(|| {
+            format!("RuboCop supports target Ruby versions 3.3 and above with Prism. Specified target Ruby version: {version:?}")
+        })
+    }
+}
+
 /// The Ruby versions that RuboCop no longer supports, with the last RuboCop
 /// version that did.
 const OBSOLETE_RUBIES: &[(f64, &str)] = &[
@@ -74,7 +91,10 @@ const OBSOLETE_RUBIES: &[(f64, &str)] = &[
     (2.6, "1.50"),
 ];
 
-/// [`target_ruby_version`] with the source, in a config shown as `shown`.
+/// The target version, with its source, of a config shown as `shown` whose
+/// `TargetRubyVersion` is `declared`, with its paths relative to `base_dir`,
+/// in a run from `cwd`. `prism` is `ParserEngine: parser_prism`, with which
+/// RuboCop reads the gemspec as Ruby 3.3 instead of 2.7.
 pub(crate) fn target(
     declared: Option<f64>,
     shown: &str,
@@ -483,6 +503,16 @@ fn satisfies(version: &[u64], op: &str, wanted: &Version) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The target version, as Ruby's `Float#to_s` writes it.
+    fn target_ruby_version(
+        declared: Option<f64>,
+        base_dir: &Path,
+        cwd: &Path,
+        prism: bool,
+    ) -> String {
+        format!("{:?}", target(declared, "", base_dir, cwd, prism).version)
+    }
 
     fn known(requirements: &[&str]) -> Option<f64> {
         let owned: Vec<String> = requirements.iter().map(|r| (*r).to_owned()).collect();

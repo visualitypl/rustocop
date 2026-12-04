@@ -1327,3 +1327,181 @@ fn rubocop_target_ruby_version_comes_before_target_ruby_version() {
     assert!(reported(&run(None), "Style/ReverseFind").is_empty());
     assert_eq!(reported(&run(Some("4.0")), "Style/ReverseFind"), ["a.rb"]);
 }
+
+#[test]
+fn a_remote_configs_relative_files_resolve_one_after_another() {
+    // RuboCop's `inherit_from_remote` changes the path of the parent's URL
+    // as it goes (`URI#dup` is shallow): `other.yml` is `cfg/other.yml`.
+    let port = serve(&[
+        (
+            "/base.yml",
+            "inherit_from:\n  - cfg/deeper.yml\n  - other.yml\n",
+        ),
+        ("/cfg/deeper.yml", "Layout/LineLength:\n  Max: 100\n"),
+        ("/cfg/other.yml", "Lint/Debugger:\n  Enabled: false\n"),
+        (
+            "/other.yml",
+            "Style/StringLiterals:\n  EnforcedStyle: double_quotes\n",
+        ),
+    ]);
+    let cache = tempfile::tempdir().unwrap();
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            &format!(
+                "inherit_from: http://127.0.0.1:{port}/base.yml\nAllCops:\n  SuggestExtensions: false\n"
+            ),
+        ),
+        ("a.rb", SOURCE),
+    ]);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command
+        .env("RUBOCOP_CACHE_ROOT", cache.path())
+        .arg("a.rb")
+        .output()
+        .unwrap();
+    assert!(reported(&out, "Lint/Debugger").is_empty(), "{out:?}");
+    assert!(reported(&out, "Style/StringLiterals").is_empty());
+}
+
+#[test]
+fn without_a_config_the_ruby_version_is_rubocops_target() {
+    // RuboCop reads no `.mise.toml`: the target is its default, which would
+    // not flag the `require` (Ruby 4.0 would).
+    let dir = bare_project(&[
+        (".mise.toml", "[tools]\nruby = \"4.0\"\n"),
+        ("a.rb", "require 'pathname'\nx = 1\n"),
+    ]);
+    let show = || {
+        let out = lint(dir.path(), &["--show-ruby-version"], None);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert_eq!(show(), "Ruby 3.4 (default; no file declares a version)\n");
+    // A `rustocop.toml` without `ruby_version` finds the same target, so a
+    // baseline's run is clean: with the default, and with a gemspec's 3.2,
+    // which Gemspec/RequiredRubyVersion compares with.
+    for gemspec in [false, true] {
+        if gemspec {
+            std::fs::remove_file(dir.path().join("rustocop.toml")).unwrap();
+            std::fs::write(
+                dir.path().join("x.gemspec"),
+                "Gem::Specification.new { |s| s.required_ruby_version = '>= 3.2' }\n",
+            )
+            .unwrap();
+        }
+        let before = show();
+        let out = lint(dir.path(), &["--write-baseline"], None);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(show(), before);
+        let out = lint(dir.path(), &[], None);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+}
+
+#[test]
+fn prisms_target_error_needs_a_ruby_file_to_parse() {
+    let dir = bare_project(&[(
+        ".rubocop.yml",
+        "AllCops:\n  SuggestExtensions: false\n  ParserEngine: parser_prism\n  TargetRubyVersion: 3.1\n",
+    )]);
+    let out = lint(dir.path(), &[], None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    std::fs::write(dir.path().join("a.rb"), "x = 1\n").unwrap();
+    // `-L` parses no file.
+    let out = lint(dir.path(), &["-L"], None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let out = lint(dir.path(), &[], None);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+#[test]
+fn a_target_that_the_parser_engine_does_not_parse_ends_the_run() {
+    let error = |files: &[(&str, &str)]| {
+        let mut all = vec![("a.rb", "x = 1\n")];
+        all.extend_from_slice(files);
+        let dir = bare_project(&all);
+        let out = lint(dir.path(), &[], None);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        stderr(&out)
+    };
+    // The `parser` gem stops at 3.4.
+    assert!(
+        error(&[(
+            ".rubocop.yml",
+            "AllCops:\n  SuggestExtensions: false\n  ParserEngine: parser_whitequark\n  TargetRubyVersion: 4.0\n",
+        )])
+        .contains("RuboCop supports target Ruby versions 3.4 and below with `parser`. Specified target Ruby version: 4.0"),
+    );
+    // An engine that RuboCop does not have.
+    assert!(
+        error(&[(
+            ".rubocop.yml",
+            "AllCops:\n  SuggestExtensions: false\n  ParserEngine: foo\n",
+        )])
+        .contains("The keyword argument `parser_engine` accepts `default`, `parser_whitequark`, `parser_prism`, or `prism`, but `foo` was passed.")
+    );
+    // Without a config, RuboCop checks no version, but Prism knows none
+    // after 4.1.
+    assert!(
+        error(&[(".ruby-version", "4.2.0\n")]).contains(
+            "RuboCop supports target Ruby versions 3.3 and above with Prism. Specified target Ruby version: 4.2"
+        )
+    );
+}
+
+#[test]
+fn a_rustocop_toml_checks_the_version_of_the_rubocop_yml_it_replaces() {
+    // `TargetRubyVersion: 3.3` is checked as 3.4, whatever `.ruby-version`
+    // says, and the imported `ruby_version` keeps it.
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "AllCops:\n  SuggestExtensions: false\n  TargetRubyVersion: 3.3\n",
+        ),
+        (".ruby-version", "4.0.1\n"),
+        (
+            "a.rb",
+            "# frozen_string_literal: true\n\nrequire 'pathname'\n",
+        ),
+    ]);
+    assert_eq!(lint(dir.path(), &[], None).status.code(), Some(0));
+    let out = lint(dir.path(), &["--import-rubocop-config"], None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let toml = std::fs::read_to_string(dir.path().join("rustocop.toml")).unwrap();
+    assert!(toml.contains("ruby_version = \"3.3\"\n"), "{toml}");
+    let out = lint(dir.path(), &[], None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+
+    // Without `ruby_version`, the target is found from the config's folder,
+    // wherever the run starts.
+    std::fs::write(dir.path().join("rustocop.toml"), "exclude = []\n").unwrap();
+    std::fs::write(dir.path().join(".ruby-version"), "3.4.1\n").unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/.ruby-version"), "4.0.1\n").unwrap();
+    let out = lint(&dir.path().join("sub"), &["--show-ruby-version"], None);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Ruby 3.4 (3.4 in `.ruby-version`)\n"
+    );
+    // A `--config` through `..` too.
+    std::fs::remove_file(dir.path().join(".ruby-version")).unwrap();
+    let out = lint(
+        &dir.path().join("sub"),
+        &["--show-ruby-version", "--config", "../rustocop.toml"],
+        None,
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Ruby 3.4 (default; no file declares a version)\n"
+    );
+    // Any version that RuboCop knows, as given.
+    std::fs::write(dir.path().join("rustocop.toml"), "ruby_version = \"2.6\"\n").unwrap();
+    let out = lint(dir.path(), &["--show-ruby-version"], None);
+    let root = dir.path().canonicalize().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace(root.to_str().unwrap(), "ROOT"),
+        "Ruby 3.4 (ruby_version 2.6 in ROOT/rustocop.toml)\n"
+    );
+}

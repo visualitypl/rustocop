@@ -59,8 +59,12 @@ copy of RuboCop's own `config/default.yml`, as RuboCop does:
   folder and fetched again after a day, as RuboCop does.
 - **The target Ruby version.** A config that is found must target a Ruby
   that RuboCop knows, whether `TargetRubyVersion`,
-  `RUBOCOP_TARGET_RUBY_VERSION`, the gemspec or a version file names it, and
-  `ParserEngine: parser_prism` takes 3.3 or newer.
+  `RUBOCOP_TARGET_RUBY_VERSION`, the gemspec or a version file names it.
+  A target that RuboCop's parser does not parse ends the run when a Ruby
+  file is to be read, as in RuboCop, with a config or without one:
+  `ParserEngine: parser_whitequark` takes 3.4 and older, `parser_prism` 3.3
+  to 4.1 (and 3.5), and the default engine the first below 3.3 and the second
+  from 3.3.
 - **Obsolete config.** Renamed, removed and extracted cops and parameters get
   RuboCop's errors and warnings, and a renamed cop's old section still
   applies to it, as do the old names of `AllowedMethods` and
@@ -762,30 +766,37 @@ new_cops = "enable"
 ruby_version = "4.0"
 ```
 
-`ruby_version` names the Ruby version that the code runs on. The values are
-`"3.4"` and `"4.0"`; a `.rubocop.yml` says it with `AllCops:
-TargetRubyVersion`, which takes the versions RuboCop knows and counts as below.
-Without either, rustocop reads the version from the project. It looks at these
-files in this order, first in the directory of the config (or the current
-directory when there is no config file), then in each parent directory up to
-the git root:
+`ruby_version` names the Ruby version that the code runs on, as
+`TargetRubyVersion` does: one that RuboCop knows, from `"2.0"` to `"4.1"`.
+Gemspec/RequiredRubyVersion compares with it as given; the rest of rustocop
+checks `"3.4"` and `"4.0"`, as below.
 
-1. `.ruby-version`
-2. `.tool-versions`
-3. `mise.toml`, then `.mise.toml`
-4. `Gemfile.lock`, then `gems.locked` (the `RUBY VERSION` section)
+Without `ruby_version`, or with a `.rubocop.yml`, the version is the target
+that RuboCop finds:
 
-Outside a git repository, rustocop reads the first directory only. A file that
-names no version, or another Ruby implementation such as JRuby, is skipped. A
-version older than 3.4 counts as 3.4, and a version newer than 4.0 counts as
-4.0. When no file names a version, the version is 3.4.
+1. `RUBOCOP_TARGET_RUBY_VERSION`;
+2. `AllCops: TargetRubyVersion` of a `.rubocop.yml`;
+3. the `required_ruby_version` of the project's gemspec: the only `*.gemspec`
+   in the first folder that has exactly one, from the config's folder
+   (without one, the current directory) up to the project root, the outermost folder
+   above the current directory with a `Gemfile` or `gems.rb`;
+4. `.ruby-version`, `mise.toml`, `.tool-versions`, then the `RUBY VERSION` of
+   `Gemfile.lock` or `gems.locked`, each looked for from the same folder up to
+   the root of the file system.
+
+A `.rubocop.yml` that is found must name a version that RuboCop knows, as
+RuboCop requires. A version older than 3.4 counts as 3.4, and 3.5 or a version
+newer than 4.0 counts as 4.0. When nothing names a version, the version is 3.4.
+A version that RuboCop's parser does not read, such as 4.2 or 5.0 in
+`.ruby-version`, ends the run with RuboCop's error when a Ruby file is to be
+read, with a `rustocop.toml` without `ruby_version` too.
 
 `rustocop --show-ruby-version` prints the version of the run and where it
 comes from, and lints nothing:
 
 ```console
 $ rustocop --show-ruby-version
-Ruby 4.0 (/home/me/app/.ruby-version declares 4.0.9)
+Ruby 4.0 (4.0 in `.ruby-version`)
 ```
 
 The version selects three things:

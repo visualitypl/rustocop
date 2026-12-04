@@ -40,7 +40,7 @@ The output below is from RuboCop's own source, which has a `.rubocop.yml`.
    Wrote rustocop.toml from .rubocop_todo.yml and .rubocop.yml.
    Not carried over; rustocop has no setting for these:
      plugins
-     AllCops: SuggestExtensions, TargetRubyVersion, UseProjectIndex
+     AllCops: SuggestExtensions, UseProjectIndex
      ...
    ```
 
@@ -77,7 +77,8 @@ The import carries over:
 
 - `AllCops: Exclude`, as the top-level `exclude`, which adds to the built-in
   excludes where RuboCop's replaces its defaults;
-- `AllCops: TargetRubyVersion` when it is 3.4 or 4.0, as `ruby_version`;
+- `AllCops: TargetRubyVersion`, as `ruby_version`, when RuboCop knows it (2.0
+  to 4.1);
 - `AllCops: NewCops` when it is `enable`, `disable` or `pending`, as
   [`new_cops`](configuration.md#new-cops);
 - `Enabled: true` and `Enabled: false` of a cop or a department, and

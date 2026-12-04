@@ -15,7 +15,6 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::{
     cops::{
         Registry,
-        policy::SUPPORTED_RUBY_VERSIONS,
         settings::{Kind, Setting},
     },
     offense::Department,
@@ -164,13 +163,9 @@ pub fn import(path: &Path, registry: &Registry) -> Result<Import> {
                 ("StringLiteralsFrozenByDefault", Yaml::Boolean(on)) if top => {
                     let _ = writeln!(lines, "string_literals_frozen_by_default = {on}");
                 }
-                ("TargetRubyVersion", Yaml::Real(version) | Yaml::String(version))
-                    if top
-                        && SUPPORTED_RUBY_VERSIONS
-                            .iter()
-                            .any(|v| v.to_string() == version) =>
-                {
-                    let _ = writeln!(lines, "ruby_version = \"{version}\"");
+                // A version that RuboCop knows, which `ruby_version` takes.
+                ("TargetRubyVersion", value) if top && let Some(version) = known_ruby(&value) => {
+                    let _ = writeln!(lines, "ruby_version = \"{version:?}\"");
                 }
                 _ => dropped.push(key),
             }
@@ -518,6 +513,16 @@ fn merge(base: &mut Sections, over: Sections, join_excludes: bool) {
             }
         }
     }
+}
+
+/// A `TargetRubyVersion` that RuboCop knows, read with Ruby's `to_f`.
+fn known_ruby(value: &Yaml) -> Option<f64> {
+    let version = match value {
+        Yaml::Real(text) | Yaml::String(text) => crate::config::target_ruby::to_f(text),
+        Yaml::Integer(number) => *number as f64,
+        _ => return None,
+    };
+    crate::config::target_ruby::known(version).then_some(version)
 }
 
 #[cfg(test)]
