@@ -113,6 +113,24 @@ a70686608934 Lint/UnreachableCode error -- not valid Ruby: `retry` outside `resc
 # spec/rubocop/cop/lint/useless_assignment_spec.rb:547 RuboCop::Cop::Lint::UselessAssignment when a referenced variable is reassigned in a block accepts
 70712d09e98e Lint/UselessAssignment fp 5:5 -- intentional reference-timing precision; the only eager read precedes the write-only block, so foo = 2 is unread
 
+## Performance/CollectionLiteralInLoop
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:10 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside `while` loop registers an offense when using Array literal
+5756d991d3a3 Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:30 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside `until` loop registers an offense when using Array literal
+f56ce4b3281c Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:50 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside `for` loop registers an offense when using Array literal
+4e15c8891b65 Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:70 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside `while modifier` loop registers an offense when using Array literal
+6e2951b1f33f Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:90 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside `until modifier` loop registers an offense when using Array literal
+08718e051e86 Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:110 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside `Kernel#loop` loop registers an offense when using Array literal
+5842bb27be4b Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:130 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside one of `Enumerable` loop-like methods registers an offense when using Array literal
+2a4227bf302e Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+# spec/rubocop/cop/performance/collection_literal_in_loop_spec.rb:148 RuboCop::Cop::Performance::CollectionLiteralInLoop when inside one of `Enumerable` loop-like methods registers an offense when the method is called with no receiver
+6716d94252bc Performance/CollectionLiteralInLoop miss 2:3 -- the example's TargetRubyVersion is the spec default, below 3.4; rustocop checks Ruby 3.4, where `include?` of a receiverless call is optimized and RuboCop 3.4 reports nothing (compared at 3.4; other literals are unit-tested)
+
 ## Style/ExplicitBlockArgument
 # spec/rubocop/cop/style/explicit_block_argument_spec.rb:286 RuboCop::Cop::Style::ExplicitBlockArgument does not register an offense when code is called outside of a method
 8f68a3502c5f Style/ExplicitBlockArgument error -- invalid Ruby: yield outside a method (upstream notes this is a haml/erb recovery example); Prism and ruby -c reject it, as for existing RedundantParentheses recovery cases

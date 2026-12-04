@@ -6,6 +6,7 @@ use super::Cop;
 mod ancestors_include;
 mod bind_call;
 mod caller;
+mod collection_literal_in_loop;
 mod compare_with_block;
 mod count;
 mod delete_prefix;
@@ -33,6 +34,7 @@ mod uri_default_parser;
 pub use ancestors_include::AncestorsInclude;
 pub use bind_call::BindCall;
 pub use caller::Caller;
+pub use collection_literal_in_loop::CollectionLiteralInLoop;
 pub use compare_with_block::CompareWithBlock;
 pub use count::Count;
 pub use delete_prefix::DeletePrefix;
@@ -123,6 +125,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(AncestorsInclude),
         Box::new(BindCall),
         Box::new(Caller),
+        Box::new(CollectionLiteralInLoop::default()),
         Box::new(CompareWithBlock),
         Box::new(Count),
         Box::new(DeletePrefix::default()),

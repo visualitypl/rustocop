@@ -111,6 +111,10 @@ impl Cop for HashLikeCase {
 }
 // Prism separates pseudo literals and static/dynamic regexps; RuboCop does not.
 fn literal_type(node: &Node<'_>) -> Option<&'static str> {
+    // `- 1` is an `int` too.
+    if let Some(number) = ast::negated_numeric_literal(node) {
+        return literal_type(&number);
+    }
     Some(match node {
         Node::IntegerNode { .. } | Node::SourceLineNode { .. } => "int",
         Node::FloatNode { .. } => "float",
@@ -166,6 +170,7 @@ mod tests {
             for bodies in [
                 ["'FOO'", "'BAR'", "'BAZ'"],
                 ["1", "2", "-3"],
+                ["- 1", "2", "3"],
                 ["[1]", "[2]", "[]"],
                 ["{a: 1}", "{}", "{b: [2]}"],
                 ["/a/", "/b/", "/c/"],
@@ -189,6 +194,7 @@ mod tests {
             case(["'foo'", ":bar", "'baz'"], ["1", "2", "3"], ""),
             case(["y", "z", "w"], ["1", "2", "3"], ""),
             case([":a", ":b", ":c"], ["1", "'2'", "3"], ""),
+            case([":a", ":b", ":c"], ["- 1", "1 == 2", "1 < 2"], ""),
             case([":a", ":b", ":c"], ["y", "z", "w"], ""),
             case([":a", ":b", ":c"], ["1", "2", "3"], "else\n  4\n"),
             case([":a", ":b", ":c"], ["1", "2", "3"], "else\n  nil\n"),

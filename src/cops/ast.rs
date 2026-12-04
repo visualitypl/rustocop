@@ -1894,6 +1894,8 @@ pub fn is_recursive_basic_literal(node: &Node<'_>) -> bool {
         | Node::RegularExpressionNode { .. }
         | Node::SourceFileNode { .. }
         | Node::SourceLineNode { .. } => true,
+        // `- 1` is the literal -1 in RuboCop's AST.
+        Node::CallNode { .. } if negated_numeric_literal(node).is_some() => true,
         Node::CallNode { .. } => {
             let call = node.as_call_node().unwrap();
             const METHODS: [&[u8]; 10] = [
