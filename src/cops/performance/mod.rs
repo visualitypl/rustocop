@@ -19,6 +19,7 @@ mod end_with;
 mod fixed_size;
 mod flat_map;
 mod inefficient_hash_search;
+mod map_compact;
 mod range_include;
 mod redundant_block_call;
 mod redundant_match;
@@ -49,6 +50,7 @@ pub use end_with::EndWith;
 pub use fixed_size::FixedSize;
 pub use flat_map::FlatMap;
 pub use inefficient_hash_search::InefficientHashSearch;
+pub use map_compact::MapCompact;
 pub use range_include::RangeInclude;
 pub use redundant_block_call::RedundantBlockCall;
 pub use redundant_match::RedundantMatch;
@@ -142,6 +144,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(FixedSize),
         Box::new(FlatMap::default()),
         Box::new(InefficientHashSearch),
+        Box::new(MapCompact),
         Box::new(RangeInclude),
         Box::new(RedundantBlockCall),
         Box::new(RedundantMatch),

@@ -306,6 +306,7 @@ pub(crate) fn ruby_versions(name: &str) -> RubyVersions {
         | "Lint/UnreachablePatternBranch"
         | "Lint/EmptyInPattern"
         | "Performance/BindCall"
+        | "Performance/MapCompact"
         | "Style/ArgumentsForwarding"
         | "Style/InPatternThen"
         | "Style/MultilineInPatternThen"
