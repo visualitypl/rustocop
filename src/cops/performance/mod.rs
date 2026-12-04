@@ -8,6 +8,7 @@ mod bind_call;
 mod caller;
 mod collection_literal_in_loop;
 mod compare_with_block;
+mod concurrent_monotonic_time;
 mod count;
 mod delete_prefix;
 mod delete_suffix;
@@ -36,6 +37,7 @@ pub use bind_call::BindCall;
 pub use caller::Caller;
 pub use collection_literal_in_loop::CollectionLiteralInLoop;
 pub use compare_with_block::CompareWithBlock;
+pub use concurrent_monotonic_time::ConcurrentMonotonicTime;
 pub use count::Count;
 pub use delete_prefix::DeletePrefix;
 pub use delete_suffix::DeleteSuffix;
@@ -127,6 +129,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(Caller),
         Box::new(CollectionLiteralInLoop::default()),
         Box::new(CompareWithBlock),
+        Box::new(ConcurrentMonotonicTime),
         Box::new(Count),
         Box::new(DeletePrefix::default()),
         Box::new(DeleteSuffix::default()),
