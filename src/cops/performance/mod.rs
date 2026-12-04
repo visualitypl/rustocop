@@ -25,6 +25,7 @@ mod reverse_each;
 mod size;
 mod start_with;
 mod string_replacement;
+mod times_map;
 
 pub use bind_call::BindCall;
 pub use caller::Caller;
@@ -47,6 +48,7 @@ pub use reverse_each::ReverseEach;
 pub use size::Size;
 pub use start_with::StartWith;
 pub use string_replacement::StringReplacement;
+pub use times_map::TimesMap;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -133,5 +135,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(Size),
         Box::new(StartWith::default()),
         Box::new(StringReplacement),
+        Box::new(TimesMap),
     ]
 }
