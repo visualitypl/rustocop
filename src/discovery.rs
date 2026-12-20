@@ -154,23 +154,21 @@ fn ruby_executable(path: &Path) -> bool {
     })
 }
 
-/// Collect Ruby inputs and the two opaque gem lock filenames to inspect, as
-/// RuboCop's `TargetFinder#find` does.
+/// Collect the files to inspect, as RuboCop's `TargetFinder#find` does.
 ///
 /// Explicit file paths are kept whatever their name or extension, and
 /// excluded ones too, unless `--force-exclusion` is given: then only the
 /// Ruby files of them that the config of the current directory does not
 /// exclude. A directory is walked by its own config (see [`FolderConfigs`]):
 /// it yields the files of RuboCop's `AllCops: Include` (by default
-/// [`RUBY_EXTENSIONS`], [`RUBY_FILE_NAMES`] and `*Fastfile`), plus
-/// `Gemfile.lock` and `gems.locked`, that are not excluded. As in RuboCop's
-/// globs, hidden directories are skipped unless `AllCops: Include` is the
-/// config's own, and hidden files are kept only as the patterns match them.
-/// A hidden directory itself, by its expanded name, yields every Ruby file
-/// in it whatever the excludes. Other extensionless files such as `LICENSE`
-/// or `bin/` scripts are skipped. As in RuboCop, `.gitignore` plays no
-/// part, and a folder that an `Exclude` ending in `/**/*` covers is not
-/// entered.
+/// [`RUBY_EXTENSIONS`], [`RUBY_FILE_NAMES`] and `*Fastfile`) and the files
+/// without an extension that start with a Ruby shebang, such as `bin/rails`,
+/// that are not excluded. As in RuboCop's globs, hidden directories are
+/// skipped unless `AllCops: Include` is the config's own, and hidden files
+/// are kept only as the patterns match them. A hidden directory itself, by
+/// its expanded name, yields every Ruby file in it whatever the excludes.
+/// As in RuboCop, `.gitignore` plays no part, and a folder that an `Exclude`
+/// ending in `/**/*` covers is not entered.
 pub fn collect_files(
     paths: &[PathBuf],
     selection: &Selection,
@@ -277,7 +275,7 @@ fn walk(
         }
         let take = if hidden_root {
             // In a hidden folder, every Ruby file, whatever the excludes.
-            is_filename_only(path) || selection.ruby_name(path)
+            selection.ruby_name(path) || ruby_executable(path)
         } else {
             to_inspect(path, dir, &base, selection)
         };
@@ -315,11 +313,14 @@ fn walk(
 /// the current directory's, `selection`, unless hidden in the folder, or
 /// else included by the folder's config.
 fn to_inspect(path: &Path, dir: &Path, base: &Selection, selection: &Selection) -> bool {
-    // The names first: most files of a folder are not Ruby files.
+    // The names first: most files of a folder are not Ruby files, and a
+    // shebang is one read of a file.
     let relative = path.strip_prefix(dir).unwrap_or(path).to_string_lossy();
     let hidden = relative.starts_with('.') || relative.contains("/.");
-    ((!hidden && (is_filename_only(path) || selection.ruby_name(path))) || base.included(path))
-        && !base.excluded(path)
+    if (!hidden && selection.ruby_name(path)) || base.included(path) {
+        return !base.excluded(path);
+    }
+    !hidden && !base.excluded(path) && ruby_executable(path)
 }
 
 /// RuboCop's `combined_exclude_glob_patterns`: the `Exclude` patterns ending
@@ -676,24 +677,28 @@ mod tests {
     }
 
     #[test]
-    fn directory_walk_skips_extensionless_files() {
+    fn directory_walk_takes_extensionless_files_with_a_ruby_shebang() {
         let (_tmp, root) = setup(&[
             ("LICENSE", "MIT License\n\nCopyright (c) 2026 Someone\n"),
             ("bin/console", "#!/usr/bin/env ruby\nrequire 'irb'\n"),
+            ("bin/task", "#!/usr/bin/env rake\ntask :a\n"),
+            ("bin/deploy", "#!/bin/sh\nruby deploy.rb\n"),
+            ("bin/tool.sh", "#!/usr/bin/env ruby\nputs 1\n"),
+            ("bin/empty", ""),
+            (".console", "#!/usr/bin/env ruby\nputs 1\n"),
+            (".hidden/console", "#!/usr/bin/env ruby\nputs 1\n"),
+            ("skip/console", "#!/usr/bin/env ruby\nputs 1\n"),
             ("lib/irb/lc/help-message", "Usage: irb.rb [options]\n"),
             ("lib/gem.rb", "module Gem; end\n"),
         ]);
-        let files = collect(
-            std::slice::from_ref(&root),
-            &selection(&root, &Patterns::default()),
-        )
-        .unwrap();
+        let excludes = Patterns::globs(compile_globs(&["skip/*".to_string()], "test").unwrap());
+        let files = collect(std::slice::from_ref(&root), &selection(&root, &excludes)).unwrap();
         assert_files(
             &files
                 .iter()
                 .map(|p| display_path(p, &root))
                 .collect::<Vec<_>>(),
-            &["lib/gem.rb"],
+            &["bin/console", "bin/task", "lib/gem.rb"],
         );
     }
 
@@ -808,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn directory_walk_includes_supplied_gem_inputs_only() {
+    fn directory_walk_takes_gem_files_but_not_their_locks() {
         let (_tmp, root) = setup(&[
             ("Gemfile", "binding.pry"),
             ("nested/ci.gemfile", "binding.pry"),
@@ -832,10 +837,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             &[
                 "Gemfile",
-                "Gemfile.lock",
                 "gems.rb",
                 "nested/ci.gemfile",
-                "nested/gems.locked",
                 "pkg/example.gemspec",
             ],
         );

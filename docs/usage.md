@@ -54,7 +54,8 @@ they are not loaded (a config's `plugins` is). `--only` and `--except` are descr
 Directories are searched for the files of RuboCop's default `AllCops: Include`:
 `.rb`, `.rake`, `.ru`, `.gemspec`, `.jbuilder` and the other Ruby extensions,
 `Gemfile`, `Rakefile` and the other Ruby file names, or of the config's
-`AllCops: Include`. The search skips the config's excludes: by default
+`AllCops: Include`, and for the files without an extension whose first line is
+a Ruby shebang, such as `bin/setup`. The search skips the config's excludes: by default
 RuboCop's, `node_modules/**/*`, `tmp/**/*`, `vendor/**/*` and `.git/**/*`,
 relative to the current directory. A directory named runs with its own
 `.rubocop.yml` when it has one, and with RuboCop's defaults when no config
@@ -67,16 +68,12 @@ matches `.irbrc`, and `**/*.rb` matches `lib/.a.rb` but not `.a.rb` or
 excludes only those ending in `/**/*` apply. `.gitignore` plays no part. In
 all of this rustocop does as RuboCop does, but that it:
 
-- also searches for `Gemfile.lock` and `gems.locked`, which RuboCop takes only
-  when they are named, and then lints as Ruby; rustocop lints them with the
-  Bundler cops that read lock files only;
+- lints a `Gemfile.lock` or `gems.locked` that is named with the Bundler cops
+  that read lock files only, where RuboCop lints it as Ruby;
 - does not enter a symlinked directory, which RuboCop follows;
-- skips a file without an extension, which RuboCop takes when its first line
-  is a Ruby shebang, such as `bin/setup`. Name it to lint it: `rustocop lib
-  bin/setup`;
 - takes a quoted glob as a path, which RuboCop expands (`rubocop 'lib/*.rb'`);
-- reads a Ruby shebang of a file named with `--force-exclusion` by RuboCop's
-  default `RubyInterpreters`, not the config's.
+- reads a Ruby shebang by RuboCop's default `RubyInterpreters` (`ruby`, `rake`
+  and `jruby`), not the config's.
 
 A file named on the command line or given to `--stdin` is linted even when the
 config excludes it. With `--force-exclusion`, a file named is linted only when

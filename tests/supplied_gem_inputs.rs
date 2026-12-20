@@ -90,7 +90,7 @@ fn directory_discovery_keeps_ignore_hidden_config_root_and_explicit_file_policie
     status(&out, 1);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
-        text.ends_with("8 files inspected, 6 offenses detected\n"),
+        text.ends_with("6 files inspected, 6 offenses detected\n"),
         "{text}"
     );
     for name in [

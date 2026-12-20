@@ -461,13 +461,15 @@ fn directory_discovery_skips_hidden_vendor_and_config_excluded_inputs_but_not_gi
     )
     .unwrap();
     let out = cli(d.path(), &["--only", "Bundler", "."], None);
-    // As in RuboCop, `.gitignore` plays no part.
-    check(&out, 1, 4);
+    // As in RuboCop, `.gitignore` plays no part, and a lock file is linted
+    // only when it is named.
+    check(&out, 1, 3);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.ends_with("7 files inspected, 4 offenses detected\n"),
+        text.ends_with("5 files inspected, 3 offenses detected\n"),
         "{text}"
     );
+    assert!(!text.contains("gems.locked"), "{text}");
     assert!(text.contains("ignored/gems.rb"), "{text}");
     for forbidden in [".hidden/", "vendor/", "excluded/"] {
         assert!(!text.contains(forbidden), "{text}");

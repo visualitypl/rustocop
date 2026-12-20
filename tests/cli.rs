@@ -3951,22 +3951,27 @@ fn valid_selectors_force_enable_and_except_still_wins() {
 }
 
 #[test]
-fn directory_walk_skips_license_and_other_extensionless_files() {
+fn directory_walk_takes_ruby_shebang_scripts_of_the_extensionless_files() {
     let license = "MIT License\n\nCopyright (c) 2026 Someone\n\n\
                    Permission is hereby granted, free of charge, to any person obtaining a copy\n";
     let dir = project(&[
         ("gem/LICENSE", license),
-        ("gem/bin/console", "#!/usr/bin/env ruby\ndef oops(a,\n"),
+        ("gem/bin/console", "#!/usr/bin/env ruby\nbinding.pry\n"),
+        ("gem/bin/deploy", "#!/bin/sh\nbinding.pry\n"),
         ("gem/lib/gem.rb", "# Gem entry point.\nmodule Gem\nend\n"),
     ]);
-    let output = rustocop(dir.path(), &["gem"], "");
+    let output = rustocop(dir.path(), &["--only", "Lint/Debugger", "gem"], "");
     let lines = stdout_lines(&output);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{lines:#?}\n{stderr}");
+    assert_eq!(output.status.code(), Some(1), "{lines:#?}\n{stderr}");
     assert!(stderr.is_empty(), "{stderr}");
+    assert!(
+        lines[0].starts_with("gem/bin/console:2:1: W: Remove debugger entry point"),
+        "{lines:#?}"
+    );
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("1 file inspected, no offenses detected"),
+        Some("2 files inspected, 1 offense detected"),
         "{lines:#?}"
     );
 }
