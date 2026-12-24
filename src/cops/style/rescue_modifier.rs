@@ -58,7 +58,7 @@ fn correction(
     let fallback = rescue.rescue_expression();
     let heredoc_end = |n: &Node<'_>| {
         let mut bodies = Vec::new();
-        super::file_write::heredoc_bodies(n, &mut bodies);
+        super::file_write::heredoc_bodies(n, file, &mut bodies);
         bodies.iter().map(|b| b.end).max()
     };
     // The fallback's heredoc body would be left behind, and an enclosing

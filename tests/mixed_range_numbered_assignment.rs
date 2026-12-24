@@ -78,12 +78,13 @@ fn pinned_main_source_original_bytes_and_callback_shapes_match() {
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
             assert_eq!(
-                report.errors.is_empty(),
+                !crate::support::only_syntax_errors(&report),
                 row.get("reference_only_rejection").is_some(),
                 "reference/native parser boundary: {row}: {report:?}"
             );
+            let found = report.result.offenses.iter().filter(|o| o.cop == cop);
             assert_eq!(
-                report.result.offenses.len(),
+                found.count(),
                 row.get("project_finding_count")
                     .and_then(|n| n.as_u64())
                     .unwrap_or(0) as usize

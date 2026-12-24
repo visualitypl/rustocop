@@ -207,8 +207,9 @@ mod tests {
                 &config,
             );
             if row.get("parser_rejection").is_some() {
-                assert!(!report.errors.is_empty(), "{row}");
-                assert!(report.result.offenses.is_empty());
+                let offenses = &report.result.offenses;
+                assert!(!offenses.is_empty(), "{row}");
+                assert!(offenses.iter().all(|o| o.cop == "Lint/Syntax"), "{row}");
                 continue;
             }
             assert!(

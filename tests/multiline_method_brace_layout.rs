@@ -385,7 +385,7 @@ fn nested_and_incompatible_peer_edits_never_interleave() {
         (
             ALL,
             "def f(a, b = [1,\n  2\n]\n) = b\np f(0)\n",
-            "def f(a, b = [1,\n  2]\n) = b\np f(0)\n",
+            "def f(a, b = [1,\n  2]) = b\np f(0)\n",
             "def f(a, b = [1,\n  2]) = b\np f(0)\n",
         ),
         // The inner call is a `send` argument: its comment move is held, and

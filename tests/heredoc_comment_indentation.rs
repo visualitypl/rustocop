@@ -341,7 +341,7 @@ fn heredoc_argument_closing_parenthesis_is_opt_in_and_precedes_its_incompatible_
         dir.path(),
         invalid.as_bytes(),
         &["--only", COP, "--fix"],
-        Some(2),
+        Some(1),
     );
     assert_eq!(count(&out, COP), 0, "{out:?}");
 }

@@ -301,13 +301,19 @@ fn aliases_report_their_supplied_basename_and_keep_their_identity() {
     symlink("script.rb", dir.path().join("alias.rb")).unwrap();
     fs::hard_link(dir.path().join("script.rb"), dir.path().join("hard.rb")).unwrap();
     for fix in [false, true] {
-        let mut args = vec!["--only", COP, "script.rb", "alias.rb", "hard.rb"];
+        let mut names = vec!["script.rb", "alias.rb"];
+        let mut args = vec!["--only", COP];
         if fix {
             args.push("--fix");
+        } else {
+            // Correcting one hard link changes the mode of the other, which
+            // is then reported or not depending on which comes first.
+            names.push("hard.rb");
         }
+        args.extend(&names);
         let found = findings(&cli(dir.path(), &args, None));
-        assert_eq!(found.len(), 3);
-        for name in ["script.rb", "alias.rb", "hard.rb"] {
+        assert_eq!(found.len(), names.len());
+        for name in names {
             assert!(found.iter().any(|s| s
                 == &format!(
                     "{name}:1:1: W: Script file {name} doesn't have execute permission. ({COP})"

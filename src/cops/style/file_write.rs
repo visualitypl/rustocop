@@ -49,7 +49,7 @@ impl Cop for FileWrite {
                 let mut text = format!("{method}({}, {})", source(&path)?, source(&content)?);
                 let mut heredocs = Vec::new();
                 for argument in [&path, &content] {
-                    heredoc_bodies(argument, &mut heredocs);
+                    heredoc_bodies(argument, file, &mut heredocs);
                 }
                 heredocs.retain(|body| body.end <= end);
                 heredocs.sort_by_key(|body| body.start);
@@ -168,48 +168,26 @@ fn evidence<'pr>(open: &CallNode<'pr>, cx: &NodeContext<'_, 'pr>) -> Option<Evid
 }
 /// The bodies of the heredocs in `node`, from the first body line to the
 /// end of the terminator (without its newline), as RuboCop's `heredoc_range`.
-pub(crate) fn heredoc_bodies(node: &Node<'_>, out: &mut Vec<std::ops::Range<usize>>) {
-    use crate::cops::walk::{NodeVisitor, walk};
-    struct Bodies<'a>(&'a mut Vec<std::ops::Range<usize>>);
+pub(crate) fn heredoc_bodies(
+    node: &Node<'_>,
+    file: &SourceFile,
+    out: &mut Vec<std::ops::Range<usize>>,
+) {
+    use crate::cops::{
+        naming::heredoc::Heredoc,
+        walk::{NodeVisitor, walk},
+    };
+    struct Bodies<'a>(&'a SourceFile, &'a mut Vec<std::ops::Range<usize>>);
     impl<'pr> NodeVisitor<'pr> for Bodies<'_> {
         fn enter(&mut self, node: Node<'pr>) {
-            let (opening, start, closing) = if let Some(n) = node.as_string_node() {
-                (
-                    n.opening_loc(),
-                    Some(n.content_loc().start_offset()),
-                    n.closing_loc(),
-                )
-            } else if let Some(n) = node.as_interpolated_string_node() {
-                let start = n.parts().iter().next().map(|p| p.location().start_offset());
-                (n.opening_loc(), start, n.closing_loc())
-            } else if let Some(n) = node.as_x_string_node() {
-                (
-                    Some(n.opening_loc()),
-                    Some(n.content_loc().start_offset()),
-                    Some(n.closing_loc()),
-                )
-            } else if let Some(n) = node.as_interpolated_x_string_node() {
-                let start = n.parts().iter().next().map(|p| p.location().start_offset());
-                (Some(n.opening_loc()), start, Some(n.closing_loc()))
-            } else {
-                return;
-            };
-            let (Some(opening), Some(closing)) = (opening, closing) else {
-                return;
-            };
-            if !opening.as_slice().starts_with(b"<<") {
-                return;
+            if let Some(heredoc) = Heredoc::of(&node, self.0) {
+                let terminator = heredoc.closing.as_slice().trim_ascii_end();
+                let end = heredoc.closing.start_offset() + terminator.len();
+                self.1.push(heredoc.body.start..end);
             }
-            let terminator = closing.as_slice();
-            let trimmed = terminator
-                .strip_suffix(b"\n")
-                .map(|t| t.strip_suffix(b"\r").unwrap_or(t))
-                .unwrap_or(terminator);
-            let end = closing.start_offset() + trimmed.len();
-            self.0.push(start.unwrap_or(closing.start_offset())..end);
         }
     }
-    walk(&mut Bodies(out), node);
+    walk(&mut Bodies(file, out), node);
 }
 fn write_content<'pr>(write: &CallNode<'pr>) -> Option<Node<'pr>> {
     if write.name().as_slice() != b"write" || write.is_safe_navigation() {
@@ -242,6 +220,15 @@ mod tests {
         ] {
             crate::cops::testing::assert_correction(&super::FileWrite, before, after);
         }
+    }
+    /// The first line of the body keeps its indentation before `#{`.
+    #[test]
+    fn a_heredoc_that_starts_with_an_interpolation_moves_whole() {
+        crate::cops::testing::assert_correction(
+            &super::FileWrite,
+            "File.open(f, 'w') do |io|\n  io.write(<<~T)\n    #{x}\n    b\n  T\nend\n",
+            "File.write(f, <<~T)\n    #{x}\n    b\n  T\n",
+        );
     }
     #[test]
     fn highlights_distinguish_chained_write_from_open_block() {

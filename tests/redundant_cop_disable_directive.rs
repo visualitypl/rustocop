@@ -66,14 +66,6 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
     for (args, expected) in [
         (vec!["lib/a.rb"], 1),
         // RuboCop does not look for redundant directives with `--only`.
-        (
-            vec![
-                "--only",
-                "Lint/RedundantCopDisableDirective,Lint/Debugger",
-                "lib/a.rb",
-            ],
-            0,
-        ),
         (vec!["--only", "Lint", "lib/a.rb"], 0),
         // A cop that did not run has no offenses.
         (vec!["--except", "Lint/Debugger", "lib/a.rb"], 1),

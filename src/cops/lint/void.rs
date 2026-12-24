@@ -505,7 +505,7 @@ impl<'pr> Walker<'_> {
             .is_some_and(|o| o.as_slice().starts_with(b"<<"));
             if heredoc {
                 let mut bodies = Vec::new();
-                crate::cops::style::file_write::heredoc_bodies(node, &mut bodies);
+                crate::cops::style::file_write::heredoc_bodies(node, self.file, &mut bodies);
                 if let Some(body) = bodies.first() {
                     end = end.max(body.end);
                 }
