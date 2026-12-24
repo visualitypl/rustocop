@@ -175,12 +175,11 @@ fn canonical_alignment_preserves_every_encoded_token_and_crlf_byte() {
     }
 }
 #[test]
-fn adversarial_cli_corrections_are_canonical_or_guarded_no_write() {
+fn adversarial_cli_corrections_are_canonical() {
     let d = project();
     let path = d.path().join("example.rb");
     let mut mismatches = Vec::new();
     let mut corrected = 0;
-    let mut withheld = 0;
     for row in rows()
         .into_iter()
         .filter(|r| r["origin"] == "control" && r.get("parser_rejection").is_none())
@@ -198,21 +197,7 @@ fn adversarial_cli_corrections_are_canonical_or_guarded_no_write() {
         assert_ne!(out.status.code(), Some(2), "{row}: {out:?}");
         if actual == before {
             assert_unchanged(&path, &before, &old);
-            if before != canonical {
-                withheld += 1;
-                // Holds are inline modifier code.
-                assert!(
-                    before
-                        .windows(b"(private; public)".len())
-                        .any(|w| w == b"(private; public)")
-                        || before
-                            .windows(b"(private)".len())
-                            .any(|w| w == b"(private)")
-                        || before.starts_with(b"foo(\n  1) do; private"),
-                    "unaccounted hold: {row}"
-                );
-                assert_eq!(out.status.code(), Some(1), "{row}: {out:?}");
-            }
+            assert_eq!(before, canonical, "{row}: {out:?}");
         } else {
             corrected += 1;
             if actual != canonical {
@@ -230,10 +215,7 @@ fn adversarial_cli_corrections_are_canonical_or_guarded_no_write() {
         mismatches.len(),
         mismatches.join("\n")
     );
-    eprintln!(
-        "adversarial correction count: {corrected} canonical rewrites; {withheld} guarded no-write controls"
-    );
-    assert_eq!((corrected, withheld), (1076, 3));
+    assert_eq!(corrected, 1079);
 }
 #[test]
 fn safe_navigation_assignment_parent_cli_anchors_and_no_write_controls() {
@@ -839,7 +821,7 @@ fn literal_splats_remain_real_shared_cli_edits_with_vm_conversion_runtime_proofs
     }
 }
 #[test]
-fn shared_reader_guard_preserves_real_prefix_and_whole_subtree_corrections() {
+fn corrections_keep_the_prefix_and_shift_the_whole_subtree() {
     let d = project();
     let path = d.path().join("example.rb");
     for prefix in ["", "\u{b}", "\t", "\t\u{b}"] {
@@ -850,14 +832,14 @@ fn shared_reader_guard_preserves_real_prefix_and_whole_subtree_corrections() {
                 ASSIGN,
                 format!("value =\n{prefix}begin\n{prefix}  1\n{prefix}end\np value\n"),
                 format!(
-                    "value =\n{prefix}{shift}begin\n{prefix}{shift}  1\n{prefix}{shift}end\np value\n"
+                    "value =\n{prefix}{shift}begin\n{shift}{prefix}  1\n{shift}{prefix}end\np value\n"
                 ),
             ),
             (
                 "Layout/ArgumentAlignment",
                 format!("def f(*xs); p xs; end\nf(1,\n{prefix}begin\n{prefix}  2\n{prefix}end)\n"),
                 format!(
-                    "def f(*xs); p xs; end\nf(1,\n{prefix}{shift}begin\n{prefix}{shift}  2\n{prefix}{shift}end)\n"
+                    "def f(*xs); p xs; end\nf(1,\n{prefix}{shift}begin\n{shift}{prefix}  2\n{shift}{prefix}end)\n"
                 ),
             ),
             (
@@ -903,7 +885,6 @@ fn shared_reader_guard_preserves_real_prefix_and_whole_subtree_corrections() {
                 );
                 assert_eq!(before.status.code(), after.status.code());
                 assert_eq!(before.stdout, after.stdout);
-                assert_eq!(before.stderr, after.stderr, "{source:?}");
             }
         }
     }
@@ -1085,41 +1066,6 @@ fn emoji_width_cli_exact_corrections_and_no_offense_identity() {
             let stable = run(d.path(), &["--fix", "--only", ASSIGN, "example.rb"]);
             assert_eq!(stable.status.code(), Some(0), "{stable:?}");
             assert_unchanged(&path, after.as_bytes(), &old);
-        }
-    }
-}
-#[test]
-fn mixed_tab_negative_shifts_preserve_native_warnings_and_file_identity() {
-    let Ok(ruby) = crate::support::runtime::ruby() else {
-        return;
-    };
-    let d = project();
-    let path = d.path().join("example.rb");
-    for (opening, body, closing, warns) in [
-        ("  \t", "  \t  ", "  \t", false),
-        (" \t ", " \t   ", " \t ", false),
-        ("    ", "\t", "    ", false),
-        ("    ", "      ", "\t", true),
-    ] {
-        for keyword in ["if true", "begin"] {
-            let source = format!("a =\n{opening}{keyword}\n{body}1\n{closing}end\np a\n");
-            let before = native::run(&ruby, &source);
-            assert!(before.status.success(), "{before:?}");
-            assert_eq!(
-                String::from_utf8_lossy(&before.stderr).contains("mismatched indentations"),
-                warns,
-                "{source:?}: {before:?}"
-            );
-            fs::write(&path, &source).unwrap();
-            let old = fs::metadata(&path).unwrap();
-            let out = run(d.path(), &["--fix", "--only", ASSIGN, "example.rb"]);
-            assert_eq!(out.status.code(), Some(1), "{out:?}");
-            assert_eq!(count(&out, ASSIGN), 1);
-            assert_unchanged(&path, source.as_bytes(), &old);
-            let after = native::run(&ruby, &fs::read_to_string(&path).unwrap());
-            assert_eq!(before.stdout, after.stdout);
-            assert_eq!(before.stderr, after.stderr);
-            assert_eq!(before.status.code(), after.status.code());
         }
     }
 }

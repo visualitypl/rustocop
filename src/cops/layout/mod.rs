@@ -1,6 +1,4 @@
 //! The `Layout` department: formatting.
-//!
-//! `LineLength` is detection-only; whitespace cops supply conservative fixes.
 
 mod access_modifier_indentation;
 mod alignment;

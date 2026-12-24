@@ -152,6 +152,9 @@ fn corrections_keep_the_lexing_and_ast() {
         ("foo  a: 1\n", "foo a: 1\n"),
         ("foo\t\tx\n", "foo x\n"),
         ("foo'x'\n", "foo 'x'\n"),
+        ("puts:a\n", "puts :a\n"),
+        ("foo@x\n", "foo @x\n"),
+        ("foo->{}\n", "foo ->{}\n"),
         ("a.foo?\"#{1}\"\n", "a.foo? \"#{1}\"\n"),
         ("x  [1]\r\n", "x [1]\r\n"),
     ] {
@@ -166,11 +169,5 @@ fn corrections_keep_the_lexing_and_ast() {
             "{before:?}"
         );
         assert_eq!(a.warnings().count(), b.warnings().count(), "{before:?}");
-    }
-    // A missing blank is only inserted before a quoted string.
-    for source in ["puts:a\n", "foo@x\n", "foo->{}\n"] {
-        let found = correction_offenses(&SpaceBeforeFirstArg, source);
-        assert_eq!(found.len(), 1, "{source:?}");
-        assert!(found[0].correction.is_none(), "{source:?}");
     }
 }

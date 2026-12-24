@@ -5,7 +5,7 @@ use std::ops::Range;
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext, style::correction::line_value_boundary},
+    cops::{Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -51,9 +51,6 @@ impl Cop for EmptyLines {
         }
         let literals = file.literal_token_ranges(node);
         let lines = token_lines(file, literals, file.percent_array_separators(node));
-        let boundary = cx
-            .corrections_requested()
-            .then(|| line_value_boundary(file));
         for gap in lines.windows(2).filter(|gap| gap[1] - gap[0] > 2) {
             for line in gap[0] + 1..gap[1] {
                 if !file.line_text(line - 1).is_empty() || !file.line_text(line).is_empty() {
@@ -64,13 +61,10 @@ impl Cop for EmptyLines {
                     continue;
                 }
                 out.push(Offense {
-                    correction: boundary
-                        .filter(|&boundary| range.start >= boundary)
-                        .filter(|_| !file.overlaps_literal(node, &range))
-                        .map(|_| Correction {
-                            range,
-                            replacement: String::new(),
-                        }),
+                    correction: cx.corrections_requested().then(|| Correction {
+                        range,
+                        replacement: String::new(),
+                    }),
                     cop: self.name(),
                     severity: self.severity(),
                     message: "Extra blank line detected.".into(),
@@ -321,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn percent_array_separators_are_reported_but_not_rewritten() {
+    fn percent_array_separators_are_corrected() {
         for literal in [
             "%w(a\n\n\nb)",
             "%W(a\n\n\nb)",
@@ -330,8 +324,7 @@ mod tests {
             "%W(a#{1\n\n\n2})",
         ] {
             let before = format!("x = {literal}\n");
-            assert_eq!(offenses(&before).len(), 1, "{before:?}");
-            assert_correction(&EmptyLines, &before, &before);
+            assert_correction(&EmptyLines, &before, &before.replace("\n\n\n", "\n\n"));
         }
     }
 
@@ -353,7 +346,8 @@ mod tests {
                         vec![(3, 1), (4, 1)],
                         "{longer:?}"
                     );
-                    assert_correction(&EmptyLines, &longer, &longer);
+                    let after = format!("%{kind}(a\\{newline}{newline}{tail}){newline}");
+                    assert_correction(&EmptyLines, &longer, &after);
                 }
             }
         }
@@ -364,22 +358,11 @@ mod tests {
     }
 
     #[test]
-    fn later_line_values_withhold_corrections_across_scopes() {
-        for tail in [
-            "p __LINE__\n",
-            "def line; __LINE__; end\n",
-            "class C\nLINE = __LINE__\nend\n",
-            "x = \"#{__LINE__}\"\n",
-            "# __LINE__ lookalike\n",
-        ] {
-            let before = format!("x\n\n\ny\n{tail}");
-            assert_eq!(offenses(&before).len(), 1);
-            assert_correction(&EmptyLines, &before, &before);
-        }
+    fn line_values_do_not_prevent_corrections() {
         assert_correction(
             &EmptyLines,
-            "p __LINE__\nx\n\n\ny\n",
-            "p __LINE__\nx\n\ny\n",
+            "x\n\n\ny\np __LINE__\n",
+            "x\n\ny\np __LINE__\n",
         );
     }
 

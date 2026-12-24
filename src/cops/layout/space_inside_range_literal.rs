@@ -12,26 +12,14 @@
 //! test is textual, as upstream: an operator spelled inside an operand
 //! (`'a .. b'..'z'`, the `...` of a nested range) counts too.
 //!
-//! The correction is the canonical edit at the actual operator: the run of
-//! `\s` before it and the run after it are removed (the operator is
-//! rewritten as itself). Upstream rewrites the first matching occurrence in
-//! the node's text instead, which can be inside a string operand; here such
-//! a finding with no blank at the actual operator has no edit. The edit is
-//! withheld, finding kept, when the run before the operator holds a line
-//! break (a line continuation: removing it alone breaks the syntax), when a
-//! run after it holds a line break but does not reach the right operand (a
-//! comment line or heredoc body follows), and when a `...` is followed by a
-//! line break (Ruby warns `... at EOL, should be parenthesized?`; joining
-//! would drop that warning). A joined line break is otherwise the upstream
-//! edit (`0 ..` + line break + `10` becomes `0..10`): the token after the
-//! operator is lexed at the start of an expression either way. `__LINE__`,
-//! `DATA` and heredoc boundaries after it are held by the shared `run_cops`
-//! guards, and the listed source observers hold every edit.
-use std::ops::Range;
+//! The correction rewrites that text the same way: the line break after the
+//! first operator that has one, the blanks before the first operator with one
+//! and the blanks after the first operator with one are removed.
+use std::sync::LazyLock;
 
+use regex::bytes::Regex;
 use ruby_prism::Node;
 
-use super::space_after_colon::ruby_space;
 use crate::{
     cops::{Cop, NodeContext},
     offense::{Correction, Offense},
@@ -42,73 +30,30 @@ pub struct SpaceInsideRangeLiteral;
 
 const MSG: &str = "Space inside range literal.";
 
-/// Upstream's textual test on the node's source `text` with operator `op`.
-fn spaced(text: &[u8], op: &[u8]) -> bool {
-    let occurrences = |text: &[u8]| -> Vec<usize> {
-        (0..text.len().saturating_sub(op.len() - 1))
-            .filter(|&i| text[i..].starts_with(op))
-            .collect()
-    };
-    // `expression.sub!(/#{op}\n\s*/, op)`: the first operator directly
-    // followed by a line break loses the break and the whitespace after it.
-    let mut joined;
-    let text = match occurrences(text)
-        .into_iter()
-        .find(|&i| text.get(i + op.len()) == Some(&b'\n'))
-    {
-        Some(i) => {
-            let after = i + op.len() + 1;
-            let end = after + text[after..].iter().take_while(|b| ruby_space(**b)).count();
-            joined = text[..i + op.len()].to_vec();
-            joined.extend_from_slice(&text[end..]);
-            &joined[..]
-        }
-        None => text,
-    };
-    occurrences(text).into_iter().any(|i| {
-        i.checked_sub(1).is_some_and(|b| ruby_space(text[b]))
-            || text.get(i + op.len()).is_some_and(|b| ruby_space(*b))
+/// The patterns of RuboCop's textual steps for `..` and `...`: the operator
+/// before a line break, a blank next to it, before it and after it.
+static PATTERNS: LazyLock<[[Regex; 4]; 2]> = LazyLock::new(|| {
+    [r"\.\.", r"\.\.\."].map(|op| {
+        [
+            format!(r"(?-u)({op})\r?\n\s*"),
+            format!(r"(?-u)\s{op}|{op}\s"),
+            format!(r"(?-u)\s+({op})"),
+            format!(r"(?-u)({op})\s+"),
+        ]
+        .map(|pattern| Regex::new(&pattern).expect("a valid pattern"))
     })
-}
+});
 
-/// The canonical edit's range: the `\s` runs before and after the operator,
-/// when removing them cannot change the program (see the module docs).
-fn edit_range(file: &SourceFile, range: &ruby_prism::RangeNode<'_>) -> Option<Range<usize>> {
-    let bytes = &file.bytes;
-    let operator = range.operator_loc();
-    let left_end = range.left().map(|l| l.location().end_offset());
-    let start = operator.start_offset()
-        - bytes[left_end.unwrap_or(operator.start_offset())..operator.start_offset()]
-            .iter()
-            .rev()
-            .take_while(|b| ruby_space(**b))
-            .count();
-    let after = operator.end_offset();
-    let end = after
-        + bytes[after..]
-            .iter()
-            .take_while(|b| ruby_space(**b))
-            .count();
-    let end = match range.right() {
-        Some(right) => end.min(right.location().start_offset()),
-        // An endless range keeps whatever follows it.
-        None => after,
-    };
-    if start == operator.start_offset() && end == after {
+/// The corrected source of a range literal, `None` when it has no offense.
+/// Every step works on the first match, even one inside an operand.
+fn corrected(text: &[u8], op: &[u8]) -> Option<Vec<u8>> {
+    let [line_break, blank, before, after] = &PATTERNS[usize::from(op == b"...")];
+    let text = line_break.replace(text, &b"$1"[..]);
+    if !blank.is_match(&text) {
         return None;
     }
-    if bytes[start..operator.start_offset()].contains(&b'\n') {
-        return None;
-    }
-    if bytes[after..end].contains(&b'\n')
-        && (operator.as_slice() == b"..."
-            || range
-                .right()
-                .is_none_or(|right| right.location().start_offset() != end))
-    {
-        return None;
-    }
-    Some(start..end)
+    let text = before.replace(&text, &b"$1"[..]);
+    Some(after.replace(&text, &b"$1"[..]).into_owned())
 }
 
 impl Cop for SpaceInsideRangeLiteral {
@@ -136,21 +81,16 @@ impl Cop for SpaceInsideRangeLiteral {
         };
         let location = node.location();
         let operator = range.operator_loc();
-        if !spaced(location.as_slice(), operator.as_slice()) {
+        let Some(replacement) = corrected(location.as_slice(), operator.as_slice()) else {
             return;
-        }
+        };
         let correction = cx
             .corrections_requested()
-            .then(|| edit_range(file, &range))
-            .flatten()
-            .map(|range| Correction {
-                range,
-                replacement: if operator.as_slice() == b"..." {
-                    "...".into()
-                } else {
-                    "..".into()
-                },
-            });
+            .then(|| {
+                let range = location.start_offset()..location.end_offset();
+                Correction::replacing(&file.bytes, range, replacement)
+            })
+            .flatten();
         let (line, col) = file.line_col(location.start_offset());
         out.push(Offense {
             correction,

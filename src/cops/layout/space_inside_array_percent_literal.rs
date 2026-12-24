@@ -16,13 +16,7 @@
 //! Multi-line literals are checked: spaces after a line break follow no
 //! matching character.
 //!
-//! The correction replaces the run with one space, as upstream, when the run
-//! lies between two of Prism's elements: it is then a separator, and the
-//! literal's elements, their values and the encoding are unchanged (one
-//! ASCII space for two or more). A run inside an element, which can only be
-//! interpolated code (`%W(#{"a  b"})`, where collapsing it would change a
-//! string), keeps its finding without an edit. The listed source
-//! observers hold every edit.
+//! The correction replaces the run with one space.
 use std::ops::Range;
 
 use ruby_prism::Node;
@@ -160,12 +154,6 @@ fn unnecessary_spaces(chars: &[Character], end: usize) -> Vec<Range<usize>> {
     runs
 }
 
-/// Whether `run` lies in the gap between two consecutive elements.
-fn separator(elements: &[Range<usize>], run: &Range<usize>) -> bool {
-    let before = elements.partition_point(|e| e.end <= run.start);
-    before >= 1 && elements.get(before).is_some_and(|e| e.start >= run.end)
-}
-
 impl Cop for SpaceInsideArrayPercentLiteral {
     fn name(&self) -> &'static str {
         "Layout/SpaceInsideArrayPercentLiteral"
@@ -193,7 +181,7 @@ impl Cop for SpaceInsideArrayPercentLiteral {
         let edit = cx.corrections_requested();
         for run in runs {
             let (line, col) = file.line_col(run.start);
-            let correction = (edit && separator(&literal.elements, &run)).then(|| Correction {
+            let correction = edit.then(|| Correction {
                 range: run,
                 replacement: " ".into(),
             });

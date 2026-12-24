@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn endless_crlf_corrections_and_safety_withholding() {
+    fn endless_methods_and_crlf_lines_are_corrected() {
         let before = "def self.foo =\r\n\r\n  # é\r\n  quux\r\n";
         let found = crate::cops::testing::correction_offenses(&EmptyLinesAroundMethodBody, before);
         assert_eq!(found.len(), 1);
@@ -161,8 +161,11 @@ mod tests {
             "def foo =\n\n  __LINE__\n",
             "def foo =\n\n  quux\np __LINE__\n",
         ] {
-            assert_eq!(offenses(source).len(), 1);
-            assert_correction(&EmptyLinesAroundMethodBody, source, source);
+            assert_correction(
+                &EmptyLinesAroundMethodBody,
+                source,
+                &source.replacen("\n\n", "\n", 1),
+            );
         }
         assert_correction(
             &EmptyLinesAroundMethodBody,

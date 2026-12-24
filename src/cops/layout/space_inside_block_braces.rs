@@ -96,7 +96,6 @@ impl Cop for SpaceInsideBlockBraces {
             if self.empty_space {
                 super::brace_spacing::report(
                     self,
-                    node,
                     cx,
                     file,
                     left..right + 1,
@@ -114,7 +113,6 @@ impl Cop for SpaceInsideBlockBraces {
             }
             super::brace_spacing::report(
                 self,
-                node,
                 cx,
                 file,
                 left + 1..right,
@@ -143,7 +141,6 @@ impl Cop for SpaceInsideBlockBraces {
             };
             super::brace_spacing::report(
                 self,
-                node,
                 cx,
                 file,
                 highlight,
@@ -158,7 +155,6 @@ impl Cop for SpaceInsideBlockBraces {
         if single_line && !is_ruby_whitespace(*inside.last().unwrap()) {
             super::brace_spacing::report(
                 self,
-                node,
                 cx,
                 file,
                 right..right + 1,
@@ -203,17 +199,7 @@ impl SpaceInsideBlockBraces {
             } else {
                 (range.start..range.start, " ")
             };
-            super::brace_spacing::report(
-                self,
-                node,
-                cx,
-                file,
-                range,
-                fix,
-                replacement,
-                message,
-                out,
-            );
+            super::brace_spacing::report(self, cx, file, range, fix, replacement, message, out);
         };
         // A block's parameters open with `|` (a lambda's with `(`).
         let pipe = node

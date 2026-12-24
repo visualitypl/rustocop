@@ -107,7 +107,7 @@ impl Cop for MultilineOperationIndentation {
                     expression: rhs.clone(),
                     delta,
                 }
-                .correction(file, root)
+                .range_correction(file, root)
             })
             .flatten();
         out.push(Offense {

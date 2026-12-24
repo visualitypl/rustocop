@@ -267,7 +267,6 @@ fn followers_and_lookalikes() {
     ] {
         check(source, finding, after);
     }
-    // The block-pass conversion is held by the shared code-object barrier.
     assert_eq!(positions("include &b\ny\n"), [(1, 1)]);
 }
 

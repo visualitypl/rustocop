@@ -44,7 +44,7 @@ fn findings(source: &str) -> Vec<(u32, u32, bool)> {
     found
 }
 
-/// The single finding's correction, `None` when withheld.
+/// The single finding's correction, `None` without one.
 fn corrected(source: &str) -> Option<String> {
     let found = correction_offenses(&EmptyLinesAroundAccessModifier::default(), source);
     assert_eq!(found.len(), 1, "{source:?}");
@@ -533,9 +533,9 @@ fn scope_comments_and_lines() {
             Some("class A\n  x # a\n\n  private\n\n  y\nend\n"),
         ),
         // Line 1 reads upward from the last line: blank with a final line
-        // break, the code line without one (the edit before line 1 is held).
+        // break, the code line without one.
         ("private\nfoo\n", &[(1, 1, false)], Some("private\n\nfoo\n")),
-        ("private\nfoo", &[(1, 1, false)], None),
+        ("private\nfoo", &[(1, 1, false)], Some("\nprivate\n\nfoo")),
         (
             "# a\nprivate\nfoo\n",
             &[(2, 1, false)],
@@ -645,4 +645,16 @@ fn block_body_cop_disabled() {
     ] {
         crate::cops::testing::assert_correction(&cop, before, after);
     }
+}
+
+#[test]
+fn the_message_names_the_modifier_without_its_parentheses() {
+    let found = lint_str_with(
+        &[&EmptyLinesAroundAccessModifier::default()],
+        "class A\n  x\n  private()\n  y\nend\n",
+    );
+    assert_eq!(
+        found[0].message,
+        "Keep a blank line before and after `private`."
+    );
 }

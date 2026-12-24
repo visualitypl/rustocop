@@ -12,11 +12,7 @@
 //! none found is reported at the start of the next line.
 //!
 //! The correction inserts one line break there, with the magic comment's own
-//! line ending. It is withheld, finding kept, for the listed source
-//! observers (the shared position barrier holds a later `__LINE__`), inside a
-//! `=begin` block comment, and when line 1 is a shebang and line 2 spells
-//! `coding`, which would move off the line where Ruby reads the encoding.
-use super::space_before_comment::bom_end;
+//! line ending.
 use crate::{
     cops::{Cop, style::magic_comment::MagicComment},
     offense::{Correction, Offense},
@@ -64,14 +60,13 @@ impl Cop for EmptyLineAfterMagicComment {
             return;
         }
         let at = file.line_start(next);
-        let held = file.bytes[magic.clone()].starts_with(b"=begin") || moves_encoding(file, next);
         let newline = if file.bytes[..at].ends_with(b"\r\n") {
             "\r\n"
         } else {
             "\n"
         };
         out.push(Offense {
-            correction: (!held).then(|| Correction {
+            correction: Some(Correction {
                 range: at..at,
                 replacement: newline.into(),
             }),
@@ -105,17 +100,6 @@ fn lines(file: &SourceFile) -> u32 {
     } else {
         breaks + 1
     }
-}
-
-/// Inserting before line 2 moves it to line 3. Ruby reads the encoding from
-/// line 2 only after a line-1 shebang.
-fn moves_encoding(file: &SourceFile, next: u32) -> bool {
-    next == 2
-        && file.bytes[bom_end(file)..].starts_with(b"#!")
-        && file
-            .line_text(2)
-            .windows(6)
-            .any(|word| word.eq_ignore_ascii_case(b"coding"))
 }
 
 #[cfg(test)]

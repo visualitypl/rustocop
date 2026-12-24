@@ -7,7 +7,7 @@
 //! reported too. Findings, messages and single-pass corrected bytes equal the
 //! fixed replay recorded in the pinned RuboCop reference run (each
 //! source and corrected SHA-256 was checked against it when the rows were
-//! ported); the one edit before a heredoc opener is held (see `HELD`).
+//! ported).
 use super::*;
 use crate::{
     cops::testing::{assert_correction, correction_offenses},

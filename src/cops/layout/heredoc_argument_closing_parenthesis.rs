@@ -373,20 +373,14 @@ fn correction(outermost: &Node<'_>, close: &Location<'_>, file: &SourceFile) -> 
     if external {
         remove_end = remove_end.max(end_pos + spaces + 1);
     }
-    // Internal trailing comma: a comma before the first line break after the
-    // last argument. Only a comma after blanks is punctuation; upstream's
-    // first comma could sit in a comment, and deleting through it would turn
-    // commented-out code live.
+    // Internal trailing comma: the first comma on the rest of the last
+    // argument's line, even in a comment.
     let between = &bytes[last_end..close.start_offset()];
-    let blanks = between
+    let internal = between
         .iter()
-        .take_while(|&&b| matches!(b, b' ' | b'\t'))
-        .count();
-    let internal = if between.get(blanks) == Some(&b',') {
-        blanks + 1
-    } else {
-        0
-    };
+        .position(|&b| b == b'\n')
+        .and_then(|line_break| between[..line_break].iter().position(|&b| b == b','))
+        .map_or(0, |comma| comma + 1);
     if last_end + internal > remove_start {
         return None;
     }

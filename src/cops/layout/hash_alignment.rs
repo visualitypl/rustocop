@@ -236,14 +236,7 @@ impl Cop for HashAlignment {
                 out.push(Offense {
                     correction: cx
                         .corrections_requested()
-                        .then(|| {
-                            correction(
-                                file,
-                                element,
-                                deltas?,
-                                cx.ancestors().next_back().unwrap_or(node),
-                            )
-                        })
+                        .then(|| correction(file, element, deltas?))
                         .flatten(),
                     cop: self.name(),
                     severity: self.severity(),
@@ -583,65 +576,39 @@ fn key_spacing(element: &Element) -> Deltas {
         value,
     }
 }
-/// Upstream `correct_node`: independent insertions before, or removals of
-/// the characters just before, the key, the separator and the value (or the
-/// whole element). Only horizontal whitespace on one line is ever removed;
-/// anything else, literal interiors and the closed source observers hold.
-fn correction(
-    file: &SourceFile,
-    element: &Element,
-    deltas: &Deltas,
-    root: &Node<'_>,
-) -> Option<Correction> {
-    let mut edits = Vec::new();
-    match &element.pair {
-        Some(pair) if pair.value.is_some() => {
-            edits.push((pair.key.start, deltas.key));
-            edits.push((pair.operator.start, deltas.separator));
-            edits.push((pair.value?, deltas.value));
+/// Upstream `correct_node`: insertions before, or removals of as many
+/// characters before, the key, the separator and the value (or the whole
+/// element).
+fn correction(file: &SourceFile, element: &Element, deltas: &Deltas) -> Option<Correction> {
+    let edits = match &element.pair {
+        Some(Pair {
+            key,
+            operator,
+            value: Some(value),
+            ..
+        }) => vec![
+            (key.start, deltas.key),
+            (operator.start, deltas.separator),
+            (*value, deltas.value),
+        ],
+        _ => vec![(element.range.start, deltas.key)],
+    };
+    let edits = edits.into_iter().map(|(offset, delta)| {
+        let width = delta.unsigned_abs() as usize;
+        if delta > 0 {
+            return (offset..offset, " ".repeat(width));
         }
-        _ => edits.push((element.range.start, deltas.key)),
-    }
-    edits.retain(|(_, delta)| *delta != 0);
-    edits.sort_unstable();
-    let mut ranges = Vec::new();
-    for &(offset, delta) in &edits {
-        let range = if delta > 0 {
-            offset..offset
+        let line = file.line_start(file.line_of(offset));
+        let start = if file.bytes[line..offset].is_ascii() {
+            offset.saturating_sub(width)
         } else {
-            let start = offset.checked_sub(delta.unsigned_abs() as usize)?;
-            if !file.bytes[start..offset]
-                .iter()
-                .all(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c'))
-            {
-                return None;
-            }
-            start..offset
+            // Characters, not bytes.
+            let line: Vec<usize> = file.character_offsets(line..offset).collect();
+            line[line.len().saturating_sub(width)]
         };
-        if ranges
-            .last()
-            .is_some_and(|last: &std::ops::Range<usize>| last.end > range.start)
-            || file.literal_interior_at(root, offset)
-        {
-            return None;
-        }
-        ranges.push(range);
-    }
-    let (start, end) = (ranges.first()?.start, ranges.last()?.end);
-    let mut replacement = Vec::new();
-    let mut cursor = start;
-    for (range, (_, delta)) in ranges.iter().zip(&edits) {
-        replacement.extend_from_slice(&file.bytes[cursor..range.start]);
-        if *delta > 0 {
-            replacement.extend(std::iter::repeat_n(b' ', *delta as usize));
-        }
-        cursor = range.end;
-    }
-    replacement.extend_from_slice(&file.bytes[cursor..end]);
-    Some(Correction {
-        range: start..end,
-        replacement: String::from_utf8(replacement).ok()?,
-    })
+        (start..offset, String::new())
+    });
+    Correction::from_edits(&file.bytes, edits.collect())
 }
 /// `autocorrect_incompatible_with_other_cops?` under ArgumentAlignment's
 /// fixed indentation: a call's hash whose first pair is on the line of the

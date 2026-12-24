@@ -184,15 +184,17 @@ fn heredoc_body_and_closing_edits_compose_across_fix_runs() {
             Some(0),
         );
     }
-    // A held, value-changing edit keeps the finding and the file's bytes.
-    let tabs = "x = <<~A\n\tfoo\n        bar\nA\n";
-    let out = unchanged(
+    // A tab in the body counts as one column.
+    fs::write(&path, "x = <<~A\n\tfoo\n        bar\nA\n").unwrap();
+    let out = run(
         dir.path(),
-        tabs.as_bytes(),
-        &["--only", "Layout/HeredocIndentation", "--fix"],
-        Some(1),
+        &["--only", "Layout/HeredocIndentation", "--fix", "example.rb"],
     );
-    assert_eq!(count(&out, "Layout/HeredocIndentation"), 1, "{out:?}");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "x = <<~A\n  foo\n         bar\nA\n"
+    );
 }
 
 #[test]

@@ -2,11 +2,15 @@
 //! heredoc bodies unless `allow_in_heredoc` (RuboCop's `AllowInHeredoc`,
 //! false by default) is set.
 
+use std::ops::Range;
+
 use ruby_prism::Node;
 
+use super::heredoc::indent_level;
 use crate::{
     cops::{
         Cop, NodeContext,
+        naming::heredoc::Heredoc,
         settings::{Kind, Setting, Values},
     },
     offense::{Correction, Offense},
@@ -59,20 +63,16 @@ impl Cop for TrailingWhitespace {
             return;
         }
         let heredocs = if cx.corrections_requested() || self.allow_in_heredoc {
-            heredocs(node)
+            heredocs(node, file)
         } else {
             Vec::new()
         };
         // `find_heredoc`: the lines of a heredoc's body, up to its terminator.
-        let in_heredoc = |line: u32| {
-            heredocs
-                .iter()
-                .any(|(body, _)| (file.line_of(body.start)..file.line_of(body.end)).contains(&line))
-        };
+        let find = |line: u32| heredocs.iter().find(|h| h.lines.contains(&line));
         for line in 1..=file.code_line_count() as u32 {
             let text = file.line_text(line);
             let start = trailing_start(text, file.encoding());
-            if start == text.len() || (self.allow_in_heredoc && in_heredoc(line)) {
+            if start == text.len() || (self.allow_in_heredoc && find(line).is_some()) {
                 continue;
             }
             let range = file.line_start(line) + start..file.line_start(line) + text.len();
@@ -80,7 +80,7 @@ impl Cop for TrailingWhitespace {
             out.push(Offense {
                 correction: cx
                     .corrections_requested()
-                    .then(|| correction(file, line, range, &heredocs))
+                    .then(|| correction(file, range, find(line)))
                     .flatten(),
                 cop: self.name(),
                 severity: self.severity(),
@@ -93,62 +93,28 @@ impl Cop for TrailingWhitespace {
     }
 }
 
-/// A heredoc's body (from its first byte to the terminator) and whether it
-/// is static (`<<~'X'`).
-struct Heredoc {
-    body: std::ops::Range<usize>,
-    lines: std::ops::Range<u32>,
+/// A heredoc's body, the lines it takes and whether it is static (`<<~'X'`).
+struct Body {
+    text: Range<usize>,
+    lines: Range<u32>,
     stat: bool,
 }
 
-fn heredocs(root: &Node<'_>) -> Vec<(std::ops::Range<usize>, bool)> {
-    struct Found(Vec<(std::ops::Range<usize>, bool)>);
-    impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Found {
-        fn enter(&mut self, n: Node<'pr>) {
-            let first = |parts: ruby_prism::NodeList<'pr>| {
-                parts.iter().next().map(|p| p.location().start_offset())
-            };
-            let (opening, body, closing) = match &n {
-                Node::StringNode { .. } => {
-                    let s = n.as_string_node().unwrap();
-                    (
-                        s.opening_loc(),
-                        Some(s.content_loc().start_offset()),
-                        s.closing_loc(),
-                    )
-                }
-                Node::InterpolatedStringNode { .. } => {
-                    let s = n.as_interpolated_string_node().unwrap();
-                    (s.opening_loc(), first(s.parts()), s.closing_loc())
-                }
-                Node::XStringNode { .. } => {
-                    let s = n.as_x_string_node().unwrap();
-                    (
-                        Some(s.opening_loc()),
-                        Some(s.content_loc().start_offset()),
-                        Some(s.closing_loc()),
-                    )
-                }
-                Node::InterpolatedXStringNode { .. } => {
-                    let s = n.as_interpolated_x_string_node().unwrap();
-                    (
-                        Some(s.opening_loc()),
-                        first(s.parts()),
-                        Some(s.closing_loc()),
-                    )
-                }
-                _ => return,
-            };
-            if let (Some(opening), Some(closing)) = (opening, closing)
-                && opening.as_slice().starts_with(b"<<")
-            {
-                let end = closing.start_offset();
-                let body = body.unwrap_or(end).min(end);
-                self.0.push((body..end, opening.as_slice().ends_with(b"'")));
+/// `extract_heredocs`: the heredocs, outer before inner.
+fn heredocs(root: &Node<'_>, file: &SourceFile) -> Vec<Body> {
+    struct Found<'f>(Vec<Body>, &'f SourceFile);
+    impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Found<'_> {
+        fn enter(&mut self, node: Node<'pr>) {
+            if let Some(heredoc) = Heredoc::of(&node, self.1) {
+                self.0.push(Body {
+                    lines: self.1.line_of(heredoc.body.start)..self.1.line_of(heredoc.body.end),
+                    text: heredoc.body,
+                    stat: heredoc.opening.as_slice().ends_with(b"'"),
+                });
             }
         }
     }
-    let mut found = Found(Vec::new());
+    let mut found = Found(Vec::new(), file);
     crate::cops::walk::walk(&mut found, root);
     found.0
 }
@@ -156,9 +122,8 @@ fn heredocs(root: &Node<'_>) -> Vec<(std::ops::Range<usize>, bool)> {
 /// RuboCop's corrector: remove the blanks, except inside a heredoc body.
 fn correction(
     file: &SourceFile,
-    line: u32,
-    range: std::ops::Range<usize>,
-    heredocs: &[(std::ops::Range<usize>, bool)],
+    range: Range<usize>,
+    heredoc: Option<&Body>,
 ) -> Option<Correction> {
     let remove = |range| {
         Some(Correction {
@@ -166,55 +131,29 @@ fn correction(
             replacement: String::new(),
         })
     };
-    let heredoc = heredocs
-        .iter()
-        .map(|(body, stat)| Heredoc {
-            body: body.clone(),
-            lines: file.line_of(body.start)..file.line_of(body.end),
-            stat: *stat,
-        })
-        .find(|h| h.lines.contains(&line));
     let Some(heredoc) = heredoc else {
         return remove(range);
     };
-    let body = std::str::from_utf8(&file.bytes[heredoc.body.clone()]).ok()?;
-    // RuboCop's `indent_level`.
-    let level = body
-        .split_inclusive('\n')
-        .filter_map(|l| {
-            let indent = l.len() - l.trim_start().len();
-            (indent < l.len()).then(|| l[..indent].chars().count())
-        })
-        .min()
-        .unwrap_or(0);
-    let line_start = file.line_start(line);
-    let whitespace_only = range.start == line_start
-        && line_start > 0
-        && file.bytes[line_start - 1] == b'\n'
-        && file.bytes.get(range.end) == Some(&b'\n');
-    let blanks = std::str::from_utf8(&file.bytes[range.clone()]).ok()?;
-    if whitespace_only && blanks.chars().count() <= level {
-        return remove(range);
-    }
+    let level = indent_level(&file.bytes[heredoc.text.clone()]);
+    let rest = &file.bytes[range.end..];
+    let whitespace_only = file.bytes[..range.start].ends_with(b"\n")
+        && (rest.starts_with(b"\n") || rest.starts_with(b"\r\n"));
+    // The first blank past the indentation, if any.
+    let extra = file.character_offsets(range.clone()).nth(level);
+    let start = match extra {
+        None if whitespace_only => return remove(range),
+        Some(extra) if whitespace_only => extra,
+        _ => range.start,
+    };
     if heredoc.stat {
         return None;
     }
-    let start = if whitespace_only {
-        range.start
-            + blanks
-                .chars()
-                .take(level)
-                .map(char::len_utf8)
-                .sum::<usize>()
-    } else {
-        range.start
-    };
     Some(Correction {
-        range: start..range.end,
         replacement: format!(
             "#{{'{}'}}",
             std::str::from_utf8(&file.bytes[start..range.end]).ok()?
         ),
+        range: start..range.end,
     })
 }
 
@@ -433,6 +372,38 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source:?}");
         }
+    }
+
+    #[test]
+    fn heredoc_that_starts_with_an_interpolation_keeps_its_value() {
+        for (before, after) in [
+            (
+                "x = 1\nputs(<<~TEXT)\n  #{x}\n  \n  Bye\nTEXT\n",
+                "x = 1\nputs(<<~TEXT)\n  #{x}\n\n  Bye\nTEXT\n",
+            ),
+            (
+                "x = 1\nputs(<<~TEXT)\n  #{x}\n     \n  Bye \nTEXT\n",
+                "x = 1\nputs(<<~TEXT)\n  #{x}\n  #{'   '}\n  Bye#{' '}\nTEXT\n",
+            ),
+            (
+                "puts(<<~`X`)\n  #{1}\n  \nX\n",
+                "puts(<<~`X`)\n  #{1}\n\nX\n",
+            ),
+        ] {
+            assert_correction(&TrailingWhitespace::default(), before, after);
+        }
+        // Layout/HeredocIndentation pads the blank line, this cop clears it.
+        let fixed = crate::cops::testing::fix_all_until_stable(
+            &[
+                &crate::cops::layout::HeredocIndentation,
+                &TrailingWhitespace::default(),
+            ],
+            "def shell(sh)\n  <<-EOS\n#{sh}\n\necho hi\n  EOS\nend\n",
+        );
+        assert_eq!(
+            fixed,
+            "def shell(sh)\n  <<~EOS\n    #{sh}\n\n    echo hi\n  EOS\nend\n"
+        );
     }
 
     #[test]

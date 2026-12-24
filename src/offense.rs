@@ -233,7 +233,8 @@ impl Correction {
     /// RuboCop's corrector combines them: an empty range is an insertion,
     /// placed before a replacement that starts at the same offset, and
     /// insertions at one offset keep the given order. `None` when edits
-    /// overlap (upstream's clobbering error) or the result is not UTF-8.
+    /// overlap (upstream's clobbering error) or the text between two edits is
+    /// not UTF-8.
     pub fn from_edits(
         source: &[u8],
         mut edits: Vec<(std::ops::Range<usize>, String)>,
@@ -251,9 +252,31 @@ impl Correction {
             replacement.extend_from_slice(text.as_bytes());
             cursor = range.end;
         }
+        Correction::replacing(source, start..cursor, replacement)
+    }
+
+    /// The correction that replaces `range`. When the replacement is not
+    /// UTF-8, the bytes it shares with either end of the range are left out;
+    /// `None` when the rest is not UTF-8 either.
+    pub fn replacing(
+        source: &[u8],
+        range: std::ops::Range<usize>,
+        replacement: Vec<u8>,
+    ) -> Option<Correction> {
+        let replacement = match String::from_utf8(replacement) {
+            Ok(replacement) => return Some(Correction { range, replacement }),
+            Err(error) => error.into_bytes(),
+        };
+        fn shared<'a>(a: impl Iterator<Item = &'a u8>, b: impl Iterator<Item = &'a u8>) -> usize {
+            a.zip(b).take_while(|(a, b)| a == b).count()
+        }
+        let old = &source[range.clone()];
+        let head = shared(old.iter(), replacement.iter());
+        let tail = shared(old[head..].iter().rev(), replacement[head..].iter().rev());
         Some(Correction {
-            range: start..cursor,
-            replacement: String::from_utf8(replacement).ok()?,
+            range: range.start + head..range.end - tail,
+            replacement: String::from_utf8(replacement[head..replacement.len() - tail].to_vec())
+                .ok()?,
         })
     }
 }

@@ -12,7 +12,7 @@
 //! splats unless a block pass follows (shared with
 //! `Layout/FirstMethodArgumentLineBreak`); the block pass is an argument.
 //! The shared `MultilineElementLineBreaks` projection
-//! (`multiline_element_line_breaks`) decides the findings and the guarded
+//! (`multiline_element_line_breaks`) decides the findings and the
 //! line-break insertion before each reported argument.
 use ruby_prism::Node;
 

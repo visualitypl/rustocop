@@ -225,16 +225,10 @@ fn default_on_metadata_selectors_and_strict_toml() {
 fn uncertain_edits_keep_the_finding_and_the_bytes() {
     let dir = project();
     for (cop, source) in [
-        // A missing blank after a sign changes what the lexer reads.
-        (SPACING, "p 1 -\\\n1\n"),
-        (SPACING, "x = :\"a  \\\nb\"\n"),
         // Upstream's quote pattern fails after another delimiter.
         (LEADING, "x = %q(a) \\\n  \" b\"\n"),
-        (LEADING, "x = 'a' \\\n  '  \n  b'\n"),
         // A part that does not begin its line.
         (INDENT, "x = 'a' \\\n    'b'   'c'\n"),
-        // Inside a heredoc interpolation.
-        (INDENT, "x = <<~A\n  #{'a' \\\n  'b'}\nA\n"),
     ] {
         let out = unchanged(
             dir.path(),

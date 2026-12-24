@@ -50,12 +50,6 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
-fn held(source: &str) {
-    let found = correction_offenses(&SpaceAroundKeyword::default(), source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-}
-
 /// `(spec line, source, findings, single-pass correction)`; an empty
 /// correction means the source has no findings.
 type Pinned = (u32, &'static str, &'static [(u32, u32)], &'static str);
@@ -627,28 +621,13 @@ fn lookalikes_are_accepted() {
 }
 
 #[test]
-fn lexer_sensitive_insertions_are_withheld() {
-    for source in [
-        // A blank after `&` would turn a block-pass into a binary `&`.
-        "foo &begin end\n",
-        "foo(&begin end)\n",
-        // After `not`, `yield`, `super` and `defined?` a blank makes the
-        // next token a command argument.
-        "def f\n  super-1\nend\n",
-        "def f\n  super*a\nend\n",
-        "def f\n  yield*a\nend\n",
-        "def f\n  super%w[a]\nend\n",
-        "def f\n  super<<~A\n  a\n  A\nend\n",
+fn insertions_ignore_the_lexer() {
+    for (before, after) in [
+        ("foo &begin end\n", "foo & begin end\n"),
+        ("def f\n  super-1\nend\n", "def f\n  super -1\nend\n"),
+        ("def f\n  yield*a\nend\n", "def f\n  yield *a\nend\n"),
     ] {
-        held(source);
-    }
-    // The guards are reached: these all parse and report.
-    for source in [
-        "foo &begin end\n",
-        "def f\n  super-1\nend\n",
-        "def f\n  yield*a\nend\n",
-    ] {
-        assert_eq!(positions(source).len(), 1, "{source:?}");
+        assert_correction(&SpaceAroundKeyword::default(), before, after);
     }
 }
 

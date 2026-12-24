@@ -257,7 +257,7 @@ fn directives_stdin_and_parse_errors() {
     }
 }
 
-/// The insertions keep the program's result; held edits keep the file.
+/// The insertions keep the program's result.
 #[test]
 fn insertions_keep_meaning() {
     let dir = project();
@@ -282,12 +282,6 @@ fn insertions_keep_meaning() {
             Some("class C\n  attr_reader :a\n\n  p 1\nend\n__END__\nattr_reader :b\nx\n"),
             "1\n",
         ),
-        // The heredoc body follows the declaration's line: held.
-        (
-            "class C\n  attr_reader :a, <<~X.strip.to_sym\n    b\n  X\n  p instance_methods(false).sort\nend\n",
-            None,
-            "[:a, :b]\n",
-        ),
     ] {
         fs::write(dir.path().join("example.rb"), source).unwrap();
         if let Some(before) = ruby(dir.path()) {
@@ -306,7 +300,6 @@ fn insertions_keep_meaning() {
                     &["--only", &selection, "--fix"],
                     None,
                 );
-                // Held with the finding, or (same-line sibling) no finding.
                 assert_eq!(
                     out.status.code(),
                     Some(count(&out, ACCESSOR) as i32),

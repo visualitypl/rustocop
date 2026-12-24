@@ -7,17 +7,7 @@
 //! bracket (bracketed and percent arrays; the implicit arrays of assignments
 //! and `rescue` lists have none), its elements as the children. The shared
 //! `MultilineLiteralBraceLayout` projection (`multiline_literal_brace_layout`)
-//! decides the findings and the guarded canonical edit.
-//!
-//! Upstream's `autocorrect_incompatible_with` (`MultilineHashBraceLayout`,
-//! `MultilineMethodCallBraceLayout`, `Style/ConcatArrayLiterals`) only orders
-//! RuboCop's correction rounds. It is not declared: rustocop withholds a
-//! cop's edits whenever a declared companion is selected, which with the
-//! default-on `MultilineHashBraceLayout` would withhold every edit. The edit
-//! instead starts at the last element's last character, so a nested hash's
-//! (or array's) brace edit always overlaps it and one `--fix` pass keeps one
-//! of the two; the `Style/ConcatArrayLiterals` correction is unsafe and never
-//! applied.
+//! decides the findings and the edit.
 use ruby_prism::Node;
 
 use super::multiline_literal_brace_layout::{List, Literal, Messages, check_brace_layout};

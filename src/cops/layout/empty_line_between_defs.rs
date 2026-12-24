@@ -11,7 +11,6 @@ use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
-        style::correction::line_value_boundary,
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -118,24 +117,8 @@ impl Cop for EmptyLineBetweenDefs {
                     out.push(Offense {
                         correction: cx
                             .corrections_requested()
-                            // Physical lines inside heredoc interpolation can
-                            // affect squiggly dedentation. Keep detection, but
-                            // conservatively leave the complete value alone.
-                            .then_some(())
-                            .filter(|_| {
-                                !cx.ancestors().any(|ancestor| {
-                                    ancestor
-                                        .as_interpolated_string_node()
-                                        .and_then(|n| n.opening_loc())
-                                        .or_else(|| {
-                                            ancestor
-                                                .as_interpolated_x_string_node()
-                                                .map(|n| n.opening_loc())
-                                        })
-                                        .is_some_and(|loc| loc.as_slice().starts_with(b"<<"))
-                                })
-                            })
-                            .and_then(|_| correction(file, root, first, &current, count)),
+                            .then(|| correction(file, first, &current, count))
+                            .flatten(),
                         cop: self.name(),
                         severity: self.severity(),
                         message: format!(
@@ -180,50 +163,39 @@ fn blank(text: &[u8]) -> bool {
         .all(|&b| super::brace_spacing::is_ruby_whitespace(b))
 }
 
-fn correction(
-    file: &SourceFile,
-    root: &Node<'_>,
-    first: u32,
-    current: &Node<'_>,
-    count: u32,
-) -> Option<Correction> {
-    let last = file.line_of(current.location().start_offset());
-    // Heredoc bodies may physically follow a subsequent definition on the
-    // opener line. There is no safe ordinary separator at this boundary.
-    if first > last {
-        return None;
-    }
-    let same_line = first == last;
-    let start = if same_line {
-        current.location().start_offset()
+/// `autocorrect`: `first` is the last line of the definition before `current`,
+/// `count` the number of blank lines between them.
+fn correction(file: &SourceFile, first: u32, current: &Node<'_>, count: u32) -> Option<Correction> {
+    let mut newline = file.line_start(first) + file.line_text(first).len();
+    let line_break = if file.bytes[newline..].starts_with(b"\r\n") {
+        "\r\n"
     } else {
-        file.line_start(first + 1)
+        "\n"
     };
-    if start < line_value_boundary(file) || file.line_text(first).ends_with(b"\\") {
+    if newline == file.bytes.len() {
         return None;
     }
-    let range = if count > 1 {
-        start..file.line_start(first + count)
-    } else {
-        start..start
-    };
-    // Zero-width insertion still needs a nonempty literal-safety query. At
-    // a heredoc terminator's end, inspect the following code, not its value.
-    let safety_range = range.start..range.end.max(range.start + 1);
-    if file.overlaps_literal(root, &safety_range) {
-        return None;
+    let begin = current.location().start_offset();
+    if newline > begin {
+        newline = begin - 1;
     }
-    let replacement = if count > 1 {
-        String::new()
-    } else {
-        let newline = if file.bytes[..file.line_start(first + 1)].ends_with(b"\r\n") {
-            "\r\n"
+    let after = |at: usize| {
+        at + if file.bytes[at..].starts_with(b"\r\n") {
+            2
         } else {
-            "\n"
-        };
-        newline.repeat(if same_line { 2 } else { 1 })
+            1
+        }
     };
-    Some(Correction { range, replacement })
+    if count > 1 {
+        return Some(Correction {
+            range: newline..(1..count).fold(newline, |at, _| after(at)),
+            replacement: String::new(),
+        });
+    }
+    Some(Correction {
+        range: after(newline)..after(newline),
+        replacement: line_break.to_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -404,43 +376,34 @@ mod tests {
             let before = format!(
                 "def a{newline}end{newline} \t{newline}{newline}\t{newline}# doc{newline}def b{newline}end"
             );
-            let after =
-                format!("def a{newline}end{newline}\t{newline}# doc{newline}def b{newline}end");
+            let after = format!(
+                "def a{newline}end\t{newline}{newline}\t{newline}# doc{newline}def b{newline}end"
+            );
             let found = correction_offenses(&EmptyLineBetweenDefs::default(), &before);
             let c = found[0].correction.as_ref().unwrap();
             assert_eq!(
                 &before.as_bytes()[c.range.clone()],
-                format!(" \t{newline}{newline}").as_bytes()
+                format!("{newline} ").as_bytes()
             );
             assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
         }
         assert_correction(
             &EmptyLineBetweenDefs::default(),
             "def a\nend;def b\nend\n",
-            "def a\nend;\n\ndef b\nend\n",
+            "def a\nend;\ndef b\nend\n",
         );
         let found = offenses("def a\nend;def b\nend\n");
         assert_eq!((found[0].line, found[0].col), (2, 5));
     }
 
     #[test]
-    fn newline_guards_withhold_without_hiding_offenses() {
+    fn line_values_and_directives_do_not_prevent_corrections() {
         for gap in ["", "\n\n"] {
-            for tail in [
-                "p __LINE__\n",
-                "class Lines\ndef self.line; __LINE__; end\nend\n",
-                "p \"#{__LINE__}\"\n",
-                "# __LINE__ lookalike\n",
-            ] {
-                let before = format!("def a\nend\n{gap}def b\nend\np :separator\n{tail}");
-                assert_eq!(offenses(&before).len(), 1);
-                assert_correction(&EmptyLineBetweenDefs::default(), &before, &before);
-            }
-            let before = format!("p __LINE__\ndef a\nend\n{gap}def b\nend\n");
+            let before = format!("def a\nend\n{gap}def b\nend\np __LINE__\n");
             assert_correction(
                 &EmptyLineBetweenDefs::default(),
                 &before,
-                "p __LINE__\ndef a\nend\n\ndef b\nend\n",
+                "def a\nend\n\ndef b\nend\np __LINE__\n",
             );
         }
         for prefix in ["rubocop", "rustocop"] {
@@ -492,18 +455,16 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_heredoc_extents_and_explicit_continuations_withhold_edits() {
-        for source in [
-            "def a = <<~H; def b\n  hello\nH\n  1\nend\n",
+    fn blank_lines_after_an_explicit_continuation_are_removed() {
+        assert_correction(
+            &EmptyLineBetweenDefs::default(),
             "def a\nend \\\n\n\n\ndef b\nend\n",
-        ] {
-            assert_eq!(offenses(source).len(), 1, "{source}");
-            assert_correction(&EmptyLineBetweenDefs::default(), source, source);
-        }
+            "def a\nend \\\n\ndef b\nend\n",
+        );
     }
 
     #[test]
-    fn interpolation_and_literal_lookalikes_are_not_rewritten_unsafely() {
+    fn definitions_in_literals_are_text_and_in_interpolations_code() {
         for literal in [
             "'def a\nend\ndef b\nend'",
             "\"def a\nend\ndef b\nend\"",
@@ -516,17 +477,9 @@ mod tests {
         }
         for gap in ["", "\n\n"] {
             let code = format!("def a\nend\n{gap}def b\nend");
-            for (open, close, safe) in [
-                ("\"#{", "}\"", true),
-                ("%W(a#{", "})", false),
-                ("<<~H\n  #{", "}\nH", false),
-            ] {
+            for (open, close) in [("\"#{", "}\""), ("%W(a#{", "})"), ("<<~H\n  #{", "}\nH")] {
                 let before = format!("x = {open}{code}{close}\n");
-                let after = if safe {
-                    format!("x = {open}def a\nend\n\ndef b\nend{close}\n")
-                } else {
-                    before.clone()
-                };
+                let after = format!("x = {open}def a\nend\n\ndef b\nend{close}\n");
                 assert_eq!(offenses(&before).len(), 1, "{before}");
                 assert_correction(&EmptyLineBetweenDefs::default(), &before, &after);
             }

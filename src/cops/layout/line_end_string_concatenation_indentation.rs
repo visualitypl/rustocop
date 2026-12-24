@@ -25,26 +25,19 @@
 //!   except directly in a `begin … end` without `rescue`/`ensure`, which is a
 //!   `kwbegin`. Numbered-parameter and `it` blocks are `numblock`/`itblock`.
 //!
-//! The correction is `AlignmentCorrector.correct` for each corrected part:
-//! the missing blanks are inserted right before the part, or the extra
-//! columns removed right before it when they are spaces and tabs. One run's
-//! edits form one correction, copied verbatim between the edits. It is
-//! withheld for a part that does not begin its line (blanks between two parts
-//! on one line), when an edit is inside literal text (an interpolation of a
-//! heredoc), when the copied bytes are not UTF-8, and for the listed
-//! source observers. Only blanks before a string part that begins its line,
-//! after a line continuation, change: no token, literal byte or line changes.
+//! The correction is `AlignmentCorrector.correct` for each corrected part;
+//! one run's edits form one correction.
 use std::ops::Range;
 
 use ruby_prism::Node;
 
-use super::alignment::effective_column;
+use super::alignment::{effective_column, shift_nodes};
 use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 
@@ -153,7 +146,11 @@ impl Cop for LineEndStringConcatenationIndentation {
             let (line, col) = file.line_col(first.range.start);
             let correction = cx
                 .corrections_requested()
-                .then(|| correction(file, cx, run, delta))
+                .then(|| {
+                    let root = cx.ancestors().last()?;
+                    let parts = run.iter().map(|part| part.range.clone());
+                    shift_nodes(file, root, parts, delta)
+                })
                 .flatten();
             out.push(Offense {
                 correction,
@@ -271,56 +268,6 @@ fn plain_kwbegin(node: &Node<'_>) -> bool {
             && begin.rescue_clause().is_none()
             && begin.else_clause().is_none()
             && begin.ensure_clause().is_none()
-    })
-}
-
-/// `AlignmentCorrector.correct` for each part of `run`, as one edit.
-fn correction(
-    file: &SourceFile,
-    cx: &NodeContext<'_, '_>,
-    run: &[Part],
-    delta: i64,
-) -> Option<Correction> {
-    let root = cx.ancestors().last()?;
-    let mut edits: Vec<(Range<usize>, usize)> = Vec::new();
-    for part in run {
-        let start = part.range.start;
-        if !super::alignment::starts_line(file, start) {
-            return None;
-        }
-        let edit = if delta > 0 {
-            (start..start, delta as usize)
-        } else {
-            let remove = delta.unsigned_abs() as usize;
-            let line_start = file.line_start(file.line_of(start));
-            let Some(from) = start.checked_sub(remove).filter(|&f| f >= line_start) else {
-                continue;
-            };
-            if !file.bytes[from..start]
-                .iter()
-                .all(|b| matches!(b, b' ' | b'\t'))
-            {
-                continue;
-            }
-            (from..start, 0)
-        };
-        if file.literal_interior_at(root, edit.0.start) || file.overlaps_literal(root, &edit.0) {
-            return None;
-        }
-        edits.push(edit);
-    }
-    let (first, last) = (edits.first()?.0.start, edits.last()?.0.end);
-    let mut replacement = Vec::new();
-    let mut cursor = first;
-    for (range, spaces) in edits {
-        replacement.extend_from_slice(&file.bytes[cursor..range.start]);
-        replacement.extend(std::iter::repeat_n(b' ', spaces));
-        cursor = range.end;
-    }
-    replacement.extend_from_slice(&file.bytes[cursor..last]);
-    Some(Correction {
-        range: first..last,
-        replacement: String::from_utf8(replacement).ok()?,
     })
 }
 

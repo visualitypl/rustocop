@@ -6,9 +6,7 @@
 //! token ends. Prism's comment list gives the comment tokens; the previous
 //! token ends at the comment when the byte before it is code (not blank and
 //! not a leading BOM), or when a literal token ends there with a blank
-//! closing delimiter (`%q x #`). The correction inserts one space; it is
-//! withheld for the listed source observers and after an operator
-//! whose unary or binary reading depends on the next byte.
+//! closing delimiter (`%q x #`). The correction inserts one space.
 use crate::{
     cops::Cop,
     offense::{Correction, Offense},
@@ -22,13 +20,6 @@ const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 /// Bytes Ruby skips as whitespace between tokens.
 pub(super) fn blank(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c')
-}
-
-/// Operators whose unary or binary reading depends on whether a blank
-/// follows them (`foo -#c` is `foo(-…)`, `foo - #c` is `foo - …`). Changing
-/// the byte after one of them can change the AST, so edits there are held.
-pub(super) fn sign_sensitive(byte: u8) -> bool {
-    matches!(byte, b'+' | b'-' | b'*' | b'&' | b':')
 }
 
 /// The end of a leading UTF-8 BOM, which is not a token.
@@ -74,7 +65,7 @@ impl Cop for SpaceBeforeComment {
             }
             let (line, col) = file.line_col(start);
             out.push(Offense {
-                correction: (!sign_sensitive(before)).then(|| Correction {
+                correction: Some(Correction {
                     range: start..start,
                     replacement: " ".into(),
                 }),

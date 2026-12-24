@@ -285,13 +285,12 @@ fn heredoc_receivers_use_the_terminator_line() {
     // receiver ends on its own line, so the terminator lines form a gap.
     assert_eq!(positions("foo(x: <<~A).\n  body\nA\n  bar\n"), []);
     assert_eq!(positions("foo([<<~A]).\n  body\nA\n  bar\n"), []);
-    // An index receiver is not a `send` either.
-    assert_eq!(positions("a[<<~A].\n  body\nA\n  bar\n"), []);
     // A block receiver is not a `send`: its heredoc arguments do not count.
     assert_eq!(positions("foo(<<~A) { }.\n  body\nA\n  bar\n"), []);
     // A heredoc after a blank line is still a gap.
     assert_eq!(positions("foo(<<~A).\n  body\nA\n\n  bar\n"), []);
-    // Plain and dash heredocs, and a heredoc argument without parentheses.
+    // Plain and dash heredocs, and heredoc arguments without parentheses or
+    // of an index call.
     for (source, expected, after) in [
         (
             "foo(<<A).\nbody\nA\n  bar\n",
@@ -307,6 +306,11 @@ fn heredoc_receivers_use_the_terminator_line() {
             "foo <<~A.\n  body\nA\n  bar\n",
             (1, 9),
             "foo <<~A\n  body\nA\n  .bar\n",
+        ),
+        (
+            "a[<<~A].\n  body\nA\n  bar\n",
+            (1, 8),
+            "a[<<~A]\n  body\nA\n  .bar\n",
         ),
     ] {
         assert_eq!(positions(source), [expected], "{source}");

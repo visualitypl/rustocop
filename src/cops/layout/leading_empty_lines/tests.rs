@@ -7,10 +7,7 @@
 //! (`ArgumentError`, recorded as a shim error), is replayed with its actual
 //! two-cop lifecycle below.
 use super::*;
-use crate::{
-    cops::testing::{assert_correction, correction_offenses},
-    pipeline::lint_str,
-};
+use crate::{cops::testing::assert_correction, pipeline::lint_str};
 
 const COP: &str = "Layout/LeadingEmptyLines";
 const MESSAGE: &str = "Unnecessary blank line at the beginning of the source.";
@@ -31,13 +28,6 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
             (o.line, o.col)
         })
         .collect()
-}
-
-/// The finding is kept and offers no edit.
-fn held(source: &str) {
-    let found = correction_offenses(&LeadingEmptyLines, source);
-    assert_eq!(found.len(), 1, "{source:?}");
-    assert!(found[0].correction.is_none(), "{source:?}");
 }
 
 /// `(spec line, source, fixed-default finding, single-pass correction)`.
@@ -86,8 +76,8 @@ fn collaboration_with_space_around_equals_in_parameter_default() {
 #[test]
 fn first_token_lookalikes() {
     for (source, finding, after) in [
-        // A BOM is not a token and stays in place.
-        ("\u{feff}\n\nputs 1\n", Some((3, 1)), "\u{feff}puts 1\n"),
+        // A BOM is not a token and goes with the lines after it.
+        ("\u{feff}\n\nputs 1\n", Some((3, 1)), "puts 1\n"),
         ("\u{feff}puts 1\n", None, ""),
         // Blank, whitespace-only and CRLF lines all go.
         ("  \n\t\n\nputs 1\n", Some((4, 1)), "puts 1\n"),
@@ -121,31 +111,19 @@ fn first_token_lookalikes() {
 }
 
 #[test]
-fn shebang_and_encoding_lines_never_move_into_the_header() {
-    for source in [
-        // The removal itself would make the shebang or the encoding active.
-        "\n#!/usr/bin/env ruby -w\nputs 1\n",
-        "\n# coding: binary\np \"\u{e9}\".encoding\n",
-        "\n\n# -*- encoding: ascii-8bit -*-\np 1\n",
-        // A later comment line that other whole-line removals of the same
-        // pass (EmptyComment, EmptyLines) could bring into lines 1-2.
-        "\n#\n  # coding: binary\np \"\u{e9}\".encoding\n",
-        "\n# frozen_string_literal: true\n\n\n# vim: x=1, fileencoding=binary\np 1\n",
-        "\n# a\n#!ruby -w\np 1\n",
+fn magic_comments_move_to_the_first_line() {
+    for (before, after) in [
+        (
+            "\n#!/usr/bin/env ruby -w\nputs 1\n",
+            "#!/usr/bin/env ruby -w\nputs 1\n",
+        ),
+        (
+            "\n# frozen_string_literal: true\nputs 1\n",
+            "# frozen_string_literal: true\nputs 1\n",
+        ),
     ] {
-        held(source);
+        assert_correction(&LeadingEmptyLines, before, after);
     }
-    // After the first code token nothing can reach lines 1-2.
-    assert_correction(
-        &LeadingEmptyLines,
-        "\nputs 1\n# coding: binary\n",
-        "puts 1\n# coding: binary\n",
-    );
-    assert_correction(
-        &LeadingEmptyLines,
-        "\n# frozen_string_literal: true\nputs 1\n",
-        "# frozen_string_literal: true\nputs 1\n",
-    );
 }
 
 #[test]

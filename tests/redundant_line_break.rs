@@ -303,18 +303,15 @@ const RUNTIME: &[(&str, &str, bool)] = &[
         "x = [1, 2].map(&:to_s).join\np x\n",
         true,
     ),
-    // The parser block starts at its receiver: a multi-line block is not
-    // inspected at the fixed `InspectBlocks: false`.
+    // A block is multi-line when its braces are on two lines.
     (
         "x = [1, 2]\n  .map { |v| v * 2 }\n  .sum\np x\n",
-        "x = [1, 2]\n  .map { |v| v * 2 }\n  .sum\np x\n",
+        "x = [1, 2].map { |v| v * 2 }.sum\np x\n",
         true,
     ),
-    // A command call's argument does not continue on the next line: the
-    // join would reparse differently, so nothing is reported.
     (
         "p [1, 2]\n  .map { |v| v * 2 }\n  .size\n",
-        "p [1, 2]\n  .map { |v| v * 2 }\n  .size\n",
+        "p [1, 2].map { |v| v * 2 }.size\n",
         true,
     ),
     (

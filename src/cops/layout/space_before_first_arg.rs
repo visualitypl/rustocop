@@ -10,13 +10,8 @@
 //! call's first line and is not aligned with something on an adjacent
 //! line (`PrecedingFollowingAlignment`).
 //!
-//! The correction replaces the gap with one space, which never changes how
-//! Ruby lexes the argument: the presence of a blank before it (which decides
-//! unary or binary operators, `[`/`(`/`::` arguments, `?` characters, `/`
-//! regexps, `%` literals and heredoc openers) stays. A missing blank is only
-//! inserted before a quoted string; other insertions keep the finding
-//! without an edit. Edits are withheld for the listed source
-//! observers, and while `Style/MethodCallWithArgsParentheses` is selected.
+//! The correction replaces the gap with one space. None is made while
+//! `Style/MethodCallWithArgsParentheses` is selected.
 use ruby_prism::Node;
 
 use crate::{
@@ -99,14 +94,7 @@ impl Cop for SpaceBeforeFirstArg {
                 return;
             }
         }
-        let editable = if touching {
-            matches!(file.bytes.get(start), Some(b'\'' | b'"'))
-        } else {
-            file.bytes[gap..start]
-                .iter()
-                .all(|b| matches!(b, b' ' | b'\t'))
-        };
-        let correction = (editable && cx.corrections_requested()).then(|| Correction {
+        let correction = cx.corrections_requested().then(|| Correction {
             range: gap..start,
             replacement: " ".into(),
         });

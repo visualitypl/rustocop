@@ -7,14 +7,13 @@
 //! block; `ArgumentsNode` and single-statement `StatementsNode` wrappers do not
 //! exist in the parser tree, while a multi-statement body is its `begin` node.
 
-use std::ops::Range;
+use std::{cmp::Ordering, ops::Range};
 
 use ruby_prism::{Location, Node};
 
-use super::alignment::end_indentation;
 use crate::{
     cops::{Cop, NodeContext, walk},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 
@@ -79,18 +78,17 @@ impl Cop for BlockAlignment {
                 let column = file
                     .line_col(line_anchor(file, target, &ancestors[depth..]))
                     .1;
-                let line_start = end - (end_col as usize - 1);
-                let prefix = &file.bytes[line_start..end];
-                let indentation = if column > end_col {
-                    let mut s = String::from_utf8_lossy(prefix).into_owned();
-                    s.push_str(&" ".repeat((column - end_col) as usize));
-                    s
-                } else {
-                    let keep = prefix.len() - (end_col - column) as usize;
-                    String::from_utf8_lossy(&prefix[..keep]).into_owned()
-                };
-                let root = ancestors.last().copied().unwrap_or(node);
-                end_indentation(file, root, end, &indentation)
+                match column.cmp(&end_col) {
+                    Ordering::Equal => None,
+                    Ordering::Greater => Some(Correction {
+                        range: end..end,
+                        replacement: " ".repeat((column - end_col) as usize),
+                    }),
+                    Ordering::Less => Some(Correction {
+                        range: end - (end_col - column) as usize..end,
+                        replacement: String::new(),
+                    }),
+                }
             })
             .flatten();
         out.push(Offense {

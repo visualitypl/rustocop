@@ -6,6 +6,7 @@
 //! access modifier is less indented too.
 use std::ops::Range;
 
+use super::alignment::shift_ranges;
 use crate::{
     cops::{Companions, Cop},
     offense::{Correction, Offense},
@@ -79,7 +80,7 @@ impl Cop for CommentIndentation {
                     continue;
                 }
             }
-            let delta = correct as isize - column as isize;
+            let delta = correct as i64 - column as i64;
             let correction = correction(file, &result.node(), &comments, index, &lines, delta);
             let (line, _) = file.line_col(comment.start);
             out.push(Offense {
@@ -170,20 +171,18 @@ fn column(file: &SourceFile, offset: usize) -> usize {
 
 /// `autocorrect`: the comment and every preceding own-line comment at the
 /// same column separated from it only by blank lines move by `delta`, as one
-/// edit. Like `AlignmentCorrector`, a removal needs spaces/tabs right before
-/// the `#`, and nothing inside literal text (interpolation) moves.
+/// edit.
 fn correction(
     file: &SourceFile,
     root: &ruby_prism::Node<'_>,
     comments: &[Range<usize>],
     index: usize,
     lines: &Lines<'_>,
-    delta: isize,
+    delta: i64,
 ) -> Option<Correction> {
-    let mut chain = vec![index];
-    let mut below = index;
-    for above in (0..index).rev() {
-        let (a, b) = (&comments[above], &comments[below]);
+    let mut first = index;
+    while let Some(above) = first.checked_sub(1) {
+        let (a, b) = (&comments[above], &comments[first]);
         let (a_line, b_line) = (file.line_of(a.start), file.line_of(b.start));
         if column(file, a.start) != column(file, b.start)
             || !lines.own_line(a_line)
@@ -191,47 +190,9 @@ fn correction(
         {
             break;
         }
-        chain.push(above);
-        below = above;
+        first = above;
     }
-    let mut edits: Vec<(Range<usize>, usize)> = Vec::new();
-    for &i in chain.iter().rev() {
-        let start = comments[i].start;
-        // A first-line `#!` never moves: indenting a shebang breaks direct
-        // execution and Ruby's shebang switches, outdenting one creates it.
-        if file.line_of(start) == 1 && file.bytes[start..].starts_with(b"#!") {
-            continue;
-        }
-        let range = if delta > 0 {
-            start..start
-        } else {
-            let range = start.checked_sub(delta.unsigned_abs())?..start;
-            if !file.bytes[range.clone()]
-                .iter()
-                .all(|&b| matches!(b, b' ' | b'\t'))
-            {
-                continue;
-            }
-            range
-        };
-        if file.literal_interior_at(root, range.start) {
-            continue;
-        }
-        edits.push((range, if delta > 0 { delta as usize } else { 0 }));
-    }
-    let span = edits.first()?.0.start..edits.last()?.0.end;
-    let mut replacement = Vec::new();
-    let mut at = span.start;
-    for (range, spaces) in edits {
-        replacement.extend_from_slice(&file.bytes[at..range.start]);
-        replacement.extend(std::iter::repeat_n(b' ', spaces));
-        at = range.end;
-    }
-    replacement.extend_from_slice(&file.bytes[at..span.end]);
-    Some(Correction {
-        range: span,
-        replacement: String::from_utf8(replacement).ok()?,
-    })
+    shift_ranges(file, root, comments[first..=index].iter().cloned(), delta)
 }
 
 #[cfg(test)]

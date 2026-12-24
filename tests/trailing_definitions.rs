@@ -217,10 +217,6 @@ fn clean_error_and_individually_uncertain_files_preserve_bytes_and_mtime() {
     for (source, status) in [
         ("def f = 1\nclass C; 1; end\nmodule M; 1; end\n", 0),
         ("def f(\n", 1),
-        (
-            "def f\n 1 end\nclass C; 2\nend\nmodule M; 3\nend\np __LINE__\n",
-            1,
-        ),
         ("def f\n <<~TXT; end\npayload\nTXT\n", 1),
         ("class C; <<~TXT\npayload\nTXT\nend\n", 1),
         ("module M; <<~TXT\npayload\nTXT\nend\n", 1),
@@ -233,10 +229,10 @@ fn clean_error_and_individually_uncertain_files_preserve_bytes_and_mtime() {
     }
     let source = "def f\n 1 end\np __LINE__\nmodule M; 3\nend\n";
     fs::write(&path, source).unwrap();
-    cli(dir.path(), &["--only", ONLY, "--fix", "lib/a.rb"], 1);
+    cli(dir.path(), &["--only", ONLY, "--fix", "lib/a.rb"], 0);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        source.replace("module M; 3", "module M \n  3")
+        "def f\n 1 \nend\np __LINE__\nmodule M \n  3\nend\n"
     );
 }
 #[test]

@@ -88,7 +88,13 @@ impl<'e> Verifier<'e> {
             groups.entry(scope).or_default().push(index);
         }
         let mut accepted = Vec::new();
+        // RuboCop's corrected fragment of a scope is cut short by the CRs that
+        // its buffer drops, so it never verifies.
+        let crlf = groups.keys().any(Option::is_some) && file.contains(b"\r\n");
         for (scope, group) in groups {
+            if crlf && scope.is_some() {
+                continue;
+            }
             let (start, end) = scope.unwrap_or((0, file.bytes.len()));
             let fragment = &file.bytes[start..end];
             let expected = self.expected.entry(scope).or_insert_with(|| {
@@ -172,29 +178,44 @@ fn verified_subset(
 }
 
 /// The byte ranges of every `def`, `class`, `module` and `class << x`,
-/// sorted by start (RuboCop's reparse scopes).
+/// sorted by start (RuboCop's reparse scopes). One in a heredoc is not found
+/// from the node of the heredoc, whose range is its opener.
 fn reparse_scopes(program: &Node<'_>) -> Vec<Range<usize>> {
-    struct Scopes(Vec<Range<usize>>);
+    #[derive(Default)]
+    struct Scopes {
+        found: Vec<Range<usize>>,
+        /// Whether each open node is a heredoc.
+        open: Vec<bool>,
+        heredocs: usize,
+    }
     impl<'pr> NodeVisitor<'pr> for Scopes {
         fn enter(&mut self, node: Node<'pr>) {
-            if matches!(
-                node,
-                Node::DefNode { .. }
-                    | Node::ClassNode { .. }
-                    | Node::ModuleNode { .. }
-                    | Node::SingletonClassNode { .. }
-            ) {
+            let heredoc = super::ast::is_heredoc(&node);
+            self.open.push(heredoc);
+            self.heredocs += usize::from(heredoc);
+            if self.heredocs == 0
+                && matches!(
+                    node,
+                    Node::DefNode { .. }
+                        | Node::ClassNode { .. }
+                        | Node::ModuleNode { .. }
+                        | Node::SingletonClassNode { .. }
+                )
+            {
                 let location = node.location();
-                self.0.push(location.start_offset()..location.end_offset());
+                self.found
+                    .push(location.start_offset()..location.end_offset());
             }
         }
+        fn leave(&mut self) {
+            self.heredocs -= usize::from(self.open.pop() == Some(true));
+        }
     }
-    let mut scopes = Scopes(Vec::new());
+    let mut scopes = Scopes::default();
     walk(&mut scopes, program);
-    scopes
-        .0
-        .sort_by_key(|scope| (scope.start, std::cmp::Reverse(scope.end)));
-    scopes.0
+    let mut found = scopes.found;
+    found.sort_by_key(|scope| (scope.start, std::cmp::Reverse(scope.end)));
+    found
 }
 
 /// No preprocessing.

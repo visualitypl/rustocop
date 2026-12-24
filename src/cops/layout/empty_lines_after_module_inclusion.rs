@@ -15,10 +15,7 @@
 //! Upstream marks the cop `pending`; rustocop enables it by default. The
 //! correction is upstream's line break after the inclusion's last line, or
 //! after the `enable` directive on the next line, with that line's own
-//! ending. It is withheld, finding kept, for the listed source
-//! observers (the shared position barrier holds a later `__LINE__`), and when
-//! the insertion point is inside a literal, ends a line that a heredoc body
-//! continues, or follows a backslash.
+//! ending.
 use ruby_prism::Node;
 
 use super::declaration_spacing::{
@@ -79,13 +76,11 @@ impl EmptyLinesAfterModuleInclusion {
         if next_line_free(file, last_line) {
             return None;
         }
-        let root = cx.ancestors().last()?;
         let (line, col) = file.line_col(node.location().start_offset());
         Some(Offense {
             correction: cx
                 .corrections_requested()
-                .then(|| insertion(file, root, last_line))
-                .flatten(),
+                .then(|| insertion(file, last_line)),
             cop: self.name(),
             severity: self.severity(),
             message: MSG.into(),

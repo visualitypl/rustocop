@@ -10,7 +10,7 @@
 //! `Layout/SpaceInsideArrayLiteralBrackets` is enabled with
 //! `enforced_style = "compact"`, a bracketed array whose first element's
 //! source starts with `[` is exempt. The shared `FirstElementLineBreak` projection
-//! (`first_element_line_break`) decides the finding and the guarded
+//! (`first_element_line_break`) decides the finding and the
 //! line-break insertion before the first element.
 use ruby_prism::Node;
 

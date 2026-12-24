@@ -239,7 +239,7 @@ fn directives_stdin_and_parse_errors() {
     }
 }
 
-/// The removals keep the program's result; held edits keep the file.
+/// The removals keep the program's result.
 #[test]
 fn removals_keep_meaning() {
     let dir = project();
@@ -264,15 +264,11 @@ fn removals_keep_meaning() {
             Some("begin\n# encoding: binary\n  p __ENCODING__\nend\n"),
             "#<Encoding:UTF-8>\n",
         ),
-        // A heredoc body opened on the header line: held, value unchanged.
         (
-            "x = [<<~H].map do |a|\n\nH\n  a\nend\np x\n",
-            None,
-            "[\"\\n\"]\n",
+            "p [1].map { |a| \\\n\n  a\n}\n",
+            Some("p [1].map { |a| \\\n  a\n}\n"),
+            "[1]\n",
         ),
-        ("p(<<~H + begin\n\nH\n  \"1\"\nend)\n", None, "\"\\n1\"\n"),
-        // A backslash continuation before the blank line: held.
-        ("p [1].map { |a| \\\n\n  a\n}\n", None, "[1]\n"),
         // Arguments and keywords with blocks and `begin` bodies; one blank
         // line found by two cops is removed once.
         (
@@ -297,12 +293,6 @@ fn removals_keep_meaning() {
             "p(<<~H,\n\n  a\nH\n\n  1)\n",
             Some("p(<<~H,\n\n  a\nH\n  1)\n"),
             "\"\\na\\n\"\n1\n",
-        ),
-        // A heredoc body opened on a keyword's line: held.
-        (
-            "x = begin\n  raise \"e\"\nrescue then <<~H\n\nH\nend\np x\n",
-            None,
-            "\"\\n\"\n",
         ),
         // String text and `__END__` data are not padding.
         (

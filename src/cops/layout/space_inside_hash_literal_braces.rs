@@ -95,7 +95,6 @@ impl Cop for SpaceInsideHashLiteralBraces {
             if !inside.is_empty() {
                 super::brace_spacing::report(
                     self,
-                    node,
                     cx,
                     file,
                     left + 1..right,
@@ -119,7 +118,6 @@ impl Cop for SpaceInsideHashLiteralBraces {
         {
             super::brace_spacing::report(
                 self,
-                node,
                 cx,
                 file,
                 left..left + 1,
@@ -139,7 +137,6 @@ impl Cop for SpaceInsideHashLiteralBraces {
         {
             super::brace_spacing::report(
                 self,
-                node,
                 cx,
                 file,
                 right..right + 1,
@@ -179,18 +176,10 @@ impl SpaceInsideHashLiteralBraces {
         }
         // Upstream's `add_offense` keeps one offense per location.
         let mut reported: Vec<std::ops::Range<usize>> = Vec::new();
-        self.check_pair(node, cx, file, tokens[0], tokens[1], &mut reported, out);
+        self.check_pair(cx, file, tokens[0], tokens[1], &mut reported, out);
         if tokens.len() > 2 {
             let n = tokens.len();
-            self.check_pair(
-                node,
-                cx,
-                file,
-                tokens[n - 2],
-                tokens[n - 1],
-                &mut reported,
-                out,
-            );
+            self.check_pair(cx, file, tokens[n - 2], tokens[n - 1], &mut reported, out);
         }
         // `check_whitespace_only_hash`.
         if !self.empty_space {
@@ -202,7 +191,6 @@ impl SpaceInsideHashLiteralBraces {
             {
                 super::brace_spacing::report(
                     self,
-                    node,
                     cx,
                     file,
                     range.clone(),
@@ -219,7 +207,6 @@ impl SpaceInsideHashLiteralBraces {
     #[allow(clippy::too_many_arguments)]
     fn check_pair(
         &self,
-        node: &Node<'_>,
         cx: &NodeContext<'_, '_>,
         file: &SourceFile,
         token1: &Token,
@@ -297,7 +284,6 @@ impl SpaceInsideHashLiteralBraces {
         let problem = if expect_space { "missing" } else { "detected" };
         super::brace_spacing::report(
             self,
-            node,
             cx,
             file,
             range,
@@ -422,22 +408,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_hash_newline_corrections_are_withheld_for_line_values() {
+    fn empty_hash_newlines_are_removed() {
         for source in [
             "x = {\n}\np __LINE__\n",
-            "x = {\n}\ndef f; __LINE__; end\n",
             "x = <<~H\n  #{{\n}}\nH\n",
             "%W[#{{\n}}]",
-        ] {
-            let found = crate::cops::testing::correction_offenses(
-                &SpaceInsideHashLiteralBraces::default(),
-                source,
-            );
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-            assert_correction(&SpaceInsideHashLiteralBraces::default(), source, source);
-        }
-        for source in [
             "x = {\n} # rubocop:disable Style\n",
             "x = {\n} # rustocop:disable-next Style\n1\n",
         ] {

@@ -39,8 +39,7 @@ impl Cop for IndentationStyle {
             return;
         }
         // Detection excludes whole str/dstr expressions, even interpolation
-        // code. This is intentionally different from correction safety's
-        // literal-text-only ranges. Build once, only if a tab is encountered.
+        // code. Build once, only if a tab is encountered.
         let mut strings = None;
         for line in 1..=file.code_line_count() as u32 {
             let text = file.line_text(line);
@@ -63,13 +62,12 @@ impl Cop for IndentationStyle {
                 continue;
             }
             out.push(Offense {
-                correction: (cx.corrections_requested() && !file.overlaps_literal(node, &range))
-                    .then(|| Correction {
-                        replacement: String::from_utf8(text[..=last_tab].to_vec())
-                            .expect("ASCII whitespace")
-                            .replace('\t', "  "),
-                        range,
-                    }),
+                correction: cx.corrections_requested().then(|| Correction {
+                    replacement: String::from_utf8(text[..=last_tab].to_vec())
+                        .expect("ASCII whitespace")
+                        .replace('\t', "  "),
+                    range,
+                }),
                 cop: self.name(),
                 severity: self.severity(),
                 message: "Tab detected in indentation.".into(),
@@ -208,17 +206,18 @@ mod tests {
     }
 
     #[test]
-    fn trailing_nested_command_heredoc_is_reported_but_not_corrected() {
+    fn trailing_nested_command_heredoc_is_corrected() {
         for opening in ["<<H", "<<-H", "<<~H"] {
             let source = format!("x = {opening}\n\t#{{<<`B`}}\n\tb\nB\nH\n");
             let found = offenses(&source);
             assert_eq!(found.len(), 1, "{source:?}");
             assert_eq!((found[0].line, found[0].col), (3, 1));
             assert_eq!(found[0].message, "Tab detected in indentation.");
-            let found = correction_offenses(&IndentationStyle, &source);
-            assert_eq!(found.len(), 1);
-            assert!(found[0].correction.is_none());
-            assert_correction(&IndentationStyle, &source, &source);
+            assert_correction(
+                &IndentationStyle,
+                &source,
+                &source.replace("\n\tb", "\n  b"),
+            );
 
             // A later outer part extends its body range over the nested body.
             let with_tail = source.replace("B\nH\n", "B\n\ttail\nH\n");
@@ -240,7 +239,8 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (1, 1));
         assert_correction(&IndentationStyle, before, after);
-        assert!(offenses("__END__\n\tdata\n").is_empty());
+        // With no code, RuboCop's `lines` holds the data too.
+        assert_correction(&IndentationStyle, "__END__\n\tdata\n", "__END__\n  data\n");
     }
 
     #[test]
@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn non_string_literal_tabs_are_reported_but_never_rewritten() {
+    fn tabs_in_literals_other_than_strings_are_corrected() {
         for literal in [
             "\"a\n\tb\"",
             "'a\n\tb'",
@@ -320,10 +320,14 @@ mod tests {
             "%s(a\n\tb)",
         ] {
             let before = format!("x = {literal}\n\tputs x\n");
-            let after = format!("x = {literal}\n  puts x\n");
             let string_exempt = literal.starts_with(['\'', '"'])
                 || literal.starts_with("%q")
                 || literal.starts_with("%Q");
+            let after = if string_exempt {
+                format!("x = {literal}\n  puts x\n")
+            } else {
+                before.replace('\t', "  ")
+            };
             let found = offenses(&before);
             assert_eq!(
                 found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
@@ -339,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn heredoc_bodies_and_terminators_are_safe_even_with_command_strings() {
+    fn heredoc_bodies_are_exempt_but_not_terminators_or_command_strings() {
         for prefix in ["<<-", "<<~"] {
             for quote in ["", "'", "\"", "`"] {
                 let source = format!("x = {prefix}{quote}H{quote}\n\ta\n\tH\n");
@@ -353,13 +357,19 @@ mod tests {
                     },
                     "{source:?}"
                 );
-                assert_correction(&IndentationStyle, &source, &source);
+                let after = source.replace("\n\tH", "\n  H");
+                let after = if quote == "`" {
+                    after.replace('\t', "  ")
+                } else {
+                    after
+                };
+                assert_correction(&IndentationStyle, &source, &after);
             }
         }
     }
 
     #[test]
-    fn interpolation_detection_and_fix_safety_are_distinct() {
+    fn only_string_literals_are_exempt() {
         for (before, after, positions) in [
             // dstr is excluded in full, not just its literal segments.
             (
@@ -367,19 +377,18 @@ mod tests {
                 "x = \"#{\n\t1\n}\"\n  puts x\n",
                 vec![(4, 1)],
             ),
-            // Regexp interpolation is ordinary code; its text is not.
+            // Other literals are not, text included.
             (
                 "x = /a\n\t#{\n\t1\n}\n\tb/\n",
-                "x = /a\n\t#{\n  1\n}\n\tb/\n",
+                "x = /a\n  #{\n  1\n}\n  b/\n",
                 vec![(2, 1), (3, 1), (5, 1)],
             ),
-            // Percent arrays remain conservatively protected as a whole.
             (
                 "x = %W(a#{\n\t1\n})\n",
-                "x = %W(a#{\n\t1\n})\n",
+                "x = %W(a#{\n  1\n})\n",
                 vec![(2, 1)],
             ),
-            // Quoted symbols expose interpolation but not nested literal text.
+            // A string in one of them is.
             (
                 "x = :\"#{\n\t'a\n\tb'\n}\"\n",
                 "x = :\"#{\n  'a\n\tb'\n}\"\n",

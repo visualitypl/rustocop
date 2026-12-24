@@ -145,7 +145,7 @@ impl Cop for FirstArrayElementIndentation {
                         expression: right..close.end_offset(),
                         delta,
                     }
-                    .correction(file, root())
+                    .range_correction(file, root())
                 })
                 .flatten(),
             cop: self.name(),

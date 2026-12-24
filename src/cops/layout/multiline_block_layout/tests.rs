@@ -458,16 +458,10 @@ fn corrections_keep_bodies_and_parameters_exact() {
             "test do |x,\n  y| ; foo\nend\n",
             "test do |x, y|; \n  foo\nend\n",
         ),
-        (
-            "test do |a = \"x,\n  y\"|\nend\n",
-            "test do |a = \"x,\n  y\"|\nend\n",
-        ),
         ("foo(\n  1\n) { bar\n}\n", "foo(\n  1\n) { \n  bar\n}\n"),
     ] {
         assert_eq!(fixed(before), after, "{before}");
-        if before != after {
-            assert_correction(&MultilineBlockLayout::default(), before, after);
-        }
+        assert_correction(&MultilineBlockLayout::default(), before, after);
     }
 }
 
@@ -497,7 +491,7 @@ fn crlf_and_bom_sources_report_character_positions() {
     assert_eq!(findings("é.test do foo\nend\n"), [(1, 11, MSG)]);
 }
 
-/// `(exact, upstream string)` of the first block's parameters in raw bytes.
+/// `(UTF-8, upstream string)` of the first block's parameters in raw bytes.
 fn arg_string(source: &[u8]) -> (bool, Vec<u8>) {
     struct Find<'f> {
         file: &'f SourceFile,
@@ -507,7 +501,7 @@ fn arg_string(source: &[u8]) -> (bool, Vec<u8>) {
         fn enter(&mut self, node: Node<'pr>) {
             if self.found.is_none() && node.as_block_parameters_node().is_some() {
                 let string = ArgString::of(&node, self.file);
-                self.found = Some((string.exact(), string.upstream.into_bytes()));
+                self.found = Some((!string.not_utf8, string.upstream.into_bytes()));
             }
         }
     }

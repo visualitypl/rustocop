@@ -5,7 +5,7 @@
 
 use ruby_prism::{CallNode, Node};
 
-use super::alignment::{display_column, misaligned_end};
+use super::alignment::{effective_column, misaligned_end};
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -81,11 +81,8 @@ impl Cop for DefEndAlignment {
         let Some(message) = misaligned_end(file, &anchor, end.start_offset()) else {
             return;
         };
-        // Upstream aligns `end` with the def's parent send, or else the def.
-        // That is the reported anchor except for nested modifiers or a def
-        // passed to an ordinary call, where the upstream edit would not
-        // converge; those keep the finding without an edit.
-        // In the `def` style, with the definition itself.
+        // Upstream aligns `end` with the def's parent send, or else the def,
+        // or in the `def` style with the definition itself.
         let target = if self.with_def {
             node.location().start_offset()
         } else {
@@ -96,12 +93,14 @@ impl Cop for DefEndAlignment {
                 .unwrap_or(node.location().start_offset())
         };
         let (line, col) = file.line_col(end.start_offset());
-        let correction = (cx.corrections_requested()
-            && file.line_col(target).1 == file.line_col(anchor.start).1)
+        let correction = cx
+            .corrections_requested()
             .then(|| {
-                let indentation = " ".repeat(display_column(file, anchor.start));
+                let indentation = " ".repeat(effective_column(file, target));
                 super::alignment::align_end(file, end.start_offset(), &indentation)
-            });
+            })
+            // The `end` can be at the parent call's column already.
+            .filter(|edit| !(edit.range.is_empty() && edit.replacement.is_empty()));
         out.push(Offense {
             correction,
             cop: self.name(),
@@ -354,5 +353,15 @@ end
         end
 ",
         );
+    }
+
+    #[test]
+    fn a_definition_in_a_later_argument_is_not_corrected() {
+        let found = crate::cops::testing::correction_offenses(
+            &DefEndAlignment::default(),
+            "foo 1, def x\nend\n",
+        );
+        assert_eq!(found.len(), 1);
+        assert!(found[0].correction.is_none());
     }
 }

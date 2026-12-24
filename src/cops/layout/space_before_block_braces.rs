@@ -18,8 +18,7 @@
 //! The correction inserts one space before the brace: a brace binds to the
 //! same call with or without a blank before it (native Prism gives the same
 //! tokens and AST for `a{}`/`a {}` with a local `a`, `foo a{}`, `A{}`,
-//! `A::B{}`, `f!{}`, `super{}`, `a&.b{}`, `->{}` and `->(a){}`). It is
-//! withheld for the listed source observers.
+//! `A::B{}`, `f!{}`, `super{}`, `a&.b{}`, `->{}` and `->(a){}`).
 use ruby_prism::Node;
 
 use crate::{

@@ -88,10 +88,9 @@ pub(super) fn next_line_free(file: &SourceFile, line: u32) -> bool {
 }
 
 /// Upstream's autocorrection: a line break after the declaration's last line,
-/// or after the `enable` directive on the next line, guarded like the other
-/// empty-line insertions.
-pub(super) fn insertion(file: &SourceFile, root: &Node<'_>, line: u32) -> Option<Correction> {
-    line_break_after(file, root, line, enable_comment(file, line + 1))
+/// or after the `enable` directive on the next line.
+pub(super) fn insertion(file: &SourceFile, line: u32) -> Correction {
+    line_break_after(file, line, enable_comment(file, line + 1))
 }
 
 /// A parser `send` (not `csend`, not the call of a literal block) named one

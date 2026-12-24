@@ -1,10 +1,8 @@
-//! Brace offense construction and conservative empty-hash newline corrections.
+//! Brace offense construction.
 use std::ops::Range;
 
-use ruby_prism::Node;
-
 use crate::{
-    cops::{Cop, NodeContext, style::correction::line_value_boundary},
+    cops::{Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -17,7 +15,6 @@ pub(super) fn is_ruby_whitespace(byte: u8) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn report(
     cop: &dyn Cop,
-    node: &Node<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
     highlight: Range<usize>,
@@ -26,21 +23,10 @@ pub(super) fn report(
     message: &str,
     out: &mut Vec<Offense>,
 ) {
-    let newline = file.bytes[range.clone()].contains(&b'\n');
-    let root = cx.ancestors().next_back().unwrap_or(node);
-    let correction = (cx.corrections_requested()
-        && (!newline
-            || (range.start >= line_value_boundary(file)
-                // Include the closing brace's line: an interior newline range
-                // itself ends before that brace and can miss its directive.
-                // Removing physical lines can change squiggly-heredoc dedentation.
-                && !cx.ancestors().any(|ancestor| {
-                    ancestor.as_interpolated_string_node().and_then(|n| n.opening_loc())
-                        .or_else(|| ancestor.as_interpolated_x_string_node().map(|n| n.opening_loc()))
-                        .is_some_and(|loc| loc.as_slice().starts_with(b"<<"))
-                })
-                && !file.overlaps_literal(root, &range))))
-        .then(|| Correction { range, replacement: replacement.to_owned() });
+    let correction = cx.corrections_requested().then(|| Correction {
+        range,
+        replacement: replacement.to_owned(),
+    });
     let (line, col) = file.line_col(highlight.start);
     out.push(Offense {
         correction,

@@ -36,12 +36,6 @@ fn findings(source: &str) -> Vec<(u32, u32)> {
     found
 }
 
-fn held(source: &str) {
-    let found = correction_offenses(&SpaceInsideArrayPercentLiteral, source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-}
-
 /// `(spec line, source, findings, single-pass correction)`; an empty
 /// correction means the source has no findings.
 type Row = (u32, String, Vec<(u32, u32)>, String);
@@ -178,11 +172,11 @@ fn lookalikes_are_accepted() {
 }
 
 #[test]
-fn runs_inside_an_interpolation_keep_the_finding_without_an_edit() {
-    // Upstream matches the literal's source text, interpolated code
-    // included; collapsing a run there could change a string's value.
-    assert_eq!(findings("x = %W(#{\"a  b\"} c)\n"), [(1, 12)]);
-    held("x = %W(#{\"a  b\"} c)\n");
-    assert_eq!(findings("x = %I(#{a  + 1})\n"), [(1, 11)]);
-    held("x = %I(#{a  + 1})\n");
+fn runs_inside_an_interpolation_are_collapsed() {
+    for (before, after) in [
+        ("x = %W(#{\"a  b\"} c)\n", "x = %W(#{\"a b\"} c)\n"),
+        ("x = %I(#{a  + 1})\n", "x = %I(#{a + 1})\n"),
+    ] {
+        assert_correction(&SpaceInsideArrayPercentLiteral, before, after);
+    }
 }

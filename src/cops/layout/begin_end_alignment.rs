@@ -4,7 +4,7 @@
 
 use ruby_prism::Node;
 
-use super::alignment::{display_column, misaligned_end, start_line_range};
+use super::alignment::{effective_column, misaligned_end, start_line_range};
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -75,7 +75,7 @@ impl Cop for BeginEndAlignment {
         };
         let (line, col) = file.line_col(end.start_offset());
         let correction = cx.corrections_requested().then(|| {
-            let indentation = " ".repeat(display_column(file, anchor.start));
+            let indentation = " ".repeat(effective_column(file, anchor.start));
             super::alignment::align_end(file, end.start_offset(), &indentation)
         });
         out.push(Offense {

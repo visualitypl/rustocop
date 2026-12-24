@@ -60,17 +60,12 @@ impl Cop for MultilineAssignmentLayout {
         if file.line_of(operator.start_offset()) != rhs_line {
             return;
         }
-        let correction = cx
-            .corrections_requested()
-            .then(|| {
-                // `insert_after(node.loc.operator, "\n")`
-                let end = operator.end_offset();
-                Some(Correction {
-                    range: end..end,
-                    replacement: "\n".to_owned(),
-                })
-            })
-            .flatten();
+        // `insert_after(node.loc.operator, "\n")`
+        let end = operator.end_offset();
+        let correction = cx.corrections_requested().then(|| Correction {
+            range: end..end,
+            replacement: "\n".to_owned(),
+        });
         let (line, col) = file.line_col(location.start_offset());
         out.push(Offense {
             correction,

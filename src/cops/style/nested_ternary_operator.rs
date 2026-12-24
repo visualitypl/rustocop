@@ -168,12 +168,7 @@ fn rewrite(
         return None;
     }
     let root = cx.ancestors().next_back()?;
-    if file.contains_heredoc(root, node)
-        || file.heredoc_pending_at(root, range.start)
-        || file.bytes[range.clone()]
-            .windows(8)
-            .any(|s| s == b"__LINE__")
-    {
+    if file.contains_heredoc(root, node) || file.heredoc_pending_at(root, range.start) {
         return None;
     }
     let end = file.line_start(file.line_of(range.start) + 1);

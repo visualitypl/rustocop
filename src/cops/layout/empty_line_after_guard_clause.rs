@@ -25,11 +25,7 @@
 //!
 //! The correction inserts a line break after the guard's last line (the
 //! heredoc terminator line), or after the allowed directive comment on the
-//! next line, with that line's own line ending. It is withheld, finding kept,
-//! for the listed source observers (the shared position barrier
-//! holds a later `__LINE__`), and when the insertion point is inside a
-//! literal, ends a line that a heredoc body continues, or follows a
-//! backslash.
+//! next line, with that line's own line ending.
 use ruby_prism::{Location, Node, StatementsNode};
 
 use crate::{
@@ -150,8 +146,7 @@ impl EmptyLineAfterGuardClause {
         Some(Offense {
             correction: cx
                 .corrections_requested()
-                .then(|| insertion_after_line(file, root, target, true))
-                .flatten(),
+                .then(|| line_break_after(file, target, allowed_comment(file, target + 1))),
             cop: self.name(),
             severity: self.severity(),
             message: MSG.into(),
@@ -319,69 +314,27 @@ fn simplecov(text: &[u8]) -> bool {
     })
 }
 
-/// Upstream's `insert_after(range_by_whole_lines(...), "\n")` after `line`,
-/// or after the allowed directive comment on the next line when
-/// `directive_aware`: one line break with the line's own ending at the end of
-/// its content. `None` when held.
-pub(super) fn insertion_after_line(
-    file: &SourceFile,
-    root: &Node<'_>,
-    line: u32,
-    directive_aware: bool,
-) -> Option<Correction> {
-    let comment = directive_aware
-        .then(|| allowed_comment(file, line + 1))
-        .flatten();
-    line_break_after(file, root, line, comment)
-}
-
 /// `insert_after(range_by_whole_lines(...), "\n")` after `line`, or after
-/// `comment` (a comment on the next line) when given: one line break with the
-/// line's own ending at the end of its content. `None` when held for a listed
-/// source observer, a literal interior, a heredoc body continuing on the next
-/// line or a backslash continuation.
+/// `comment` (a comment on the next line) when given: a line break with the
+/// line's own ending at the end of its content.
 pub(super) fn line_break_after(
     file: &SourceFile,
-    root: &Node<'_>,
     line: u32,
     comment: Option<std::ops::Range<usize>>,
-) -> Option<Correction> {
+) -> Correction {
     let (line, at) = match comment {
         Some(comment) => (line + 1, comment.end),
         None => (line, file.line_start(line) + file.line_text(line).len()),
     };
-    let text = file.line_text(line);
-    let next = file.line_start(line + 1);
-    let heredocs = file.heredocs(root);
-    // A heredoc terminator's line break belongs to its closing token: only a
-    // heredoc body around the terminator line makes the end of it literal.
-    let inside = if heredocs
-        .iter()
-        .any(|h| h.closing.start <= at && at < h.closing.end)
-    {
-        heredocs
-            .iter()
-            .any(|h| h.body.start <= at && at < h.body.end)
-    } else {
-        file.literal_interior_at(root, at)
-    };
-    if text.last() == Some(&b'\\')
-        || inside
-        || heredocs
-            .iter()
-            .any(|h| h.body.start == next && h.opening.start < at)
-    {
-        return None;
-    }
-    let newline = if file.bytes[..next].ends_with(b"\r\n") {
+    let newline = if file.bytes[..file.line_start(line + 1)].ends_with(b"\r\n") {
         "\r\n"
     } else {
         "\n"
     };
-    Some(Correction {
+    Correction {
         range: at..at,
         replacement: newline.into(),
-    })
+    }
 }
 
 /// Upstream's `last_heredoc_argument(node)`, as the heredoc's opening offset.

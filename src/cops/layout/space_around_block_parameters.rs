@@ -28,14 +28,8 @@
 //! order, then the block-local variables; the trailing comma of `|a,|` (an
 //! `ImplicitRestNode`) is not a parameter.
 //!
-//! The corrections remove a reported gap or insert one space after the
-//! closing pipe. A removal is made only when the gap is spaces and tabs; the
-//! one other gap the checks can report, the `;` before the first
-//! block-local variable of `|;a|`, keeps its finding without an edit (RuboCop
-//! would remove the `;` and turn the local into a parameter). A gap inside
-//! another reported gap gets no edit of its own, so one pass removes the
-//! whole outer gap. Everything is withheld for the listed source
-//! observers.
+//! The corrections remove a reported gap (also the `;` before the first
+//! block-local variable of `|;a|`) or insert one space after the closing pipe.
 use std::ops::Range;
 
 use ruby_prism::Node;
@@ -261,30 +255,25 @@ impl Cop for SpaceAroundBlockParameters {
 
         let correct = cx.corrections_requested();
         for finding in &found {
-            let nested = found.iter().any(|other| {
-                !other.insertion
-                    && other.range != finding.range
-                    && other.range.start <= finding.range.start
-                    && finding.range.end <= other.range.end
-            });
-            let correction = if !correct || nested {
-                None
-            } else if finding.insertion {
-                Some(Correction {
-                    range: finding.range.end..finding.range.end,
-                    replacement: " ".into(),
-                })
-            } else if bytes[finding.range.clone()]
-                .iter()
-                .all(|b| matches!(b, b' ' | b'\t'))
-            {
-                Some(Correction {
-                    range: finding.range.clone(),
-                    replacement: String::new(),
-                })
+            // Removals that overlap are merged: the larger one is made.
+            let range = if finding.insertion {
+                finding.range.end..finding.range.end
             } else {
-                None
+                found
+                    .iter()
+                    .filter(|other| {
+                        !other.insertion
+                            && other.range.start <= finding.range.start
+                            && finding.range.end <= other.range.end
+                    })
+                    .map(|other| other.range.clone())
+                    .max_by_key(|range| range.len())
+                    .unwrap_or_else(|| finding.range.clone())
             };
+            let correction = correct.then(|| Correction {
+                range,
+                replacement: if finding.insertion { " " } else { "" }.into(),
+            });
             let (line, col) = file.line_col(finding.range.start);
             out.push(Offense {
                 correction,

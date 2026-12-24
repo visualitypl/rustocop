@@ -16,8 +16,7 @@
 //!
 //! The correction removes the gap: only blanks between two tokens change,
 //! and `.`, `&.` and `::` lex the same with or without them (a `::` after a
-//! blank is read from the blank before it, which is kept). It is withheld
-//! for the listed source observers.
+//! blank is read from the blank before it, which is kept).
 use ruby_prism::{Location, Node};
 
 use crate::{

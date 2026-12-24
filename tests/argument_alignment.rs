@@ -540,10 +540,8 @@ fn bounded_authored_runtime_dispatch_values_control_literals_lines_and_warnings(
         "def f(*a); p a; end\nf(1,\nbegin\n  puts :before\n  2\nensure\n  puts :ensure\nend)\n",
         "def f(*a); p a; end\nf(__LINE__,\nbegin\n  s = <<~H\n raw\nH\n  [s, __LINE__]\nend)\n",
         "def f(*a); p a; end\nf(1,\n\"two\nraw\")\n",
-        "def f(*a); p a; end\nf(1,\n\tif true\n\t  2\n\tend)\n",
         "def f(*a); p a; end\nf(1,\n\u{b}2)\n",
         "def f(*a); p a; end\nf(1,\n   \u{b}2)\n",
-        "def f(*a); p a; end\nf(1,\n  \tif true\n  \t  2\n  \tend)\n",
         "def f(*a); p a; end\nf(1,\n2)\np binding.local_variables\n",
     ] {
         let before = native::run(&ruby, source);

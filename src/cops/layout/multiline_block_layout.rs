@@ -17,44 +17,15 @@
 //! findings): the parameters are rewritten as ` |a, (b, c)|` right after
 //! `loc.begin`, replacing the spaces after them too, and a body on the line
 //! of `loc.begin` (or of the rewritten parameters) gets `"\n  "` and the
-//! block's start column in spaces before it. Both edits are one contiguous
-//! replacement. The edit is withheld for the listed source
-//! observers, for a lambda whose parameters are rewritten (they precede
-//! `loc.begin`, so upstream's range is reversed), when the rewritten span
-//! holds anything but parameters, blanks, line continuations, `|`, `,` and
-//! destructuring parentheses (comments, block-local `;` variables, which
-//! upstream would turn into parameters), when a kept parameter source is not
-//! UTF-8 (a BINARY or legacy byte the rewrite cannot copy byte for byte;
-//! ASCII and UTF-8 parameters in such files are still rewritten), when it
-//! holds a heredoc, when
-//! upstream's trailing comma rule disagrees with a real trailing comma
-//! (`|a, b,|`, `|a = [1, 2]|`, nested `(a,)`), when the inserted line break
-//! would follow a heredoc opener on its line, and when either edit touches a
-//! line holding a `rubocop:`/`rustocop:` directive. `__LINE__`, `DATA` and
-//! heredoc boundaries are held by the shared `run_cops` guards.
-//!
-//! Upstream's `autocorrect_incompatible_with` (`Style/HashEachMethods`,
-//! `Style/ItBlockParameter`, `Style/Lambda`) only orders RuboCop's
-//! correction rounds and is not declared, as decided for
-//! `Layout/ExtraSpacing` and the brace layout cops: all three peers are
-//! default-on, and rustocop withholds a cop's edits whenever a declared
-//! companion is selected, so the declaration would withhold every edit in
-//! the default selection. A peer edit of the same parameters overlaps the
-//! rewrite (one `--fix` pass applies one of them), the body line break is
-//! inserted where none of them edits, and a lambda's parameters are never
-//! rewritten here.
+//! block's start column in spaces before it.
 use std::ops::Range;
 
 use ruby_prism::Node;
 
-use super::{
-    heredoc::ruby_space,
-    parser_block::{ParserBlock, line_break},
-};
+use super::parser_block::{ParserBlock, line_break};
 use crate::{
     cops::{
         Companions, Cop, NodeContext,
-        style::correction::combine,
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -142,7 +113,11 @@ impl MultilineBlockLayout {
         // `node.source.lines.first`, with its line break.
         let first_line_end = file.line_start(file.line_of(block.start) + 1);
         let first_line = &file.bytes[block.start..first_line_end.max(block.start)];
-        let pipes = if first_line.ends_with(b"|\n") { 1 } else { 3 };
+        let pipes = if first_line.ends_with(b"|\n") || first_line.ends_with(b"|\r\n") {
+            1
+        } else {
+            3
+        };
         let chomped = first_line
             .strip_suffix(b"\n")
             .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
@@ -165,7 +140,7 @@ impl MultilineBlockLayout {
     ) {
         let correction = cx
             .corrections_requested()
-            .then(|| correction(block, cx, file))
+            .then(|| correction(block, file))
             .flatten();
         let (line, col) = file.line_col(expression.start);
         out.push(Offense {
@@ -185,36 +160,23 @@ fn chars(bytes: &[u8]) -> usize {
     bytes.iter().filter(|&&b| b & 0xc0 != 0x80).count()
 }
 
-/// `block_arg_string` for the parameters, as upstream builds it, and facts
-/// for deciding whether that rewrite is exact.
+/// `block_arg_string` for the parameters: each parser argument's source
+/// (block-local variables included), destructuring as `(...)`, joined by
+/// `, `, with a `,` appended at every level by `include_trailing_comma?`.
 struct ArgString {
-    /// Upstream's string: each parser argument's source (block-local
-    /// variables included), destructuring as `(...)`, joined by `, `, with
-    /// a `,` appended at every level by `include_trailing_comma?`.
     upstream: String,
     /// Upstream's `include_trailing_comma?`: exactly one argument-type
     /// descendant and a `,` anywhere in the parameters' source.
     trailing_comma: bool,
-    /// The parameter source ranges the rewrite keeps.
-    kept: Vec<Range<usize>>,
-    /// A Prism `ImplicitRestNode` (a real trailing comma) at the top level.
-    implicit_rest: bool,
-    /// An implicit rest anywhere else (no upstream spelling keeps it).
-    nested_rest: bool,
-    /// Destructuring, where upstream appends its comma at every level.
-    destructuring: bool,
-    /// Block-local (`;`) variables.
-    locals: bool,
-    /// A kept parameter source that is not UTF-8 (a BINARY or legacy byte):
-    /// the `String` rewrite cannot copy it byte for byte.
+    /// A parameter source that is not UTF-8 (a BINARY or legacy byte): the
+    /// `String` rewrite cannot copy it byte for byte.
     not_utf8: bool,
 }
 
-/// Counts upstream's `argument_type?` descendants and Prism implicit rests.
+/// Counts upstream's `argument_type?` descendants.
 #[derive(Default)]
 struct Census {
     arguments: usize,
-    implicit_rests: usize,
 }
 
 impl<'pr> NodeVisitor<'pr> for Census {
@@ -236,7 +198,6 @@ impl<'pr> NodeVisitor<'pr> for Census {
                     self.arguments += 1;
                 }
             }
-            Node::ImplicitRestNode { .. } => self.implicit_rests += 1,
             _ => {}
         }
     }
@@ -251,11 +212,6 @@ impl ArgString {
         let mut this = Self {
             upstream: String::new(),
             trailing_comma,
-            kept: Vec::new(),
-            implicit_rest: false,
-            nested_rest: false,
-            destructuring: false,
-            locals: false,
             not_utf8: false,
         };
         let Some(params) = args.as_block_parameters_node() else {
@@ -271,37 +227,26 @@ impl ArgString {
             children.extend(p.keyword_rest());
             children.extend(p.block().map(|b| b.as_node()));
         }
-        this.locals = params.locals().iter().next().is_some();
         children.extend(params.locals().iter());
         children.sort_by_key(|c| c.location().start_offset());
-        this.upstream = this.join(&children, file, true);
-        this.nested_rest = census.implicit_rests > usize::from(this.implicit_rest);
+        this.upstream = this.join(&children, file);
         this
     }
 
-    fn join(&mut self, children: &[Node<'_>], file: &SourceFile, top: bool) -> String {
+    fn join(&mut self, children: &[Node<'_>], file: &SourceFile) -> String {
         let mut parts = Vec::new();
         for child in children {
             if let Some(target) = child.as_multi_target_node() {
-                self.destructuring = true;
                 let mut inner: Vec<Node<'_>> = target.lefts().iter().collect();
                 inner.extend(target.rest());
                 inner.extend(target.rights().iter());
                 inner.sort_by_key(|c| c.location().start_offset());
-                parts.push(format!("({})", self.join(&inner, file, false)));
-            } else if child.as_implicit_rest_node().is_some() {
-                if top {
-                    self.implicit_rest = true;
-                }
-            } else {
-                let r = range(child);
-                let bytes = &file.bytes[r.clone()];
-                // A lossy copy still measures `needed_length_for_args`, but
-                // `exact` then withholds the rewrite: U+FFFD would replace
-                // the byte.
+                parts.push(format!("({})", self.join(&inner, file)));
+            } else if child.as_implicit_rest_node().is_none() {
+                let bytes = &file.bytes[range(child)];
+                // A lossy copy still measures `needed_length_for_args`.
                 self.not_utf8 |= std::str::from_utf8(bytes).is_err();
                 parts.push(String::from_utf8_lossy(bytes).into_owned());
-                self.kept.push(r);
             }
         }
         let mut joined = parts.join(", ");
@@ -310,100 +255,37 @@ impl ArgString {
         }
         joined
     }
-
-    /// Whether upstream's rewrite spells exactly the parameters as written:
-    /// no block-local variables, every kept source byte for byte, and a
-    /// trailing comma exactly where Ruby has one.
-    fn exact(&self) -> bool {
-        !self.locals
-            && !self.not_utf8
-            && !self.nested_rest
-            && self.trailing_comma == self.implicit_rest
-            && !(self.trailing_comma && self.destructuring)
-    }
 }
 
-/// Upstream's `autocorrect`, as one contiguous edit, or `None` when it is
-/// withheld.
-fn correction(
-    block: &ParserBlock<'_>,
-    cx: &NodeContext<'_, '_>,
-    file: &SourceFile,
-) -> Option<Correction> {
-    let root = cx.ancestors().next_back()?;
+/// Upstream's `autocorrect`; it raises an error for a lambda's misplaced
+/// parameters, which precede `loc.begin`.
+fn correction(block: &ParserBlock<'_>, file: &SourceFile) -> Option<Correction> {
     let begin_line = file.line_of(block.opening.start);
     let mut edits = Vec::new();
     let mut before_body_line = begin_line;
     if let Some(args) = block.arguments()
         && file.last_line_of(args.location()) != begin_line
     {
-        if block.lambda {
-            return None;
-        }
-        let args_range = range(&args);
-        let mut end = args_range.end;
-        while matches!(file.bytes.get(end), Some(b' ' | b'\t')) {
-            end += 1;
-        }
-        let span = block.opening.end..end;
         let string = ArgString::of(&args, file);
-        if !string.exact()
-            || !only_layout_between(file, &span, &string.kept)
-            || file.heredoc_opening_in(root, span.clone())
-        {
+        if block.lambda || string.not_utf8 {
             return None;
         }
-        edits.push(Correction {
-            range: span,
-            replacement: format!(" |{}|", string.upstream),
-        });
+        let end = args.location().end_offset();
+        let blanks = file.bytes[end..].iter();
+        let end = end + blanks.take_while(|b| matches!(b, b' ' | b'\t')).count();
+        edits.push((block.opening.end..end, format!(" |{}|", string.upstream)));
         before_body_line = file.last_line_of(args.location());
     }
     if let Some(body) = block.body_range()
         && file.line_of(body.start) == before_body_line
     {
-        if file.heredoc_pending_at(root, body.start) {
-            return None;
-        }
         let column = file.line_col(block.start).1 as usize - 1;
-        edits.push(Correction {
-            range: body.start..body.start,
-            replacement: format!("{}  {}", line_break(file, body.start), " ".repeat(column)),
-        });
+        edits.push((
+            body.start..body.start,
+            format!("{}  {}", line_break(file, body.start), " ".repeat(column)),
+        ));
     }
-    combine(file, edits)
-}
-
-/// Whether `span` holds nothing but the `kept` parameter sources, Ruby
-/// whitespace, line continuations, `|`, `,` and parentheses.
-fn only_layout_between(file: &SourceFile, span: &Range<usize>, kept: &[Range<usize>]) -> bool {
-    let mut kept: Vec<_> = kept.to_vec();
-    kept.sort_by_key(|r| r.start);
-    let mut cursor = span.start;
-    let mut gaps = Vec::new();
-    for r in &kept {
-        if r.start < cursor || r.end > span.end {
-            return false;
-        }
-        gaps.push(cursor..r.start);
-        cursor = r.end;
-    }
-    gaps.push(cursor..span.end);
-    gaps.iter().all(|gap| {
-        let bytes = &file.bytes[gap.clone()];
-        bytes.iter().enumerate().all(|(i, &b)| {
-            ruby_space(b)
-                || matches!(b, b'|' | b',' | b'(' | b')')
-                || b == b'\\' && bytes.get(i + 1) == Some(&b'\n')
-        })
-    }) && !comment_in(file, span)
-}
-
-/// Whether a comment overlaps `span`.
-fn comment_in(file: &SourceFile, span: &Range<usize>) -> bool {
-    let comments = file.comments();
-    let first = comments.partition_point(|c| c.end <= span.start);
-    comments.get(first).is_some_and(|c| c.start < span.end)
+    Correction::from_edits(&file.bytes, edits)
 }
 
 #[cfg(test)]

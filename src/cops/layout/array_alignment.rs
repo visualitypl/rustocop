@@ -293,12 +293,14 @@ mod tests {
         }
     }
     #[test]
-    fn percent_array_words_are_reported_but_their_literal_interior_is_not_edited() {
-        // The shared alignment seam protects whole percent-literal interiors.
+    fn percent_array_words_are_aligned() {
         let source = "%w[one\n  two\n    three]\n";
         assert_eq!(positions(source), [(2, 3, 2), (3, 5, 3)]);
-        let found = correction_offenses(&ArrayAlignment::default(), source);
-        assert!(found.iter().all(|o| o.correction.is_none()));
+        assert_correction(
+            &ArrayAlignment::default(),
+            source,
+            "%w[one\n   two\n   three]\n",
+        );
         assert_eq!(positions("%i[one\n    two]\n"), [(2, 5, 2)]);
         assert!(offenses("%w[one\n   two]\n").is_empty());
     }
@@ -340,16 +342,12 @@ mod tests {
         );
     }
     #[test]
-    fn tabs_and_vertical_tabs_use_display_columns_and_guard_negative_shifts() {
+    fn tabs_and_vertical_tabs_use_display_columns() {
         // The reference display width of a tab is one column.
         assert!(offenses("[a,\n\tb]\n").is_empty());
         let source = "[a,\n\t\tb]\n";
         assert_eq!(positions(source), [(2, 3, 2)]);
-        assert!(
-            correction_offenses(&ArrayAlignment::default(), source)[0]
-                .correction
-                .is_none()
-        );
+        assert_correction(&ArrayAlignment::default(), source, "[a,\n\tb]\n");
         assert_correction(
             &ArrayAlignment::default(),
             "x = [1,\n\tb]\n",

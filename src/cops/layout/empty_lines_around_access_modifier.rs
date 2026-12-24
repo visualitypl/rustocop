@@ -27,12 +27,7 @@
 //! `Layout/EmptyLinesAroundBlockBody` is enabled with its `no_empty_lines`
 //! style (the default), nothing is inserted before the first or after the
 //! last statement of a `do`/brace block (not a numbered or `it` block), so
-//! the sole statement of a block keeps its finding without an edit. The correction is withheld, finding
-//! kept, for the listed source observers (the shared position
-//! barrier holds a later `__LINE__`), when an insertion point is inside a
-//! literal, ends a line that a heredoc body continues, or meets a backslash
-//! continuation, and for a line break before line 1 (which
-//! `Layout/LeadingEmptyLines` would remove again).
+//! the sole statement of a block keeps its finding without an edit.
 use std::collections::HashMap;
 
 use ruby_prism::Node;
@@ -165,7 +160,7 @@ impl EmptyLinesAroundAccessModifier {
             .unwrap_or_default();
         let before_empty = previous_line_empty(file, first_line, state);
         let after_empty = next_line_empty(file, last_line, state);
-        let name = String::from_utf8_lossy(node.location().as_slice());
+        let name = String::from_utf8_lossy(node.as_call_node()?.name().as_slice());
         // `next_line_empty_and_exists?`.
         let after_exists = after_empty && last_line + 1 != processed_line_count(file);
         let expected = if self.only_before {
@@ -209,29 +204,23 @@ impl EmptyLinesAroundAccessModifier {
             correction: cx
                 .corrections_requested()
                 .then(|| {
-                    let insertion = correction(
-                        file,
-                        root,
-                        first_line,
-                        last_line,
-                        insert_before,
-                        insert_after,
-                    );
-                    if !remove_after {
-                        return insertion;
-                    }
-                    let next = file.line_start(last_line + 1);
-                    let width = std::str::from_utf8(&file.bytes[next..])
-                        .ok()
-                        .and_then(|rest| rest.chars().next())
-                        .map_or(1, char::len_utf8);
-                    if next >= file.bytes.len() || file.literal_interior_at(root, next) {
-                        return None;
-                    }
-                    let mut edits = vec![(next..next + width, String::new())];
+                    // On the modifier's lines and the ones next to them.
+                    let after = line_break_after(file, last_line, None);
+                    let mut edits = Vec::new();
                     if insert_before {
-                        let insertion = insertion?;
-                        edits.push((insertion.range, insertion.replacement));
+                        let start = file.line_start(first_line);
+                        edits.push((start..start, after.replacement.clone()));
+                    }
+                    if insert_after {
+                        edits.push((after.range, after.replacement));
+                    }
+                    if remove_after {
+                        let next = file.line_start(last_line + 1);
+                        let width = std::str::from_utf8(&file.bytes[next..])
+                            .ok()
+                            .and_then(|rest| rest.chars().next())
+                            .map_or(1, char::len_utf8);
+                        edits.push((next..next + width, String::new()));
                     }
                     Correction::from_edits(&file.bytes, edits)
                 })
@@ -258,50 +247,6 @@ fn plain_block(node: &Node<'_>) -> bool {
     };
     !parameters.is_some_and(|p| {
         p.as_numbered_parameters_node().is_some() || p.as_it_parameters_node().is_some()
-    })
-}
-
-/// One edit around the modifier's lines: the missing line breaks before and
-/// after them, each with the line's own ending. `None` when nothing is to be
-/// inserted or an insertion is held.
-fn correction(
-    file: &SourceFile,
-    root: &Node<'_>,
-    first_line: u32,
-    last_line: u32,
-    before: bool,
-    after: bool,
-) -> Option<Correction> {
-    if !before && !after {
-        return None;
-    }
-    // The after-insertion's guards (observers, literal interiors, heredoc
-    // bodies, backslash lines) apply to the edit as a whole.
-    let tail = line_break_after(file, root, last_line, None)?;
-    let start = file.line_start(first_line);
-    // A line break before line 1 (upstream's wrap-around read of the file's
-    // last line, only without a final line break) would be removed again by
-    // Layout/LeadingEmptyLines: held.
-    if before
-        && (first_line == 1
-            || file.literal_interior_at(root, start)
-            || file.line_text(first_line - 1).last() == Some(&b'\\'))
-    {
-        return None;
-    }
-    let end = tail.range.start;
-    let newline = tail.replacement;
-    let mut replacement = String::new();
-    if before {
-        replacement.push_str(&newline);
-    }
-    replacement.push_str(std::str::from_utf8(&file.bytes[start..end]).ok()?);
-    if after {
-        replacement.push_str(&newline);
-    }
-    Some(Correction {
-        range: start..end,
-        replacement,
     })
 }
 

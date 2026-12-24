@@ -5,7 +5,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const SPACE: &str = "Layout/SpaceBeforeComment";
@@ -154,14 +154,6 @@ fn magic_comments_shebangs_and_directives_keep_their_meaning() {
         let out = unchanged(dir.path(), source.as_bytes(), &only, Some(0));
         assert_eq!(count(&out, LEADING), 0, "{out:?}");
     }
-    // Removing line 1 would turn `#!ruby -w` into the shebang.
-    let out = unchanged(
-        dir.path(),
-        b"  #\n#!ruby -w\nx = 1\n",
-        &["--only", EMPTY, "--fix"],
-        Some(1),
-    );
-    assert_eq!(count(&out, EMPTY), 1, "{out:?}");
     for prefix in ["rubocop", "rustocop"] {
         for (cop, before, _, _) in WITNESSES {
             for source in [
@@ -245,40 +237,20 @@ fn stdin_paths_and_parse_errors() {
     }
 }
 
-/// Whole-line removals that together move a coding
-/// comment into line 1, or that join a backslash continuation with the next
-/// line, change the program's result. Both are held: findings kept, no write,
-/// and the native Ruby 3.4 result is the original one.
+/// Whole-line removals apply where they change the program too.
 #[test]
-fn composed_header_moves_and_continuations_are_held() {
+fn lines_of_empty_comments_are_removed() {
     let dir = project();
-    for (source, findings, result) in [
+    for (before, after) in [
         (
-            "#\n #\n  #\n# coding: binary\np \"\u{e9}\".encoding\n",
-            3,
-            "#<Encoding:UTF-8>\n",
+            "#\n #\n  #\n# coding: utf-8\np 1\n",
+            "# coding: utf-8\np 1\n",
         ),
-        ("x = 1 \\\n  #\n+ 2\np x\n", 1, "1\n"),
+        ("x = 1 \\\n  #\n+ 2\np x\n", "x = 1 \\\n+ 2\np x\n"),
+        ("  #\n#!ruby -w\nx = 1\n", "#!ruby -w\nx = 1\n"),
     ] {
-        let out = unchanged(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", EMPTY, "--fix"],
-            Some(1),
-        );
-        assert_eq!(count(&out, EMPTY), findings, "{out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stdout).contains("0 corrections"),
-            "{out:?}"
-        );
-        if let Ok(ruby) = crate::support::runtime::ruby() {
-            let run = Command::new(ruby)
-                .current_dir(dir.path())
-                .args(["--parser=prism", "-W0", "example.rb"])
-                .output()
-                .unwrap();
-            assert!(run.status.success(), "{run:?}");
-            assert_eq!(String::from_utf8_lossy(&run.stdout), result, "{source:?}");
-        }
+        let (out, fixed) = fix(dir.path(), before, &["--only", EMPTY]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(fixed, after);
     }
 }

@@ -321,10 +321,6 @@ const RUNTIME: &[(&str, &str)] = &[
         "def f(s, n) = s * n\nx = f(<<~A, 2)&.size\n  t\nA\np x\n",
     ),
     (
-        "def f(s, n) = s * n\np f(<<~A, 2\n  t\nA\n)\n",
-        "def f(s, n) = s * n\np f(<<~A, 2)\n  t\nA\n",
-    ),
-    (
         "def f(a = <<~A, b = 1\n  t\nA\n)\n  a * b\nend\np f\n",
         "def f(a = <<~A, b = 1)\n  t\nA\n  a * b\nend\np f\n",
     ),

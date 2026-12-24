@@ -73,10 +73,11 @@ impl Cop for ClosingParenthesisIndentation {
         };
         let (line, col) = file.line_col(right);
         out.push(Offense {
-            // An interpolation's `}` closes code inside a literal: upstream
-            // never shifts it inside strings; hold it for every literal kind.
-            correction: (cx.corrections_requested() && !target.interpolation)
-                .then(|| alignment.correction(file, cx.ancestors().next_back().unwrap_or(node)))
+            correction: cx
+                .corrections_requested()
+                .then(|| {
+                    alignment.range_correction(file, cx.ancestors().next_back().unwrap_or(node))
+                })
                 .flatten(),
             cop: self.name(),
             severity: self.severity(),
@@ -96,7 +97,6 @@ struct Target<'pr> {
     /// The parser node's own start, the third no-element candidate.
     start: usize,
     elements: Vec<Node<'pr>>,
-    interpolation: bool,
 }
 fn target<'pr>(node: &Node<'pr>) -> Option<Target<'pr>> {
     let range = |l: ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
@@ -109,7 +109,7 @@ fn target<'pr>(node: &Node<'pr>) -> Option<Target<'pr>> {
             None => Vec::new(),
         }
     };
-    let (left, right, start, elements, interpolation) = match node {
+    let (left, right, start, elements) = match node {
         Node::CallNode { .. } => {
             let call = node.as_call_node()?;
             let open = call.opening_loc()?;
@@ -126,36 +126,30 @@ fn target<'pr>(node: &Node<'pr>) -> Option<Target<'pr>> {
                     .filter(|b| b.as_block_argument_node().is_some()),
             );
             let start = call.location().start_offset();
-            (
-                open.start_offset(),
-                call.closing_loc()?,
-                start,
-                elements,
-                false,
-            )
+            (open.start_offset(), call.closing_loc()?, start, elements)
         }
         Node::DefNode { .. } => {
             let def = node.as_def_node()?;
             let open = def.lparen_loc()?.start_offset();
             let elements = super::parameter_alignment::parameters(node).unwrap_or_default();
-            (open, def.rparen_loc()?, open, elements, false)
+            (open, def.rparen_loc()?, open, elements)
         }
         Node::ParenthesesNode { .. } => {
             let parens = node.as_parentheses_node()?;
             let open = parens.opening_loc().start_offset();
             let elements = statements(parens.body());
-            (open, parens.closing_loc(), open, elements, false)
+            (open, parens.closing_loc(), open, elements)
         }
         Node::PinnedExpressionNode { .. } => {
             let pin = node.as_pinned_expression_node()?;
             let open = pin.lparen_loc().start_offset();
-            (open, pin.rparen_loc(), open, vec![pin.expression()], false)
+            (open, pin.rparen_loc(), open, vec![pin.expression()])
         }
         Node::EmbeddedStatementsNode { .. } => {
             let embedded = node.as_embedded_statements_node()?;
             let open = embedded.opening_loc().start_offset();
             let elements = statements(embedded.statements().map(|s| s.as_node()));
-            (open, embedded.closing_loc(), open, elements, true)
+            (open, embedded.closing_loc(), open, elements)
         }
         _ => return None,
     };
@@ -164,7 +158,6 @@ fn target<'pr>(node: &Node<'pr>) -> Option<Target<'pr>> {
         right: range(right),
         start,
         elements,
-        interpolation,
     })
 }
 /// `all_elements_aligned?`: a leading hash contributes its children's columns

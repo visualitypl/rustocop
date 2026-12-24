@@ -633,15 +633,15 @@ fn character_columns_and_interpolation() {
         "\"é\" + foo(é,\n           b\n          )\n",
         "\"é\" + foo(é,\n           b\n)\n",
     );
-    // An interpolation's `}` is reported as upstream does, never shifted.
+    // The `}` of an interpolation is reported too, but not shifted in a string.
     for source in [
         "x = \"#{\n  a\n    }\"\n",
-        "x = :\"#{\n  a\n    }\"\n",
-        "x = /#{\n  a\n    }/\n",
         "x = <<~A\n  #{\n    a\n      }\nA\n",
     ] {
         assert_eq!(found(source).len(), 1, "{source}");
         let fixes = correction_offenses(&Cop, source);
         assert!(fixes.iter().all(|o| o.correction.is_none()), "{source}");
     }
+    correction("x = :\"#{\n  a\n    }\"\n", "x = :\"#{\n  a\n}\"\n");
+    correction("x = /#{\n  a\n    }/\n", "x = /#{\n  a\n}/\n");
 }

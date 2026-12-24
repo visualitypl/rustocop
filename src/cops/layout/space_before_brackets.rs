@@ -14,11 +14,7 @@
 //! and Prism agrees. The gap from the end of the receiver to the `[` is
 //! reported (`Remove the space before the opening brackets.`) at its start.
 //!
-//! The correction removes the gap when it is spaces and tabs: the `[` binds
-//! to the receiver either way, and every receiver ends in a complete token.
-//! A gap holding a line continuation keeps its finding without an edit,
-//! since joining the lines would move every later line (`__LINE__`). Edits
-//! are withheld for the listed source observers.
+//! The correction removes the gap.
 use ruby_prism::{Location, Node};
 
 use crate::{
@@ -106,10 +102,7 @@ impl Cop for SpaceBeforeBrackets {
         if start >= end {
             return;
         }
-        let blank = file.bytes[start..end]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'));
-        let correction = (blank && cx.corrections_requested()).then(|| Correction {
+        let correction = cx.corrections_requested().then(|| Correction {
             range: start..end,
             replacement: String::new(),
         });

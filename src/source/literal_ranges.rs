@@ -96,8 +96,6 @@ pub(super) struct PunctuationRanges {
     pub protected: Vec<Range<usize>>,
     interiors: Vec<Range<usize>>,
     pub interpolation_ends: Vec<usize>,
-    /// Openings translated as tLPAREN_ARG, not an ordinary left-paren token.
-    pub argument_parens: Vec<usize>,
     /// Ends of simplified tSTRING tokens that started on an earlier line.
     pub multiline_string_ends: Vec<usize>,
     /// tSPACE starts after percent-array words, including at an empty line.
@@ -121,7 +119,6 @@ fn collect_inner(file: &SourceFile, root: &Node<'_>, punctuation: bool) -> Punct
         interiors: Vec::new(),
         punctuation,
         interpolation_ends: Vec::new(),
-        argument_parens: Vec::new(),
         multiline_string_ends: Vec::new(),
         percent_array_separators: Vec::new(),
         pending: Vec::new(),
@@ -161,7 +158,6 @@ fn collect_inner(file: &SourceFile, root: &Node<'_>, punctuation: bool) -> Punct
         }
     }
     collector.interpolation_ends.sort_unstable();
-    collector.argument_parens.sort_unstable();
     collector.multiline_string_ends.sort_unstable();
     collector.percent_array_separators.sort_unstable();
     collector.heredoc_openings.sort_unstable();
@@ -169,7 +165,6 @@ fn collect_inner(file: &SourceFile, root: &Node<'_>, punctuation: bool) -> Punct
         protected: merged,
         interiors,
         interpolation_ends: collector.interpolation_ends,
-        argument_parens: collector.argument_parens,
         multiline_string_ends: collector.multiline_string_ends,
         percent_array_separators: collector.percent_array_separators,
         definition_ends: collector.definition_ends,
@@ -191,7 +186,6 @@ struct Collector<'a, 'pr> {
     interiors: Vec<Range<usize>>,
     punctuation: bool,
     interpolation_ends: Vec<usize>,
-    argument_parens: Vec<usize>,
     multiline_string_ends: Vec<usize>,
     percent_array_separators: Vec<usize>,
     pending: Vec<PendingLiteral<'pr>>,
@@ -214,22 +208,6 @@ struct SubtreeExtent {
 }
 
 impl<'pr> Collector<'_, 'pr> {
-    fn argument_paren(&mut self, prefix: Location<'_>, value: Option<Node<'_>>) {
-        let Some(paren) = value.and_then(|n| n.as_parentheses_node()) else {
-            return;
-        };
-        let start = paren.opening_loc().start_offset();
-        // Unlike f(x), f (x) is parsed as a parenthesized command argument.
-        // Keep only actual whitespace/continuation gaps, not intervening code.
-        if start > prefix.end_offset()
-            && self.file.bytes[prefix.end_offset()..start]
-                .iter()
-                .all(|b| b.is_ascii_whitespace() || *b == b'\\')
-        {
-            self.argument_parens.push(start);
-        }
-    }
-
     fn multiline_string(&mut self, string: &ruby_prism::StringNode<'_>) {
         let (Some(opening), Some(closing)) = (string.opening_loc(), string.closing_loc()) else {
             return;
@@ -486,46 +464,6 @@ impl<'pr> NodeVisitor<'pr> for Collector<'_, 'pr> {
             _ => {}
         }
         if self.punctuation {
-            match node {
-                Node::CallNode { .. } => {
-                    let n = node.as_call_node().unwrap();
-                    if n.opening_loc().is_none()
-                        && let Some(message) = n.message_loc()
-                    {
-                        let value = if message.as_slice() == b"not" {
-                            n.receiver()
-                        } else {
-                            n.arguments().and_then(|a| a.arguments().iter().next())
-                        };
-                        self.argument_paren(message, value);
-                    }
-                }
-                Node::YieldNode { .. } => {
-                    let n = node.as_yield_node().unwrap();
-                    if n.lparen_loc().is_none() {
-                        self.argument_paren(
-                            n.keyword_loc(),
-                            n.arguments().and_then(|a| a.arguments().iter().next()),
-                        );
-                    }
-                }
-                Node::SuperNode { .. } => {
-                    let n = node.as_super_node().unwrap();
-                    if n.lparen_loc().is_none() {
-                        self.argument_paren(
-                            n.keyword_loc(),
-                            n.arguments().and_then(|a| a.arguments().iter().next()),
-                        );
-                    }
-                }
-                Node::DefinedNode { .. } => {
-                    let n = node.as_defined_node().unwrap();
-                    if n.lparen_loc().is_none() {
-                        self.argument_paren(n.keyword_loc(), Some(n.value()));
-                    }
-                }
-                _ => {}
-            }
             // Method selectors (`obj.[]`, `def []=`) are names, not square
             // delimiters. Global-variable punctuation likewise belongs to its
             // token, not a statement/argument separator (e.g. `$;` and `$,`).

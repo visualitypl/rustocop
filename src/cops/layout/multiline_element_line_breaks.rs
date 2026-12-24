@@ -7,12 +7,9 @@
 //! previous child that did not offend is reported, except one that a heredoc
 //! opened in an earlier child on its own line precedes
 //! (`heredoc_opened_before?`). The correction is upstream's
-//! `EmptyLineCorrector.insert_before(child, "\n")`, offered through the
-//! accepted first-element seam (`first_element_line_break::report`): one
-//! line break before the child, nothing else moved, even in CRLF files,
-//! withheld for the listed source observers, with line-number
-//! observers after the insertion and heredoc bodies that would start at the
-//! inserted break held by the shared `run_cops` boundary.
+//! `EmptyLineCorrector.insert_before(child, "\n")`, offered by the
+//! first-element cops' reporter (`first_element_line_break::report`): one
+//! line break before the child, nothing else moved.
 use ruby_prism::Node;
 
 use super::first_element_line_break::report;

@@ -18,26 +18,8 @@
 //! before `\r\n` is not a continuation.
 //!
 //! The correction moves the blanks before the closing quote of the earlier
-//! part, one contiguous edit from that quote to the end of the blanks. The
-//! concatenated value is unchanged: the bytes moved are literal blanks of the
-//! later part's text, inserted after the complete text of the earlier one,
-//! and no escape, interpolation or delimiter is touched. It is withheld unless
-//! the quote before the continuation closes one part and the quote opening the
-//! next line opens the following part, both quoted literals (upstream's
-//! `LINE_1_ENDING` match fails and RuboCop raises an error when the earlier
-//! part ends with another delimiter, as `%q(a) \`), when the blanks reach the
-//! end of the line (they would move a newline), and for the listed
-//! source observers.
-//!
-//! Upstream's `autocorrect_incompatible_with` (`Style/StringLiterals`) keeps
-//! RuboCop's iterative rounds from applying both cops' edits from the same
-//! original source, where StringLiterals' re-quoted copy of a part would
-//! restore the moved blanks. It is not declared: rustocop withholds a cop's
-//! edits whenever a declared companion is selected, and the default-on
-//! StringLiterals would disable every edit of this cop. A StringLiterals edit
-//! replaces a whole part, which overlaps this cop's edit of the same two
-//! parts, so one `--fix` pass applies only one of them (`corrections::apply`),
-//! and the next pass applies the other to the updated source.
+//! part. RuboCop raises an error when that part ends with another delimiter
+//! (`%q(a) \`); here the offense has no correction then.
 use std::ops::Range;
 
 use ruby_prism::Node;
@@ -96,23 +78,6 @@ fn lines(file: &SourceFile, part: &Node<'_>) -> (u32, u32) {
     )
 }
 
-/// A quoted string part's opening and closing delimiters.
-fn delimiters(part: &Node<'_>) -> Option<(Range<usize>, Range<usize>)> {
-    let (opening, closing) = match part {
-        Node::StringNode { .. } => {
-            let string = part.as_string_node()?;
-            (string.opening_loc()?, string.closing_loc()?)
-        }
-        Node::InterpolatedStringNode { .. } => {
-            let string = part.as_interpolated_string_node()?;
-            (string.opening_loc()?, string.closing_loc()?)
-        }
-        _ => return None,
-    };
-    let span = |l: ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
-    Some((span(opening), span(closing)))
-}
-
 impl Cop for LineContinuationLeadingSpace {
     fn name(&self) -> &'static str {
         "Layout/LineContinuationLeadingSpace"
@@ -165,7 +130,7 @@ impl Cop for LineContinuationLeadingSpace {
             let (line_no, col) = file.line_col(blanks.start);
             let correction = cx
                 .corrections_requested()
-                .then(|| correction(file, cx, &parts, one, two, &blanks))
+                .then(|| correction(file, one, two, &blanks))
                 .flatten();
             out.push(Offense {
                 correction,
@@ -180,36 +145,23 @@ impl Cop for LineContinuationLeadingSpace {
     }
 }
 
+/// Remove the blanks and insert them before the closing quote of the line
+/// from `one` to `two`.
 fn correction(
     file: &SourceFile,
-    _cx: &NodeContext<'_, '_>,
-    parts: &[Node<'_>],
     one: usize,
     two: usize,
     blanks: &Range<usize>,
 ) -> Option<Correction> {
     let closing = closing_quote(file, one, two)?;
-    let opening = blanks.start - 1;
-    // The quotes must be the closing and opening delimiters of two
-    // consecutive parts (in source order).
-    let next = parts.partition_point(|p| p.location().start_offset() <= opening);
-    let consecutive = next >= 2 && {
-        let (Some((_, closes)), Some((opens, _))) =
-            (delimiters(&parts[next - 2]), delimiters(&parts[next - 1]))
-        else {
-            return None;
-        };
-        closes == (closing..closing + 1) && opens == (opening..opening + 1)
-    };
-    if !consecutive || file.bytes[blanks.clone()].contains(&b'\n') {
-        return None;
-    }
-    let mut replacement = file.bytes[blanks.clone()].to_vec();
-    replacement.extend_from_slice(&file.bytes[closing..blanks.start]);
-    Some(Correction {
-        range: closing..blanks.end,
-        replacement: String::from_utf8(replacement).ok()?,
-    })
+    let spaces = std::str::from_utf8(&file.bytes[blanks.clone()]).ok()?;
+    Correction::from_edits(
+        &file.bytes,
+        vec![
+            (closing..closing, spaces.to_owned()),
+            (blanks.clone(), String::new()),
+        ],
+    )
 }
 
 #[cfg(test)]

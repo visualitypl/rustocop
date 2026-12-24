@@ -32,12 +32,6 @@ fn findings(source: &str) -> Vec<(u32, u32, u32)> {
         .collect()
 }
 
-fn held(source: &str) {
-    let found = correction_offenses(&SpaceAfterNot, source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-}
-
 /// `(spec line, source, findings, single-pass correction)`; an empty
 /// correction means the source has no findings.
 type Pinned = (u32, &'static str, &'static [(u32, u32)], &'static str);
@@ -130,12 +124,8 @@ fn lookalikes_are_accepted() {
 }
 
 #[test]
-fn uncertain_gaps_keep_the_finding() {
-    for source in [
-        // A comment or an embedded document between `!` and the receiver.
-        "x = ! # c\n  a\n",
-        "x = !\n=begin\nc\n=end\n  a\n",
-    ] {
-        held(source);
+fn comments_in_the_gap_are_removed() {
+    for before in ["x = ! # c\n  a\n", "x = !\n=begin\nc\n=end\n  a\n"] {
+        assert_correction(&SpaceAfterNot, before, "x = !a\n");
     }
 }

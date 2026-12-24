@@ -7,17 +7,7 @@
 //! brace-less keyword hashes of calls and arrays are `KeywordHashNode`s, the
 //! parser's implicit hashes), its pairs and `**` splats as the children. The
 //! shared `MultilineLiteralBraceLayout` projection
-//! (`multiline_literal_brace_layout`) decides the findings and the guarded
-//! canonical edit.
-//!
-//! Upstream's `autocorrect_incompatible_with`
-//! (`MultilineMethodCallBraceLayout`, `Style/HashAsLastArrayItem`,
-//! `Style/RedundantDoubleSplatHashBraces`) only orders RuboCop's correction
-//! rounds. It is not declared: rustocop withholds a cop's edits whenever a
-//! declared companion is selected, and both Style peers are default-on. Each
-//! of their edits is one contiguous replacement of the whole hash (or
-//! keyword hash), so it always overlaps this cop's edit, which starts at the
-//! last element's last character; one `--fix` pass keeps one of the two.
+//! (`multiline_literal_brace_layout`) decides the findings and the edit.
 use ruby_prism::Node;
 
 use super::multiline_literal_brace_layout::{List, Literal, Messages, check_brace_layout};

@@ -861,13 +861,18 @@ fn ends_that_do_not_begin_their_line_or_are_in_literals() {
     ] {
         assert!(offenses(source).is_empty(), "{source}");
     }
-    // Interpolation inside a literal keeps the finding but not the edit.
-    for before in [
-        "x = \"#{foo do\n  1\n   end}\"\n",
-        "x = <<~H\n  #{foo do\n    1\n      end}\nH\n",
+    // Interpolated code is corrected.
+    for (before, after) in [
+        (
+            "x = \"#{foo do\n  1\n   end}\"\n",
+            "x = \"#{foo do\n  1\nend}\"\n",
+        ),
+        (
+            "x = <<~H\n  #{foo do\n    1\n      end}\nH\n",
+            "x = <<~H\n  #{foo do\n    1\n  end}\nH\n",
+        ),
     ] {
-        assert_eq!(offenses(before).len(), 1, "{before}");
-        assert_correction(&BlockAlignment, before, before);
+        assert_correction(&BlockAlignment, before, after);
     }
 }
 
@@ -878,15 +883,11 @@ fn bom_crlf_and_whitespace_preserve_every_other_byte() {
         ("é = foo do # 日本\r\n\t end", "é = foo do # 日本\r\nend"),
         ("  foo do\nend\n", "  foo do\n  end\n"),
         ("\tfoo do\n  end\n", "\tfoo do\n end\n"),
+        ("foo do\n\x0b end\n", "foo do\nend\n"),
     ] {
         assert_eq!(offenses(before).len(), 1, "{before}");
         assert_correction(&BlockAlignment, before, after);
     }
-    // Vertical tab or form feed before `end`: reported, never rewritten.
-    let before = "foo do\n\x0b end\n";
-    let found = correction_offenses(&BlockAlignment, before);
-    assert_eq!(found.len(), 1);
-    assert!(found[0].correction.is_none());
 }
 
 #[test]

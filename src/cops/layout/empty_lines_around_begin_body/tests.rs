@@ -211,7 +211,7 @@ fn begin_forms_nesting_and_empty_bodies() {
 }
 
 #[test]
-fn guarded_removals() {
+fn removals() {
     // CRLF, a BOM and multibyte comments keep their bytes.
     let before = "\u{feff}# é\r\nbegin\r\n\r\n  # 日本\r\n  foo\r\n\r\nend\r\n";
     let found = correction_offenses(&EmptyLinesAroundBeginBody, before);
@@ -227,15 +227,17 @@ fn guarded_removals() {
         before,
         "\u{feff}# é\r\nbegin\r\n  # 日本\r\n  foo\r\nend\r\n",
     );
-    for held in [
-        // A later `__LINE__` value would change.
+    for before in [
         "begin\n\n  foo\nend\np __LINE__\n",
         "begin\n\n  __LINE__\nend\n",
         // A heredoc body opened on the `begin` line.
         "x = <<~H + begin\n\nH\n  1\nend\n",
     ] {
-        assert!(!findings(held).is_empty(), "{held:?}");
-        assert_correction(&EmptyLinesAroundBeginBody, held, held);
+        assert_correction(
+            &EmptyLinesAroundBeginBody,
+            before,
+            &before.replacen("\n\n", "\n", 1),
+        );
     }
     // Directive comments next to the blank line do not hold the edit.
     for source in [

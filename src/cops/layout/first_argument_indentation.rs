@@ -415,22 +415,8 @@ impl FirstArgumentIndentation {
             return argument;
         }
         let loc = top.location();
-        let mut start = loc.start_offset();
-        let prefix = start - file.line_start(file.line_of(start));
-        if !super::alignment::starts_line(file, start) || (prefix as i64) < -check.delta {
-            // `AlignmentCorrector` removes the shift before the chain's first
-            // token only when that many bytes there are blanks; otherwise its
-            // first line stays. A mid-line chain's blanks are left too (a
-            // conservative subset); only its later lines move.
-            let line = file.line_start(file.line_of(start) + 1);
-            start = line
-                + file.bytes[line..]
-                    .iter()
-                    .take_while(|b| matches!(b, b' ' | b'\t' | b'\x0b'))
-                    .count();
-        }
         super::alignment::Alignment {
-            expression: start..loc.end_offset(),
+            expression: loc.start_offset()..loc.end_offset(),
             delta: check.delta,
         }
     }

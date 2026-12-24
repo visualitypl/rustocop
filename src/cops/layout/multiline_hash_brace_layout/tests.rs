@@ -378,7 +378,7 @@ fn canonical_edits() {
         ("{a: 1,\r\n  b: 2\r\n}\r\n", "{a: 1,\r\n  b: 2}\r\n"),
         (
             "{\r\n  a: 1,\r\n  b: 2}\r\n",
-            "{\r\n  a: 1,\r\n  b: 2\n}\r\n",
+            "{\r\n  a: 1,\r\n  b: 2\r\n}\r\n",
         ),
         (
             "{a: 1,\n  b: {c: <<~EOM\n  baz\nEOM\n  }\n}\n",

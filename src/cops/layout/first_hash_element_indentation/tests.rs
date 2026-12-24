@@ -782,3 +782,13 @@ fn align_braces_style_indents_from_the_brace() {
         ]
     );
 }
+
+/// Only the line of the key moves.
+#[test]
+fn a_value_below_its_key_stays() {
+    crate::cops::testing::assert_correction(
+        &Cop::default(),
+        "x = {\n    a:\n      1,\n  b: 2\n}\n",
+        "x = {\n  a:\n      1,\n  b: 2\n}\n",
+    );
+}

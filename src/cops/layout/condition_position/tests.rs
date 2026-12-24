@@ -44,13 +44,6 @@ fn fixed(source: &str) -> String {
     String::from_utf8(applied.bytes).unwrap()
 }
 
-/// The finding is kept and no edit is offered.
-fn held(source: &str) {
-    let found = correction_offenses(&ConditionPosition, source);
-    assert_eq!(found.len(), 1, "{source}");
-    assert!(found[0].correction.is_none(), "{source}");
-}
-
 /// Every pinned example without an offense at the fixed defaults.
 const ACCEPTED: &[(u32, &str)] = &[
     (35, "if x == 10\n bala\nend\n"),
@@ -235,19 +228,16 @@ fn corrections_keep_separators_comments_and_branches() {
 }
 
 #[test]
-fn edits_that_would_drop_or_join_source_are_held() {
-    for source in [
-        // A comment after the condition would be deleted with its line.
-        "if\n  a # note\n  b\nend\n",
-        // Another token after the condition would be deleted.
-        "if\n  a then else b end\n",
-        "if\n  a; else b end\n",
-        // A continuation would join the moved condition with the next line.
-        "if \\\n  a\n  b\nend\n",
-        // A heredoc opener would leave its body behind.
-        "if\n  a == <<~A\n    x\n  A\n  b\nend\n",
+fn the_line_of_the_condition_is_removed() {
+    for (before, after) in [
+        ("if\n  a # note\n  b\nend\n", "if a\n  b\nend\n"),
+        ("if \\\n  a\n  b\nend\n", "if a \\\n  b\nend\n"),
+        (
+            "if\n  a == <<~A\n    x\n  A\n  b\nend\n",
+            "if a == <<~A\n    x\n  A\n  b\nend\n",
+        ),
     ] {
-        held(source);
+        assert_correction(&ConditionPosition, before, after);
     }
 }
 

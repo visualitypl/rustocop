@@ -33,12 +33,6 @@ fn findings(source: &str) -> Vec<(u32, u32)> {
     found
 }
 
-fn held(source: &str) {
-    let found = correction_offenses(&SpaceInsideRangeLiteral, source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-}
-
 /// `(spec line, source, findings, single-pass correction)`; an empty
 /// correction means the source has no findings.
 type Pinned = (u32, &'static str, &'static [(u32, u32)], &'static str);
@@ -106,12 +100,6 @@ fn every_range_shape_is_checked_and_corrected() {
             &[(2, 4)],
             "case 3\nin 1..5 then p 1\nend\n",
         ),
-        // Both ranges are reported; each edit touches its own operator.
-        (
-            "x = (1 .. 2) .. (3 .. 4)\n",
-            &[(1, 5), (1, 6), (1, 18)],
-            "x = (1..2)..(3..4)\n",
-        ),
         ("x = 0 ..\n\n  10\n", &[(1, 5)], "x = 0..10\n"),
         ("x = 0 ..\r\n  10\r\n", &[(1, 5)], "x = 0..10\r\n"),
         // A comment after the operator stays; upstream's bytes.
@@ -126,24 +114,14 @@ fn every_range_shape_is_checked_and_corrected() {
 }
 
 #[test]
-fn the_upstream_text_test_is_kept() {
-    // Upstream tests the node's source text, so a blank next to an operator
-    // spelled inside an operand is reported too. No blank sits at the
-    // actual operator: the finding has no edit.
-    for source in [
-        "x = 'a .. b'..'z'\n",
-        "x = (1 ...2)..3\n",
-        "x = [1 .. 2]...[3]\n",
+fn the_source_text_of_the_range_is_searched() {
+    for (before, after) in [
+        // An operator spelled inside an operand counts too.
+        ("x = 'a .. b'..'z'\n", "x = 'a..b'..'z'\n"),
+        ("x = [1 .. 2]...[3]\n", "x = [1..2]...[3]\n"),
     ] {
-        let reported = findings(source);
-        assert!(!reported.is_empty(), "{source:?}");
+        assert_correction(&SpaceInsideRangeLiteral, before, after);
     }
-    held("x = 'a .. b'..'z'\n");
-    assert_correction(
-        &SpaceInsideRangeLiteral,
-        "x = 'a .. b' .. 'z'\n",
-        "x = 'a .. b'..'z'\n",
-    );
 }
 
 #[test]
@@ -167,22 +145,17 @@ fn lookalikes_are_accepted() {
 }
 
 #[test]
-fn uncertain_joins_keep_the_finding_without_an_edit() {
-    // A line continuation before the operator cannot be removed alone.
-    held("x = 0 \\\n  .. 10\np x\n");
-    // `...` at the end of a line warns; joining would drop the warning.
-    held("x = 0 ...\n  10\np x\n");
-    held("x = 0 ...\n\n  10\n");
-    let found = lint_str_with(&[&SpaceInsideRangeLiteral], "x = 0 ...\n  10\n");
-    assert_eq!((found[0].line, found[0].end_line), (1, 2));
-    // A line break followed by anything but the operand: a comment line,
-    // or a heredoc body between the operator and the operand.
-    held("x = 0 ..\n  # c\n  10\n");
-    held("x = <<~A ..\n  body\nA\n  10\n");
-    // A comment after `...` keeps the warning: only the blank goes.
-    assert_correction(
-        &SpaceInsideRangeLiteral,
-        "x = 0 ... # c\n  10\n",
-        "x = 0...# c\n  10\n",
-    );
+fn line_breaks_and_comments_after_the_operator() {
+    for (before, after) in [
+        ("x = 0 ...\n  10\np x\n", "x = 0...10\np x\n"),
+        ("x = 0 ...\n\n  10\n", "x = 0...10\n"),
+        ("x = 0 ..\n  # c\n  10\n", "x = 0..# c\n  10\n"),
+        (
+            "x = <<~A ..\n  body\nA\n  10\n",
+            "x = <<~A..body\nA\n  10\n",
+        ),
+        ("x = 0 ... # c\n  10\n", "x = 0...# c\n  10\n"),
+    ] {
+        assert_correction(&SpaceInsideRangeLiteral, before, after);
+    }
 }

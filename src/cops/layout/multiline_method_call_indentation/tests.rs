@@ -495,3 +495,12 @@ fn indented_styles_indent_from_the_chain_or_its_receiver() {
     // Upstream raises on the dotless index call; nothing is reported.
     assert!(found(&relative, "{a: 1}[:a]\n  .b\n").is_empty());
 }
+
+#[test]
+fn crlf_does_not_reach_the_message() {
+    let found = crate::pipeline::lint_str_with(
+        &[&MultilineMethodCallIndentation::default()],
+        "a.b(1)\r\n   .c(\r\n2)\r\n .d\r\n",
+    );
+    assert_eq!(found[0].message, "Align `.c` with `.b` on line 1.");
+}

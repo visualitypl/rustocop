@@ -6,14 +6,7 @@
 //! data section is (Prism stops at `__END__` and at Ruby's `\0`, `^D` and
 //! `^Z` end-of-script bytes).
 //!
-//! The correction removes everything before the token except a leading BOM.
-//! It is withheld, finding kept, for the listed source observers
-//! and when a comment before the first code token holds a `#!` or a
-//! `coding` spelling: the removal, alone or together with the whole-line
-//! removals of other cops in the same pass (`Layout/EmptyComment`,
-//! `Layout/EmptyLines`), could move that line into lines 1-2, where Ruby
-//! reads the shebang switches and the source encoding. An executable
-//! `__LINE__` after the edit is held by the shared position barrier.
+//! The correction removes everything before the token.
 use super::space_before_comment::{blank, bom_end};
 use crate::{
     cops::Cop,
@@ -47,8 +40,8 @@ impl Cop for LeadingEmptyLines {
         if line == 1 {
             return;
         }
-        let correction = (!moves_header(file, token)).then(|| Correction {
-            range: bom_end(file)..token,
+        let correction = Some(Correction {
+            range: 0..token,
             replacement: String::new(),
         });
         out.push(Offense {
@@ -81,33 +74,6 @@ fn first_token(file: &SourceFile) -> Option<usize> {
         }
     }
     None
-}
-
-/// Whether a comment between the first token and the first code token
-/// spells a shebang or an encoding: the only lines that whole-line removals
-/// in this pass could bring into Ruby's header lines.
-fn moves_header(file: &SourceFile, token: usize) -> bool {
-    let comments = file.comments();
-    let mut at = token;
-    for comment in comments.iter().skip_while(|c| c.end <= token) {
-        // Any non-blank byte between two comments is code.
-        if file.bytes[at..comment.start]
-            .iter()
-            .any(|&b| !blank(b) && b != b'\\')
-        {
-            break;
-        }
-        let text = &file.bytes[comment.clone()];
-        if memchr::memmem::find(text, b"#!").is_some()
-            || text
-                .windows(6)
-                .any(|word| word.eq_ignore_ascii_case(b"coding"))
-        {
-            return true;
-        }
-        at = comment.end;
-    }
-    false
 }
 
 #[cfg(test)]

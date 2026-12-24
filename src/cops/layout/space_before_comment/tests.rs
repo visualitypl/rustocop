@@ -4,10 +4,7 @@
 //! single-pass corrected bytes equal the fixed replay recorded in
 //! the pinned RuboCop reference run.
 use super::*;
-use crate::{
-    cops::testing::{assert_correction, correction_offenses},
-    pipeline::lint_str,
-};
+use crate::{cops::testing::assert_correction, pipeline::lint_str};
 
 const COP: &str = "Layout/SpaceBeforeComment";
 const MESSAGE: &str = "Put a space before an end-of-line comment.";
@@ -28,12 +25,6 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
             (o.line, o.col)
         })
         .collect()
-}
-
-fn held(source: &str) {
-    let found = correction_offenses(&SpaceBeforeComment, source);
-    assert_eq!(found.len(), 1, "{source:?}");
-    assert!(found[0].correction.is_none(), "{source:?}");
 }
 
 #[test]
@@ -119,18 +110,8 @@ fn interpolation_code_in_a_heredoc_is_code() {
 }
 
 #[test]
-fn sign_sensitive_operators_keep_the_finding_without_an_edit() {
-    // `foo -#c\n1` is `foo(-1)`; `foo - #c\n1` would be `foo - 1`.
-    for source in [
-        "foo -#c\n1\n",
-        "foo +#c\n1\n",
-        "foo *#c\nargs\n",
-        "foo &#c\nblock\n",
-        "foo **#c\nopts\n",
-    ] {
-        assert_eq!(positions(source).len(), 1, "{source:?}");
-        held(source);
-    }
+fn a_sign_before_the_comment_gets_its_blank() {
+    assert_correction(&SpaceBeforeComment, "foo -#c\n1\n", "foo - #c\n1\n");
 }
 
 #[test]

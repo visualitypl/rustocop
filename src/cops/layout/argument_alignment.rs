@@ -157,8 +157,8 @@ impl ArgumentAlignment {
         }
     }
 
-    /// Reserve containing shifts even when their safety guard withholds the
-    /// edit. Follow concrete argument edges using NodeContext, not repeated
+    /// Whether an outer misaligned argument contains this call: upstream does
+    /// not correct an offense within another. Follow concrete argument edges using NodeContext, not repeated
     /// root scans: only the item on the path is measured.
     fn enclosing_shift(
         &self,
@@ -399,17 +399,17 @@ mod tests {
         }
     }
     #[test]
-    fn guarded_negative_tabs_and_document_comments_keep_findings() {
-        for source in [
+    fn a_tab_is_removed_and_a_block_comment_holds_the_edit() {
+        assert_correction(
+            &ArgumentAlignment::default(),
             "f(a,\n  \tb)\n",
-            "f(a,\nbegin\n=begin\ncomment\n=end\n  1\nend)\n",
-        ] {
-            let found =
-                crate::cops::testing::correction_offenses(&ArgumentAlignment::default(), source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none());
-            assert_correction(&ArgumentAlignment::default(), source, source);
-        }
+            "f(a,\n  b)\n",
+        );
+        let source = "f(a,\nbegin\n=begin\ncomment\n=end\n  1\nend)\n";
+        let found =
+            crate::cops::testing::correction_offenses(&ArgumentAlignment::default(), source);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].correction.is_none());
     }
     #[test]
     fn lines_indented_less_than_a_negative_shift_stay_as_rubocop_leaves_them() {

@@ -12,8 +12,7 @@
 //! The correction removes that one space (a run of spaces is corrected one
 //! space per pass, as upstream): the method name is a complete token, and
 //! Ruby reads a definition's parenthesized parameter list the same with or
-//! without the blank, so only the gap between two tokens changes. It is
-//! withheld for the listed source observers.
+//! without the blank, so only the gap between two tokens changes.
 use ruby_prism::Node;
 
 use crate::{

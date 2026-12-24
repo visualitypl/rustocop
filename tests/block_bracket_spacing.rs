@@ -232,24 +232,8 @@ fn default_on_metadata_selectors_and_strict_toml() {
 }
 
 #[test]
-fn uncertain_edits_keep_the_finding_and_the_bytes() {
+fn legacy_and_binary_bytes_are_kept() {
     let dir = project();
-    for (cop, source) in [
-        // Removing the `;` would turn the block-local variable into a
-        // parameter.
-        (PARAMS, "x = 1\n[2].each { |;x| x = 3 }\np x\n"),
-        // Removing a line break would move a later `__LINE__`.
-        (LAMBDA, "f = -> \\\n  (x) { x }\np __LINE__\n"),
-        (BRACKETS, "a = [1]\na \\\n  [0]\np __LINE__\n"),
-    ] {
-        let out = unchanged(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", cop, "--fix"],
-            Some(1),
-        );
-        assert_eq!(count(&out, cop), 1, "{source:?} {out:?}");
-    }
     // Legacy and BINARY bytes elsewhere in the file are kept byte for byte:
     // every payload is a blank or nothing, never decoded source text.
     for (cop, before, after) in [

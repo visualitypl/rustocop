@@ -34,12 +34,6 @@ fn findings(source: &str) -> Vec<(u32, u32, &'static str)> {
     found
 }
 
-fn held(source: &str) {
-    let found = correction_offenses(&SpaceInLambdaLiteral, source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-}
-
 /// `(spec line, source, findings, single-pass correction)`; an empty
 /// correction means the source has no findings.
 type Pinned = (
@@ -206,10 +200,10 @@ fn lookalikes_are_accepted() {
 }
 
 #[test]
-fn a_line_continuation_keeps_the_finding_without_an_edit() {
-    let source = "f = -> \\\n  (a) { a }\np __LINE__\n";
-    assert_eq!(findings(source), [(1, 7, MSG)]);
-    held(source);
-    let found = lint_str_with(&[&SpaceInLambdaLiteral], source);
-    assert_eq!((found[0].line, found[0].end_line), (1, 2));
+fn a_line_continuation_is_removed() {
+    assert_correction(
+        &SpaceInLambdaLiteral,
+        "f = -> \\\n  (a) { a }\np __LINE__\n",
+        "f = ->(a) { a }\np __LINE__\n",
+    );
 }

@@ -7,10 +7,7 @@
 //! corrected bytes equal the fixed replay recorded in
 //! the pinned RuboCop reference run.
 use super::*;
-use crate::{
-    cops::testing::{assert_correction, correction_offenses},
-    pipeline::lint_str,
-};
+use crate::{cops::testing::assert_correction, pipeline::lint_str};
 
 const COP: &str = "Layout/EmptyComment";
 const MESSAGE: &str = "Source code comment is empty.";
@@ -31,13 +28,6 @@ fn positions(source: &str) -> Vec<(u32, u32)> {
             (o.line, o.col)
         })
         .collect()
-}
-
-/// Every finding is kept and none offers an edit.
-fn held(source: &str) {
-    let found = correction_offenses(&EmptyComment, source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
 }
 
 /// `(spec line, source, fixed-default findings, single-pass correction)`.
@@ -150,7 +140,7 @@ fn canonical_removals() {
     for (before, after) in [
         ("x = 1 #\r\ny = 2\r\n", "x = 1\r\ny = 2\r\n"),
         ("#\r\nx = 1\r\n", "x = 1\r\n"),
-        ("\u{feff}#\nx = 1\n", "\u{feff}x = 1\n"),
+        ("\u{feff}#\nx = 1\n", "\u{feff}\nx = 1\n"),
         ("x = 1 \t#  \t\ny = 2\n", "x = 1\ny = 2\n"),
         ("def f\n  #\n  x\nend\n", "def f\n  x\nend\n"),
         ("x = 1\n#", "x = 1\n"),
@@ -187,15 +177,10 @@ fn directives_in_both_spellings() {
         let source = format!("x = 1 #\n# {prefix}:disable Layout/EmptyComment\ny = 2 #\n");
         assert_eq!(positions(&source), [(1, 7)], "{source:?}");
         // An empty comment between a disable-next directive and its
-        // statement: the directive's reach must not change with the edit.
+        // statement goes too.
         let before = format!("# {prefix}:disable-next Lint/Debugger\n  #\nbinding.pry\n");
         let after = format!("# {prefix}:disable-next Lint/Debugger\nbinding.pry\n");
-        let debugger = |s: &str| lint_str(s).iter().any(|o| o.cop == "Lint/Debugger");
         assert_eq!(positions(&before), [(2, 3)]);
-        if debugger(&before) == debugger(&after) {
-            assert_correction(&EmptyComment, &before, &after);
-        } else {
-            held(&before);
-        }
+        assert_correction(&EmptyComment, &before, &after);
     }
 }

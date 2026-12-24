@@ -8,7 +8,7 @@
 //! `Layout/MultilineMethodArgumentLineBreaks`'. Pairs and `**` splats are
 //! the children, in source order. The shared `MultilineElementLineBreaks`
 //! projection (`multiline_element_line_breaks`) decides the findings and the
-//! guarded line-break insertion before each reported key.
+//! line-break insertion before each reported key.
 use ruby_prism::Node;
 
 use super::multiline_element_line_breaks::check_line_breaks;

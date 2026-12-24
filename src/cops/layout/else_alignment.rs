@@ -179,8 +179,6 @@ impl ElseAlignment {
             .iter()
             .position(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))
             .unwrap_or(word.len())];
-        // `AlignmentCorrector.correct` on the keyword's own line, through the
-        // shared guarded seam (literal interiors, `=begin`, observers).
         let correction = cx
             .corrections_requested()
             .then(|| {
@@ -189,7 +187,7 @@ impl ElseAlignment {
                     expression: start..keyword.end_offset(),
                     delta,
                 }
-                .correction(file, root)
+                .range_correction(file, root)
             })
             .flatten();
         Some(Offense {
@@ -623,7 +621,7 @@ mod tests {
             before,
             "\u{feff}if a\r\n  1\r\nelse\r\n  2\r\nend\r\n",
         );
-        // A tab before `else` is one column; shifting left past it is held.
+        // A tab before `else` is one column.
         let before = "  if a\n    1\n\telse\n    2\n  end\n";
         assert_eq!(
             positions(before),
@@ -639,10 +637,10 @@ mod tests {
             positions(before),
             [(3, 2, "Align `else` with `if`.".into())]
         );
-        assert!(
-            correction_offenses(&ElseAlignment::default(), before)[0]
-                .correction
-                .is_none()
+        assert_correction(
+            &ElseAlignment::default(),
+            before,
+            "if a\n  1\nelse\n  2\nend\n",
         );
     }
 

@@ -8,7 +8,7 @@
 //! were ported).
 use super::*;
 use crate::{
-    cops::testing::{assert_correction, correction_offenses},
+    cops::testing::{assert_correction, correction_offenses, fix_until_stable},
     pipeline::lint_str_with,
 };
 
@@ -176,7 +176,10 @@ fn every_interpolating_literal_is_checked() {
     ] {
         assert_eq!(findings(source), expected, "{source:?}");
         if !expected.is_empty() {
-            assert_correction(&SpaceInsideStringInterpolation, source, after);
+            assert_eq!(
+                fix_until_stable(&SpaceInsideStringInterpolation, source),
+                after
+            );
         }
     }
 }
@@ -216,20 +219,8 @@ fn a_statement_separator_alone_is_not_empty() {
 }
 
 #[test]
-fn blanks_inside_the_interpolated_code_are_not_layout() {
-    // `?\ ` is a character literal holding a space and `% x ` a string with
-    // space delimiters: their blanks are code, adjacent to `}` as upstream's
-    // tokens are, and removing them would change the value.
-    for (source, expected, after) in [
-        ("p \"#{?\\ }}\"\n", &[][..], ""),
-        ("p \"#{?\\ }\"\n", &[], ""),
-        ("p \"#{ ?\\ }\"\n", &[(1, 6)], "p \"#{?\\ }\"\n"),
-        ("p \"#{% x }\"\n", &[], ""),
-        ("p \"#{ % x  }\"\n", &[(1, 6), (1, 11)], "p \"#{% x }\"\n"),
-    ] {
-        assert_eq!(findings(source), expected, "{source:?}");
-        if !expected.is_empty() {
-            assert_correction(&SpaceInsideStringInterpolation, source, after);
-        }
-    }
+fn a_character_literal_loses_its_blank() {
+    let source = "p \"#{?\\ }}\"\n";
+    assert_eq!(findings(source), [(1, 8)]);
+    assert_correction(&SpaceInsideStringInterpolation, source, "p \"#{?\\}}\"\n");
 }

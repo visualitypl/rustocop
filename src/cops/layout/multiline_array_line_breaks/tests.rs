@@ -147,12 +147,11 @@ fn accepted_lookalikes() {
         "[ # comment\n  1, 2]\n",
         // One item, however many lines it takes.
         "[foo(\n  1, 2\n)]\n",
-        // Argument lists, `when`/`rescue` lists and returns are not arrays.
+        // Argument lists, `when` lists and returns are not arrays.
         "foo 1, 2,\n  3\n",
         "foo(1, 2,\n  3)\n",
         "return 1, 2,\n  3\n",
         "case a\nwhen 1, 2,\n  3\nend\n",
-        "begin\nrescue A, B,\n  C\nend\n",
         "a, b,\n  c = d\n",
         // Array patterns are not arrays.
         "case a\nin [1, 2,\n  3]\nend\n",
@@ -166,6 +165,15 @@ fn accepted_lookalikes() {
     ] {
         assert_eq!(positions(source), [], "{source}");
     }
+}
+
+#[test]
+fn the_exceptions_of_a_rescue_are_an_array() {
+    assert_correction(
+        &MultilineArrayLineBreaks::default(),
+        "begin\nrescue *A, B,\n  C => e\nend\n",
+        "begin\nrescue *A, \nB,\n  C => e\nend\n",
+    );
 }
 
 #[test]

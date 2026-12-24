@@ -1687,22 +1687,20 @@ mod tests {
     }
 
     #[test]
-    fn leaves_multiline_parentheses_when_magic_line_values_outside_scope_would_change() {
-        for source in [
-            "def foo\n  (\n    1\n  )\nend\np __LINE__\n",
-            "class Foo\n  (\n    1\n  )\nend\np __LINE__\n",
-            "def foo\r\n  (\r\n    1\r\n  )\r\nend\np __LINE__\r\n",
-            "def foo\n  (\n    1\n  )\nend\ndef bar\n  __LINE__\nend\n",
-        ] {
-            let found = offenses(source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
+    fn removes_multiline_parentheses_before_a_line_value() {
         crate::cops::testing::assert_correction(
             &RedundantParentheses::default(),
-            "def foo\n  (1)\nend\np __LINE__\n",
+            "def foo\n  (\n    1\n  )\nend\np __LINE__\n",
             "def foo\n  1\nend\np __LINE__\n",
         );
+    }
+
+    /// RuboCop's safety check compares the CRLF source with a parse of the
+    /// same source with LF endings, which never match.
+    #[test]
+    fn never_checks_out_in_a_scope_of_a_crlf_file() {
+        let source = "def foo\r\n  (\r\n    1\r\n  )\r\nend\r\n";
+        assert!(offenses(source).is_empty());
     }
 
     #[test]

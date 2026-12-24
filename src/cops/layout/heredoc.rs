@@ -28,13 +28,12 @@ pub(super) enum CallType {
     Csend,
 }
 
-/// `index`, `indexasgn`, `match_with_lvasgn` and negative numeric literals are
+/// `match_with_lvasgn` and negative numeric literals are
 /// translated from calls but are not `call_type?` nodes.
 pub(super) fn call_type(node: &Node<'_>) -> Option<CallType> {
     let call = node.as_call_node()?;
     if call.call_operator_loc().is_none() {
         match call.name().as_slice() {
-            b"[]" | b"[]=" => return None,
             b"=~"
                 if call
                     .receiver()

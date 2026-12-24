@@ -90,23 +90,28 @@ impl Cop for FirstHashElementIndentation {
             let delta = (base + super::alignment::INDENT + offset) as i64
                 - column(file, loc.start_offset()) as i64;
             if super::alignment::starts_line(file, loc.start_offset()) && delta != 0 {
-                // A value starting below its key moves only the key's line.
-                let key_line = file.line_of(pair.key().location().start_offset());
-                let end = if file.line_of(pair.value().location().start_offset()) <= key_line {
-                    loc.end_offset()
-                } else {
-                    file.line_start(key_line) + file.line_text(key_line).len()
-                };
                 let (line, col) = file.line_col(loc.start_offset());
                 out.push(Offense {
                     correction: cx
                         .corrections_requested()
                         .then(|| {
+                            let key_line = file.line_of(loc.start_offset());
+                            let value = pair.value().location().start_offset();
+                            if file.line_of(value) <= key_line {
+                                return super::alignment::Alignment {
+                                    expression: loc.start_offset()..loc.end_offset(),
+                                    delta,
+                                }
+                                .correction(file, root());
+                            }
+                            // A value starting below its key moves only the
+                            // key's line.
+                            let start = file.line_start(key_line);
                             super::alignment::Alignment {
-                                expression: loc.start_offset()..end,
+                                expression: start..start + file.line_text(key_line).len(),
                                 delta,
                             }
-                            .correction(file, root())
+                            .range_correction(file, root())
                         })
                         .flatten(),
                     cop: self.name(),
@@ -148,7 +153,7 @@ impl Cop for FirstHashElementIndentation {
                         expression: right..close.end_offset(),
                         delta,
                     }
-                    .correction(file, root())
+                    .range_correction(file, root())
                 })
                 .flatten(),
             cop: self.name(),

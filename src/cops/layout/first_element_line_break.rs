@@ -7,9 +7,7 @@
 //! start line and some element ends on a later line. The correction is
 //! upstream's `EmptyLineCorrector.insert_before(first, "\n")`: one line
 //! break inserted before the reported element, nothing else moved, even in
-//! CRLF files. It is withheld for the listed source observers;
-//! line-number observers after the insertion and heredoc bodies that would
-//! start at the inserted break are held by the shared `run_cops` boundary.
+//! CRLF files.
 use ruby_prism::Node;
 
 use crate::{

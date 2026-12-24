@@ -37,17 +37,7 @@
 //! enabled with the `no_space` style, the brace block right after a `super`
 //! needs no blank after the keyword, as in RuboCop.
 //!
-//! The correction inserts one space before or after the keyword. It is
-//! withheld where the blank could change how Ruby lexes the code: before the
-//! keyword unless the previous byte is an identifier or number character, a
-//! non-ASCII byte, or one of `) ] } " ' ` ? ! :` (`foo &begin end` would
-//! become a binary `&`); after `not`, `yield`, `super` and `defined?`, after
-//! which Ruby reads the next token as a command argument once a blank is
-//! seen, unless the next byte starts an identifier, number, string,
-//! backtick, instance or global variable (or a brace block after `super`)
-//! (`super-1` would become `super(-1)`). After every other keyword Ruby
-//! starts an expression with or without the blank. Every edit is withheld
-//! for the listed source observers.
+//! The correction inserts one space before or after the keyword.
 use std::ops::Range;
 
 use ruby_prism::{Location, Node};
@@ -396,32 +386,6 @@ fn block_opening(node: &Node<'_>) -> Option<usize> {
     Some(block.as_block_node()?.opening_loc().start_offset())
 }
 
-/// Whether a blank inserted on `side` of the keyword keeps Ruby's tokens.
-fn insertion_safe(file: &SourceFile, range: &Range<usize>, side: Side) -> bool {
-    match side {
-        Side::Before => {
-            let byte = file.bytes[range.start - 1];
-            byte.is_ascii_alphanumeric()
-                || byte >= 0x80
-                || matches!(
-                    byte,
-                    b'_' | b')' | b']' | b'}' | b'"' | b'\'' | b'`' | b'?' | b'!' | b':'
-                )
-        }
-        Side::After => {
-            let text = &file.bytes[range.clone()];
-            if !matches!(text, b"not" | b"yield" | b"super" | b"defined?") {
-                return true;
-            }
-            let byte = file.bytes[range.end];
-            byte.is_ascii_alphanumeric()
-                || byte >= 0x80
-                || matches!(byte, b'_' | b'"' | b'\'' | b'`' | b'@' | b'$')
-                || (byte == b'{' && text == b"super")
-        }
-    }
-}
-
 /// The side reported for one range, if any.
 fn side(file: &SourceFile, range: &Range<usize>, check: Check) -> Option<Side> {
     let before = space_before_missing(file, range);
@@ -488,11 +452,10 @@ impl Cop for SpaceAroundKeyword {
                 Side::Before => range.start,
                 Side::After => range.end,
             };
-            let correction = (cx.corrections_requested() && insertion_safe(file, &range, side))
-                .then(|| Correction {
-                    range: at..at,
-                    replacement: " ".into(),
-                });
+            let correction = cx.corrections_requested().then(|| Correction {
+                range: at..at,
+                replacement: " ".into(),
+            });
             let (line, col) = file.line_col(range.start);
             out.push(Offense {
                 correction,

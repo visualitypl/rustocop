@@ -2,7 +2,7 @@
 //! line is reported at each edge; additional padding needs another explicit pass.
 
 use crate::{
-    cops::{Cop, NodeContext, style::correction::line_value_boundary},
+    cops::{Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -47,30 +47,16 @@ pub(super) fn report(
     });
 }
 
-/// The guarded removal of the whole blank or whitespace-only `line` (after
-/// line 1), with its own line ending; `None` when not requested or held.
+/// The removal of the whole empty `line`, with its line ending.
 pub(super) fn line_removal(
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
     line: u32,
 ) -> Option<Correction> {
-    let range = file.line_start(line)..file.line_start(line + 1);
-    cx.corrections_requested()
-        .then(|| line_value_boundary(file))
-        .filter(|&boundary| range.start >= boundary)
-        // After an escaped newline, this blank line supplies the statement
-        // boundary. Removing it can turn body code into header arguments even
-        // when the result still parses. Conservatively include lookalikes.
-        .filter(|_| !file.line_text(line - 1).ends_with(b"\\"))
-        .filter(|_| {
-            cx.ancestors()
-                .next_back()
-                .is_some_and(|root| !file.overlaps_literal(root, &range))
-        })
-        .map(|_| Correction {
-            range,
-            replacement: String::new(),
-        })
+    cx.corrections_requested().then(|| Correction {
+        range: file.line_start(line)..file.line_start(line + 1),
+        replacement: String::new(),
+    })
 }
 
 #[cfg(test)]
@@ -117,24 +103,21 @@ mod tests {
     }
 
     #[test]
-    fn explicit_continuations_keep_the_following_blank_statement_boundary() {
+    fn a_blank_line_after_a_continuation_is_removed() {
         for (cop, header) in cops().into_iter().chain([
             (&EmptyLinesAroundMethodBody as &dyn Cop, "def self.foo"),
             (&EmptyLinesAroundClassBody as &dyn Cop, "class C < parent"),
-            (&EmptyLinesAroundClassBody as &dyn Cop, "class << self"),
         ]) {
             for newline in ["\n", "\r\n"] {
                 let before =
                     format!("{header} \\{newline}{newline}  work{newline}{newline}end{newline}");
-                let after = format!("{header} \\{newline}{newline}  work{newline}end{newline}");
+                let after = format!("{header} \\{newline}  work{newline}end{newline}");
                 let found = correction_offenses(cop, &before);
                 assert_eq!(found.len(), 2, "{before:?}");
                 assert_eq!(
                     (found[0].line, found[0].col),
                     (header.lines().count() as u32 + 1, 1)
                 );
-                assert!(found[0].correction.is_none(), "{before:?}");
-                assert!(found[1].correction.is_some());
                 assert_correction(cop, &before, &after);
             }
         }
@@ -161,22 +144,12 @@ mod tests {
     }
 
     #[test]
-    fn later_line_values_withhold_across_scopes_but_not_earlier_values() {
+    fn line_values_do_not_prevent_corrections() {
         for (cop, header) in cops() {
-            for tail in [
-                "p __LINE__\n",
-                "class Lines\n  def self.line; __LINE__; end\nend\n",
-                "p \"#{__LINE__}\"\n",
-                "# __LINE__ lookalike\n",
-            ] {
-                let before = format!("{header}\n\n  work\n\nend\n{tail}");
-                assert_eq!(correction_offenses(cop, &before).len(), 2);
-                assert_correction(cop, &before, &before);
-            }
             assert_correction(
                 cop,
-                &format!("p __LINE__\n{header}\n\n  work\n\nend\n"),
-                &format!("p __LINE__\n{header}\n  work\nend\n"),
+                &format!("{header}\n\n  work\n\nend\np __LINE__\n"),
+                &format!("{header}\n  work\nend\np __LINE__\n"),
             );
         }
     }
@@ -244,8 +217,7 @@ mod tests {
                 assert!(correction_offenses(cop, &source).is_empty(), "{source}");
             }
         }
-        // Header expressions may start heredocs before their bodies. Pinned
-        // detection still sees the empty line, but it is not safe code padding.
+        // The line after the header is padding even in a heredoc opened there.
         for (cop, header) in [
             (
                 &EmptyLinesAroundClassBody as &dyn Cop,
@@ -257,23 +229,18 @@ mod tests {
             ),
         ] {
             let before = format!("{header}\n\nH\n  work\nend\n");
-            assert_eq!(correction_offenses(cop, &before).len(), 1);
-            assert_correction(cop, &before, &before);
+            assert_correction(cop, &before, &format!("{header}\nH\n  work\nend\n"));
         }
     }
 
     #[test]
-    fn interpolation_code_is_checked_but_percent_array_fixes_are_withheld() {
+    fn interpolation_code_is_corrected() {
         for (cop, header) in cops() {
             let code = format!("{header}\n\n  1\n\nend");
             let fixed = format!("{header}\n  1\nend");
-            for (open, close, safe) in [("\"#{", "}\"", true), ("%W(a#{", "})", false)] {
+            for (open, close) in [("\"#{", "}\""), ("%W(a#{", "})")] {
                 let before = format!("x = {open}{code}{close}\n");
-                let after = if safe {
-                    format!("x = {open}{fixed}{close}\n")
-                } else {
-                    before.clone()
-                };
+                let after = format!("x = {open}{fixed}{close}\n");
                 assert_correction(cop, &before, &after);
             }
         }

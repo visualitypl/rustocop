@@ -65,35 +65,23 @@ impl Cop for SpaceAroundEqualsInParameterDefault {
             return;
         }
         let (line, col) = file.line_col(start);
-        let horizontal_before = file.bytes[start..operator.start_offset()]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c));
-        let correction = (cx.corrections_requested() && horizontal_before).then(|| {
-            let mut finish = end;
-            while file
-                .bytes
-                .get(finish)
-                .is_some_and(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c))
-            {
-                finish += 1;
-            }
-            // Never collapse continuations, comments or line breaks.
-            let suffix = if self.no_space
-                || file
-                    .bytes
-                    .get(finish)
-                    .is_some_and(|b| matches!(b, b'\r' | b'\n'))
-            {
-                ""
+        let correction = cx.corrections_requested().then(|| {
+            // The next token is the value, or a comment before it.
+            let gap = &file.bytes[end..];
+            let finish = end + super::bracket_spacing::skip_gap(gap);
+            // RuboCop keeps the first non-blank text it finds after the `=`,
+            // which is a line continuation.
+            let rest = if file.bytes[end..finish].contains(&b'\\') {
+                "\\"
             } else {
-                " "
+                ""
             };
             Correction {
                 range: start..finish,
                 replacement: if self.no_space {
-                    "=".to_owned()
+                    format!("={rest}")
                 } else {
-                    format!(" ={suffix}")
+                    format!(" = {rest}")
                 },
             }
         });
@@ -185,7 +173,7 @@ mod tests {
             ("lambda { |x=+1| x }", "lambda { |x = +1| x }"),
             (
                 "def f(x=\n  __LINE__); x; end",
-                "def f(x =\n  __LINE__); x; end",
+                "def f(x = __LINE__); x; end",
             ),
             ("def f(x=# note\n  1); end", "def f(x = # note\n  1); end"),
             (
@@ -203,14 +191,13 @@ mod tests {
     }
 
     #[test]
-    fn reports_but_withholds_nonhorizontal_whitespace_before_equals() {
-        for source in ["def f(x\\\n=1); end", "def f(x\\\n= 1); end"] {
-            let found = crate::cops::testing::correction_offenses(
+    fn a_line_continuation_before_equals_is_removed() {
+        for before in ["def f(x\\\n=1); end", "def f(x\\\n= 1); end"] {
+            assert_correction(
                 &SpaceAroundEqualsInParameterDefault::default(),
-                source,
+                before,
+                "def f(x = 1); end",
             );
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none());
         }
     }
 

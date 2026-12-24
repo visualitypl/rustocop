@@ -7,7 +7,7 @@
 //! implicit arrays of assignments (`x = 1,\n  2, 3`). Its elements are the
 //! children, in source order. The shared `MultilineElementLineBreaks`
 //! projection (`multiline_element_line_breaks`) decides the findings and the
-//! guarded line-break insertion before each reported item.
+//! line-break insertion before each reported item.
 use ruby_prism::Node;
 
 use super::multiline_element_line_breaks::check_line_breaks;
@@ -49,7 +49,7 @@ impl Cop for MultilineArrayLineBreaks {
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {
-        node.as_array_node().is_some()
+        node.as_array_node().is_some() || node.as_rescue_node().is_some()
     }
 
     fn check_node<'pr>(
@@ -59,10 +59,14 @@ impl Cop for MultilineArrayLineBreaks {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(array) = node.as_array_node() else {
+        // A `rescue` clause's exceptions are a parser `array` too.
+        let elements: Vec<_> = if let Some(array) = node.as_array_node() {
+            array.elements().iter().collect()
+        } else if let Some(rescue) = node.as_rescue_node() {
+            rescue.exceptions().iter().collect()
+        } else {
             return;
         };
-        let elements: Vec<_> = array.elements().iter().collect();
         check_line_breaks(
             self,
             MSG,

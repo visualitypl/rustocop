@@ -58,10 +58,7 @@ impl Cop for TrailingEmptyLines {
             };
         let (line, col) = file.line_col(report_start);
         out.push(Offense {
-            correction: cx
-                .corrections_requested()
-                .then(|| correction(file, node, start))
-                .flatten(),
+            correction: cx.corrections_requested().then(|| correction(file, start)),
             cop: self.name(),
             severity: self.severity(),
             message: if newlines == 0 {
@@ -76,7 +73,7 @@ impl Cop for TrailingEmptyLines {
     }
 }
 
-fn correction(file: &SourceFile, root: &Node<'_>, start: usize) -> Option<Correction> {
+fn correction(file: &SourceFile, start: usize) -> Correction {
     let suffix = &file.bytes[start..];
     // Keep the final code line's existing terminator. For a missing one,
     // inherit the nearest preceding terminator, defaulting to LF in one-line
@@ -91,21 +88,17 @@ fn correction(file: &SourceFile, root: &Node<'_>, start: usize) -> Option<Correc
     } else {
         "\n"
     };
-    // Retain any already-canonical prefix, especially a heredoc terminator's
-    // newline: deleting only the excess blanks need not touch literal bytes.
+    // Retain any already-canonical prefix.
     let common = suffix
         .iter()
         .zip(newline.as_bytes())
         .take_while(|(a, b)| a == b)
         .count();
     let range = start + common..file.bytes.len();
-    if file.overlaps_literal(root, &range) {
-        return None;
-    }
-    Some(Correction {
+    Correction {
         range,
         replacement: newline[common..].into(),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -265,17 +258,8 @@ mod tests {
     }
 
     #[test]
-    fn whitespace_tokens_are_reported_but_unsafe_rewrites_are_withheld() {
-        for source in [
-            "x = %q a ",
-            "x = %Q a#{1} ",
-            "x = %r\ta\t",
-            "x = ?\\ ",
-            "x = %\n\n\n",
-        ] {
-            assert_eq!(offenses(source).len(), 1, "{source:?}");
-            assert_correction(&TrailingEmptyLines, source, source);
-        }
+    fn a_character_literal_loses_its_blank() {
+        assert_correction(&TrailingEmptyLines, "x = ?\\ ", "x = ?\\\n");
     }
 
     #[test]

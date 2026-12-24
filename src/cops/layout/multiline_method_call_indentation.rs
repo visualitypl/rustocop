@@ -172,11 +172,8 @@ fn text<'a>(file: &'a SourceFile, span: &Span) -> std::borrow::Cow<'a, str> {
 
 fn first_line_text<'a>(file: &'a SourceFile, span: &Span) -> std::borrow::Cow<'a, str> {
     let bytes = &file.bytes[span.clone()];
-    let end = bytes
-        .iter()
-        .position(|b| *b == b'\n')
-        .unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end])
+    let line = bytes.split(|b| *b == b'\n').next().unwrap_or_default();
+    String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line))
 }
 
 /// `right_hand_side`: the dot and selector when on one line (`.`/`&.`), the
@@ -704,7 +701,7 @@ impl<'pr> Check<'_, '_, 'pr> {
                 expression: self.rhs.clone(),
                 delta,
             }
-            .correction(self.file, root);
+            .range_correction(self.file, root);
         };
         let selector_line = self.line(self.rhs.start);
         let mut lines = vec![selector_line];
@@ -716,7 +713,7 @@ impl<'pr> Check<'_, '_, 'pr> {
         lines.push(self.line(closing.start_offset()));
         lines.sort_unstable();
         lines.dedup();
-        shift_lines(self.file, root, lines, closing.end_offset(), delta)
+        shift_lines(self.file, root, lines, delta)
     }
 }
 

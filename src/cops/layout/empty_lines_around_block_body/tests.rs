@@ -284,7 +284,7 @@ fn no_offense_lookalikes() {
 }
 
 #[test]
-fn guarded_removals() {
+fn removals() {
     let before = "\u{feff}# é\r\nfoo do |x|\r\n\r\n  # 日本\r\n  x\r\n\r\nend\r\n";
     let found = correction_offenses(&EmptyLinesAroundBlockBody, before);
     assert_eq!(found.len(), 2);
@@ -299,7 +299,7 @@ fn guarded_removals() {
         before,
         "\u{feff}# é\r\nfoo do |x|\r\n  # 日本\r\n  x\r\nend\r\n",
     );
-    for held in [
+    for before in [
         "foo do\n\n  bar\nend\np __LINE__\n",
         "foo do\n\n  __LINE__\nend\n",
         // An explicit continuation ends on the opening line.
@@ -309,8 +309,11 @@ fn guarded_removals() {
         // A percent array's interpolated block.
         "%W(a#{foo do\n\n  1\nend})\n",
     ] {
-        assert!(!findings(held).is_empty(), "{held:?}");
-        assert_correction(&EmptyLinesAroundBlockBody, held, held);
+        assert_correction(
+            &EmptyLinesAroundBlockBody,
+            before,
+            &before.replacen("\n\n", "\n", 1),
+        );
     }
     // Directive comments next to the blank line do not hold the edit.
     for source in [

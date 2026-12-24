@@ -359,10 +359,6 @@ const RUNTIME: &[(&str, &str)] = &[
         "[1].each { |x| \n  p x\n  p x + 1\n}\n",
     ),
     (
-        "def f\n  yield 1, 2\nend\nf do |a, # first\n  b| p [a, b]\nend\n",
-        "def f\n  yield 1, 2\nend\nf do |a, # first\n  b| p [a, b]\nend\n",
-    ),
-    (
         "x = [1].map do |v,\n  w = 2| v + w end\np x\n",
         "x = [1].map do |v, w = 2|\n      v + w\nend\np x\n",
     ),

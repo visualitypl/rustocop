@@ -172,6 +172,15 @@ mod tests {
     use super::*;
     use crate::{cops::testing::assert_correction, pipeline::lint_str};
     #[test]
+    fn a_later_line_value_does_not_prevent_the_correction() {
+        assert_correction(
+            &EmptyMethod::default(),
+            "def a\nend\n\n# see __LINE__\n",
+            "def a; end\n\n# see __LINE__\n",
+        );
+    }
+
+    #[test]
     fn all_pinned_diagnostics_and_canonical_safe_corrections() {
         let cases: serde_json::Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/empty_method_pinned.json"

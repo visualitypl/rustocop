@@ -7,7 +7,7 @@
 use ruby_prism::{CallNode, Location, Node};
 
 use super::{
-    alignment::{end_indentation, start_line_range},
+    alignment::{reindent, start_line_range},
     indentation_width::in_macro_scope,
 };
 use crate::{
@@ -89,9 +89,8 @@ impl Cop for RescueEnsureAlignment {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                let root = ancestors.last().copied().unwrap_or(node);
                 let indentation = " ".repeat(align_col as usize - 1);
-                end_indentation(file, root, keyword.start_offset(), &indentation)
+                reindent(file, keyword.start_offset(), &indentation)
             })
             .flatten();
         out.push(Offense {
@@ -102,7 +101,7 @@ impl Cop for RescueEnsureAlignment {
                 "`{}` at {line}, {} is not aligned with `{}` at {align_line}, {}.",
                 String::from_utf8_lossy(keyword.as_slice()),
                 col - 1,
-                String::from_utf8_lossy(source),
+                String::from_utf8_lossy(source).replace("\r\n", "\n"),
                 align_col - 1,
             ),
             line,
@@ -1242,10 +1241,11 @@ mod tests {
 
     #[test]
     fn literal_interiors_keep_their_bytes() {
-        let source = "x = <<~H\n  #{begin\n    a\n      rescue\n    end}\nH\n";
-        let found = correction_offenses(&RescueEnsureAlignment::default(), source);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
+        assert_correction(
+            &RescueEnsureAlignment::default(),
+            "x = <<~H\n  #{begin\n    a\n      rescue\n    end}\nH\n",
+            "x = <<~H\n  #{begin\n    a\n  rescue\n    end}\nH\n",
+        );
         for source in [
             "x = \"begin\n  rescue\nend\"\n",
             "# begin\n  # rescue\n",
@@ -1320,6 +1320,15 @@ mod tests {
                 1,
                 "`rescue` at 3, 0 is not aligned with `def foo` at 1, 7.".to_owned()
             )]
+        );
+    }
+
+    #[test]
+    fn crlf_does_not_reach_the_message() {
+        let found = offenses("foo(1,\r\n  2) do\r\n  a\r\n    rescue\r\n  b\r\nend\r\n");
+        assert_eq!(
+            found[0].message,
+            "`rescue` at 4, 4 is not aligned with `foo(1,\n  2) do` at 1, 0."
         );
     }
 }

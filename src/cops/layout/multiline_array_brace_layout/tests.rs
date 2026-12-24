@@ -360,11 +360,12 @@ fn canonical_edits() {
         // Receivers and arguments without a comment.
         ("foo([a,\n  b\n])\n", "foo([a,\n  b])\n"),
         ("[a,\n  b\n]&.size\n", "[a,\n  b]&.size\n"),
-        // Not `send` arguments: `csend`, `super`, `yield`, index arguments.
+        // Not `send` arguments: `csend`, `super`, `yield`.
         ("foo&.bar([a,\n  b # b\n])\n", "foo&.bar([a,\n  b]) # b\n"),
         ("super([a,\n  b # b\n])\n", "super([a,\n  b]) # b\n"),
-        ("x[[a,\n  b # b\n]]\n", "x[[a,\n  b]] # b\n"),
-        ("[a,\n  b # b\n][0]\n", "[a,\n  b][0] # b\n"),
+        // An index call is a `send` too, which holds the edit.
+        ("x[[a,\n  b # b\n]]\n", "x[[a,\n  b # b\n]]\n"),
+        ("[a,\n  b # b\n][0]\n", "[a,\n  b # b\n][0]\n"),
         // A line break inserted before a bracket on the last element's line.
         ("[\n  a,\n  b]\n", "[\n  a,\n  b\n]\n"),
         ("[\n  a,\n  b] # c\n", "[\n  a,\n  b\n] # c\n"),
@@ -372,10 +373,10 @@ fn canonical_edits() {
         // Multibyte last elements and percent words.
         ("[a,\n  :café\n]\n", "[a,\n  :café]\n"),
         ("%w[a\n  é\n]\n", "%w[a\n  é]\n"),
-        // CRLF: `\r\n` is one break; the inserted break is upstream's `\n`.
+        // CRLF: `\r\n` is one break.
         ("[a,\r\n  b\r\n]\r\n", "[a,\r\n  b]\r\n"),
         ("[a, # a\r\n  b # b\r\n]\r\n", "[a, # a\r\n  b] # b\r\n"),
-        ("[\r\n  a,\r\n  b]\r\n", "[\r\n  a,\r\n  b\n]\r\n"),
+        ("[\r\n  a,\r\n  b]\r\n", "[\r\n  a,\r\n  b\r\n]\r\n"),
         // A heredoc inside the last element that ends before its last line.
         (
             "[a,\n  [<<~EOM\n  baz\nEOM\n  ]\n]\n",
@@ -387,13 +388,10 @@ fn canonical_edits() {
 }
 
 #[test]
-fn nested_brackets_correct_one_per_pass() {
-    // The outer edit starts at the inner bracket, which the inner edit
-    // replaces: one pass applies the inner one, the next run the outer.
+fn nested_brackets() {
     let source = "[[1,\n  2\n]\n]\n";
-    let once = fixed(source);
-    assert_eq!(once, "[[1,\n  2]\n]\n");
-    assert_eq!(fixed(&once), "[[1,\n  2]]\n");
+    assert_eq!(fixed(source), "[[1,\n  2]]\n");
+    // The comment holds the outer edit until the next pass.
     let source = "[a, [b,\n  c # c\n]\n]\n";
     let once = fixed(source);
     assert_eq!(once, "[a, [b,\n  c] # c\n]\n");

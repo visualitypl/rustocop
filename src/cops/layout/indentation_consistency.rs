@@ -17,7 +17,7 @@
 use crate::{
     cops::{
         Cop, NodeContext,
-        layout::alignment::{Alignment, INDENT, display_column, starts_line},
+        layout::alignment::{Alignment, display_column, starts_line},
         layout::indentation_width::bare_access,
         settings::{Kind, Setting, Values},
     },
@@ -86,7 +86,6 @@ impl Cop for IndentationConsistency {
         let nested = cx.corrections_requested()
             && inside_bad_item(node, &ancestors, file, self.indented_internal_methods);
         let root = ancestors.last().copied().unwrap_or(node);
-        let keyword = flat_member_keyword(node, &ancestors, file);
         for (item, delta) in bad {
             let location = item.location();
             let alignment = Alignment {
@@ -95,13 +94,9 @@ impl Cop for IndentationConsistency {
             };
             let (line, col) = file.line_col(location.start_offset());
             out.push(Offense {
-                correction: (cx.corrections_requested()
-                    && !nested
-                    && !keyword.is_some_and(|keyword| {
-                        defers_to_width(file, location.start_offset(), delta, keyword)
-                    }))
-                .then(|| alignment.correction(file, root))
-                .flatten(),
+                correction: (cx.corrections_requested() && !nested)
+                    .then(|| alignment.correction(file, root))
+                    .flatten(),
                 cop: self.name(),
                 severity: self.severity(),
                 message: MSG.to_owned(),
@@ -111,43 +106,6 @@ impl Cop for IndentationConsistency {
             });
         }
     }
-}
-
-/// The display column of the keyword of the class, module or singleton class
-/// whose direct body is `list`, when its first statement is on a later line
-/// than the keyword. `Layout/IndentationWidth` (default-on) then realigns
-/// every member of the body to the keyword column plus two.
-fn flat_member_keyword<'pr>(
-    list: &Node<'pr>,
-    ancestors: &[&Node<'pr>],
-    file: &SourceFile,
-) -> Option<usize> {
-    let owner = ancestors.first()?;
-    let keyword = if let Some(n) = owner.as_class_node() {
-        n.class_keyword_loc()
-    } else if let Some(n) = owner.as_module_node() {
-        n.module_keyword_loc()
-    } else {
-        owner.as_singleton_class_node()?.class_keyword_loc()
-    };
-    let first = list.as_statements_node()?.body().iter().next()?;
-    (file.line_of(first.location().start_offset()) != file.line_of(keyword.start_offset()))
-        .then(|| display_column(file, keyword.start_offset()))
-}
-
-/// Whether the realignment of a misaligned member at `start` is withheld
-/// (its finding stays): the base, `delta` columns away, is not indented past
-/// the `keyword` column at all, while the member already sits at the keyword
-/// column plus two. IndentationWidth realigns that flat base to the member's
-/// column in the same pass; moving the member to the base instead would swap
-/// the two, keep the body inconsistent and displace other cops' rewrites of
-/// the member (`Style/BisectedAttrAccessor`'s, which start at its line).
-/// A base indented past the keyword, the case the pinned examples correct,
-/// keeps the upstream edit.
-fn defers_to_width(file: &SourceFile, start: usize, delta: i64, keyword: usize) -> bool {
-    let column = display_column(file, start) as i64;
-    let keyword = keyword as i64;
-    column == keyword + INDENT as i64 && column + delta <= keyword
 }
 
 /// `Alignment#check_alignment` over the non-modifier statements of `list`

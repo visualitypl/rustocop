@@ -13,19 +13,7 @@
 //! upstream, a backslash before `\r\n` never matches `\\$`, so CRLF lines are
 //! not checked, and symbols are not ignored.
 //!
-//! The correction replaces the match with one space and the backslash, a
-//! canonical edit of blanks before a continuation: Ruby's lexer already
-//! treats the continuation as a blank, so only blanks between two tokens
-//! change. It is withheld when
-//!
-//! - the match overlaps literal text (a backslash-newline inside a symbol is
-//!   an escape, and its blanks are part of the value),
-//! - a space would be inserted after a byte whose following byte the lexer
-//!   inspects (`foo -\` passes `-1`, `foo - \` subtracts): only identifier
-//!   and number characters, closing brackets and quotes, `,`, `=` and `|`
-//!   may precede the inserted space, and non-ASCII bytes only in UTF-8
-//!   source (a legacy double-byte character can end in the `\` byte),
-//! - the file has one of the listed source observers.
+//! The correction replaces the match with one space and the backslash.
 use std::ops::Range;
 
 use ruby_prism::{Node, ParseResult};
@@ -77,17 +65,6 @@ fn backslash_character(file: &SourceFile, line_start: usize, body: &[u8]) -> boo
         || file.character_offsets(line_start..backslash + 1).last() == Some(backslash)
 }
 
-/// Bytes after which inserting a blank cannot change how the lexer reads
-/// the following continuation (see the module documentation).
-fn insertion_safe(file: &SourceFile, byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(
-            byte,
-            b'_' | b')' | b']' | b'}' | b'\'' | b'"' | b'`' | b',' | b'=' | b'|'
-        )
-        || (byte >= 0x80 && file.is_utf8())
-}
-
 impl Cop for LineContinuationSpacing {
     fn name(&self) -> &'static str {
         "Layout/LineContinuationSpacing"
@@ -128,12 +105,7 @@ impl Cop for LineContinuationSpacing {
             if ignored.contains(&range) {
                 continue;
             }
-            let insertion = range.len() == 1;
-            let correction = (!(insertion
-                && (range.start == file.line_start(line)
-                    || !insertion_safe(file, file.bytes[range.start - 1])))
-                && !file.overlaps_literal(&result.node(), &range))
-            .then(|| Correction {
+            let correction = Some(Correction {
                 range: range.clone(),
                 replacement: " \\".into(),
             });

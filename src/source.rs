@@ -19,7 +19,6 @@ mod encoding;
 mod input_metadata;
 mod literal_ranges;
 pub(crate) use literal_ranges::Heredoc;
-pub(crate) use literal_ranges::literal_interior;
 mod punctuation;
 pub(crate) mod registry_order;
 pub(crate) mod tokens;
@@ -128,7 +127,6 @@ pub struct SourceFile {
     /// Parsed directive tokens, shared by the two directive Style policies.
     directive_records: OnceLock<Vec<crate::directives::comments::DirectiveComment>>,
     /// Last textual `__LINE__` boundary, shared by newline-changing fixes.
-    line_value_boundary: OnceLock<usize>,
     /// Errors and warnings from the main parse, including rejected input.
     diagnostics: OnceLock<ParseDiagnostics>,
     /// The byte offset of the `__END__` line that starts the data section,
@@ -180,7 +178,6 @@ impl SourceFile {
             directive_disabled: OnceLock::new(),
             extension_cops: OnceLock::new(),
             directive_records: OnceLock::new(),
-            line_value_boundary: OnceLock::new(),
             diagnostics: OnceLock::new(),
             data_start: OnceLock::new(),
             literal_ranges: OnceLock::new(),
@@ -692,13 +689,6 @@ impl SourceFile {
             .get_or_init(|| crate::directives::comments::collect(self))
     }
 
-    /// Cache the newline-edit guard once per file, not once per definition.
-    pub(crate) fn line_value_boundary(&self) -> usize {
-        *self.line_value_boundary.get_or_init(|| {
-            memchr::memmem::rfind(&self.bytes, b"__LINE__").map_or(0, |offset| offset + 1)
-        })
-    }
-
     /// Record where the data section of `result`, a parse of this file's
     /// bytes, starts, so [`SourceFile::data_start`] needs no second parse. A
     /// no-op once known.
@@ -715,11 +705,14 @@ impl SourceFile {
     }
 
     /// The number of lines before the data section (all of them when there
-    /// is none): the lines RuboCop's line-oriented cops check.
+    /// is none, or no token precedes it): the lines RuboCop's line-oriented
+    /// cops check.
     pub fn code_line_count(&self) -> usize {
         match self.data_start() {
-            Some(offset) => self.line_of(offset) as usize - 1,
-            None => self.line_count(),
+            Some(offset) if !self.bytes[..offset].trim_ascii().is_empty() => {
+                self.line_of(offset) as usize - 1
+            }
+            _ => self.line_count(),
         }
     }
 
@@ -1762,7 +1755,11 @@ mod tests {
         found.clear();
         assert!(run_cops_with_corrections(cops, &result, &f, &mut found, true).is_empty());
         assert_eq!(found.len(), 16000);
-        assert!(found.iter().all(|o| o.correction.is_some()));
+        // The first offense of a pair corrects both sides.
+        assert_eq!(
+            found.iter().filter(|o| o.correction.is_some()).count(),
+            8000
+        );
         assert_eq!(f.square_brackets(&result.node()).as_ptr(), pointer);
         assert!(f.literal_ranges.get().is_none());
     }
@@ -2086,7 +2083,6 @@ mod tests {
         );
         assert_eq!(found.len(), 3999);
         assert!(f.literal_ranges.get().is_none());
-        assert!(f.line_value_boundary.get().is_none());
         let cache = f.token_ranges.get().unwrap();
         assert_eq!(cache.definition_ends.len(), 6000);
         let pointer = cache.protected.as_ptr();
@@ -2104,45 +2100,6 @@ mod tests {
         assert_eq!(found.len(), 3999);
         assert!(found.iter().all(|o| o.correction.is_some()));
         assert_eq!(f.token_ranges.get().unwrap().protected.as_ptr(), pointer);
-        assert_eq!(f.line_value_boundary.get(), Some(&3));
-    }
-
-    #[test]
-    fn body_padding_guards_are_lazy_and_shared_across_many_definitions() {
-        use crate::cops::{
-            layout::{
-                EmptyLinesAroundClassBody, EmptyLinesAroundMethodBody, EmptyLinesAroundModuleBody,
-            },
-            run_cops_with_corrections,
-        };
-        let source = "p __LINE__\n".to_string() + &"module M\n\n  class C\n\n    def foo\n\n      'literal'\n\n    end\n\n  end\n\nend\n".repeat(2000);
-        let f = file(source.as_bytes());
-        let result = ruby_prism::parse(&f.bytes);
-        assert_eq!(result.errors().count(), 0);
-        f.record_comments(&result);
-        f.record_data_start(&result);
-        f.record_encoding(&result);
-        let cops: &[&dyn crate::cops::Cop] = &[
-            &EmptyLinesAroundClassBody,
-            &EmptyLinesAroundModuleBody,
-            &EmptyLinesAroundMethodBody,
-        ];
-        let mut found = Vec::new();
-        assert!(run_cops_with_corrections(cops, &result, &f, &mut found, false).is_empty());
-        assert_eq!(found.len(), 12000);
-        assert!(found.iter().all(|o| o.correction.is_none()));
-        assert!(f.line_value_boundary.get().is_none());
-        assert!(f.literal_ranges.get().is_none());
-        found.clear();
-        assert!(run_cops_with_corrections(cops, &result, &f, &mut found, true).is_empty());
-        assert_eq!(found.len(), 12000);
-        assert!(found.iter().all(|o| o.correction.is_some()));
-        assert_eq!(f.line_value_boundary.get(), Some(&3));
-        let pointer = f.literal_ranges.get().unwrap().as_ptr();
-        for _ in 0..2000 {
-            assert_eq!(f.line_value_boundary(), 3);
-            assert_eq!(f.literal_ranges.get().unwrap().as_ptr(), pointer);
-        }
     }
 
     #[test]
@@ -2849,7 +2806,8 @@ mod tests {
         let f = file(b"__END__");
         f.record_data_start(&ruby_prism::parse(&f.bytes));
         assert_eq!(f.data_start(), Some(0));
-        assert_eq!(f.code_line_count(), 0);
+        // RuboCop's `lines` keeps the data when there is no code before it.
+        assert_eq!(f.code_line_count(), 1);
     }
 
     #[test]

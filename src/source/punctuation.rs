@@ -1,7 +1,7 @@
 //! Minimal, AST-aware scan shared by separator and parenthesis-spacing cops.
-//! No lexer or extra parse: literal/token exclusions come from the main AST.
+//! No extra scan: literal/token exclusions come from the main AST.
 
-use std::ops::Range;
+use std::{cell::OnceCell, ops::Range};
 
 use ruby_prism::Node;
 
@@ -26,7 +26,6 @@ pub(super) fn collect(file: &SourceFile, root: &Node<'_>) -> PunctuationData {
     let literal_ranges::PunctuationRanges {
         protected,
         interpolation_ends,
-        argument_parens,
         multiline_string_ends,
         ..
     } = file.token_ranges(root);
@@ -41,6 +40,19 @@ pub(super) fn collect(file: &SourceFile, root: &Node<'_>) -> PunctuationData {
         .find(|&offset| !contains(protected, offset) && !contains(file.comments(), offset))
         .unwrap_or(data_end);
     let bytes = &file.bytes[..end];
+    let argument_parens = OnceCell::new();
+    // The tLPAREN_ARG tokens, asked for only when a space follows a paren.
+    let argument_parens = || {
+        argument_parens.get_or_init(|| {
+            let tokens = file.parser_tokens().iter();
+            let mut starts: Vec<usize> = tokens
+                .filter(|token| token.kind == "tLPAREN_ARG")
+                .map(|token| token.start)
+                .collect();
+            starts.sort_unstable();
+            starts
+        })
+    };
     let mut square_brackets = Vec::new();
     let tokens = bytes
         .iter()
@@ -76,8 +88,9 @@ pub(super) fn collect(file: &SourceFile, root: &Node<'_>) -> PunctuationData {
                     }
                     // tLPAREN_ARG is not an ordinary left paren in the pinned
                     // cop. Empty pairs still report via the right-paren rule.
-                    if bytes.get(end) != Some(&b')')
-                        && argument_parens.binary_search(&offset).is_ok()
+                    if start < end
+                        && bytes.get(end) != Some(&b')')
+                        && argument_parens().binary_search(&offset).is_ok()
                     {
                         return None;
                     }

@@ -408,20 +408,18 @@ fn canonical_edits() {
         ),
         // Not `send` arguments: `csend`, `super`.
         ("x&.y(foo(a,\n  b # b\n))\n", "x&.y(foo(a,\n  b)) # b\n"),
-        // The shared seam treats index calls as upstream's `index` nodes
-        //; RuboCop's AST has a `send` and holds these edits
-        // (a known deviation).
-        ("x[foo(a,\n  b # b\n)]\n", "x[foo(a,\n  b)] # b\n"),
-        ("foo(a,\n  b # b\n)[0]\n", "foo(a,\n  b)[0] # b\n"),
+        // An index call is a `send` too, which holds the edit.
+        ("x[foo(a,\n  b # b\n)]\n", "x[foo(a,\n  b # b\n)]\n"),
+        ("foo(a,\n  b # b\n)[0]\n", "foo(a,\n  b # b\n)[0]\n"),
         // A line break inserted before a parenthesis on the last line.
         ("foo(\n  a,\n  b)\n", "foo(\n  a,\n  b\n)\n"),
         ("foo(\n  a,\n  b) # c\n", "foo(\n  a,\n  b\n) # c\n"),
         ("foo(\n  a,\n  b).bar\n", "foo(\n  a,\n  b\n).bar\n"),
         // Multibyte last arguments.
         ("foo(a,\n  :café\n)\n", "foo(a,\n  :café)\n"),
-        // CRLF: `\r\n` is one break; the inserted break is upstream's `\n`.
+        // CRLF: `\r\n` is one break.
         ("foo(a,\r\n  b\r\n)\r\n", "foo(a,\r\n  b)\r\n"),
-        ("foo(\r\n  a,\r\n  b)\r\n", "foo(\r\n  a,\r\n  b\n)\r\n"),
+        ("foo(\r\n  a,\r\n  b)\r\n", "foo(\r\n  a,\r\n  b\r\n)\r\n"),
         // Heredoc bodies between the last argument and the parenthesis.
         (
             "foo(<<~EOS, arg\n  text\nEOS\n)\n",
@@ -450,13 +448,9 @@ fn canonical_edits() {
 }
 
 #[test]
-fn nested_calls_correct_one_per_pass() {
-    // The outer edit starts at the inner parenthesis, which the inner edit
-    // replaces: one pass applies the inner one, the next run the outer.
+fn nested_calls() {
     let source = "foo(bar(1,\n  2\n)\n)\n";
-    let once = fixed(source);
-    assert_eq!(once, "foo(bar(1,\n  2)\n)\n");
-    assert_eq!(fixed(&once), "foo(bar(1,\n  2))\n");
+    assert_eq!(fixed(source), "foo(bar(1,\n  2))\n");
 }
 
 #[test]

@@ -22,17 +22,7 @@
 //! The correction removes the reported range, leaving one blank. It is a
 //! canonical edit of blank bytes between two tokens on one line: no token,
 //! literal, comment, line or encoding byte changes, and Ruby's lexer only
-//! distinguishes the presence of a blank, which stays. It is withheld when
-//! the range holds anything but spaces, tabs, vertical tabs or form feeds,
-//! and for the listed source observers.
-//!
-//! Upstream's `autocorrect_incompatible_with` (`Layout/RedundantLineBreak`,
-//! `Style/SelfAssignment`) only orders RuboCop's iterative correction rounds.
-//! It is not declared here: rustocop withholds a cop's edits whenever a
-//! declared companion is selected, and the default-on SelfAssignment would
-//! disable every ExtraSpacing edit, while the overlap selection of
-//! `corrections::apply` already keeps one edit of any overlapping pair (as
-//! `Layout/FirstArgumentIndentation` decided for its upstream entry).
+//! distinguishes the presence of a blank, which stays.
 use std::collections::HashMap;
 
 use ruby_prism::Node;
@@ -138,10 +128,7 @@ impl Cop for ExtraSpacing {
                 continue;
             }
             let (line, col) = file.line_col(start);
-            let blank = file.bytes[start..end]
-                .iter()
-                .all(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c'));
-            let correction = blank.then(|| Correction {
+            let correction = Some(Correction {
                 range: start..end,
                 replacement: String::new(),
             });

@@ -53,12 +53,6 @@ fn expected(rows: &[(u32, u32, &str)]) -> Vec<(u32, u32, String)> {
     rows
 }
 
-fn held(source: &str) {
-    let found = correction_offenses(&SpaceAroundBlockParameters::default(), source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-}
-
 /// `(spec line, source, findings, single-pass correction)`; an empty
 /// correction means the source has no findings. Shared `common behavior`
 /// examples carry the shared definition's lines (6, 10, 14).
@@ -505,13 +499,13 @@ fn lookalikes_are_accepted() {
 }
 
 #[test]
-fn a_shadow_local_semicolon_is_reported_without_an_edit() {
-    // RuboCop reports the `;` before the only block-local variable as a
-    // space and would delete it, turning the local into a parameter.
+fn a_shadow_local_semicolon_is_removed() {
+    // RuboCop takes the `;` before the only block-local variable for a space.
     let source = "f { |;a| a = 1 }\n";
     assert_eq!(findings(source), expected(&[(1, 6, BEFORE)]));
-    held(source);
-    let source = "f { |; a| }\n";
-    assert_eq!(findings(source), expected(&[(1, 6, BEFORE)]));
-    held(source);
+    assert_correction(
+        &SpaceAroundBlockParameters::default(),
+        source,
+        "f { |a| a = 1 }\n",
+    );
 }

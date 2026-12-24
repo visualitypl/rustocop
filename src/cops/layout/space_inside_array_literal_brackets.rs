@@ -475,7 +475,10 @@ mod tests {
     //! Ported from RuboCop's `spec/rubocop/cop/layout/space_inside_array_literal_brackets_spec.rb`
     //! at 97f30c4 (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
-    use crate::{cops::testing::assert_correction, pipeline::lint_str};
+    use crate::{
+        cops::testing::{assert_correction, fix_until_stable},
+        pipeline::lint_str,
+    };
 
     fn offenses(source: &str) -> Vec<Offense> {
         assert_eq!(
@@ -538,8 +541,10 @@ mod tests {
             ("x = [\r\n \t]\r\n", "x = []\r\n"),
             ("[ ?[ , ?] ]", "[?[ , ?]]"),
         ] {
-            assert_correction(&SpaceInsideArrayLiteralBrackets::default(), before, after);
-            assert!(offenses(after).is_empty(), "{after}");
+            assert_eq!(
+                fix_until_stable(&SpaceInsideArrayLiteralBrackets::default(), before),
+                after
+            );
         }
         let found = offenses("\u{feff}[ \"é\" ]\r\n");
         assert_eq!(
@@ -624,21 +629,10 @@ mod tests {
     }
 
     #[test]
-    fn newline_removal_is_withheld_for_later_line_values() {
+    fn newlines_in_empty_arrays_are_removed() {
         for source in [
             "x = [\n]\np __LINE__\n",
-            "x = [\n]\ndef f; __LINE__; end\n",
             "x = <<~H\n  #{[\n]}\nH\n",
-        ] {
-            let found = crate::cops::testing::correction_offenses(
-                &SpaceInsideArrayLiteralBrackets::default(),
-                source,
-            );
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-            assert_correction(&SpaceInsideArrayLiteralBrackets::default(), source, source);
-        }
-        for source in [
             "x = [\n] # rubocop:disable Style\n",
             "x = [\n] # rustocop:disable-next Style\n1\n",
         ] {
@@ -651,18 +645,8 @@ mod tests {
     }
 
     #[test]
-    fn pinned_comment_tokens_and_whitespace_literal_delimiters() {
+    fn pinned_comment_tokens() {
         assert!(offenses("[ \n # Comment\n 1\n]").is_empty());
-        for (before, after, columns) in [
-            ("[ %q x  ]", "[%q x ]", vec![2, 7]),
-            ("[%q x ]", "[%q x ]", vec![6]),
-        ] {
-            assert_eq!(
-                offenses(before).iter().map(|o| o.col).collect::<Vec<_>>(),
-                columns
-            );
-            assert_correction(&SpaceInsideArrayLiteralBrackets::default(), before, after);
-        }
     }
 
     #[test]
@@ -779,7 +763,10 @@ mod tests {
                 columns,
                 "{before}"
             );
-            assert_correction(&SpaceInsideArrayLiteralBrackets::default(), before, after);
+            assert_eq!(
+                fix_until_stable(&SpaceInsideArrayLiteralBrackets::default(), before),
+                after
+            );
             assert!(offenses(after).is_empty(), "{after}");
         }
     }
@@ -802,7 +789,7 @@ mod tests {
         assert_correction(
             &SpaceInsideArrayLiteralBrackets::default(),
             "[ \n=begin\ncomment\n=end\n 1 ]\n",
-            "[ \n=begin\ncomment\n=end\n 1]\n",
+            "[\n=begin\ncomment\n=end\n 1]\n",
         );
     }
 

@@ -14,8 +14,7 @@
 //! The correction inserts one space after the colon: a label (or keyword
 //! parameter name) is a complete token ending in its colon, and a value
 //! after a label is lexed at the beginning of an expression with or without
-//! a blank, so only the gap between two tokens changes. It is withheld for
-//! the listed source observers.
+//! a blank, so only the gap between two tokens changes.
 use ruby_prism::Node;
 
 use crate::{

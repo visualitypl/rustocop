@@ -475,11 +475,10 @@ fn canonical_relocation_preserves_bytes_and_values() {
         ("foo(<<~A\r\n  x\r\nA\r\n)\r\n", "foo(<<~A)\r\n  x\r\nA\r\n"),
         ("foo(<<~A, 1,\n  x\nA\n  )\n", "foo(<<~A, 1)\n  x\nA\n"),
         ("foo(<<~A # c\n  x\nA\n)\n", "foo(<<~A) # c\n  x\nA\n"),
-        // Only a comma after blanks is punctuation; a comma inside a comment
-        // never ends a deletion that would turn commented-out code live.
+        // The first comma of the line counts, even in a comment.
         (
             "x = String(<<~A # important, .upcase\n  abc\nA\n)\np x\n",
-            "x = String(<<~A) # important, .upcase\n  abc\nA\np x\n",
+            "x = String(<<~A) .upcase\n  abc\nA\np x\n",
         ),
         ("foo(<<~A \t,\n  x\nA\n)\n", "foo(<<~A)\n  x\nA\n"),
         (

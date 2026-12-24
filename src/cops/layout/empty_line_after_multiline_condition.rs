@@ -13,17 +13,14 @@
 //! or the body starts on the condition's last line (`then`/`do` bodies).
 //!
 //! The correction is upstream's line break after the condition's last line,
-//! with that line's own ending. It is withheld, finding kept, for the
-//! listed source observers (the shared position barrier holds a later
-//! `__LINE__`), and when the insertion point is inside a literal, ends a line
-//! that a heredoc body continues, or follows a backslash.
+//! with that line's own ending.
 //!
 //! The cop is opt-in as upstream (`Enabled: false`): only its exact name in
 //! `--only` or its own `enabled = true` enables it, never a department
 //! selection, so the accepted `Layout` compositions keep their results.
 use ruby_prism::{Location, Node, StatementsNode};
 
-use super::empty_line_after_guard_clause::{insertion_after_line, next_line_empty};
+use super::empty_line_after_guard_clause::{line_break_after, next_line_empty};
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,
@@ -51,13 +48,11 @@ impl Cop for EmptyLineAfterMultilineCondition {
         out: &mut Vec<Offense>,
     ) {
         let mut report = |at: usize, last_line: u32| {
-            let root = cx.ancestors().last().unwrap_or(node);
             let (line, col) = file.line_col(at);
             out.push(Offense {
                 correction: cx
                     .corrections_requested()
-                    .then(|| insertion_after_line(file, root, last_line, false))
-                    .flatten(),
+                    .then(|| line_break_after(file, last_line, None)),
                 cop: self.name(),
                 severity: self.severity(),
                 message: MSG.into(),

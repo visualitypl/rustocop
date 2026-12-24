@@ -444,12 +444,15 @@ fn literal_text_is_never_shifted() {
         source,
         "def f\n  a\n  x = \"one\n   two\"\nend\n",
     );
-    // A statement inside interpolation starts inside literal text: the
-    // finding stays and no edit is made.
+    // A statement inside interpolation starts inside literal text: its first
+    // line moves.
     let source = "x = \"#{a\n   b}\"\n";
     assert_eq!(positions(source), [(2, 4)]);
-    let found = correction_offenses(&IndentationConsistency::default(), source);
-    assert!(found[0].correction.is_none());
+    assert_correction(
+        &IndentationConsistency::default(),
+        source,
+        "x = \"#{a\n       b}\"\n",
+    );
     // A block comment inside the shifted range holds the edit.
     let source = "def f\n  a\n   foo(\n=begin\n=end\n   )\nend\n";
     assert_eq!(positions(source), [(3, 4)]);
@@ -457,60 +460,21 @@ fn literal_text_is_never_shifted() {
     assert!(found[0].correction.is_none());
 }
 
-/// In a class, module or singleton class body, `Layout/IndentationWidth`
-/// realigns every member to the keyword column plus two. When the base is not
-/// indented past the keyword, realigning an item that is already there would
-/// move it against IndentationWidth's realignment of the base in the same
-/// pass, swapping them; that item's edit is withheld and its finding stays.
 #[test]
-fn items_at_the_body_width_defer_to_indentation_width_of_the_base() {
-    use crate::cops::layout::IndentationWidth;
-    let edits = |source: &str| -> Vec<bool> {
-        correction_offenses(&IndentationConsistency::default(), source)
-            .iter()
-            .map(|o| o.correction.is_some())
-            .collect()
-    };
-    for source in [
-        "class Foo\nattr :a\n  attr :b\n  attr :c\nend\n",
-        "module Foo\na\n  b\nend\n",
-        "class << self\na\n  b\nend\n",
-        "  class Foo\n  a\n    b\n  end\n",
-        "  module Foo\na\n    b\n  end\n",
+fn items_align_with_a_base_at_the_keyword() {
+    for (before, after) in [
+        (
+            "class Foo\nattr :a\n  attr :b\n  attr :c\nend\n",
+            "class Foo\nattr :a\nattr :b\nattr :c\nend\n",
+        ),
+        ("module Foo\na\n  b\nend\n", "module Foo\na\nb\nend\n"),
+        (
+            "  class Foo\n  a\n    b\n  end\n",
+            "  class Foo\n  a\n  b\n  end\n",
+        ),
     ] {
-        let found = correction_offenses(&IndentationConsistency::default(), source);
-        assert!(
-            !found.is_empty() && found.iter().all(|o| o.correction.is_none()),
-            "{source}"
-        );
-        // Together with IndentationWidth one pass makes the body consistent.
-        let found = crate::pipeline::lint_str_with_corrections(
-            &[
-                &IndentationConsistency::default(),
-                &IndentationWidth::default(),
-            ],
-            source,
-        );
-        let fixed = crate::corrections::apply(source.as_bytes(), &found)
-            .unwrap()
-            .bytes;
-        let fixed = String::from_utf8(fixed).unwrap();
-        assert!(positions(&fixed).is_empty(), "{source} -> {fixed}");
+        assert_correction(&IndentationConsistency::default(), before, after);
     }
-    // A base indented past the keyword (the pinned corrections), items
-    // elsewhere, a base at the body width and other bodies still correct; a
-    // body on the keyword line is not checked by IndentationWidth.
-    assert_eq!(edits("module Foo\n    a\n  b\nend\n"), [true]);
-    assert_eq!(edits("class Foo\n a\n  b\nend\n"), [true]);
-    assert_eq!(edits("class Foo\nattr :a\n   attr :b\nend\n"), [true]);
-    assert_eq!(edits("class Foo\n  attr :a\nattr :b\nend\n"), [true]);
-    assert_eq!(edits("def f\na\n  b\nend\n"), [true]);
-    assert_eq!(edits("foo do\na\n  b\nend\n"), [true]);
-    assert_eq!(edits("class Foo; a\n  b\nend\n"), [true]);
-    assert_eq!(
-        edits("class Foo\n  def f\n  a\n    b\n  end\nend\n"),
-        [true]
-    );
 }
 
 #[test]

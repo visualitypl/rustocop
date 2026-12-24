@@ -10,19 +10,11 @@
 //! pass. `single_line_ignoring_receiver?`: a call whose parentheses share a
 //! line is ignored however many lines its receiver spans. The shared
 //! `MultilineLiteralBraceLayout` projection (`multiline_literal_brace_layout`)
-//! decides the findings and the guarded canonical edit, here with the
+//! decides the findings and the edit, here with the
 //! `send`'s descendants (receiver, arguments, block pass; never the literal
 //! block wrapping it) for `heredoc_opened_on_closing_brace_line?`, heredoc
 //! bodies allowed between the last argument and the parenthesis, and
 //! upstream's `correct_heredoc_argument_method_chain` move.
-//!
-//! Upstream's `autocorrect_incompatible_with` (the opt-in
-//! `Style/MethodCallWithArgsParentheses`) holds the edits while both run.
-//! The other pass-ordering peers (`MultilineArrayBraceLayout`,
-//! `MultilineHashBraceLayout`, whose upstream lists name this cop) are
-//! default-on and not declared: as there, the edit starts at the last
-//! argument's last character, so a nested brace edit overlaps it and one
-//! `--fix` pass keeps one of the two.
 use ruby_prism::Node;
 
 use super::{
@@ -48,6 +40,10 @@ const MESSAGES: Messages = Messages {
 fn call_closing(node: &Node<'_>) -> Option<std::ops::Range<usize>> {
     call_type(node)?;
     let closing = node.as_call_node()?.closing_loc()?;
+    // An index call has no `loc.end`.
+    if closing.as_slice() != b")" {
+        return None;
+    }
     Some(closing.start_offset()..closing.end_offset())
 }
 
@@ -76,6 +72,10 @@ impl Cop for MultilineMethodCallBraceLayout {
         let (Some(opening), Some(closing)) = (call.opening_loc(), call.closing_loc()) else {
             return;
         };
+        // An index call has no `loc.begin`.
+        if opening.as_slice() != b"(" {
+            return;
+        }
         // `single_line_ignoring_receiver?`.
         if file.line_of(opening.start_offset()) == file.line_of(closing.start_offset()) {
             return;

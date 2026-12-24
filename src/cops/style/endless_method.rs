@@ -114,7 +114,6 @@ fn rewrite(file: &SourceFile, node: &Node<'_>, cx: &NodeContext<'_, '_>) -> Opti
         .ancestors()
         .any(|n| n.as_def_node().is_some_and(|d| d.equal_loc().is_some()))
         || file.contains_heredoc(root, node)
-        || start < file.line_value_boundary()
     {
         return None;
     }
@@ -307,10 +306,8 @@ mod tests {
     }
 
     #[test]
-    fn line_observations_and_signature_heredocs_withhold_only_edits() {
+    fn signature_heredocs_and_comments_withhold_only_edits() {
         for source in [
-            "def f = [\n  __LINE__]\n",
-            "def f = [\n  1]\np __LINE__\n",
             "def f(a = <<~TEXT) = [\nhello\nTEXT\n  a]\n",
             "def f(a = <<~OUT) = [\n#{<<~INNER}\nhi\nINNER\nOUT\n a]\n",
             "def f() = # keep me\n  [1]\n",
@@ -321,8 +318,8 @@ mod tests {
         }
         crate::cops::testing::assert_correction(
             &super::EndlessMethod::default(),
-            "p __LINE__\ndef f = [\n  1]\n",
-            "p __LINE__\ndef f\n  [\n  1]\nend\n",
+            "def f = [\n  1]\np __LINE__\n",
+            "def f\n  [\n  1]\nend\np __LINE__\n",
         );
         for (before, after) in [
             (

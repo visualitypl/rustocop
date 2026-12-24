@@ -95,16 +95,9 @@ pub(super) fn method_newline_safe(
     let Some(root) = cx.ancestors().next_back() else {
         return false;
     };
-    !(range.start < file.line_value_boundary()
-        || file.heredoc_pending_at(root, range.start)
+    !(file.heredoc_pending_at(root, range.start)
         || cx.ancestors().any(|n| n.as_def_node().is_some())
         || file.contains_heredoc(root, node))
-}
-
-/// First offset after the last textual `__LINE__` start. Compute once when
-/// checking many newline deletions, rather than repeatedly scanning the suffix.
-pub(crate) fn line_value_boundary(file: &SourceFile) -> usize {
-    file.line_value_boundary()
 }
 
 /// A cop offense holds one contiguous edit. Include untouched interior bytes

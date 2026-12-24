@@ -78,7 +78,8 @@ fn projection(
     )
 }
 
-/// Reserve outer shifts, including withheld ones, before scanning RHS lines.
+/// Whether an outer misindented right-hand side contains the offset: upstream
+/// does not correct an offense within another.
 /// Only ancestry is consulted: no root/subtree walk or nested line rescans.
 fn enclosing_shift(cx: &NodeContext<'_, '_>, file: &SourceFile, offset: usize) -> bool {
     let mut parent = None;
@@ -284,17 +285,22 @@ mod tests {
         );
     }
     #[test]
-    fn negative_shifts_with_tabs_retain_findings_without_edits() {
-        use crate::cops::testing::correction_offenses;
-        for before in [
-            "a =\n  \tif true\n  \t  1\n  \tend\np a\n",
-            "a =\n    if true\n\t1\n    end\np a\n",
-            "a =\n    if true\n      1\n\tend\np a\n",
+    fn negative_shifts_remove_tabs_and_blanks_alike() {
+        for (before, after) in [
+            (
+                "a =\n  \tif true\n  \t  1\n  \tend\np a\n",
+                "a =\n  if true\n \t  1\n \tend\np a\n",
+            ),
+            (
+                "a =\n    if true\n\t1\n    end\np a\n",
+                "a =\n  if true\n\t1\n  end\np a\n",
+            ),
+            (
+                "a =\n    if true\n      1\n\tend\np a\n",
+                "a =\n  if true\n    1\n\tend\np a\n",
+            ),
         ] {
-            let found = correction_offenses(&AssignmentIndentation, before);
-            assert_eq!(found.len(), 1, "{before:?}");
-            assert!(found[0].correction.is_none(), "{before:?}");
-            assert_correction(&AssignmentIndentation, before, before);
+            assert_correction(&AssignmentIndentation, before, after);
         }
     }
     #[test]

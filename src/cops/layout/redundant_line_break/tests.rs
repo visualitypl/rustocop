@@ -9,9 +9,7 @@
 //! `Layout/SingleLineBlockChain` disabled). Findings and single-pass
 //! corrected bytes equal the fixed replay recorded in
 //! the pinned RuboCop reference run (each source and corrected
-//! SHA-256 was checked against it when the rows were ported), except the
-//! two rows of spec line 367, whose findings are kept without upstream's
-//! `"a" + 'b'` edit (`HELD`).
+//! SHA-256 was checked against it when the rows were ported).
 //!
 //! `SPEC`: every expectation of the examples whose configuration is
 //! representable (all but the `InspectBlocks: true` contexts, which are not
@@ -28,9 +26,6 @@ const COP: &str = "Layout/RedundantLineBreak";
 const TRUE: &str = "InspectBlocks: true context, replayed at the fixed false";
 const FALSE: &str = "InspectBlocks: false context";
 const MAIN: &str = "top-level context";
-/// The finding is kept without an edit where upstream turns a split
-/// string into a `+` call.
-const HELD: &str = "HELD";
 
 /// `(context, spec line, source, findings, single-pass correction)`; an
 /// empty correction means the source has no findings.
@@ -176,7 +171,7 @@ const PINNED: &[Pinned] = &[
         367,
         "my_method(\"a\" \\\n          'b')\nmy_method('a' \\\n          \"b\")\n",
         &[(1, 1), (3, 1)],
-        HELD,
+        "my_method(\"a\" + 'b')\nmy_method('a' + \"b\")\n",
     ),
     (
         TRUE,
@@ -480,7 +475,7 @@ const PINNED: &[Pinned] = &[
         367,
         "my_method(\"a\" \\\n          'b')\nmy_method('a' \\\n          \"b\")\n",
         &[(1, 1), (3, 1)],
-        HELD,
+        "my_method(\"a\" + 'b')\nmy_method('a' + \"b\")\n",
     ),
     (
         FALSE,
@@ -1176,7 +1171,7 @@ fn pinned_examples_match_the_fixed_replay() {
         if expected.is_empty() {
             assert!(corrected.is_empty());
             assert!(correction_offenses(&RedundantLineBreak::default(), source).is_empty());
-        } else if corrected != HELD {
+        } else {
             assert_correction(&RedundantLineBreak::default(), source, corrected);
         }
     }
@@ -1288,7 +1283,7 @@ fn candidates_follow_upstreams_callbacks() {
         ("x = 1 + y&.foo(bar(1,\n  2))\n", vec![(1, 1)]),
         ("[y&.foo(bar(1,\n  2))]\n", vec![(1, 2)]),
         ("[y&.foo(1).bar(2,\n  3)]\n", vec![(1, 2)]),
-        ("[foo(*bar(1,\n  2) { })]\n", vec![]),
+        ("[foo(*bar(1,\n  2) { })]\n", vec![(1, 2)]),
         ("[foo(1) { }.bar(2,\n  3)]\n", vec![(1, 2)]),
         // Climbing to an `&&` without a backslash after it: nothing.
         ("foo && bar(1,\n  2)\n", vec![]),
@@ -1371,4 +1366,15 @@ fn a_file_ending_in_percent_blank_skips_local_assignments_only() {
     assert_eq!(findings("x = %\n\n"), []);
     assert_eq!(findings("x = foo(1,\n  2)\ny = %\n\n"), [(1, 5)]);
     assert_eq!(findings("@x = foo(1,\n  2)\ny = %\n\n"), [(1, 1)]);
+}
+
+#[test]
+fn never_checks_out_in_a_scope_of_a_crlf_file() {
+    assert_eq!(findings("foo(1,\r\n  2)\r\n"), [(1, 1)]);
+    assert_eq!(findings("def f\r\n  foo(1,\r\n    2)\r\nend\r\n"), []);
+    // The scope of a definition in a heredoc is the file.
+    assert_eq!(
+        findings("x = <<~E\r\n  #{def f\r\n    foo(1,\r\n      2)\r\n  end}\r\nE\r\n"),
+        [(3, 5)]
+    );
 }

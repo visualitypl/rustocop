@@ -7,7 +7,7 @@
 //! (`KeywordHashNode`) are `Layout/FirstMethodArgumentLineBreak`'s. Pairs and
 //! `**` splats are the elements. The shared `FirstElementLineBreak`
 //! projection (`first_element_line_break`) decides the finding and the
-//! guarded line-break insertion before the first element.
+//! line-break insertion before the first element.
 use ruby_prism::Node;
 
 use super::first_element_line_break::{first_element, report};

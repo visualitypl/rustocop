@@ -302,10 +302,10 @@ fn canonical_edits_and_chains() {
             "def f\n# \u{e9}t\u{e9}\n# b\n  x\nend\n",
             "def f\n  # \u{e9}t\u{e9}\n  # b\n  x\nend\n",
         ),
-        // A shebang heading a chain stays at column 0; the rest moves.
+        // So does a shebang heading a chain.
         (
             "#!/usr/bin/env ruby\n\n# a\n  x\n",
-            "#!/usr/bin/env ruby\n\n  # a\n  x\n",
+            "  #!/usr/bin/env ruby\n\n  # a\n  x\n",
         ),
     ] {
         assert_correction(&CommentIndentation::default(), before, after);
@@ -317,18 +317,19 @@ fn uncorrectable_shapes_keep_the_finding() {
     for source in [
         // Upstream removes only spaces and tabs right before the `#`.
         "\x0b# a\nx = 1\n",
-        // Comments in literal interpolation never move.
+        // Comments in the interpolation of a string do not move.
         "x = \"#{\n      # a\n  1}\"\n",
         "x = <<~A\n  #{\n      # a\n  1}\nA\n",
-        "x = /#{\n      # a\n  1}/\n",
-        // A first-line `#!` never moves: indenting a shebang breaks direct
-        // execution, outdenting one creates it.
-        "#!/usr/bin/env ruby\n  puts 1\n",
-        "  #!/bin/sh\nputs 1\n",
     ] {
         let found = correction_offenses(&CommentIndentation::default(), source);
         assert_eq!(found.len(), 1, "{source:?}");
         assert!(found[0].correction.is_none(), "{source:?}");
+    }
+    for (before, after) in [
+        ("x = /#{\n      # a\n  1}/\n", "x = /#{\n  # a\n  1}/\n"),
+        ("  #!/bin/sh\nputs 1\n", "#!/bin/sh\nputs 1\n"),
+    ] {
+        assert_correction(&CommentIndentation::default(), before, after);
     }
 }
 

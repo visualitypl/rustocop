@@ -208,24 +208,18 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_empty_multiline_and_literal_delimiter_fixes_are_withheld() {
+    fn empty_brackets_with_newlines() {
         for source in [
             "a[\n]\np __LINE__\n",
             "x = <<~H\n  #{a[\n]}\nH\n",
-            "a[%q x ]",
-        ] {
-            let found =
-                crate::cops::testing::correction_offenses(&SpaceInsideReferenceBrackets, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-            assert_correction(&SpaceInsideReferenceBrackets, source, source);
-        }
-        assert_correction(&SpaceInsideReferenceBrackets, "a[ %q x  ]", "a[%q x ]");
-        assert_correction(
-            &SpaceInsideReferenceBrackets,
             "a[\n] # rubocop:disable Style\n",
-            "a[] # rubocop:disable Style\n",
-        );
+        ] {
+            assert_correction(
+                &SpaceInsideReferenceBrackets,
+                source,
+                &source.replacen("[\n]", "[]", 1),
+            );
+        }
     }
 
     #[test]

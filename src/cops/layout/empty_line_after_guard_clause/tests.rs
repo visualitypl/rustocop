@@ -6,10 +6,7 @@
 //! line 30, `unsupported_on: :prism`) puts `next` directly in a `def`; the
 //! same guard inside a block is checked instead.
 use super::*;
-use crate::{
-    cops::testing::{assert_correction, correction_offenses},
-    pipeline::lint_str,
-};
+use crate::{cops::testing::assert_correction, pipeline::lint_str};
 
 const COP: &str = "Layout/EmptyLineAfterGuardClause";
 const MESSAGE: &str = "Add empty line after guard clause.";
@@ -40,12 +37,6 @@ fn check(source: &str, finding: Option<(u32, u32)>, after: &str) {
     if finding.is_some() {
         assert_correction(&EmptyLineAfterGuardClause, source, after);
     }
-}
-
-fn held(source: &str) {
-    let found = correction_offenses(&EmptyLineAfterGuardClause, source);
-    assert_eq!(found.len(), 1, "{source:?}");
-    assert!(found[0].correction.is_none(), "{source:?}");
 }
 
 /// `(spec line, source, fixed-default finding, single-pass correction)`.
@@ -500,29 +491,27 @@ fn guard_clause_shapes() {
 
 #[test]
 fn heredoc_guards() {
-    for (source, finding) in [
-        // Two heredocs: upstream's search finds the first argument's body,
-        // and the line after its terminator starts the second body.
+    for (before, position, after) in [
+        // Of two heredocs, the first one's terminator counts.
         (
             "def f\n  raise X.new(<<~A, <<~B) if x\n    a\n  A\n    b\n  B\n  y\nend\n",
             (4, 1),
+            "def f\n  raise X.new(<<~A, <<~B) if x\n    a\n  A\n\n    b\n  B\n  y\nend\n",
         ),
-        // A heredoc inside an array argument is not found: the guard's own
-        // line ends where the heredoc body is pending.
+        // A heredoc inside an array argument is not found.
         (
             "def f\n  raise [<<~A].first if x\n    a\n  A\n\n  y\nend\n",
             (2, 3),
+            "def f\n  raise [<<~A].first if x\n\n    a\n  A\n\n  y\nend\n",
+        ),
+        (
+            "def f\n  raise X, <<~A if x\n    a\n  A\n  y = <<~B\n    b\n  B\nend\n",
+            (4, 1),
+            "def f\n  raise X, <<~A if x\n    a\n  A\n\n  y = <<~B\n    b\n  B\nend\n",
         ),
     ] {
-        assert_eq!(positions(source), vec![finding], "{source}");
-        held(source);
+        check(before, Some(position), after);
     }
-    // A heredoc body that ends before the next statement is fine.
-    check(
-        "def f\n  raise X, <<~A if x\n    a\n  A\n  y = <<~B\n    b\n  B\nend\n",
-        Some((4, 1)),
-        "def f\n  raise X, <<~A if x\n    a\n  A\n\n  y = <<~B\n    b\n  B\nend\n",
-    );
 }
 
 #[test]

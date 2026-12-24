@@ -1,18 +1,15 @@
 //! `Layout/IndentationWidth` — two spaces for bodies, not continuation alignment.
 
-use std::{collections::BTreeMap, ops::Range};
+use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 
 use ruby_prism::{Location, Node};
 
-use super::alignment::{EndAlignWith, assignment_owner};
+use super::alignment::{Alignment, EndAlignWith, assignment_owner};
 
 use crate::{
-    cops::{
-        Companions, Cop, NodeContext,
-        walk::{NodeVisitor, walk},
-    },
+    cops::{Companions, Cop, NodeContext},
     offense::{Correction, Offense},
-    source::{SourceFile, literal_interior},
+    source::{Fact, SourceFile},
 };
 
 #[derive(Clone, Copy, Default)]
@@ -32,6 +29,10 @@ pub struct IndentationWidth {
     /// after a modifier is its own base.
     def_end_align_def: bool,
 }
+
+/// `@offense_ranges`: the bodies, by start and end, that this pass corrects
+/// or tried to. An offense within one of them waits for the next pass.
+static CORRECTED: Fact<Mutex<BTreeMap<usize, usize>>> = Fact::new();
 
 impl Cop for IndentationWidth {
     fn name(&self) -> &'static str {
@@ -58,10 +59,37 @@ impl Cop for IndentationWidth {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
+        let corrected = || CORRECTED.get(file, Mutex::default).lock().unwrap();
+        if node.as_program_node().is_some() {
+            corrected().clear();
+        }
         checks(node, cx, file, self, &mut |check| {
             let (line, col) = file.line_col(check.highlight);
+            let mut correction = None;
+            if cx.corrections_requested() {
+                let Range { start, end } = check.expression;
+                let root = cx.ancestors().next_back().unwrap_or(node);
+                correction = Alignment {
+                    expression: check.expression,
+                    delta: 2 - check.indentation,
+                }
+                .correction(file, root);
+                let mut corrected = corrected();
+                let outer = corrected.range(..=start).next_back();
+                if outer.is_some_and(|(_, outer_end)| end <= *outer_end) {
+                    // Correctable, but left alone by this pass.
+                    if let Some(correction) = &mut correction {
+                        *correction = Correction {
+                            range: start..start,
+                            replacement: String::new(),
+                        };
+                    }
+                } else {
+                    corrected.insert(start, end);
+                }
+            }
             out.push(Offense {
-                correction: None,
+                correction,
                 cop: self.name(),
                 severity: self.severity(),
                 message: format!(
@@ -78,98 +106,6 @@ impl Cop for IndentationWidth {
                 col,
             });
         });
-    }
-
-    fn wants_leave_node(&self) -> bool {
-        true
-    }
-
-    fn leave_node<'pr>(
-        &self,
-        node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
-        file: &SourceFile,
-        out: &mut Vec<Offense>,
-    ) {
-        if node.as_program_node().is_none()
-            || !cx.corrections_requested()
-            || !out.iter().any(|o| o.cop == self.name())
-        {
-            return;
-        }
-        // Correction-only planning is one typed-child-aware walk per file.
-        // Select disjoint expression spans BEFORE scanning their lines: nested
-        // errors must not cause quadratic rescans or interfering shifts.
-        struct Plans<'a, 'pr> {
-            file: &'a SourceFile,
-            cop: IndentationWidth,
-            ancestors: Vec<Node<'pr>>,
-            checks: Vec<Check>,
-            interiors: Vec<Range<usize>>,
-            pairs: Vec<(usize, usize)>,
-        }
-        impl<'pr> NodeVisitor<'pr> for Plans<'_, 'pr> {
-            fn enter(&mut self, node: Node<'pr>) {
-                let cx = NodeContext {
-                    ancestors: &self.ancestors,
-                    corrections_requested: true,
-                    require_order_reports: &Default::default(),
-                };
-                checks(&node, &cx, self.file, &self.cop, &mut |c| {
-                    self.checks.push(c)
-                });
-                if let Some(range) = literal_interior(&node, self.file) {
-                    self.interiors.push(range);
-                }
-                keyword_pairs(&node, &mut self.pairs);
-                self.ancestors.push(node);
-            }
-            fn leave(&mut self) {
-                self.ancestors.pop();
-            }
-        }
-        let mut plans = Plans {
-            file,
-            cop: *self,
-            ancestors: Vec::new(),
-            checks: Vec::new(),
-            interiors: Vec::new(),
-            pairs: Vec::new(),
-        };
-        walk(&mut plans, node);
-        plans
-            .checks
-            .sort_unstable_by_key(|c| (c.expression.start, std::cmp::Reverse(c.expression.end)));
-        plans.interiors.sort_unstable_by_key(|r| (r.start, r.end));
-        plans
-            .pairs
-            .sort_unstable_by_key(|&(opener, keyword)| (keyword, opener));
-        let mut interiors: Vec<Range<usize>> = Vec::new();
-        for range in plans.interiors {
-            if let Some(last) = interiors.last_mut()
-                && range.start <= last.end
-            {
-                last.end = last.end.max(range.end);
-            } else {
-                interiors.push(range);
-            }
-        }
-        let mut fixes = BTreeMap::new();
-        let mut covered_until = 0;
-        for check in plans.checks {
-            if check.expression.start < covered_until {
-                continue;
-            }
-            // Reserve even withheld spans, so descendants of a block comment
-            // or a disabled region cannot receive partial subtree corrections.
-            covered_until = check.expression.end;
-            if let Some(fix) = correction(file, node, &check, &interiors, &plans.pairs) {
-                fixes.insert(file.line_col(check.highlight), fix);
-            }
-        }
-        for offense in out.iter_mut().filter(|o| o.cop == self.name()) {
-            offense.correction = fixes.remove(&(offense.line, offense.col));
-        }
     }
 }
 
@@ -200,14 +136,25 @@ fn body(node: &Node<'_>) -> Option<Range<usize>> {
 fn protected_body(begin: &ruby_prism::BeginNode<'_>) -> Option<Range<usize>> {
     let statements = begin.statements()?;
     let start = statements.location().start_offset();
-    if begin.rescue_clause().is_some() || begin.ensure_clause().is_some() {
-        let end = begin
-            .end_keyword_loc()
-            .map_or(begin.location().end_offset(), |l| l.start_offset());
-        Some(start..end)
+    let last = |statements: Option<ruby_prism::StatementsNode<'_>>, keyword: Location<'_>| {
+        statements.map_or(keyword.end_offset(), |s| s.location().end_offset())
+    };
+    let end = if let Some(ensure) = begin.ensure_clause() {
+        last(ensure.statements(), ensure.ensure_keyword_loc())
+    } else if let Some(clause) = begin.rescue_clause() {
+        if let Some(other) = begin.else_clause() {
+            last(other.statements(), other.else_keyword_loc())
+        } else {
+            let mut clause = clause;
+            while let Some(next) = clause.subsequent() {
+                clause = next;
+            }
+            clause.location().end_offset()
+        }
     } else {
-        body(&statements.as_node())
-    }
+        return body(&statements.as_node());
+    };
+    Some(start..end)
 }
 
 pub(super) fn bare_access<'a, 'pr: 'a>(
@@ -443,8 +390,8 @@ fn checks<'pr>(
         Node::WhileNode { .. } => {
             let n = node.as_while_node().unwrap();
             if n.keyword_loc().start_offset() == n.location().start_offset()
-                && file.line_of(n.predicate().location().start_offset())
-                    == file.last_line_of(n.predicate().location())
+                && file.line_of(n.keyword_loc().start_offset())
+                    == file.line_of(n.predicate().location().start_offset())
             {
                 check(
                     owner().unwrap_or(n.keyword_loc().start_offset()),
@@ -455,8 +402,8 @@ fn checks<'pr>(
         Node::UntilNode { .. } => {
             let n = node.as_until_node().unwrap();
             if n.keyword_loc().start_offset() == n.location().start_offset()
-                && file.line_of(n.predicate().location().start_offset())
-                    == file.last_line_of(n.predicate().location())
+                && file.line_of(n.keyword_loc().start_offset())
+                    == file.line_of(n.predicate().location().start_offset())
             {
                 check(
                     owner().unwrap_or(n.keyword_loc().start_offset()),
@@ -674,308 +621,6 @@ fn after_special_modifiers<'pr>(
     }
 }
 
-/// Record the keywords native Ruby 3.4 compares for its "mismatched
-/// indentations" warning as `(earlier, later keyword)` offsets, as its
-/// parser pairs them: each `elsif`, `when` and `in` and a conditional's `else`
-/// with the construct's opening keyword; each `rescue` and a protected body's
-/// `else` with the opener (`begin`, `def`, `class`, `module`, `class << self`
-/// or a stabby lambda's `->`); `ensure` and `end` (or a lambda's `}`) with a
-/// preceding `else` when there is one and otherwise with the opener. A `case`
-/// `else` is recorded too, conservatively; Ruby compares no block keywords.
-fn keyword_pairs(node: &Node<'_>, out: &mut Vec<(usize, usize)>) {
-    fn pair(out: &mut Vec<(usize, usize)>, opener: usize, keyword: Option<Location<'_>>) {
-        if let Some(keyword) = keyword {
-            out.push((opener, keyword.start_offset()));
-        }
-    }
-    /// A protected body's clauses and closing keyword.
-    fn protected(
-        body: Option<Node<'_>>,
-        opener: usize,
-        end: Option<Location<'_>>,
-        out: &mut Vec<(usize, usize)>,
-    ) {
-        let begin = body
-            .as_ref()
-            .and_then(Node::as_begin_node)
-            .filter(|b| b.begin_keyword_loc().is_none());
-        let Some(begin) = begin else {
-            return pair(out, opener, end);
-        };
-        clauses(&begin, opener, end, out);
-    }
-    fn clauses(
-        begin: &ruby_prism::BeginNode<'_>,
-        opener: usize,
-        end: Option<Location<'_>>,
-        out: &mut Vec<(usize, usize)>,
-    ) {
-        let mut rescue = begin.rescue_clause();
-        while let Some(clause) = rescue {
-            pair(out, opener, Some(clause.keyword_loc()));
-            rescue = clause.subsequent();
-        }
-        let mut last = opener;
-        if let Some(clause) = begin.else_clause() {
-            pair(out, opener, Some(clause.else_keyword_loc()));
-            last = clause.else_keyword_loc().start_offset();
-        }
-        if let Some(clause) = begin.ensure_clause() {
-            pair(out, last, Some(clause.ensure_keyword_loc()));
-        }
-        pair(out, last, end);
-    }
-    match node {
-        Node::IfNode { .. } => {
-            let n = node.as_if_node().unwrap();
-            // `elsif` nodes are recorded by their `if`.
-            let Some(opener) = n.if_keyword_loc().filter(|k| k.as_slice() == b"if") else {
-                return;
-            };
-            let opener = opener.start_offset();
-            let mut last = opener;
-            let mut next = n.subsequent();
-            while let Some(clause) = next {
-                if let Some(elsif) = clause.as_if_node() {
-                    pair(out, opener, elsif.if_keyword_loc());
-                    next = elsif.subsequent();
-                } else {
-                    let keyword = clause.as_else_node().unwrap().else_keyword_loc();
-                    last = keyword.start_offset();
-                    pair(out, opener, Some(keyword));
-                    next = None;
-                }
-            }
-            pair(out, last, n.end_keyword_loc());
-        }
-        Node::UnlessNode { .. } => {
-            let n = node.as_unless_node().unwrap();
-            let opener = n.keyword_loc().start_offset();
-            let mut last = opener;
-            if let Some(clause) = n.else_clause() {
-                last = clause.else_keyword_loc().start_offset();
-                pair(out, opener, Some(clause.else_keyword_loc()));
-            }
-            pair(out, last, n.end_keyword_loc());
-        }
-        Node::WhileNode { .. } => {
-            let n = node.as_while_node().unwrap();
-            pair(out, n.keyword_loc().start_offset(), n.closing_loc());
-        }
-        Node::UntilNode { .. } => {
-            let n = node.as_until_node().unwrap();
-            pair(out, n.keyword_loc().start_offset(), n.closing_loc());
-        }
-        Node::ForNode { .. } => {
-            let n = node.as_for_node().unwrap();
-            pair(
-                out,
-                n.for_keyword_loc().start_offset(),
-                Some(n.end_keyword_loc()),
-            );
-        }
-        Node::CaseNode { .. } => {
-            let n = node.as_case_node().unwrap();
-            let opener = n.case_keyword_loc().start_offset();
-            for when in n.conditions().iter().filter_map(|c| c.as_when_node()) {
-                pair(out, opener, Some(when.keyword_loc()));
-            }
-            pair(out, opener, n.else_clause().map(|e| e.else_keyword_loc()));
-            pair(out, opener, Some(n.end_keyword_loc()));
-        }
-        Node::CaseMatchNode { .. } => {
-            let n = node.as_case_match_node().unwrap();
-            let opener = n.case_keyword_loc().start_offset();
-            for clause in n.conditions().iter().filter_map(|c| c.as_in_node()) {
-                pair(out, opener, Some(clause.in_loc()));
-            }
-            pair(out, opener, n.else_clause().map(|e| e.else_keyword_loc()));
-            pair(out, opener, Some(n.end_keyword_loc()));
-        }
-        Node::BeginNode { .. } => {
-            let n = node.as_begin_node().unwrap();
-            if let Some(opener) = n.begin_keyword_loc() {
-                clauses(&n, opener.start_offset(), n.end_keyword_loc(), out);
-            }
-        }
-        Node::DefNode { .. } => {
-            let n = node.as_def_node().unwrap();
-            let opener = n.def_keyword_loc().start_offset();
-            protected(n.body(), opener, n.end_keyword_loc(), out);
-        }
-        Node::ClassNode { .. } => {
-            let n = node.as_class_node().unwrap();
-            let opener = n.class_keyword_loc().start_offset();
-            protected(n.body(), opener, Some(n.end_keyword_loc()), out);
-        }
-        Node::ModuleNode { .. } => {
-            let n = node.as_module_node().unwrap();
-            let opener = n.module_keyword_loc().start_offset();
-            protected(n.body(), opener, Some(n.end_keyword_loc()), out);
-        }
-        Node::SingletonClassNode { .. } => {
-            let n = node.as_singleton_class_node().unwrap();
-            let opener = n.class_keyword_loc().start_offset();
-            protected(n.body(), opener, Some(n.end_keyword_loc()), out);
-        }
-        // Unlike blocks, a stabby lambda's `->` is compared with its closing
-        // `end` or `}` and its clauses.
-        Node::LambdaNode { .. } => {
-            let n = node.as_lambda_node().unwrap();
-            let opener = n.operator_loc().start_offset();
-            protected(n.body(), opener, Some(n.closing_loc()), out);
-        }
-        _ => {}
-    }
-}
-
-/// The column native Ruby (Prism) reports for its mismatched-indentation
-/// warning after `bytes`: a tab advances to the next multiple of 8, every
-/// other byte by one.
-fn native_column<'a>(bytes: impl Iterator<Item = &'a u8>) -> usize {
-    bytes.fold(0, |column, &b| match b {
-        b'\t' => (column / 8 + 1) * 8,
-        _ => column + 1,
-    })
-}
-
-fn correction(
-    file: &SourceFile,
-    root: &Node<'_>,
-    check: &Check,
-    interiors: &[Range<usize>],
-    pairs: &[(usize, usize)],
-) -> Option<Correction> {
-    let first = file.line_of(check.expression.start);
-    let last = file.line_of(check.expression.end.saturating_sub(1));
-    let start = file.line_start(first);
-    let end = check.expression.end;
-    let end = file.bytes[..end]
-        .iter()
-        .rposition(|b| !b.is_ascii_whitespace())
-        .map_or(end, |i| i + 1);
-    let comments = file.comments();
-    let index = comments.partition_point(|c| c.end <= start);
-    if comments[index..]
-        .iter()
-        .take_while(|c| c.start < end)
-        .any(|c| file.bytes[c.clone()].starts_with(b"=begin"))
-    {
-        return None;
-    }
-    // Moving a nested expression inside a scope containing a block comment
-    // is also deliberately withheld, matching the upstream scope exception.
-    let delta = 2 - check.indentation;
-    let mut replacement = Vec::new();
-    let mut cursor = start;
-    let mut moved = Vec::new();
-    let mut partial = false;
-    for line in first..=last {
-        let line_start = file.line_start(line);
-        let text = file.line_text(line);
-        let prefix = text
-            .iter()
-            .take_while(|b| matches!(b, b' ' | b'\t'))
-            .count();
-        if prefix == text.len() || line_start + prefix > end {
-            continue;
-        }
-        let range = line_start..line_start + prefix;
-        let index = interiors.partition_point(|r| r.end <= range.start);
-        if interiors.get(index).is_some_and(|r| r.start <= range.start)
-            || file.overlaps_literal(root, &range)
-        {
-            continue;
-        }
-        let target = prefix as i64 + delta;
-        // Like upstream, do not remove tokens from less-indented clause lines.
-        if target < 0 || (target == 0 && &text[prefix..] == b"__END__") {
-            partial |= target < 0;
-            continue;
-        }
-        replacement.extend_from_slice(&file.bytes[cursor..range.start]);
-        let kept = if delta > 0 {
-            replacement.extend_from_slice(&file.bytes[range.clone()]);
-            replacement.extend(std::iter::repeat_n(b' ', delta as usize));
-            range.clone()
-        } else if line == first {
-            range.start..range.end - (-delta) as usize
-        } else {
-            range.start + (-delta) as usize..range.end
-        };
-        if delta < 0 {
-            replacement.extend_from_slice(&file.bytes[kept.clone()]);
-        }
-        moved.push((line, kept, delta.max(0) as usize, range.end));
-        cursor = range.end;
-    }
-    let moved_line = |offset: usize| {
-        moved
-            .binary_search_by_key(&file.line_of(offset), |m| m.0)
-            .ok()
-    };
-    // A partial negative shift leaves less-indented lines behind. When that
-    // moves only one keyword of a natively compared pair, such as an opener
-    // whose less-indented `end` stays, it would erase or introduce a native
-    // mismatched-indentation warning: withhold the complete edit.
-    // Pairs are indexed by their later keyword, which lies in the span
-    // whenever the opener does (nested constructs end inside it).
-    let first_pair = pairs.partition_point(|&(_, keyword)| keyword < start);
-    let span_pairs = || {
-        pairs[first_pair..]
-            .iter()
-            .take_while(|&&(_, keyword)| keyword < end)
-    };
-    if partial {
-        let is_moved = |offset: usize| moved_line(offset).is_some();
-        if span_pairs().any(|&(opener, keyword)| is_moved(opener) != is_moved(keyword)) {
-            return None;
-        }
-    }
-    // Native Ruby expands tabs to 8-column stops. Removing trailing prefix
-    // bytes on the first line and leading ones on the others can then move
-    // compared keywords by different amounts: withhold the edit when any
-    // pair's native column order would change, erasing or introducing the
-    // warning. Space-only spans move uniformly and skip this; a
-    // space-only clause moved away from an outside opener is not guarded yet.
-    if file.bytes[start..end].contains(&b'\t') {
-        let column = |offset: usize, shifted: bool| {
-            let line = file.line_of(offset);
-            let mut line_start = file.line_start(line);
-            if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-                line_start += 3;
-            }
-            let (prefix, added, rest) = match moved_line(offset).map(|i| &moved[i]) {
-                Some((_, kept, added, prefix_end)) if shifted => {
-                    (kept.clone(), *added, *prefix_end..offset)
-                }
-                _ => (line_start..line_start, 0, line_start..offset),
-            };
-            native_column(
-                file.bytes[prefix]
-                    .iter()
-                    .chain(std::iter::repeat_n(&b' ', added))
-                    .chain(&file.bytes[rest]),
-            )
-        };
-        if span_pairs().any(|&(opener, keyword)| {
-            let order = |shifted| column(keyword, shifted).cmp(&column(opener, shifted));
-            order(false) != order(true)
-        }) {
-            return None;
-        }
-    }
-    replacement.extend_from_slice(&file.bytes[cursor..end]);
-    let replacement = String::from_utf8(replacement).ok()?;
-    if replacement.as_bytes() == &file.bytes[start..end] {
-        return None;
-    }
-    Some(Correction {
-        range: start..end,
-        replacement,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop's `spec/rubocop/cop/layout/indentation_width_spec.rb`
@@ -1100,7 +745,6 @@ mod tests {
             "module A; foo\n      def x\n      end\nend\n",
             "foo {\ndef x\nend }\n",
             "begin\n      foo\nrescue; end\n",
-            "while foo(\n  a, b\n)\nx\nend\n",
             "case x\n    when a,\n         b\n      c\n    else\n      d\nend\n",
             "case x\n    in [a,\n        b]\n      c\n    else\n      d\nend\n",
             // Else body is relative to the last when/in, not the else token.
@@ -1117,6 +761,18 @@ mod tests {
             "__END__\n if x\ny\n end\n",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
+        }
+        for (before, after) in [
+            (
+                "while foo(\n  a, b\n)\nx\nend\n",
+                "while foo(\n  a, b\n)\n  x\nend\n",
+            ),
+            (
+                "until foo &&\n    b\nx\nend\n",
+                "until foo &&\n    b\n  x\nend\n",
+            ),
+        ] {
+            assert_correction(&IndentationWidth::default(), before, after);
         }
     }
 
@@ -1279,7 +935,15 @@ mod tests {
             ":\"a\n b\"",
         ] {
             let before = format!("def x\n   {literal}\nend\n");
-            let after = format!("def x\n  {literal}\nend\n");
+            // Only the text of strings and commands stays.
+            let string =
+                literal.starts_with(['"', '\'']) || matches!(&literal[..2], "%q" | "%Q" | "%x");
+            let shifted = if string {
+                literal.to_owned()
+            } else {
+                literal.replace("\n ", "\n")
+            };
+            let after = format!("def x\n  {shifted}\nend\n");
             assert_correction(&IndentationWidth::default(), &before, &after);
         }
         let before = "\u{feff}module M日本語\r\n    def élève\r\n      \"é\"\r\n    end\r\nend\r\n__END__\r\n  raw\r\n";
@@ -1301,11 +965,7 @@ mod tests {
         let before =
             "module Foo\nclass Bar\n=begin\ncomment\n=end\ndef baz\ndo_something\nend\nend\nend\n";
         assert_eq!(offenses(before).len(), 3);
-        assert!(
-            correction_offenses(&IndentationWidth::default(), before)
-                .iter()
-                .all(|o| o.correction.is_none())
-        );
+        // The outer body cannot be shifted; the bodies inside wait for it.
         assert_correction(&IndentationWidth::default(), before, before);
     }
 
@@ -1352,9 +1012,15 @@ mod tests {
     fn nested_and_wide_correction_work_selects_disjoint_spans() {
         // Stay within the shared AST-depth budget (two nodes per module).
         let nested = format!("{}x\n{}", "module A\n".repeat(30), "end\n".repeat(30));
-        let found = correction_offenses(&IndentationWidth::default(), &nested);
-        assert_eq!(found.len(), 30);
-        assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 1);
+        assert_eq!(
+            correction_offenses(&IndentationWidth::default(), &nested).len(),
+            30
+        );
+        assert_correction(
+            &IndentationWidth::default(),
+            "module A\nmodule A\nmodule A\nx\nend\nend\nend\n",
+            "module A\n  module A\n  module A\n  x\n  end\n  end\nend\n",
+        );
         let wide = "class A\n    def x\n    end\n    def y\n    end\nend\n".repeat(2000);
         let found = correction_offenses(&IndentationWidth::default(), &wide);
         assert_eq!(found.len(), 4000);
@@ -1367,15 +1033,18 @@ mod tests {
     }
 
     #[test]
-    fn nested_interpolation_and_whitespace_delimiters_are_withheld_safely() {
-        // The percent array is protected as a whole, even its code regions.
-        for source in [
-            "x = %W(a#{if true\n1\nend})\n",
-            "x = \"#{if true\n 1\nend}\"\n",
-            "x = %Q #{if true\n1\nend} \n",
+    fn bodies_in_interpolations_are_corrected() {
+        for (before, after) in [
+            (
+                "x = %W(a#{if true\n1\nend})\n",
+                "x = %W(a#{if true\n            1\nend})\n",
+            ),
+            (
+                "x = \"#{if true\n 1\nend}\"\n",
+                "x = \"#{if true\n         1\nend}\"\n",
+            ),
         ] {
-            assert!(!offenses(source).is_empty(), "{source}");
-            assert_correction(&IndentationWidth::default(), source, source);
+            assert_correction(&IndentationWidth::default(), before, after);
         }
         // A containing shift preserves both literal text and interpolation.
         let before = "class A\nclass B\n  X = \"a\n#{\nif true\n 1\nend\n}tail\"\nend\nend\n";
@@ -1384,89 +1053,26 @@ mod tests {
     }
 
     #[test]
-    fn subtree_shifts_do_not_create_a_data_marker() {
-        assert_correction(
-            &IndentationWidth::default(),
-            "class A\n    def x\n  __END__\n    end\nend\n",
-            "class A\n  def x\n  __END__\n  end\nend\n",
-        );
-    }
-
-    /// A partial negative shift (less-indented lines stay) that
-    /// moves only one keyword of a pair native Ruby compares (an opener whose
-    /// less-indented clause or `end` stays, a less-indented opener whose `end`
-    /// moves, or a clause whose opener lies outside the span) would erase or
-    /// introduce its mismatched-indentation warning. Every finding stays; the
-    /// whole correction is withheld. Each source warns natively.
-    #[test]
-    fn partial_negative_shifts_keep_findings_and_withhold_the_whole_edit() {
-        for (source, expected) in [
-            // The exact reproducer.
+    fn negative_shifts_leave_less_indented_lines() {
+        for (before, after) in [
             (
                 "if true\n          if true\n  1\n  end\nend\n",
-                &[(2, 1, 10), (3, 3, -8)][..],
+                "if true\n  if true\n  1\n  end\nend\n",
             ),
             (
-                "def f\n      while x\n  y\n  end\nend\n",
-                &[(2, 1, 6), (3, 3, -4)],
-            ),
-            ("class A\n      def x\n  end\nend\n", &[(2, 1, 6)]),
-            ("class A\n      class << self\n  end\nend\n", &[(2, 1, 6)]),
-            (
-                "unless a\n      case b\n  when c\n  end\nend\n",
-                &[(2, 1, 6)],
+                "class A\n      def x\n  end\nend\n",
+                "class A\n  def x\n  end\nend\n",
             ),
             (
-                "if a\n      case b\n        when c\n  end\nend\n",
-                &[(2, 1, 6)],
-            ),
-            ("if a\n      case b\n  in c\n      end\nend\n", &[(2, 1, 6)]),
-            ("if a\n      for x in y\n  end\nend\n", &[(2, 1, 6)]),
-            (
-                "module M\n      begin\n  x\n  end\nend\n",
-                &[(2, 1, 6), (3, 3, 0)],
+                "def f\n  \t x\n \trescue\n  \t y\nend\n",
+                "def f\n  x\nrescue\n\t y\nend\n",
             ),
             (
-                "if a\n          until b\n    c\n    end\nend\n",
-                &[(2, 1, 10), (3, 5, -6)],
-            ),
-            (
-                "if a\n      if b\n        c\n  elsif d\n        e\n      end\nend\n",
-                &[(2, 1, 6), (5, 3, 6)],
-            ),
-            (
-                "if a\n      unless b\n        c\n  else\n        e\n      end\nend\n",
-                &[(2, 1, 6), (5, 3, 6)],
-            ),
-            // The less-indented opener stays while its `end` would move.
-            ("if a\n      x = [\n  if y\n      end]\nend\n", &[(2, 1, 6)]),
-            // `b` stays, and the clause would move while its `def` stays.
-            (
-                "def x\n      a\n    rescue\n  b\nend\n",
-                &[(2, 1, 6), (4, 3, -2)],
+                "if a\n  \t-> do\n  \t  1\n  \tend\nend\n",
+                "if a\n  -> do\n \t  1\n \tend\nend\n",
             ),
         ] {
-            let found = correction_offenses(&IndentationWidth::default(), source);
-            let expected: Vec<_> = expected
-                .iter()
-                .map(|&(line, col, width)| {
-                    (
-                        line,
-                        col,
-                        format!("Use 2 (not {width}) spaces for indentation."),
-                    )
-                })
-                .collect();
-            assert_eq!(
-                found
-                    .iter()
-                    .map(|o| (o.line, o.col, o.message.clone()))
-                    .collect::<Vec<_>>(),
-                expected,
-                "{source:?}"
-            );
-            assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-            assert_correction(&IndentationWidth::default(), source, source);
+            assert_correction(&IndentationWidth::default(), before, after);
         }
     }
 
@@ -1528,135 +1134,10 @@ mod tests {
         }
     }
 
-    /// A negative shift removes trailing prefix bytes on its first
-    /// line and leading prefix bytes on the others. With tabs, native Ruby's
-    /// 8-column tab stops then move compared keywords by different amounts
-    /// (the exact reproducer moves the inner `if` to column 2 while
-    /// its `end` stays at column 8). When the native column order of any
-    /// compared pair in the span changes, every finding stays and the whole
-    /// edit is withheld. Each pair here is equal before and unequal after, or
-    /// the reverse.
+    /// A positive shift inserts its spaces before the first line's body, and
+    /// at the start of the others.
     #[test]
-    fn tab_shifts_that_change_native_keyword_order_are_withheld() {
-        for (source, expected) in [
-            // The exact reproducer.
-            (
-                "if true\n  \tif true\n  \t  1\n  \tend\nend\n",
-                &[(2, 1, 3)][..],
-            ),
-            (
-                "if true\n  \tif a\n  \t  1\n  \telse\n  \t  2\n  \tend\nend\n",
-                &[(2, 1, 3)],
-            ),
-            // A stabby lambda's `end` is natively compared with its `->`.
-            ("if a\n  \t-> do\n  \t  1\n  \tend\nend\n", &[(2, 1, 3)]),
-            ("if a\n  \t-> {\n  \t  1\n  \t}\nend\n", &[(2, 1, 3)]),
-            // The same pair guards a space-only partial shift.
-            ("if a\n      -> do\n  end\nend\n", &[(2, 1, 6)]),
-            ("if a\n  \tcase b\n  \twhen c\n  \tend\nend\n", &[(2, 1, 3)]),
-            ("if a\n \t\tif b\n \t\tend\nend\n", &[(2, 1, 3)]),
-            // The clause's opener is outside the span: `rescue` would move
-            // from column 8 to column 0, erasing its `def` warning.
-            ("def f\n  \t x\n \trescue\n  \t y\nend\n", &[(2, 1, 4)]),
-            // `end` is compared with the `else`, not the `if` (found by an
-            // authored native sweep): only that pair's order would change.
-            (
-                "if true\n \t if x\n1\n\telse\n 2\n end\nend\n",
-                &[(2, 1, 3), (3, 1, -3), (5, 2, 0)],
-            ),
-            // CRLF line ends and a BOM change neither columns nor the hold.
-            (
-                "if true\r\n  \tif true\r\n  \t  1\r\n  \tend\r\nend\r\n",
-                &[(2, 1, 3)],
-            ),
-            (
-                "\u{feff}if true\n  \tif true\n  \t  1\n  \tend\nend\n",
-                &[(2, 1, 3)],
-            ),
-        ] {
-            let found = correction_offenses(&IndentationWidth::default(), source);
-            let expected: Vec<_> = expected
-                .iter()
-                .map(|&(line, col, width)| {
-                    (
-                        line,
-                        col,
-                        format!("Use 2 (not {width}) spaces for indentation."),
-                    )
-                })
-                .collect();
-            assert_eq!(
-                found
-                    .iter()
-                    .map(|o| (o.line, o.col, o.message.clone()))
-                    .collect::<Vec<_>>(),
-                expected,
-                "{source:?}"
-            );
-            assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-            assert_correction(&IndentationWidth::default(), source, source);
-        }
-    }
-
-    /// The pairs follow Ruby 3.4.1's native comparisons, confirmed with
-    /// authored `-w -c` controls: `elsif`/`else` with the `if`, `end` and a
-    /// rescue `ensure` with a preceding `else`, `when` with `case` (plus the
-    /// conservative `case` `else`), lambdas but no blocks.
-    #[test]
-    fn keyword_pairs_follow_native_ruby() {
-        fn lines(source: &str) -> Vec<(u32, u32)> {
-            struct Pairs(Vec<(usize, usize)>);
-            impl<'pr> NodeVisitor<'pr> for Pairs {
-                fn enter(&mut self, node: Node<'pr>) {
-                    keyword_pairs(&node, &mut self.0);
-                }
-                fn leave(&mut self) {}
-            }
-            let result = ruby_prism::parse(source.as_bytes());
-            assert_eq!(result.errors().count(), 0, "{source:?}");
-            let mut pairs = Pairs(Vec::new());
-            walk(&mut pairs, &result.node());
-            let file = SourceFile::new("x.rb".into(), source.as_bytes().to_vec());
-            let mut lines: Vec<_> = pairs
-                .0
-                .iter()
-                .map(|&(a, b)| (file.line_of(a), file.line_of(b)))
-                .collect();
-            lines.sort_unstable();
-            lines
-        }
-        for (source, expected) in [
-            (
-                "if a\n1\nelsif b\n2\nelsif c\n3\nelse\n4\nend\n",
-                &[(1, 3), (1, 5), (1, 7), (7, 9)][..],
-            ),
-            ("if a\n1\nelsif b\n2\nend\n", &[(1, 3), (1, 5)]),
-            ("unless a\n1\nelse\n2\nend\n", &[(1, 3), (3, 5)]),
-            (
-                "def f\n1\nrescue\n2\nrescue\n3\nelse\n4\nensure\n5\nend\n",
-                &[(1, 3), (1, 5), (1, 7), (7, 9), (7, 11)],
-            ),
-            (
-                "begin\n1\nrescue\n2\nensure\n3\nend\n",
-                &[(1, 3), (1, 5), (1, 7)],
-            ),
-            (
-                "case a\nwhen 1\n2\nelse\n3\nend\n",
-                &[(1, 2), (1, 4), (1, 6)],
-            ),
-            ("p(-> {\n1\n})\n", &[(1, 3)]),
-            ("p(-> do\n1\nrescue\n2\nend)\n", &[(1, 3), (1, 5)]),
-            ("foo do\n1\nrescue\n2\nend\nx if y\n", &[]),
-        ] {
-            assert_eq!(lines(source), expected, "{source:?}");
-        }
-    }
-
-    /// Tab-containing shifts that keep every compared pair's native column
-    /// order stay corrected, as do positive shifts (they append spaces after
-    /// the whole prefix, so every tab stop is kept).
-    #[test]
-    fn tab_shifts_that_keep_native_keyword_order_stay_corrected() {
+    fn tab_indented_bodies_are_shifted() {
         for (before, after) in [
             (
                 "if true\n  \t  if x\n  \t    1\n  \t  end\nend\n",
@@ -1666,7 +1147,6 @@ mod tests {
                 "if true\r\n  \t  if x\r\n  \t    1\r\n  \t  end\r\nend\r\n",
                 "if true\r\n  if x\r\n    1\r\n  end\r\nend\r\n",
             ),
-            // `rescue` keeps column 8 against its `def` at column 0.
             (
                 "def f\n   \tx\n  \trescue\n   \ty\nend\n",
                 "def f\n  x\n\trescue\n \ty\nend\n",
@@ -1674,7 +1154,7 @@ mod tests {
             ("if a\n\tb\nend\n", "if a\n\t b\nend\n"),
             (
                 "if a\n\tif b\n\t\tc\n\tend\nend\n",
-                "if a\n\t if b\n\t\t c\n\t end\nend\n",
+                "if a\n\t if b\n \t\tc\n \tend\nend\n",
             ),
         ] {
             assert_correction(&IndentationWidth::default(), before, after);
@@ -1776,5 +1256,21 @@ end
 ";
         assert_eq!(found(&outdent, source), []);
         assert_eq!(found(&IndentationWidth::default(), source).len(), 1);
+    }
+
+    /// `other_offense_in_same_range?`: the bodies inside a shifted range only
+    /// move in a later pass.
+    #[test]
+    fn nested_bodies_take_several_passes() {
+        let before = "module Foo\nclass Bar\ndef baz\nfoo\nend\nend\nend\n";
+        assert_correction(
+            &IndentationWidth::default(),
+            before,
+            "module Foo\n  class Bar\n  def baz\n  foo\n  end\n  end\nend\n",
+        );
+        assert_eq!(
+            crate::cops::testing::fix_until_stable(&IndentationWidth::default(), before),
+            "module Foo\n  class Bar\n    def baz\n      foo\n    end\n  end\nend\n"
+        );
     }
 }

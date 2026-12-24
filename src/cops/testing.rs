@@ -18,9 +18,14 @@ pub(crate) fn correction_offenses(cop: &dyn Cop, source: &str) -> Vec<Offense> {
 /// The source after applying a cop's corrections until none apply, as the
 /// spec's `expect_correction` loops (at most 20 passes).
 pub(crate) fn fix_until_stable(cop: &dyn Cop, source: &str) -> String {
+    fix_all_until_stable(&[cop], source)
+}
+
+/// [`fix_until_stable`] with several cops.
+pub(crate) fn fix_all_until_stable(cops: &[&dyn Cop], source: &str) -> String {
     let mut source = source.to_string();
     for _ in 0..20 {
-        let found = correction_offenses(cop, &source);
+        let found = crate::pipeline::lint_str_with_corrections(cops, &source);
         let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
         if applied.count == 0 {
             break;

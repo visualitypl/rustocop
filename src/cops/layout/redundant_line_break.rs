@@ -34,14 +34,7 @@
 //! `ReparsedEquivalence`. These are detection facts only.
 //!
 //! The correction replaces the expression by `to_single_line` of its
-//! source, stripped (CRLF line breaks are joined whole, where upstream's
-//! chain substitution leaves a stray `\r`). It is withheld, finding kept, for the listed
-//! source observers, when the join turns a split string into a `+` call
-//! (`"a" \` + `'b'` becomes `"a" + 'b'`: a new, unfrozen string at run
-//! time), when a `__LINE__` lies in the joined span (its value would
-//! change), and when the touched lines hold a `rubocop:`/`rustocop:`
-//! directive. `__LINE__` after the edit, `DATA` and heredoc boundaries are
-//! held by the shared `run_cops` guards.
+//! source, stripped.
 use std::{borrow::Cow, ops::Range};
 
 use ruby_prism::Node;
@@ -112,7 +105,7 @@ impl Cop for RedundantLineBreak {
             file,
             root: node,
             corrections: cx.corrections_requested(),
-            percent_blank: file.bytes.ends_with(b"%\n\n"),
+            percent_blank: file.bytes.ends_with(b"%\n\n") || file.bytes.ends_with(b"%\r\n\r\n"),
             stack: Vec::new(),
             ignored: Vec::new(),
             offense_lines: Vec::new(),
@@ -668,13 +661,16 @@ impl<'pr> Scan<'_, 'pr> {
         if unsafe_node {
             self.facts.safe_to_split = false;
         }
-        // Descendant parser blocks.
-        let block = (node.as_lambda_node().is_some()
-            || literal_block(node).is_some()
-                && self.root_block.as_ref() != Some(&location_range(node)))
-        .then(|| location_range(node));
-        if let Some(block) = block {
-            if self.multiline(&block) {
+        // Descendant parser blocks, single-line by their delimiters.
+        let delimiters = if let Some(lambda) = node.as_lambda_node() {
+            Some((lambda.opening_loc(), lambda.closing_loc()))
+        } else {
+            literal_block(node)
+                .filter(|_| self.root_block.as_ref() != Some(&location_range(node)))
+                .map(|block| (block.opening_loc(), block.closing_loc()))
+        };
+        if let Some((open, close)) = delimiters {
+            if self.multiline(&(open.start_offset()..close.end_offset())) {
                 self.facts.multiline_block = true;
             } else if self.dotted_call_parent(node) {
                 self.facts.chained_single_line_block = true;

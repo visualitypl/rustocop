@@ -13,20 +13,7 @@
 //! dot's line (`heredoc_opened_before?`).
 //!
 //! The correction is upstream's line break inserted before the dot (`\r\n`
-//! on a CRLF line, where upstream inserts a bare `\n`). It is
-//! withheld for the listed source observers, for a `::` call (a
-//! line starting with `::` is a new top-level constant reference), when a
-//! heredoc opened earlier on the dot's line outside the block would take
-//! the rest of the line into its body, and when the line holds a
-//! `rubocop:`/`rustocop:` directive. `__LINE__`, `DATA` and heredoc
-//! boundaries are held by the shared `run_cops` guards. Upstream's
-//! `autocorrect_incompatible_with` (`Style/FloatDivision`,
-//! `Style/MapToHash`, `Style/NilComparison`, `Style/RedundantSort`) only
-//! orders RuboCop's correction rounds and is not declared, as decided for
-//! `Layout/ExtraSpacing`: all four are default-on (three of them unsafe,
-//! never editing), and a declaration would withhold every edit while they
-//! run; a peer edit of the chained call contains the insertion point, so one
-//! `--fix` pass applies one of the two.
+//! on a CRLF line, where upstream inserts a bare `\n`).
 use std::ops::Range;
 
 use ruby_prism::Node;
@@ -191,10 +178,10 @@ impl Cop for SingleLineBlockChain {
                 return;
             }
         }
-        let correction = cx
-            .corrections_requested()
-            .then(|| correction(&send, root, file))
-            .flatten();
+        let correction = cx.corrections_requested().then(|| Correction {
+            range: send.dot.start..send.dot.start,
+            replacement: super::parser_block::line_break(file, send.dot.start).to_owned(),
+        });
         out.push(Offense {
             correction,
             cop: self.name(),
@@ -205,16 +192,6 @@ impl Cop for SingleLineBlockChain {
             col: dot_col,
         });
     }
-}
-
-fn correction(send: &Send<'_>, root: &Node<'_>, file: &SourceFile) -> Option<Correction> {
-    if file.bytes[send.dot.clone()] == *b"::" || file.heredoc_pending_at(root, send.dot.start) {
-        return None;
-    }
-    Some(Correction {
-        range: send.dot.start..send.dot.start,
-        replacement: super::parser_block::line_break(file, send.dot.start).to_owned(),
-    })
 }
 
 #[cfg(test)]

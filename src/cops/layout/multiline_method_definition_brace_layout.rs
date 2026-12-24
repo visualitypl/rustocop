@@ -9,7 +9,7 @@
 //! parameter kind, in source order) as the children. Parentheses on one line
 //! are a single-line `args` node and ignored, as are empty lists. The shared
 //! `MultilineLiteralBraceLayout` projection (`multiline_literal_brace_layout`)
-//! decides the findings and the guarded canonical edit, here with the
+//! decides the findings and the edit, here with the
 //! parameters (never the body) for `heredoc_opened_on_closing_brace_line?`,
 //! heredoc bodies of default values allowed between the last parameter and
 //! the parenthesis, and an `args` node that is never `chained?` or
@@ -18,7 +18,7 @@
 //! `nested_closing_bracket_moved_before_comment?`.
 //!
 //! Upstream's `autocorrect_incompatible_with` (the opt-in
-//! `Style/MultilineMethodSignature`) holds the edits while both run.
+//! `Style/MultilineMethodSignature`) keeps both from editing in one pass.
 use std::ops::Range;
 
 use ruby_prism::Node;

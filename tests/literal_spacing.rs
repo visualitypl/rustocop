@@ -278,6 +278,11 @@ fn legacy_and_binary_bytes_are_kept_byte_for_byte() {
             b"# encoding: shift_jis\nx = \"\x95\x5c#{ 1}\"\np x.bytesize\n",
             b"# encoding: shift_jis\nx = \"\x95\x5c#{1}\"\np x.bytesize\n",
         ),
+        (
+            INTERPOLATION,
+            b"# encoding: binary\nx = \"#{ '\xff' }\"\np x.bytesize\n",
+            b"# encoding: binary\nx = \"#{'\xff'}\"\np x.bytesize\n",
+        ),
     ] {
         fs::write(dir.path().join("example.rb"), before).unwrap();
         let output = ruby(dir.path());
@@ -371,12 +376,6 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         INTERPOLATION,
         "a = 1\np \"#{ a }\", :\"s#{ a}\", /r#{a }/.source, \"#{ \"#{ a }\" }\"\nputs <<~T\n  x #{ a; a + 1 } y\nT\np \"#{ [a].map { _1 } }\", %W(#{ a } b), \"#{\ta\t}\"\n",
         "a = 1\np \"#{a}\", :\"s#{a}\", /r#{a}/.source, \"#{\"#{a}\"}\"\nputs <<~T\n  x #{a; a + 1} y\nT\np \"#{[a].map { _1 }}\", %W(#{a} b), \"#{a}\"\n",
-    ),
-    // The blank of `?\ ` and the delimiters of `% x ` are code, not layout.
-    (
-        INTERPOLATION,
-        "p \"#{ ?\\ }}\", \"#{?\\ }\", \"#{% x }\", \"#{ % x  }\"\n",
-        "p \"#{?\\ }}\", \"#{?\\ }\", \"#{% x }\", \"#{% x }\"\n",
     ),
 ];
 

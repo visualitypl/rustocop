@@ -2,9 +2,9 @@
 //! as deep as `end` with `enforced_style = "end"` (RuboCop's
 //! `EnforcedStyle`; `IndentOneStep` is fixed at `false`).
 
-use ruby_prism::{Location, Node};
+use ruby_prism::Node;
 
-use super::alignment::end_indentation;
+use super::alignment::reindent;
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -120,7 +120,10 @@ impl Cop for CaseIndentation {
             out.push(Offense {
                 correction: cx
                     .corrections_requested()
-                    .then(|| indentation(file, cx, node, keyword, base))
+                    .then(|| {
+                        let indentation = " ".repeat(base as usize - 1);
+                        reindent(file, keyword.start_offset(), &indentation)
+                    })
                     .flatten(),
                 cop: self.name(),
                 severity: self.severity(),
@@ -131,26 +134,6 @@ impl Cop for CaseIndentation {
             });
         }
     }
-}
-
-/// Upstream replaces the whitespace between the line start and the clause
-/// keyword with `case`'s column in spaces; a clause after code on its line
-/// keeps its bytes. The shared seam rewrites only a space/tab prefix and
-/// withholds edits inside literal text and for the closed observer list.
-fn indentation<'pr>(
-    file: &SourceFile,
-    cx: &NodeContext<'_, 'pr>,
-    node: &Node<'pr>,
-    keyword: Location<'pr>,
-    base: u32,
-) -> Option<crate::offense::Correction> {
-    let root = cx.ancestors().next_back().unwrap_or(node);
-    end_indentation(
-        file,
-        root,
-        keyword.start_offset(),
-        &" ".repeat(base as usize - 1),
-    )
 }
 
 #[cfg(test)]
@@ -471,11 +454,13 @@ mod tests {
                 .correction
                 .is_none()
         );
-        // Inside heredoc interpolation the clause keeps its bytes.
+        // Inside heredoc interpolation the clause moves.
         let source = "x = <<~H\n  #{case y\n      when 1 then 2\n    end}\nH\n";
-        let found = correction_offenses(&CaseIndentation::default(), source);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
+        assert_correction(
+            &CaseIndentation::default(),
+            source,
+            "x = <<~H\n  #{case y\n    when 1 then 2\n    end}\nH\n",
+        );
         // Keywords in strings, symbols and comments are not clauses.
         for source in [
             "x = \"case y\n  when 1\nend\"\n",

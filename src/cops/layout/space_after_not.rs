@@ -8,17 +8,9 @@
 //! highlighted (`Do not leave space between `!` and its argument.`), from
 //! the `!` to the end of the receiver.
 //!
-//! The correction removes the gap between the `!` and the receiver: only
-//! blanks between two tokens change, as `!` followed by any token is the
-//! same unary operator. It is withheld when the gap holds anything but
-//! whitespace and backslash-newline continuations (a comment or an
-//! embedded document would be deleted), defensively when the receiver's
-//! first byte is `~` or `=` (which would form `!~` or `!=`; valid Ruby only
-//! reaches them through the exempt unary `~`), and for the
-//! listed source observers.
+//! The correction removes everything between the `!` and the receiver.
 use ruby_prism::Node;
 
-use super::space_after_colon::ruby_space;
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},
@@ -38,26 +30,6 @@ fn unary_tilde(node: &Node<'_>) -> bool {
                 .message_loc()
                 .is_some_and(|selector| selector.start_offset() == node.location().start_offset())
     })
-}
-
-/// Whether the gap holds only whitespace and backslash-newline continuations.
-fn blank_gap(gap: &[u8]) -> bool {
-    let mut bytes = gap.iter().peekable();
-    while let Some(&byte) = bytes.next() {
-        if ruby_space(byte) {
-            continue;
-        }
-        if byte != b'\\' {
-            return false;
-        }
-        if bytes.peek() == Some(&&b'\r') {
-            bytes.next();
-        }
-        if bytes.next() != Some(&b'\n') {
-            return false;
-        }
-    }
-    true
 }
 
 impl Cop for SpaceAfterNot {
@@ -97,12 +69,8 @@ impl Cop for SpaceAfterNot {
         if operand <= start + 1 || unary_tilde(&receiver) {
             return;
         }
-        let gap = selector.end_offset()..operand;
-        let correction = (cx.corrections_requested()
-            && blank_gap(&file.bytes[gap.clone()])
-            && !matches!(file.bytes[operand], b'~' | b'='))
-        .then(|| Correction {
-            range: gap,
+        let correction = cx.corrections_requested().then(|| Correction {
+            range: selector.end_offset()..operand,
             replacement: String::new(),
         });
         let end = ast::source_end(node).max(start + 1);

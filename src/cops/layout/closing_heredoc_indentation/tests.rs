@@ -110,17 +110,14 @@ fn arguments_and_receivers_may_align_with_the_outermost_send() {
         "foo(\n    <<~A) do\n  x\nA\nend\n",
         // A safe-navigation receiver is `chained?`; its call climbs to `foo`.
         "foo(\n  <<~A&.strip, 1)\n  x\nA\n",
+        // An index call is a `send`.
+        "foo[\n  <<~A]\n  x\nA\n",
     ] {
         assert_eq!(positions(source), vec![], "{source}");
     }
-    // Not `argument?` nor `chained?`: index, `[]=`, super, yield, a pair, a
-    // splat, a regexp match, a safe-navigation call's argument.
+    // Not `argument?` nor `chained?`: super, yield, a pair, a splat, a regexp
+    // match, a safe-navigation call's argument.
     for (source, line, message) in [
-        (
-            "foo[\n  <<~A]\n  x\nA\n",
-            4,
-            "`A` is not aligned with `<<~A]`.",
-        ),
         (
             "super(\n  <<~A)\n  x\nA\n",
             4,

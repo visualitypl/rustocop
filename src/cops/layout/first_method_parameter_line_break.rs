@@ -10,11 +10,8 @@
 //! definition's first line up to the first parameter, so only lists whose
 //! first parameter follows `(` on the `def` line are checked. The shared
 //! `FirstElementLineBreak` projection (`first_element_line_break`) decides
-//! the finding and the guarded line-break insertion before the first
-//! parameter. Upstream's pass-ordering `autocorrect_incompatible_with`
-//! (`Style/MethodDefParentheses`, default-on here) is not declared: it would
-//! withhold every edit in the default selection, and the two cops never edit
-//! the same list (that cop only adds missing parentheses).
+//! the finding and the line-break insertion before the first
+//! parameter.
 use ruby_prism::Node;
 
 use super::first_element_line_break::{first_element, method_uses_parens, report};

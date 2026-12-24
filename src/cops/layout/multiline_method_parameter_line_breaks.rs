@@ -9,7 +9,7 @@
 //! `Layout/FirstMethodParameterLineBreak`). Block and lambda parameters
 //! are not a definition's. The shared `MultilineElementLineBreaks`
 //! projection (`multiline_element_line_breaks`) decides the findings and the
-//! guarded line-break insertion before each reported parameter.
+//! line-break insertion before each reported parameter.
 use ruby_prism::Node;
 
 use super::{

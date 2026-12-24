@@ -14,22 +14,13 @@
 //! each reported (`Do not use space inside string interpolation.`) at their
 //! range, as `SurroundingSpace#no_space_offenses`.
 //!
-//! The runs never enter the interpolated statements: a blank that ends a
-//! token (`?\ `, the delimiters of `% x `) is adjacent to `}` in upstream's
-//! tokens and is not reported.
-//!
-//! The correction removes each reported run (`SpaceCorrector.remove_space`).
-//! The runs are layout between the `#{`/`}` delimiters and the
-//! interpolated code, never string content: `#{` leaves the lexer at the
-//! start of an expression and `}` closes the interpolation with or without
-//! a blank, so the string's value, the code's tokens and the encoding are
-//! kept; the edit removes only ASCII blanks. The listed source
-//! observers hold every edit.
+//! The correction of the first offense of an interpolation removes the blanks
+//! on both sides (`SpaceCorrector.remove_space`); the second has none.
 use ruby_prism::Node;
 
 use crate::{
     cops::{Cop, NodeContext},
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 
@@ -77,36 +68,15 @@ impl Cop for SpaceInsideStringInterpolation {
         {
             return;
         }
-        // The runs stop at the interpolated code: a blank inside its last
-        // token (`?\ `, `% x `) is adjacent to `}` in upstream's tokens.
-        let (code_start, code_end) = interpolation
-            .statements()
-            .map(|s| {
-                let loc = s.as_node().location();
-                (loc.start_offset(), loc.end_offset())
-            })
-            .filter(|&(start, end)| open <= start && start <= end && end <= close)
-            .unwrap_or((close, open));
-        let left = file.bytes[open..code_start.max(open)]
-            .iter()
-            .take_while(|b| blank(**b))
-            .count();
-        let right = file.bytes[code_end.min(close)..close]
-            .iter()
-            .rev()
-            .take_while(|b| blank(**b))
-            .count();
-        let edit = cx.corrections_requested();
-        for range in [open..open + left, close - right..close] {
-            if range.is_empty() {
-                continue;
-            }
+        let left = inside.iter().take_while(|b| blank(**b)).count();
+        let right = inside.iter().rev().take_while(|b| blank(**b)).count();
+        let mut found = vec![open..open + left, close - right..close];
+        found.retain(|range| !range.is_empty());
+        let mut corrections = super::bracket_spacing::remove_spaces(cx, file, open..close, &found);
+        for range in found {
             let (line, col) = file.line_col(range.start);
             out.push(Offense {
-                correction: edit.then(|| Correction {
-                    range,
-                    replacement: String::new(),
-                }),
+                correction: corrections.next().flatten(),
                 cop: self.name(),
                 severity: self.severity(),
                 message: MSG.into(),

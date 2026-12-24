@@ -11,9 +11,7 @@
 //! heredoc opener before the rest of its line.
 //!
 //! The correction removes the gap: blanks between two tokens on one line,
-//! whose removal Ruby's lexer cannot notice before a `;`. It is withheld when
-//! the gap holds anything but spaces, tabs, vertical tabs or form feeds, and
-//! for the listed source observers.
+//! whose removal Ruby's lexer cannot notice before a `;`.
 use crate::{
     cops::{Companions, Cop},
     offense::{Correction, Offense},
@@ -67,10 +65,7 @@ impl Cop for SpaceBeforeSemicolon {
                 continue;
             }
             let range = first.end..second.start;
-            let blank = file.bytes[range.clone()]
-                .iter()
-                .all(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c'));
-            let correction = blank.then(|| Correction {
+            let correction = Some(Correction {
                 range: range.clone(),
                 replacement: String::new(),
             });

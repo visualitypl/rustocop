@@ -12,10 +12,10 @@
 //! line up to the first argument, so only calls whose first argument follows
 //! `(` on the line where the call (its receiver, for a chain) starts are
 //! checked. The shared `FirstElementLineBreak` projection
-//! (`first_element_line_break`) decides the finding and the guarded
+//! (`first_element_line_break`) decides the finding and the
 //! line-break insertion before the first argument; upstream's
 //! `autocorrect_incompatible_with` (the opt-in
-//! `Style/MethodCallWithArgsParentheses`) holds the edits while both run.
+//! `Style/MethodCallWithArgsParentheses`) keeps both from editing in one pass.
 use ruby_prism::Node;
 
 use super::first_element_line_break::{first_element, method_uses_parens, report};

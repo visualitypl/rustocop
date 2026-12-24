@@ -349,14 +349,14 @@ fn canonical_edits() {
             "def foo(\n  a,\n  b\n)\nend\n",
         ),
         ("def foo(\n  a,\n  b) = a\n", "def foo(\n  a,\n  b\n) = a\n"),
-        // CRLF: `\r\n` is one break; the inserted break is upstream's `\n`.
+        // CRLF: `\r\n` is one break.
         (
             "def foo(a,\r\n  b\r\n)\r\nend\r\n",
             "def foo(a,\r\n  b)\r\nend\r\n",
         ),
         (
             "def foo(\r\n  a,\r\n  b)\r\nend\r\n",
-            "def foo(\r\n  a,\r\n  b\n)\r\nend\r\n",
+            "def foo(\r\n  a,\r\n  b\r\n)\r\nend\r\n",
         ),
         // A default value's heredoc body between parameter and parenthesis.
         (

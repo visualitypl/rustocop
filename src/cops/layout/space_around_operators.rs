@@ -80,8 +80,7 @@ impl Cop for SpaceAroundOperators {
             out.push(Offense {
                 correction: cx
                     .corrections_requested()
-                    .then(|| operator_spacing::correction(file, node, op, around))
-                    .flatten(),
+                    .then(|| operator_spacing::correction(file, op, around)),
                 cop: self.name(),
                 severity: self.severity(),
                 message,
@@ -496,18 +495,13 @@ mod tests {
         }
     }
     #[test]
-    fn no_space_fixes_withhold_line_joining_and_literal_delimiter_changes() {
-        for source in [
-            "x = 2 **\n  3\np __LINE__\n",
-            "x = 2.0 /\n  3r\np __LINE__\n",
+    fn the_whole_range_of_the_operator_is_replaced() {
+        for (before, after) in [
+            ("x = 2 **\n  3\np __LINE__\n", "x = 2**  3\np __LINE__\n"),
+            ("%q a +1", "%q a + 1"),
         ] {
-            let found = correction_offenses(&SpaceAroundOperators::default(), source);
-            assert_eq!(found.len(), 1);
-            assert!(found[0].correction.is_none(), "{source}");
+            assert_correction(&SpaceAroundOperators::default(), before, after);
         }
-        let found = correction_offenses(&SpaceAroundOperators::default(), "%q a +1");
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
     }
 
     #[test]

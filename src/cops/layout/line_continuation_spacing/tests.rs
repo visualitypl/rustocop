@@ -35,18 +35,6 @@ fn findings(source: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// Every finding is kept and no edit is offered.
-fn held(source: &str) {
-    assert_eq!(
-        crate::parser::parse(source.as_bytes()).errors().count(),
-        0,
-        "{source:?}"
-    );
-    let found = correction_offenses(&LineContinuationSpacing, source);
-    assert!(!found.is_empty(), "{source:?}");
-    assert!(found.iter().all(|o| o.correction.is_none()), "{source:?}");
-}
-
 /// `(spec line, source, findings, single-pass correction)`; an empty
 /// correction means the source has no findings.
 type Pinned = (u32, &'static str, &'static [(u32, u32)], &'static str);
@@ -200,40 +188,26 @@ fn lookalikes_are_accepted() {
 }
 
 #[test]
-fn symbols_are_reported_as_upstream_but_never_edited() {
-    // Upstream ignores only `str`/`dstr`, arrays, comments and `$\`: a
-    // backslash-newline inside a symbol is reported. It is an escape there,
-    // and the blanks are part of the symbol, so the edit is withheld.
-    for (source, at) in [
-        ("x = :\"a  \\\nb\"\n", (1, 8)),
-        ("x = :\"a\\\nb\"\n", (1, 8)),
-        ("x = :\"#{a}  \\\nb\"\n", (1, 11)),
-        ("x = { \"a  \\\nb\": 1 }\n", (1, 9)),
-        ("x = %s(a  \\\nb)\n", (1, 9)),
+fn symbols_are_not_ignored() {
+    for (before, after) in [
+        ("x = :\"a  \\\nb\"\n", "x = :\"a \\\nb\"\n"),
+        ("x = :\"#{a}  \\\nb\"\n", "x = :\"#{a} \\\nb\"\n"),
+        ("x = { \"a  \\\nb\": 1 }\n", "x = { \"a \\\nb\": 1 }\n"),
+        ("x = %s(a  \\\nb)\n", "x = %s(a \\\nb)\n"),
     ] {
-        assert_eq!(findings(source), [at], "{source:?}");
-        held(source);
+        assert_correction(&LineContinuationSpacing, before, after);
     }
 }
 
 #[test]
-fn space_sensitive_insertions_are_withheld() {
-    // `foo -\` passes `-1`; `foo - \` subtracts: the byte before a missing
-    // blank decides whether one can be inserted.
-    for source in [
-        "foo -\\\n1\n",
-        "foo +\\\n1\n",
-        "foo *\\\na\n",
-        "foo &\\\nb\n",
-        "x = a &&\\\n  b\n",
-        "foo ::\\\nA\n",
-        "x = a.\\\n  b\n",
-        "x = defined?\\\n  (a)\n",
-        "x = !\\\n  a\n",
-        "foo(\\\n  1)\n",
-        "\\\nfoo\n",
+fn a_missing_blank_is_inserted_after_any_token() {
+    for (before, after) in [
+        ("foo -\\\n1\n", "foo - \\\n1\n"),
+        ("x = a.\\\n  b\n", "x = a. \\\n  b\n"),
+        ("foo(\\\n  1)\n", "foo( \\\n  1)\n"),
+        ("\\\nfoo\n", " \\\nfoo\n"),
     ] {
-        held(source);
+        assert_correction(&LineContinuationSpacing, before, after);
     }
 }
 

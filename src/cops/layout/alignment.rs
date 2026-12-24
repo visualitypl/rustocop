@@ -1,6 +1,13 @@
 //! Small fixed-default projection shared by the alignment consumers.
 //! Anchors are display columns; diagnostics and edits retain original byte ranges.
-use crate::{offense::Correction, source::SourceFile};
+use crate::{
+    cops::{
+        naming::heredoc::Heredoc,
+        walk::{NodeVisitor, walk},
+    },
+    offense::Correction,
+    source::{Fact, SourceFile},
+};
 use ruby_prism::Node;
 use std::ops::Range;
 mod display_width;
@@ -54,7 +61,7 @@ pub(super) fn misaligned_end(
     Some(format!(
         "`end` at {line}, {} is not aligned with `{}` at {align_line}, {}.",
         col - 1,
-        String::from_utf8_lossy(&file.bytes[anchor.clone()]),
+        String::from_utf8_lossy(&file.bytes[anchor.clone()]).replace("\r\n", "\n"),
         align_col - 1,
     ))
 }
@@ -83,55 +90,22 @@ pub(super) fn start_line_range(file: &SourceFile, offset: usize) -> Range<usize>
 /// RuboCop's `AlignmentCorrector.align_end`: the whitespace before `end`
 /// becomes `indentation`, or `end` moves to its own, indented line.
 pub(super) fn align_end(file: &SourceFile, end: usize, indentation: &str) -> Correction {
-    let line = file.line_of(end);
-    let mut start = file.line_start(line);
-    if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-        start = start.max(3);
-    }
-    if file.bytes[start..end].iter().all(u8::is_ascii_whitespace) {
-        Correction {
-            range: start..end,
-            replacement: indentation.to_owned(),
-        }
-    } else {
-        Correction {
-            range: end..end,
-            replacement: format!("\n{indentation}"),
-        }
-    }
+    reindent(file, end, indentation).unwrap_or_else(|| Correction {
+        range: end..end,
+        replacement: format!("\n{indentation}"),
+    })
 }
 
-/// Port of `AlignmentCorrector.align_end` for a closing keyword (`end` or
-/// `}`) that begins its line: the bytes between the line start and `end` are
-/// replaced by `indentation`. Like `Layout/EndAlignment`, no newline is ever
-/// inserted before an `end` that follows code, so only a prefix made of spaces
-/// and tabs is rewritten. The edit is withheld inside literal text (heredoc
-/// bodies, interpolation in literal interiors) and when the file contains one
-/// of the closed list of source observers. Callers check
-/// `corrections_requested` first.
-pub(super) fn end_indentation(
-    file: &SourceFile,
-    root: &Node<'_>,
-    end: usize,
-    indentation: &str,
-) -> Option<Correction> {
+/// The replacement of a keyword's `whitespace_range`, all that precedes it on
+/// its line, by `indentation`; `None` when there is code in it.
+pub(super) fn reindent(file: &SourceFile, end: usize, indentation: &str) -> Option<Correction> {
     let line = file.line_of(end);
     let mut start = file.line_start(line);
     if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
         start = start.max(3);
     }
-    let range = start..end;
-    if !file.bytes[range.clone()]
-        .iter()
-        .all(|b| matches!(b, b' ' | b'\t'))
-        || file.bytes[range.clone()] == *indentation.as_bytes()
-        || file.literal_interior_at(root, start)
-        || file.overlaps_literal(root, &range)
-    {
-        return None;
-    }
-    Some(Correction {
-        range,
+    super::element_indentation::blank(&file.bytes[start..end]).then(|| Correction {
+        range: start..end,
         replacement: indentation.to_owned(),
     })
 }
@@ -146,102 +120,186 @@ impl Alignment {
         (delta != 0).then_some(Self { expression, delta })
     }
 
-    /// Port of the space-style AlignmentCorrector, with source-preserving
-    /// withholding. No newlines/tokens are introduced; literal bytes and DATA
-    /// boundaries stay untouched. The existing file-wide literal index is lazy,
-    /// shared and binary searched, not rebuilt for each RHS or modifier.
+    /// `AlignmentCorrector.correct` of an AST node with this expression.
     pub fn correction(&self, file: &SourceFile, root: &Node<'_>) -> Option<Correction> {
-        let first = file.line_of(self.expression.start);
-        let last = file.line_of(self.expression.end.saturating_sub(1));
-        if !starts_line(file, self.expression.start) {
-            return None;
+        Correction::from_edits(&file.bytes, self.node_edits(file, root))
+    }
+
+    fn node_edits(&self, file: &SourceFile, root: &Node<'_>) -> Vec<(Range<usize>, String)> {
+        let strings = &strings(file, root).nodes;
+        let first = strings.partition_point(|s| s.0 < self.expression.start);
+        let end = strings.partition_point(|s| s.0 < self.expression.end);
+        self.edits(file, &insides(&strings[first..end]))
+    }
+
+    /// `AlignmentCorrector.correct` of a source range, which spares the
+    /// strings around it too.
+    pub fn range_correction(&self, file: &SourceFile, root: &Node<'_>) -> Option<Correction> {
+        Correction::from_edits(&file.bytes, self.edits(file, &strings(file, root).insides))
+    }
+
+    /// `autocorrect_line` for the expression's start and each of its further
+    /// lines, except inside the strings of `insides`.
+    fn edits(&self, file: &SourceFile, insides: &[Range<usize>]) -> Vec<(Range<usize>, String)> {
+        let Range { start, end } = self.expression.clone();
+        let comments = file.comments();
+        let index = comments.partition_point(|c| c.start < start);
+        if comments[index..]
+            .iter()
+            .take_while(|c| c.end <= end)
+            .any(|c| file.bytes[c.clone()].starts_with(b"=begin"))
+        {
+            return Vec::new();
         }
-        shift_lines(file, root, first..=last, self.expression.end, self.delta)
+        let in_string = |range: &Range<usize>| {
+            let after = insides.partition_point(|inside| inside.start <= range.start);
+            after > 0 && insides[after - 1].end >= range.end
+        };
+        let width = self.delta.unsigned_abs() as usize;
+        let mut edits = Vec::new();
+        let first = file.line_of(start);
+        for line in first..=file.line_of(end.saturating_sub(1).max(start)) {
+            let at = if line == first {
+                start
+            } else {
+                file.line_start(line)
+            };
+            let range = if self.delta > 0 {
+                at..at
+            } else if file.bytes.get(at) == Some(&b' ') {
+                at..(at + width).min(file.bytes.len())
+            } else {
+                match at.checked_sub(width) {
+                    Some(start) => start..at,
+                    None => continue,
+                }
+            };
+            if in_string(&range) {
+                continue;
+            }
+            if self.delta > 0 {
+                let rest = &file.bytes[at..];
+                if !rest.starts_with(b"\n") && !rest.starts_with(b"\r\n") {
+                    edits.push((range, " ".repeat(width)));
+                }
+            } else if file.bytes[range.clone()]
+                .iter()
+                .all(|b| matches!(b, b' ' | b'\t'))
+            {
+                edits.push((range, String::new()));
+            }
+        }
+        edits
     }
 }
 
-/// Shift the indentation of `lines` (ascending, 1-based) by `delta` columns
-/// as one correction ending at `end`, with the safeguards of
-/// [`Alignment::correction`]. Used directly where upstream realigns a set of
-/// whole lines (`Layout/MultilineMethodCallIndentation`'s block chains).
+/// `AlignmentCorrector.correct` of the source range of each of `lines`.
 pub(super) fn shift_lines(
     file: &SourceFile,
     root: &Node<'_>,
-    lines: impl IntoIterator<Item = u32> + Clone,
-    end: usize,
+    lines: impl IntoIterator<Item = u32>,
     delta: i64,
 ) -> Option<Correction> {
-    let first = lines.clone().into_iter().next()?;
-    let start = file.line_start(first);
-    // Reuse the existing lazy observer walk, but not older families' broader
-    // source-reader proofs. Listed observers hold even without a raw read.
-    let comments = file.comments();
-    let index = comments.partition_point(|c| c.end <= start);
-    if comments[index..]
-        .iter()
-        .take_while(|c| c.start < end)
-        .any(|c| file.bytes[c.clone()].starts_with(b"=begin"))
-    {
-        return None;
+    let ranges = lines.into_iter().map(|line| {
+        let start = file.line_start(line);
+        start..start + file.line_text(line).len()
+    });
+    shift_ranges(file, root, ranges, delta)
+}
+
+/// `AlignmentCorrector.correct` of each of `ranges`.
+pub(super) fn shift_ranges(
+    file: &SourceFile,
+    root: &Node<'_>,
+    ranges: impl IntoIterator<Item = Range<usize>>,
+    delta: i64,
+) -> Option<Correction> {
+    let insides = &strings(file, root).insides;
+    let edits = ranges
+        .into_iter()
+        .flat_map(|expression| Alignment { expression, delta }.edits(file, insides));
+    Correction::from_edits(&file.bytes, edits.collect())
+}
+
+/// `AlignmentCorrector.correct` of the AST nodes with these expressions.
+pub(super) fn shift_nodes(
+    file: &SourceFile,
+    root: &Node<'_>,
+    expressions: impl IntoIterator<Item = Range<usize>>,
+    delta: i64,
+) -> Option<Correction> {
+    let edits = expressions
+        .into_iter()
+        .flat_map(|expression| Alignment { expression, delta }.node_edits(file, root));
+    Correction::from_edits(&file.bytes, edits.collect())
+}
+
+/// `AlignmentCorrector.string_ranges` of the whole file.
+struct Strings {
+    /// The start of each heredoc or delimited string, by offset, and its
+    /// inside.
+    nodes: Vec<(usize, Range<usize>)>,
+    /// The insides, as [`insides`] gives them.
+    insides: Vec<Range<usize>>,
+}
+
+/// The insides of `strings` by start, each with the furthest end so far, for
+/// one binary search per range.
+fn insides(strings: &[(usize, Range<usize>)]) -> Vec<Range<usize>> {
+    let mut insides: Vec<Range<usize>> = strings.iter().map(|s| s.1.clone()).collect();
+    insides.sort_by_key(|inside| inside.start);
+    let mut furthest = 0;
+    for inside in &mut insides {
+        furthest = furthest.max(inside.end);
+        inside.end = furthest;
     }
-    let mut replacement = Vec::new();
-    let mut cursor = start;
-    for line in lines {
-        let line_start = file.line_start(line);
-        let text = file.line_text(line);
-        let prefix = text
-            .iter()
-            .take_while(|b| matches!(b, b' ' | b'\t' | b'\x0b'))
-            .count();
-        if prefix == text.len() || line_start + prefix >= end {
-            continue;
+    insides
+}
+
+fn strings<'f>(file: &'f SourceFile, root: &Node<'_>) -> &'f Strings {
+    static STRINGS: Fact<Strings> = Fact::new();
+    struct Found<'f>(Vec<(usize, Range<usize>)>, &'f SourceFile);
+    impl<'pr> NodeVisitor<'pr> for Found<'_> {
+        fn enter(&mut self, node: Node<'pr>) {
+            if let Some(heredoc) = Heredoc::of(&node, self.1) {
+                let closing = heredoc.closing.as_slice();
+                let end = heredoc.closing.start_offset() + closing.trim_ascii_end().len();
+                self.0
+                    .push((heredoc.opening.start_offset(), heredoc.body.start..end));
+                return;
+            }
+            let (opening, closing) = match &node {
+                Node::StringNode { .. } => node
+                    .as_string_node()
+                    .map(|s| (s.opening_loc(), s.closing_loc())),
+                Node::InterpolatedStringNode { .. } => node
+                    .as_interpolated_string_node()
+                    .map(|s| (s.opening_loc(), s.closing_loc())),
+                Node::XStringNode { .. } => node
+                    .as_x_string_node()
+                    .map(|s| (Some(s.opening_loc()), Some(s.closing_loc()))),
+                Node::InterpolatedXStringNode { .. } => node
+                    .as_interpolated_x_string_node()
+                    .map(|s| (Some(s.opening_loc()), Some(s.closing_loc()))),
+                _ => None,
+            }
+            .unwrap_or_default();
+            if let (Some(opening), Some(closing)) = (opening, closing) {
+                self.0.push((
+                    opening.start_offset(),
+                    opening.end_offset()..closing.start_offset(),
+                ));
+            }
         }
-        // Shift before literal openers, never inside a literal, including
-        // interpolation and empty indentation at heredoc boundaries.
-        if file.literal_interior_at(root, line_start)
-            || file.overlaps_literal(root, &(line_start..line_start + prefix))
-        {
-            continue;
-        }
-        // Tabs have a one-column reference width but native indentation
-        // uses tab stops. Removing bytes (from opposite prefix ends on the
-        // first and later lines) need not preserve keyword/end alignment.
-        // Vertical tabs have zero display width, so removing prefix bytes
-        // is not a column-preserving shift either. Withhold the complete
-        // negative shift, including earlier edits.
-        if delta < 0 && text[..prefix].iter().any(|b| matches!(b, b'\t' | b'\x0b')) {
-            return None;
-        }
-        let target = prefix as i64 + delta;
-        // AlignmentCorrector removes only whitespace: a line indented less
-        // than the shift stays as it is.
-        if target < 0 {
-            continue;
-        }
-        if target == 0 && &text[prefix..] == b"__END__" {
-            return None;
-        }
-        let range = line_start..line_start + prefix;
-        replacement.extend_from_slice(&file.bytes[cursor..range.start]);
-        if delta > 0 {
-            replacement.extend_from_slice(&file.bytes[range.clone()]);
-            replacement.extend(std::iter::repeat_n(b' ', delta as usize));
-        } else {
-            let remove = (-delta) as usize;
-            let retained = if line == first {
-                range.start..range.end - remove
-            } else {
-                range.start + remove..range.end
-            };
-            replacement.extend_from_slice(&file.bytes[retained]);
-        }
-        cursor = range.end;
     }
-    replacement.extend_from_slice(&file.bytes[cursor..end]);
-    let replacement = String::from_utf8(replacement).ok()?;
-    (replacement.as_bytes() != &file.bytes[start..end]).then_some(Correction {
-        range: start..end,
-        replacement,
+    STRINGS.get(file, || {
+        let mut found = Found(Vec::new(), file);
+        walk(&mut found, root);
+        found.0.sort_by_key(|string| string.0);
+        Strings {
+            insides: insides(&found.0),
+            nodes: found.0,
+        }
     })
 }
 

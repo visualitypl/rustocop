@@ -10,8 +10,7 @@
 //! `#:`, `#[...]` and `#|`, Steep `#$` and `#:`, and a YARD `#-` separator.
 //! `=begin` documents,
 //! RDoc `#++`/`#--`, sprockets `#=` and `#` runs are accepted. The correction
-//! inserts one space after the first `#` (withheld for the listed
-//! source observers): Ruby's magic comments and
+//! inserts one space after the first `#`: Ruby's magic comments and
 //! rubocop/rustocop directives allow blanks after `#`, so their meaning is
 //! unchanged, and a comment's lexing ends at its line break.
 use std::collections::{HashMap, HashSet};

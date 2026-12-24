@@ -12,12 +12,7 @@
 //! parameter (`-> a {}`, as RuboCop's `args` range), is reported at its
 //! start (`Do not use spaces between `->` and `(` in lambda literals.`).
 //!
-//! The correction removes the gap when it is spaces and tabs: `->` is a
-//! complete token and the parameters lex the same right after it. A gap
-//! holding a line continuation (`-> \` + line break) keeps its finding
-//! without an edit, since joining the lines would move every later line
-//! (`__LINE__`). Edits are withheld for the listed source
-//! observers.
+//! The correction removes the gap.
 use ruby_prism::Node;
 
 use super::space_around_block_parameters::arguments;
@@ -68,10 +63,7 @@ impl Cop for SpaceInLambdaLiteral {
         if start >= end {
             return;
         }
-        let blank = file.bytes[start..end]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'));
-        let correction = (blank && cx.corrections_requested()).then(|| Correction {
+        let correction = cx.corrections_requested().then(|| Correction {
             range: start..end,
             replacement: String::new(),
         });

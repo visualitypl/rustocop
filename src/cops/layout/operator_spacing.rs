@@ -466,43 +466,26 @@ fn assignment_token(text: &[u8]) -> bool {
     )
 }
 
-/// Only horizontal code whitespace is replaceable. Newlines, comments and
-/// literal delimiters (including whitespace percent delimiters) stay intact.
-pub(super) fn correction(
-    file: &SourceFile,
-    root: &Node<'_>,
-    op: &Operator,
-    mut around: Range<usize>,
-) -> Option<Correction> {
-    let multiline =
-        file.bytes[around.clone()].contains(&b'\n') || file.bytes[around.clone()].contains(&b'\r');
-    if multiline && op.no_space {
-        return None;
-    }
-    if multiline {
-        around.end = op.range.end;
-        while file
-            .bytes
-            .get(around.end)
-            .is_some_and(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c))
-        {
-            around.end += 1;
-        }
-    }
-    let literals = file.literal_token_ranges(root);
-    let first = literals.partition_point(|r| r.end <= around.start);
-    if literals.get(first).is_some_and(|r| r.start < around.end) {
-        return None;
-    }
+/// RuboCop's `autocorrect`: `around` is the operator with the blanks and line
+/// breaks next to it.
+pub(super) fn correction(file: &SourceFile, op: &Operator, around: Range<usize>) -> Correction {
     let text = String::from_utf8_lossy(&file.bytes[op.range.clone()]);
-    Some(Correction {
-        range: around,
+    let source = &file.bytes[around.clone()];
+    let after = if source.ends_with(b"\r\n") {
+        "\r\n"
+    } else if source.ends_with(b"\n") {
+        "\n"
+    } else {
+        " "
+    };
+    Correction {
         replacement: if op.no_space {
             text.into_owned()
         } else {
-            format!(" {text}{}", if multiline { "" } else { " " })
+            format!(" {text}{after}")
         },
-    })
+        range: around,
+    }
 }
 
 pub(super) fn surrounding(file: &SourceFile, range: &Range<usize>) -> Range<usize> {

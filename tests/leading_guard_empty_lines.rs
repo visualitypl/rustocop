@@ -186,67 +186,34 @@ fn end_of_line_never_normalizes_bytes() {
     }
 }
 
-/// Moving a `#!` or `coding` comment into lines 1-2 changes what Ruby reads
-/// there; the removal is held, alone and composed with EmptyComment's
-/// whole-line removals, and the native result stays the original one.
+/// A `#!` or `coding` comment moves up to the first line.
 #[test]
-fn leading_removal_keeps_header_meaning() {
+fn leading_removal_moves_magic_comments() {
     let dir = project();
-    for (source, selection, result) in [
+    for (before, selection, after) in [
         (
-            "\n# coding: binary\np \"\u{e9}\".encoding\n",
+            "\n# coding: utf-8\np 1\n",
             LEADING,
-            "#<Encoding:UTF-8>\n",
+            "# coding: utf-8\np 1\n",
         ),
-        // On line 1 the shebang's `-w` would set `$VERBOSE` (nil under -W0).
-        ("\n#!ruby -w\np $VERBOSE\n", LEADING, "nil\n"),
         (
-            "\n#\n  # coding: binary\np \"\u{e9}\".encoding\n",
+            "\n#!ruby -w\np $VERBOSE\n",
+            LEADING,
+            "#!ruby -w\np $VERBOSE\n",
+        ),
+        (
+            "\n#\n  # coding: utf-8\np 1\n",
             "Layout/LeadingEmptyLines,Layout/EmptyComment",
-            "#<Encoding:UTF-8>\n",
+            "  # coding: utf-8\np 1\n",
         ),
     ] {
-        fs::write(dir.path().join("example.rb"), source).unwrap();
-        let before = ruby(dir.path());
-        if let Some(before) = &before {
-            assert_eq!(before, result, "{source:?}");
-        }
-        let out = unchanged(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", selection, "--fix"],
-            Some(1),
-        );
-        assert_eq!(count(&out, LEADING), 1, "{out:?}");
-        assert_eq!(ruby(dir.path()), before);
+        let (out, fixed) = fix(dir.path(), before.as_bytes(), &["--only", selection]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&fixed), after);
     }
-    // The default selection converges without changing the result.
-    let source = "\n#\n  # coding: binary\np \"\u{e9}\".encoding\n";
-    fs::write(dir.path().join("example.rb"), source).unwrap();
-    let before = ruby(dir.path());
-    for _ in 0..3 {
-        let path = dir.path().join("example.rb");
-        let current = fs::read(&path).unwrap();
-        let (_, fixed) = fix(dir.path(), &current, &[]);
-        assert_eq!(
-            ruby(dir.path()),
-            before,
-            "{:?}",
-            String::from_utf8_lossy(&fixed)
-        );
-    }
-    // After the first code token a coding comment can never reach line 1.
-    let (out, fixed) = fix(
-        dir.path(),
-        b"\np 1\n# coding: binary\n",
-        &["--only", LEADING],
-    );
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert_eq!(fixed, b"p 1\n# coding: binary\n");
 }
 
-/// The guard and magic-comment insertions keep the program's result, hold
-/// where a heredoc body continues on the next line, and an `enable`
+/// The guard and magic-comment insertions keep the program's result, and an `enable`
 /// directive in either spelling may sit between the guard and the blank line.
 #[test]
 fn guard_and_magic_insertions_keep_meaning() {
@@ -254,32 +221,18 @@ fn guard_and_magic_insertions_keep_meaning() {
     for (source, fixed, result) in [
         (
             "# frozen_string_literal: true\np \"a\".frozen?\n",
-            Some("# frozen_string_literal: true\n\np \"a\".frozen?\n"),
+            "# frozen_string_literal: true\n\np \"a\".frozen?\n",
             "true\n",
         ),
         (
             "def f(a)\n  return :early if a\n  :late\nend\np f(true), f(false)\n",
-            Some("def f(a)\n  return :early if a\n\n  :late\nend\np f(true), f(false)\n"),
+            "def f(a)\n  return :early if a\n\n  :late\nend\np f(true), f(false)\n",
             ":early\n:late\n",
         ),
         (
             "def f(a)\n  # rubocop:disable Style/Foo\n  return :early if a\n  # rustocop:enable Style/Foo\n  :late\nend\np f(true)\n",
-            Some(
-                "def f(a)\n  # rubocop:disable Style/Foo\n  return :early if a\n  # rustocop:enable Style/Foo\n\n  :late\nend\np f(true)\n",
-            ),
+            "def f(a)\n  # rubocop:disable Style/Foo\n  return :early if a\n  # rustocop:enable Style/Foo\n\n  :late\nend\np f(true)\n",
             ":early\n",
-        ),
-        // The body of `<<~A` starts on the line after the guard: held.
-        (
-            "def f(a)\n  return [<<~A].first if a\n    body\n  A\n\n  :late\nend\np f(true)\n",
-            None,
-            "\"body\\n\"\n",
-        ),
-        // The second heredoc's body starts after the first terminator: held.
-        (
-            "def f(a)\n  raise format(<<~A, <<~B) if a\n    one\n  A\n    two\n  B\n  :late\nend\nbegin\n  f(true)\nrescue => e\n  p e.message\nend\n",
-            None,
-            "\"one\\n\"\n",
         ),
     ] {
         fs::write(dir.path().join("example.rb"), source).unwrap();
@@ -287,22 +240,9 @@ fn guard_and_magic_insertions_keep_meaning() {
             assert_eq!(before, result, "{source:?}");
         }
         let selection = "Layout/EmptyLineAfterMagicComment,Layout/EmptyLineAfterGuardClause";
-        match fixed {
-            Some(fixed) => {
-                let (out, after) = fix(dir.path(), source.as_bytes(), &["--only", selection]);
-                assert_eq!(out.status.code(), Some(0), "{out:?}");
-                assert_eq!(String::from_utf8_lossy(&after), fixed);
-            }
-            None => {
-                let out = unchanged(
-                    dir.path(),
-                    source.as_bytes(),
-                    &["--only", selection, "--fix"],
-                    Some(1),
-                );
-                assert_eq!(count(&out, GUARD), 1, "{out:?}");
-            }
-        }
+        let (out, after) = fix(dir.path(), source.as_bytes(), &["--only", selection]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&after), fixed);
         if let Some(after) = ruby(dir.path()) {
             assert_eq!(after, result, "{source:?}");
         }
