@@ -130,7 +130,7 @@ fn directives_excludes_clean_errors_and_withheld_keep_bytes_mtime() {
     }
     for (source, status) in [
         (b"format(\"%s\", 1)\n".as_slice(), 0),
-        (b"sprintf(\n", 2),
+        (b"sprintf(\n", 1),
         (b"\"%s\" % value\n", 1),
     ] {
         unchanged(d.path(), source, status);

@@ -159,7 +159,7 @@ fn directives_and_clean_error_files_do_not_write() {
                 1
             );
         }
-        for (s, code) in [("p :clean\n", 0), ("(\n", 2)] {
+        for (s, code) in [("p :clean\n", 0), ("(\n", 1)] {
             unchanged(
                 d.path(),
                 s.as_bytes(),
@@ -285,37 +285,29 @@ fn source_envelopes_line_data_and_deferred_heredoc_membership() {
     );
 }
 #[test]
-fn stdin_selection_and_fix_rejection_leave_disk_unchanged() {
+fn stdin_selection_leave_disk_unchanged() {
     let d = project();
     for (i, cop) in COPS.iter().enumerate() {
-        for fix in [false, true] {
-            let p = d.path().join("a.rb");
-            fs::write(&p, "disk bytes\n").unwrap();
-            let time = fs::metadata(&p).unwrap().modified().unwrap();
-            let mut command = crate::support::cli::command();
-            command
-                .current_dir(d.path())
-                .args(["--only", cop, "--stdin", "a.rb"]);
-            if fix {
-                command.arg("--fix");
-            }
-            let mut child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            stdin::write_stdin(child.stdin.take().unwrap(), SOURCES[i].as_bytes(), fix).unwrap();
-            let o = child.wait_with_output().unwrap();
-            assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }));
-            if fix {
-                assert!(String::from_utf8_lossy(&o.stderr).contains("cannot be used with '--fix'"));
-            } else {
-                assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
-            }
-            assert_eq!(fs::read(&p).unwrap(), b"disk bytes\n");
-            assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
-        }
+        let p = d.path().join("a.rb");
+        fs::write(&p, "disk bytes\n").unwrap();
+        let time = fs::metadata(&p).unwrap().modified().unwrap();
+        let mut command = crate::support::cli::command();
+        command
+            .current_dir(d.path())
+            .args(["--only", cop, "--stdin", "a.rb"]);
+
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        stdin::write_stdin(child.stdin.take().unwrap(), SOURCES[i].as_bytes(), false).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
+        assert_eq!(fs::read(&p).unwrap(), b"disk bytes\n");
+        assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
     }
 }
 #[test]

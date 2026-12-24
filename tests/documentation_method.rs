@@ -251,7 +251,7 @@ fn noncorrectable_fix_preserves_bom_crlf_encodings_line_literals_data_and_errors
         ),
         (b"# Documentation\ndef foo; end\n".as_slice(), 0, 0),
         (b"private\ndef foo; end\n".as_slice(), 0, 0),
-        (b"def foo(\n".as_slice(), 2, 0),
+        (b"def foo(\n".as_slice(), 1, 0),
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();

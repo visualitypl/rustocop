@@ -59,8 +59,10 @@ fn all_original_byte_fixtures_match_exact_pipeline_or_explicit_parser_rejections
         );
         assert!(report.internal_errors.is_empty(), "{report:?}: {row}");
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty(), "{report:?}: {row}");
-            assert!(report.result.offenses.is_empty());
+            assert!(
+                crate::support::only_syntax_errors(&report),
+                "{report:?}: {row}"
+            );
             continue;
         }
         assert!(report.errors.is_empty(), "{report:?}: {row}");
@@ -109,7 +111,7 @@ fn every_fixture_matches_exact_rebuilt_cli_lint_and_fix_without_writes() {
                 &source,
                 &args,
                 if invalid {
-                    2
+                    1
                 } else {
                     i32::from(!findings.is_empty())
                 },
@@ -249,12 +251,6 @@ fn paths_stdin_exclusions_and_both_directive_prefixes() {
                 .unwrap()
         );
     }
-    assert_eq!(
-        run(dir.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
     fs::write(
         dir.path().join("rustocop.toml"),
         crate::support::cli::TEST_CONFIG,
@@ -318,7 +314,7 @@ fn invalid_source_observers_comments_encoding_and_atomic_composition() {
             dir.path(),
             invalid,
             &["--only", COP, "--fix", "lib/a.rb"],
-            2
+            1
         )),
         0
     );

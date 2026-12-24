@@ -261,7 +261,7 @@ fn noncorrectable_fix_preserves_encoding_bom_crlf_line_literals_and_data() {
     }
     for (source, status) in [
         ("# Person docs.\nclass Person\n  def foo; end\nend\n", 0),
-        ("class Person\n  def (", 2),
+        ("class Person\n  def (", 1),
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();

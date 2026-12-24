@@ -148,7 +148,7 @@ fn directives_operator_line_ranges_and_no_write_clean_or_error() {
     for (source, status) in [
         ("\"a\" + \"b\"\n", 0),
         ("\"a\" +\n \"b\".reverse\n", 0),
-        ("\"a\" + (\n", 2),
+        ("\"a\" + (\n", 1),
     ] {
         unchanged(
             d.path(),

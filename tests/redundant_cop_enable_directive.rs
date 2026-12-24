@@ -15,11 +15,6 @@ use std::{
 use crate::support::stdin as stdin_support;
 const COP: &str = "Lint/RedundantCopEnableDirective";
 const BEFORE: &str = "foo\n# rubocop:enable Layout/LineLength\n";
-const STDIN_FIX_ERROR: &str = concat!(
-    "error: the argument '--stdin <PATH>' cannot be used with '--fix'\n\n",
-    "Usage: rustocop --only <ONLY> --stdin <PATH> [PATHS]...\n\n",
-    "For more information, try '--help'.\n"
-);
 fn cli(root: &Path, args: &[&str], code: i32) -> Output {
     let out = crate::support::cli::command()
         .current_dir(root)
@@ -132,70 +127,27 @@ fn defaults_selectors_strict_toml_and_supplied_stdin_path() {
         crate::support::cli::TEST_CONFIG,
     )
     .unwrap();
-    for (args, code) in [
-        (vec!["--only", COP, "--stdin", "virtual/custom.rb"], 1),
-        (vec!["--only", COP, "--stdin", "lib/a.rb", "--fix"], 2),
-    ] {
+    {
+        let args = ["--only", COP, "--stdin", "virtual/custom.rb"];
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(d.path())
-            .args(&args)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // Only the asserted `--stdin --fix` rejection (exit 2) may close stdin
-        // before reading; accepted stdin writes must succeed, with even
-        // BrokenPipe remaining fatal.
-        stdin_support::write_stdin(child.stdin.take().unwrap(), BEFORE.as_bytes(), code == 2)
-            .unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), BEFORE.as_bytes(), false).unwrap();
         let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.code(), Some(code), "{out:?}");
-        if code == 1 {
-            assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/custom.rb:2:18"));
-            assert!(out.stderr.is_empty(), "{out:?}");
-            assert!(!d.path().join("virtual/custom.rb").exists());
-        } else {
-            assert!(out.stdout.is_empty(), "{out:?}");
-            assert_eq!(String::from_utf8(out.stderr).unwrap(), STDIN_FIX_ERROR);
-        }
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/custom.rb:2:18"));
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert!(!d.path().join("virtual/custom.rb").exists());
         assert_eq!(fs::read(&p).unwrap(), BEFORE.as_bytes());
         let new = fs::metadata(&p).unwrap();
         assert_eq!(new.modified().unwrap(), old.modified().unwrap());
         assert_eq!(new.permissions(), old.permissions());
     }
-}
-#[test]
-fn stdin_fix_rejection_handles_a_deterministically_closed_pipe() {
-    let d = project_with_lib();
-    let path = d.path().join("lib/a.rb");
-    fs::write(&path, BEFORE).unwrap();
-    let old = fs::metadata(&path).unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustocop"))
-        .current_dir(d.path())
-        .args(["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    // Waiting with our pipe still open proves rejection needs neither input nor
-    // EOF, and guarantees the later write hits a closed reader (no sleeps).
-    let out = child.wait_with_output().unwrap();
-    let write = stdin.write_all(BEFORE.as_bytes());
-    assert_eq!(
-        write.as_ref().unwrap_err().kind(),
-        io::ErrorKind::BrokenPipe
-    );
-    stdin_support::write_stdin(stdin, BEFORE.as_bytes(), true).unwrap();
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(out.stdout.is_empty(), "{out:?}");
-    assert_eq!(String::from_utf8(out.stderr).unwrap(), STDIN_FIX_ERROR);
-    assert_eq!(fs::read(&path).unwrap(), BEFORE.as_bytes());
-    let new = fs::metadata(&path).unwrap();
-    assert_eq!(new.modified().unwrap(), old.modified().unwrap());
-    assert_eq!(new.permissions(), old.permissions());
 }
 #[test]
 fn shared_stdin_guard_preserves_other_errors_and_success() {

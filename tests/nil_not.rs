@@ -176,13 +176,13 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
                 }
             }
         }
-        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
+        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 1);
         unchanged(d.path(), b"a=1\n", &["--only", cop, "--fix", "a.rb"], 0);
     }
 }
 use crate::support::stdin as stdin_support;
 #[test]
-fn stdin_reports_and_rejects_fix_without_writes() {
+fn stdin_reports_without_writes() {
     let d = project();
     let path = d.path().join("a.rb");
     fs::write(&path, b"# sentinel\n").unwrap();
@@ -191,32 +191,20 @@ fn stdin_reports_and_rejects_fix_without_writes() {
         .into_iter()
         .zip(["x == nil\n", "x != nil\n", "not x\n"])
     {
-        for fix in [false, true] {
-            let mut cmd = crate::support::cli::command();
-            cmd.current_dir(d.path())
-                .args(["--only", cop, "--stdin", "a.rb"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped());
-            if fix {
-                cmd.arg("--fix");
-            }
-            let mut child = cmd.spawn().unwrap();
-            stdin_support::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), fix)
-                .unwrap();
-            let o = child.wait_with_output().unwrap();
-            assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }), "{o:?}");
-            if fix {
-                assert!(o.stdout.is_empty(), "{o:?}");
-                assert!(
-                    String::from_utf8_lossy(&o.stderr)
-                        .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                    "{o:?}"
-                );
-            }
-            assert_eq!(fs::read(&path).unwrap(), b"# sentinel\n");
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
-        }
+        let mut cmd = crate::support::cli::command();
+        cmd.current_dir(d.path())
+            .args(["--only", cop, "--stdin", "a.rb"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        let mut child = cmd.spawn().unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), false).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
+
+        assert_eq!(fs::read(&path).unwrap(), b"# sentinel\n");
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
     }
 }
 #[test]

@@ -181,11 +181,11 @@ fn both_directive_prefixes_scopes_source_enabling_clean_and_error_files() {
         )
         .unwrap();
         unchanged(d.path(), b"nil\n", &["--only", cop, "--fix", "a.rb"], 0);
-        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
+        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 1);
     }
 }
 #[test]
-fn stdin_is_report_only_and_fix_is_rejected() {
+fn stdin_is_report_only() {
     let d = project();
     for (cop, source) in CASES {
         fs::write(d.path().join("a.rb"), source).unwrap();
@@ -205,7 +205,6 @@ fn stdin_is_report_only_and_fix_is_rejected() {
         let o = child.wait_with_output().unwrap();
         assert_eq!(o.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
-        cli(d.path(), &["--only", cop, "--fix", "--stdin", "a.rb"], 2);
         assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
     }
 }

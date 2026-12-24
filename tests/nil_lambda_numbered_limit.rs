@@ -111,8 +111,6 @@ fn stdin_paths_only_and_except_work_but_fix_never_writes() {
             );
             assert_eq!(String::from_utf8_lossy(&out.stdout).contains(cop), !except);
         }
-        let out = cli(dir.path(), &["--only", cop, "--fix", "--stdin", "x.rb"]);
-        assert_eq!(out.status.code(), Some(2));
         assert_eq!(fs::read_to_string(&path).unwrap(), "on disk\n");
     }
 }

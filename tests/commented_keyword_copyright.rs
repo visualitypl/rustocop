@@ -201,7 +201,7 @@ fn headers_crlf_bom_legacy_encodings_literals_data_and_errors_never_write() {
             "--fix",
             "lib/a.rb",
         ],
-        2,
+        1,
     );
     assert_eq!(fs::read(&path).unwrap(), error);
 }

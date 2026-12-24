@@ -142,7 +142,7 @@ fn both_directive_prefixes_and_all_scopes_protect_bytes_and_mtime() {
                 1
             );
         }
-        for (source, code) in [("[]\n", 0), ("(\n", 2)] {
+        for (source, code) in [("[]\n", 0), ("(\n", 1)] {
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -214,7 +214,7 @@ fn typed_getters_and_one_child_wrappers_fix_without_writing_targets_or_aborting(
             d.path(),
             source.as_bytes(),
             &["--only", only, "--fix", "a.rb"],
-            2,
+            1,
         );
     }
     for source in [

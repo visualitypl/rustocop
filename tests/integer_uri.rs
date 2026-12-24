@@ -309,12 +309,6 @@ fn supplied_paths_stdin_provenance_and_fixed_empty_path_policy() {
         }
         assert!(!dir.path().join("virtual/main.rb").exists());
     }
-    unchanged(
-        dir.path(),
-        SAFE,
-        &["--only", BOTH, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
 }
 #[test]
 fn canonical_bytes_encoding_bom_crlf_comments_and_observer_holds() {
@@ -423,7 +417,7 @@ fn shared_atomic_failure_symlinks_readonly_permissions_invalid_and_composition()
         dir.path(),
         b"Fixnum = ::Integer\n[::Fixnum]\n(\n",
         &["--only", BOTH, "--fix", "lib/a.rb"],
-        Some(2),
+        Some(1),
     );
     fs::write(&path, SAFE).unwrap();
     let inode = fs::metadata(&path).unwrap().ino();

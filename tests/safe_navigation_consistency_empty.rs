@@ -125,8 +125,7 @@ fn all_pinned_original_byte_fixtures() {
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty());
-            assert!(report.result.offenses.is_empty());
+            assert!(crate::support::only_syntax_errors(&report));
             continue;
         }
         assert!(report.errors.is_empty(), "{row}: {report:?}");

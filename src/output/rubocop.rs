@@ -211,7 +211,8 @@ pub(crate) fn files<'a>(cx: &Context<'a>) -> Vec<File<'a>> {
                     cop: offense.cop,
                     message: message(offense.cop, &offense.message),
                     status: Status::Uncorrected,
-                    source: None,
+                    // RuboCop has no source line for these.
+                    source: Some(String::new()),
                 });
             }
             for offense in &result.offenses {
@@ -231,17 +232,16 @@ pub(crate) fn files<'a>(cx: &Context<'a>) -> Vec<File<'a>> {
                 });
             }
         }
-        // A syntax error is a fatal offense of Lint/Syntax.
+        // An AST that is too deep: the file does not parse for rustocop.
         for error in errors.get(shown.as_path()).into_iter().flatten() {
             let (line, col) = error.position.unwrap_or((1, 1));
-            let text = error.message.strip_suffix(" (Lint/Syntax)");
             entries.push(Entry {
                 line,
                 col,
                 end_line: line,
                 severity: Severity::Fatal,
                 cop: "Lint/Syntax",
-                message: message("Lint/Syntax", text.unwrap_or(&error.message)),
+                message: message("Lint/Syntax", &error.message),
                 status: Status::Uncorrected,
                 source: None,
             });

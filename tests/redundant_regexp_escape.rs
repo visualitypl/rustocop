@@ -98,7 +98,7 @@ fn default_selectors_config_excludes_directives_and_no_write() {
         }
     }
     unchanged(d.path(), after, &["--only", COP, "--fix", "a.rb"], 0);
-    unchanged(d.path(), b"(\n", &["--only", COP, "--fix", "a.rb"], 2);
+    unchanged(d.path(), b"(\n", &["--only", COP, "--fix", "a.rb"], 1);
 }
 #[test]
 fn encoding_bom_crlf_line_and_data_bytes() {

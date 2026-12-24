@@ -341,7 +341,7 @@ fn fatal_ruby_encoding_syntax_depth_and_io_cannot_be_bypassed() {
                     &["--only", selectors, "--stdin", "gems.rb"],
                     Some(bytes),
                 ),
-                2,
+                crate::support::rejection_code(bytes),
                 0,
             );
         }
@@ -350,14 +350,6 @@ fn fatal_ruby_encoding_syntax_depth_and_io_cannot_be_bypassed() {
         &cli(d.path(), &["--only", COP, "missing/gems.rb"], None),
         2,
         0,
-    );
-    let out = cli(d.path(), &["--stdin", "gems.locked", "--fix"], Some(b""));
-    check(&out, 2, 0);
-    assert!(out.stdout.is_empty(), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-        "{out:?}"
     );
 }
 

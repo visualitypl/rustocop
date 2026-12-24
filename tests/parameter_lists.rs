@@ -52,11 +52,16 @@ fn complete_fixed_reference_bytes_match_pipeline_and_actual_cli_no_write() {
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         let rejected = row.get("parser_rejection").is_some();
-        assert_eq!(!report.errors.is_empty(), rejected, "{row}: {report:?}");
+        assert_eq!(
+            crate::support::only_syntax_errors(&report),
+            rejected,
+            "{row}: {report:?}"
+        );
         let mut found: Vec<_> = report
             .result
             .offenses
             .into_iter()
+            .filter(|o| o.cop != "Lint/Syntax")
             .map(|o| {
                 assert_eq!(o.cop, COP);
                 assert_eq!(o.severity, Severity::Refactor);
@@ -86,7 +91,7 @@ fn complete_fixed_reference_bytes_match_pipeline_and_actual_cli_no_write() {
                 &bytes,
                 &args,
                 if rejected {
-                    2
+                    1
                 } else {
                     i32::from(!found.is_empty())
                 },
@@ -259,7 +264,7 @@ fn supplied_nonstandard_paths_relative_exclusions_and_invalid_encoding_do_not_wr
             d.path(),
             bytes,
             &["--only", "Metrics", "--fix", "lib/a.rb"],
-            2,
+            1,
         );
         assert_eq!(count(&out), 0);
     }
@@ -307,7 +312,7 @@ fn both_directive_prefixes_spans_next_push_enable_and_unknown_names() {
     );
 }
 #[test]
-fn stdin_paths_exclusions_encoded_buffers_and_early_fix_rejection_never_write() {
+fn stdin_paths_exclusions_encoded_buffers_never_write() {
     let d = project_with_lib();
     let path = d.path().join("lib/a.rb");
     fs::write(&path, b"sentinel\n").unwrap();
@@ -339,13 +344,6 @@ fn stdin_paths_exclusions_encoded_buffers_and_early_fix_rejection_never_write() 
         assert_eq!(out.status.code(), Some(expected));
         assert_eq!(count(&out), expected as usize);
     }
-    let out = run(
-        d.path(),
-        &["--only", "Metrics", "--stdin", "lib/a.rb", "--fix"],
-    );
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    assert!(!out.stderr.is_empty());
     assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
     assert_eq!(
         old.modified().unwrap(),
@@ -359,7 +357,7 @@ fn parse_failure_missing_readonly_alias_and_atomic_peer_failure_preserve_signatu
         d.path(),
         b"def foo(a,b,c,d,e,f); end\ndef broken(\n",
         &["--only", "Metrics", "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert_eq!(count(&out), 0);
     assert_eq!(

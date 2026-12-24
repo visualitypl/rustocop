@@ -183,7 +183,7 @@ fn no_fix_mode_preserves_comments_scopes_control_flow_and_line_literals() {
             0,
             0,
         ),
-        ("if condition\n", 2, 0),
+        ("if condition\n", 1, 0),
         (
             "\u{feff}# encoding: UTF-8\r\nif condition\r\n  value = __LINE__ # keep\r\nelse\r\n  # else comment\r\n  value = __LINE__\r\nend\r\n__END__\r\ndata\r\n",
             1,

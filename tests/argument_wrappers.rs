@@ -106,7 +106,6 @@ fn stdin_is_diagnostic_only_and_fix_never_writes_its_filename_hint() {
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains(cop));
-        cli(dir.path(), &["--only", cop, "--fix", "--stdin", "x.rb"], 2);
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }

@@ -62,8 +62,8 @@ rustocop --only Lint,Style/Send   # run some departments or cops
 rustocop --format github          # GitHub Actions annotations
 ```
 
-The exit code is `0` when the code is clean, `1` when offenses remain and `2`
-on errors. See [Usage](docs/usage.md) for every option, file discovery, output
+The exit code is `0` when the code is clean, `1` when offenses remain, syntax
+errors included, and `2` on other errors. See [Usage](docs/usage.md) for every option, file discovery, output
 formats, editor setup and how corrections are applied.
 
 ## Migrating from RuboCop

@@ -64,8 +64,7 @@ fn all_original_byte_reference_rows_match_pipeline_exact_ranges_messages() {
             &config,
         );
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty(), "{row}");
-            assert!(report.result.offenses.is_empty());
+            assert!(crate::support::only_syntax_errors(&report), "{row}");
             continue;
         }
         assert!(
@@ -105,7 +104,7 @@ fn all_original_bytes_rebuilt_cli_lint_and_fix_preserve_bytes_mtime_permissions_
             }
             args.push("lib/a.rb");
             if row.get("parser_rejection").is_some() {
-                assert_eq!(count(&unchanged(d.path(), &bytes, &args, Some(2)), cop), 0);
+                assert_eq!(count(&unchanged(d.path(), &bytes, &args, Some(1)), cop), 0);
                 continue;
             }
             let expected: Vec<(u32, u32, u32, String)> =
@@ -233,7 +232,7 @@ fn defaults_selectors_strict_toml_department_precedence_and_path_excludes() {
     }
 }
 #[test]
-fn supplied_file_stdin_path_provenance_and_stdin_fix_rejection() {
+fn supplied_file_stdin_path_provenance() {
     let d = project_with_lib();
     for (cop, source) in CASES {
         for conf in [
@@ -287,12 +286,6 @@ fn supplied_file_stdin_path_provenance_and_stdin_fix_rejection() {
                     .unwrap()
             );
         }
-        assert_eq!(
-            run(d.path(), &["--only", cop, "--stdin", "lib/a.rb", "--fix"])
-                .status
-                .code(),
-            Some(2)
-        );
         fs::write(
             d.path().join("rustocop.toml"),
             crate::support::cli::TEST_CONFIG,
@@ -452,7 +445,7 @@ fn observer_bytes_parser_gate_style_layout_composition_and_symlink_atomic_failur
                     d.path(),
                     &invalid,
                     &["--only", cop, "--fix", "lib/a.rb"],
-                    Some(2)
+                    Some(1)
                 ),
                 cop
             ),

@@ -30,7 +30,10 @@ fn original_byte_reference_rows() {
         let report = rustocop::pipeline::lint_one(path, path, Some(&bytes), &active, &config);
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty(), "{row}: {report:?}");
+            assert!(
+                crate::support::only_syntax_errors(&report),
+                "{row}: {report:?}"
+            );
             continue;
         }
         assert!(report.errors.is_empty(), "{row}: {report:?}");

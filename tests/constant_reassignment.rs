@@ -304,12 +304,6 @@ fn stdin_provenance_no_fix_and_no_index() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("lib/a.rb:2:1: W:"));
         }
     }
-    assert_eq!(
-        run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
     assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
     let new = fs::metadata(path).unwrap();
     assert_eq!(old.modified().unwrap(), new.modified().unwrap());
@@ -362,7 +356,7 @@ fn envelopes_observers_control_flow_errors_and_no_fix_never_write() {
                 dir.path(),
                 source.as_bytes(),
                 &["--only", COP, "--fix", "lib/a.rb"],
-                Some(2)
+                Some(crate::support::rejection_code(source.as_bytes()))
             )),
             0
         );

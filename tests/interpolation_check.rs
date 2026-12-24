@@ -298,11 +298,6 @@ fn stdin_virtual_paths_have_no_fixed_path_gate_and_never_write() {
         assert_eq!(old.modified().unwrap(), new.modified().unwrap());
         assert_eq!(old.permissions(), new.permissions());
     }
-    let out = run(
-        dir.path(),
-        &["--only", COP, "--stdin", "virtual.rb", "--fix"],
-    );
-    assert_eq!(out.status.code(), Some(2));
     assert!(!dir.path().join("virtual.rb").exists());
 }
 #[test]

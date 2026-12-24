@@ -499,7 +499,7 @@ fn invalid_or_resource_rejected_input_never_reaches_post() {
             &[&probe],
             &ResolvedConfig::default(),
         );
-        assert!(!report.errors.is_empty());
+        assert!(report.rejected());
         assert!(probe.0.lock().unwrap().is_empty());
     }
 }

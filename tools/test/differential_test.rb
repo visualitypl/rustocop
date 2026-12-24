@@ -315,7 +315,7 @@ class DifferentialTest < Minitest::Test
           offenses = [{ "cop_name" => "Lint/Syntax", "message" => "bad syntax",
                         "location" => { "start_line" => 1, "start_column" => 1 } }]
         else
-          puts "::error file=#{path},line=1,col=1,title=rustocop::#{path}: error: syntax error on line 1: bad syntax"
+          puts "::error file=#{path},line=1,col=1,title=Lint/Syntax::#{path}:1:1: Lint/Syntax: bad syntax"
           offenses = []
         end
       else

@@ -84,11 +84,8 @@ fn ruby_version_in_the_config_selects_the_grammar_and_the_cops() {
     // An older version that RuboCop knows is checked as 3.4.
     for config in ["", "ruby_version = \"3.4\"\n", "ruby_version = \"3.3\"\n"] {
         let (code, stdout, stderr) = lint(config);
-        assert_eq!(code, Some(2), "{stdout}{stderr}");
-        assert!(
-            stdout.contains("a.rb: error: syntax error on line 4:"),
-            "{stdout}"
-        );
+        assert_eq!(code, Some(1), "{stdout}{stderr}");
+        assert!(stdout.contains("a.rb:4:3: F: "), "{stdout}");
         assert!(
             !stdout.contains("Lint/RedundantRequireStatement"),
             "{stdout}"
@@ -98,7 +95,7 @@ fn ruby_version_in_the_config_selects_the_grammar_and_the_cops() {
 
     let (code, stdout, stderr) = lint("ruby_version = \"4.0\"\n");
     assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert!(!stdout.contains("syntax error"), "{stdout}");
+    assert!(!stdout.contains("Lint/Syntax"), "{stdout}");
     assert!(
         stdout.contains(
             "a.rb:1:1: W: Remove unnecessary `require` statement. (Lint/RedundantRequireStatement)"
@@ -138,12 +135,12 @@ fn the_ruby_version_comes_from_project_files_unless_the_config_sets_it() {
         let stdout = String::from_utf8(output.stdout).unwrap();
         match output.status.code() {
             Some(0) => {
-                assert!(!stdout.contains("syntax error"), "{stdout}");
+                assert!(!stdout.contains("Lint/Syntax"), "{stdout}");
                 true
             }
             code => {
-                assert_eq!(code, Some(2), "{stdout}");
-                assert!(stdout.contains("syntax error on line 2:"), "{stdout}");
+                assert_eq!(code, Some(1), "{stdout}");
+                assert!(stdout.contains("a.rb:2:3: F: "), "{stdout}");
                 false
             }
         }
@@ -257,13 +254,13 @@ fn ruby_4_logical_chains_are_syntax_errors_for_files_stdin_and_fix() {
             ],
         ] {
             let output = rustocop(dir.path(), &args, &source);
-            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
             assert!(output.stderr.is_empty(), "{output:?}");
             let stdout = String::from_utf8(output.stdout).unwrap();
-            assert!(stdout.contains("syntax error on line 2:"), "{stdout}");
+            assert!(stdout.contains("a.rb:2:3: F: "), "{stdout}");
             let token = if operator == "||" { "|" } else { "&&" };
             assert!(
-                stdout.contains(&format!("unexpected '{token}'")),
+                stdout.contains(&format!("unexpected token {token}")),
                 "{stdout}"
             );
             assert!(!stdout.contains("a.rb:3:"), "cops must not run: {stdout}");
@@ -403,6 +400,11 @@ fn parser_stack_is_bounded_on_default_parallel_workers() {
             "def foo(*args)\nbar(*args)  \n".repeat(levels),
             "end\n".repeat(levels)
         );
+        let (code, diagnostic) = if levels == 2100 {
+            (2, " error: AST exceeds maximum depth of 4096")
+        } else {
+            (1, "")
+        };
         let dir = project(&[
             ("a.rb", &source),
             ("b.rb", &source),
@@ -423,17 +425,12 @@ fn parser_stack_is_bounded_on_default_parallel_workers() {
                 .args(["a.rb", "b.rb", "c.rb", "d.rb", "other.rb"])
                 .output()
                 .unwrap();
-            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
             assert!(output.stderr.is_empty(), "{output:?}");
             let stdout = String::from_utf8(output.stdout).unwrap();
             assert!(stdout.contains("Lint/Debugger"), "{stdout}");
-            let diagnostic = if levels == 2100 {
-                "AST exceeds maximum depth of 4096"
-            } else {
-                "syntax error on line"
-            };
             for name in ["a.rb", "b.rb", "c.rb", "d.rb"] {
-                assert!(stdout.contains(&format!("{name}: error: {diagnostic}")));
+                assert!(stdout.contains(&format!("{name}:{diagnostic}")));
                 assert_eq!(
                     std::fs::read(dir.path().join(name)).unwrap(),
                     source.as_bytes()
@@ -449,7 +446,7 @@ fn parser_stack_is_bounded_on_default_parallel_workers() {
             );
         }
         let output = rustocop(dir.path(), &["--stdin", "deep.rb"], &source);
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
     }
 }
@@ -474,7 +471,7 @@ fn parser_budget_also_bounds_patterns_and_destructured_parameters() {
     ] {
         let dir = project(&[("deep.rb", &source), ("other.rb", "binding.pry\n")]);
         let output = rustocop(dir.path(), &["--fix", "deep.rb"], "");
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(
@@ -493,7 +490,7 @@ fn parser_budget_also_bounds_patterns_and_destructured_parameters() {
             .args(["--only", "Lint/Debugger", "."])
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(stdout.contains("nesting too deep"), "{stdout}");
@@ -539,7 +536,7 @@ fn long_rejected_lines_map_all_diagnostics_within_a_deadline() {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        assert_eq!(status.code(), Some(2));
+        assert_eq!(status.code(), Some(1));
         assert!(std::fs::read(stderr.path()).unwrap().is_empty());
         std::fs::read_to_string(stdout.path()).unwrap()
     }
@@ -558,7 +555,7 @@ fn long_rejected_lines_map_all_diagnostics_within_a_deadline() {
         for line in reference_output.lines() {
             if let Some(rest) = line.strip_prefix("::error file=deep.rb,line=") {
                 let (row, rest) = rest.split_once(",col=").unwrap();
-                let (col, data) = rest.split_once(",title=rustocop::").unwrap();
+                let (col, data) = rest.split_once(",title=Lint/Syntax::").unwrap();
                 let row: usize = row.parse().unwrap();
                 let col: usize = col.parse().unwrap();
                 let (original_row, original_col) = if row == REPEATS + 2 {
@@ -567,10 +564,10 @@ fn long_rejected_lines_map_all_diagnostics_within_a_deadline() {
                     (1, col + (row - 1) * prefix.len() + usize::from(row > 1) * 5)
                 };
                 let message = data
-                    .strip_prefix(&format!("deep.rb: error: syntax error on line {row}: "))
+                    .strip_prefix(&format!("deep.rb:{row}:{col}: Lint/Syntax: "))
                     .unwrap();
                 expected.push_str(&format!(
-                    "::error file=deep.rb,line={original_row},col={original_col},title=rustocop::deep.rb: error: syntax error on line {original_row}: {message}\n"
+                    "::error file=deep.rb,line={original_row},col={original_col},title=Lint/Syntax::deep.rb:{original_row}:{original_col}: Lint/Syntax: {message}\n"
                 ));
                 diagnostics += 1;
             } else {
@@ -606,6 +603,11 @@ fn rejected_receiver_chains_are_destroyed_safely_and_other_files_are_linted() {
     // A trailing syntax error must retain syntax-diagnostic precedence without
     // overflowing during cleanup of the recovered receiver chain either.
     for source in [&deep, &format!("{deep}def\n")] {
+        let (code, diagnostic) = if source == &deep {
+            (2, " error: AST exceeds maximum depth of 4096")
+        } else {
+            (1, "")
+        };
         let dir = project(&[
             ("a.rb", source),
             ("b.rb", source),
@@ -626,20 +628,12 @@ fn rejected_receiver_chains_are_destroyed_safely_and_other_files_are_linted() {
                 .args(["a.rb", "b.rb", "c.rb", "d.rb", "other.rb"])
                 .output()
                 .unwrap();
-            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
             assert!(output.stderr.is_empty(), "{output:?}");
             let stdout = String::from_utf8(output.stdout).unwrap();
-            let diagnostic = if source == &deep {
-                "AST exceeds maximum depth of 4096"
-            } else {
-                "syntax error on line"
-            };
             assert!(stdout.contains("Lint/Debugger"), "{stdout}");
             for name in ["a.rb", "b.rb", "c.rb", "d.rb"] {
-                assert!(
-                    stdout.contains(&format!("{name}: error: {diagnostic}")),
-                    "{stdout}"
-                );
+                assert!(stdout.contains(&format!("{name}:{diagnostic}")));
                 assert_eq!(
                     std::fs::read(dir.path().join(name)).unwrap(),
                     source.as_bytes()
@@ -647,7 +641,7 @@ fn rejected_receiver_chains_are_destroyed_safely_and_other_files_are_linted() {
             }
         }
         let output = rustocop(dir.path(), &["--stdin", "chain.rb"], source);
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
     }
 }
@@ -3560,19 +3554,6 @@ fn fix_honors_disabled_lines_and_does_not_rewrite_a_clean_file() {
 }
 
 #[test]
-fn fix_rejects_stdin_without_touching_the_display_path() {
-    let dir = project(&[("x.rb", "original\n")]);
-    let output = rustocop(dir.path(), &["--fix", "--stdin", "x.rb"], "");
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be used with"));
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("x.rb")).unwrap(),
-        "original\n"
-    );
-}
-
-#[test]
 fn fix_repeats_passes_until_nothing_changes_and_fix_passes_limits_them() {
     let source = "if ready\n  call('x')\nend\n";
     let dir = project(&[("x.rb", source)]);
@@ -3638,11 +3619,11 @@ fn fix_passes_needs_fix_and_a_positive_number() {
 fn fix_does_not_rewrite_parse_errors_and_continues_to_other_files() {
     let dir = project(&[("bad.rb", "def oops(\n"), ("good.rb", "binding.pry\n")]);
     let output = rustocop(dir.path(), &["--fix", "--only", "Lint/Debugger"], "");
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("good.rb:1:1: W: Remove debugger"));
-    assert!(text.contains("bad.rb: error: syntax error"));
-    assert!(text.contains("2 files inspected, 0 corrections applied, 1 offense remaining"));
+    assert!(text.contains("bad.rb:1:1: F: "));
+    assert!(text.contains("2 files inspected, 0 corrections applied, 3 offenses remaining"));
     assert_eq!(
         std::fs::read_to_string(dir.path().join("bad.rb")).unwrap(),
         "def oops(\n"
@@ -3707,17 +3688,17 @@ fn github_format_annotates_syntax_errors_with_file_line_and_message() {
     let output = rustocop(dir.path(), &["--format", "github", "lib"], "");
     let lines = stdout_lines(&output);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(2), "{lines:#?}\n{stderr}");
+    assert_eq!(output.status.code(), Some(1), "{lines:#?}\n{stderr}");
     assert!(stderr.is_empty(), "{stderr}");
 
     // The offense in the healthy file is still reported.
     assert_eq!(
-        lines[0],
+        lines[lines.len() - 2],
         "::error file=lib/fine.rb,line=1,col=1,title=Lint/Debugger::lib/fine.rb:1:1: \
          Lint/Debugger: Remove debugger entry point `binding.pry`."
     );
     // Every syntax error is an annotation on its line, naming file and message.
-    let errors = &lines[1..lines.len() - 1];
+    let errors = &lines[..lines.len() - 2];
     assert!(!errors.is_empty(), "{lines:#?}");
     for error in errors {
         assert!(
@@ -3725,24 +3706,22 @@ fn github_format_annotates_syntax_errors_with_file_line_and_message() {
             "{error}"
         );
         assert!(
-            error.contains(",title=rustocop::lib/broken.rb: error: syntax error on line "),
+            error.contains(",title=Lint/Syntax::lib/broken.rb:"),
             "{error}"
         );
     }
     assert!(
         errors.contains(
-            &"::error file=lib/broken.rb,line=2,col=1,title=rustocop::lib/broken.rb: error: \
-              syntax error on line 2: expected an `end` to close the `def` statement (Lint/Syntax)"
+            &"::error file=lib/broken.rb,line=2,col=1,title=Lint/Syntax::lib/broken.rb:2:1: \
+              Lint/Syntax: expected an `end` to close the `def` statement%0A(Using Ruby 3.4 \
+              parser; configure using `TargetRubyVersion` parameter, under `AllCops`)"
                 .to_string()
         ),
         "{errors:#?}"
     );
     assert_eq!(
         lines.last().unwrap(),
-        &format!(
-            "2 files inspected, 1 offense detected, {} errors",
-            errors.len()
-        )
+        &format!("2 files inspected, {} offenses detected", errors.len() + 1)
     );
 }
 
@@ -3755,14 +3734,13 @@ fn github_format_annotates_syntax_errors_from_stdin() {
         "puts(1, ]\n",
     );
     let lines = stdout_lines(&output);
-    assert_eq!(output.status.code(), Some(2), "{lines:#?}");
+    assert_eq!(output.status.code(), Some(1), "{lines:#?}");
     let errors = &lines[..lines.len() - 1];
     assert!(!errors.is_empty(), "{lines:#?}");
     for error in errors {
         assert!(
             error.starts_with(
-                "::error file=app/x.rb,line=1,col=9,title=rustocop::app/x.rb: error: \
-                 syntax error on line 1: "
+                "::error file=app/x.rb,line=1,col=9,title=Lint/Syntax::app/x.rb:1:9: Lint/Syntax: "
             ),
             "{error}"
         );

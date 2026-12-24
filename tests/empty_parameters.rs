@@ -144,7 +144,7 @@ fn excludes_directives_and_source_only_enabling() {
     }
 }
 #[test]
-fn stdin_is_report_only_and_fix_is_rejected() {
+fn stdin_is_report_only() {
     use std::{io::Write, process::Stdio};
     let dir = project();
     for (cop, source, _) in CASES {
@@ -167,7 +167,6 @@ fn stdin_is_report_only_and_fix_is_rejected() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-        cli(dir.path(), &["--only", cop, "--fix", "--stdin", "x.rb"], 2);
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }

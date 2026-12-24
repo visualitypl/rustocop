@@ -223,7 +223,7 @@ fn offenses_clean_errors_encodings_bom_crlf_and_data_keep_bytes_and_mtime() {
         (b"a do\n b(<<~TXT)\n end.c is literal content\nTXT\nend.c <<~OTHER\n#{__LINE__}\nOTHER\n".as_slice(), 1, 1),
         (b"a { b }.c\n".as_slice(), 0, 0),
         (b"a do b end.c do d end\n".as_slice(), 0, 0),
-        (b"a do\n".as_slice(), 2, 0),
+        (b"a do\n".as_slice(), 1, 0),
     ] {
         for fix in [false, true] {
             let mut args = vec!["--only", COP, "a.rb"];

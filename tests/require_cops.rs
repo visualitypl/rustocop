@@ -120,7 +120,7 @@ fn clean_error_legacy_encoding_and_uncorrectable_files_retain_bytes_and_mtime() 
     let path = dir.path().join("a.rb");
     for (cop, source, status, counts) in [
         (EXT, b"require 'foo'\n".as_slice(), 0, (0, 0)),
-        (EXT, b"require(\n".as_slice(), 2, (0, 0)),
+        (EXT, b"require(\n".as_slice(), 1, (0, 0)),
         (
             EXT,
             b"# encoding: ISO-8859-1\r\nrequire 'caf\xe9.rb'\r\n".as_slice(),

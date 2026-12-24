@@ -55,57 +55,6 @@ fn other_write_errors_are_never_allowed() {
     }
 }
 
-#[test]
-fn fix_stdin_rejection_closes_before_write_without_touching_display_path() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::create_dir(dir.path().join(".git")).unwrap();
-    let path = dir.path().join("x.rb");
-    for exists in [false, true] {
-        let mtime = if exists {
-            fs::write(&path, b"disk bytes\r\n").unwrap();
-            Some(fs::metadata(&path).unwrap().modified().unwrap())
-        } else {
-            None
-        };
-        for args in [["--fix", "--stdin", "x.rb"], ["--stdin", "x.rb", "--fix"]] {
-            let mut child = crate::support::cli::command()
-                .current_dir(dir.path())
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut pipe = child.stdin.take().unwrap();
-            // Taking stdin first keeps our writer open across wait_with_output.
-            // Rejection must finish without reading stdin; exit guarantees no reader.
-            let output = child.wait_with_output().unwrap();
-            assert_eq!(output.status.code(), Some(2), "{output:?}");
-            assert!(output.stdout.is_empty(), "{output:?}");
-            let diagnostic = if args[0] == "--fix" {
-                "the argument '--fix' cannot be used with '--stdin <PATH>'"
-            } else {
-                "the argument '--stdin <PATH>' cannot be used with '--fix'"
-            };
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains(diagnostic),
-                "{output:?}"
-            );
-            assert_eq!(
-                pipe.write_all(b"input").unwrap_err().kind(),
-                ErrorKind::BrokenPipe
-            );
-            stdin::write_stdin(pipe, b"binding.pry\n", true).unwrap();
-            if let Some(mtime) = mtime {
-                assert_eq!(fs::read(&path).unwrap(), b"disk bytes\r\n");
-                assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
-            } else {
-                assert!(!path.exists());
-            }
-        }
-    }
-}
-
 /// Larger than any Linux pipe buffer (the unprivileged maximum is 1 MiB), so a
 /// writer to a child that never reads must block until the child exits and then
 /// hit a broken pipe: the scheduling race is forced the same way on every run.
@@ -124,58 +73,6 @@ fn spawn_stdin_run(dir: &std::path::Path, args: &[&str]) -> std::process::Child 
         .stderr(Stdio::piped())
         .spawn()
         .unwrap()
-}
-
-#[test]
-fn large_input_to_an_early_rejection_breaks_the_pipe_on_every_repetition() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::create_dir(dir.path().join(".git")).unwrap();
-    let path = dir.path().join("x.rb");
-    fs::write(&path, b"disk bytes\n").unwrap();
-    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-    let source = large_source();
-    let rejections: [(&[&str], &str); 3] = [
-        (
-            &["--fix", "--stdin", "x.rb"],
-            "the argument '--fix' cannot be used with '--stdin <PATH>'",
-        ),
-        (
-            &["--stdin", "x.rb", "--fix"],
-            "the argument '--stdin <PATH>' cannot be used with '--fix'",
-        ),
-        (
-            &["--only", "Lint/NoSuchCop", "--stdin", "x.rb"],
-            "unknown cop or department `Lint/NoSuchCop` in --only",
-        ),
-    ];
-    for (args, diagnostic) in rejections {
-        for repetition in 0..3 {
-            for expect_early_error in [false, true] {
-                let mut child = spawn_stdin_run(dir.path(), args);
-                let written =
-                    stdin::write_stdin(child.stdin.take().unwrap(), &source, expect_early_error);
-                let output = child.wait_with_output().unwrap();
-                if expect_early_error {
-                    written.unwrap();
-                } else {
-                    // Unflagged writes keep failing loudly on the same broken pipe.
-                    assert_eq!(
-                        written.unwrap_err().kind(),
-                        ErrorKind::BrokenPipe,
-                        "{args:?} #{repetition}"
-                    );
-                }
-                assert_eq!(output.status.code(), Some(2), "{args:?} {output:?}");
-                assert!(output.stdout.is_empty(), "{args:?} {output:?}");
-                assert!(
-                    String::from_utf8_lossy(&output.stderr).contains(diagnostic),
-                    "{args:?} {output:?}"
-                );
-                assert_eq!(fs::read(&path).unwrap(), b"disk bytes\n");
-                assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
-            }
-        }
-    }
 }
 
 #[test]

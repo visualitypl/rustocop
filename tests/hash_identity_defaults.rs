@@ -200,12 +200,6 @@ fn live_metadata_defaults_selectors_strict_toml_and_path_provenance() {
         let out = run(d.path(), &["--only", BOTH, path]);
         assert_eq!((count(&out, ID), count(&out, NEW)), (1, 1));
     }
-    assert_eq!(
-        run(d.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }
 #[cfg(unix)]
 #[test]

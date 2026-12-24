@@ -126,8 +126,9 @@ place of the `.rubocop.yml`, so [import](#importing-rubocopyml) the settings
 first. The `.rubocop.yml` of a folder that the run does not lint is not read,
 and it loses its place to the `rustocop.toml` too.
 
-File errors, such as syntax errors, are listed and stay errors, because no
-config silences them. The option cannot be combined with `-a`, `-A`,
+Syntax errors and file errors are listed and remain, because no config
+silences them: the exit code is 1 after a syntax error and 2 after a file that
+cannot be read. The option cannot be combined with `-a`, `-A`,
 `--stdin`, `--only`, `--except` or `--show-ruby-version`.
 
 ## Differences from RuboCop

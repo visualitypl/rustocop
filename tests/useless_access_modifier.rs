@@ -129,12 +129,6 @@ fn defaults_selectors_toml_precedence_paths_and_stdin() {
         fs::write(d.path().join(path), ORDINARY).unwrap();
         assert_eq!(count(&run(d.path(), &["--only", COP, path])), 1);
     }
-    assert_eq!(
-        run(d.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }
 #[test]
 fn both_directive_prefixes_multiline_next_push_and_no_selection_escape() {

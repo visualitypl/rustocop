@@ -321,7 +321,7 @@ fn both_prefixes_multiline_pattern_range_excludes_guard_and_body_next_push_scope
     }
 }
 #[test]
-fn supplied_file_paths_stdin_provenance_excludes_and_rejected_stdin_fix() {
+fn supplied_file_paths_stdin_provenance_excludes() {
     let dir = project_with_lib();
     let absolute = dir.path().join("lib/a.rb");
     for path in [
@@ -380,12 +380,6 @@ fn supplied_file_paths_stdin_provenance_excludes_and_rejected_stdin_fix() {
         }
         assert!(!dir.path().join("virtual/main.rb").exists());
     }
-    unchanged(
-        dir.path(),
-        SOURCE,
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
 }
 #[test]
 fn bom_crlf_legacy_encodings_and_observers_preserve_bytes_metadata_and_findings() {
@@ -469,7 +463,7 @@ fn shared_atomic_validation_readonly_symlink_failure_and_layout_composition() {
                 dir.path(),
                 &source,
                 &["--only", COP, "--fix", "lib/a.rb"],
-                Some(2)
+                Some(1)
             )),
             0
         );

@@ -24,7 +24,7 @@ mod punctuation;
 pub(crate) mod registry_order;
 pub(crate) mod tokens;
 
-pub use diagnostics::{FatalDiagnostic, ParseDiagnostic, ParseDiagnostics, ParseWarning};
+pub use diagnostics::{ParseDiagnostic, ParseDiagnostics, ParseWarning};
 pub use input_metadata::{InputIdentity, SuppliedInputMetadata};
 
 pub(crate) use encoding::{

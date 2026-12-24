@@ -148,7 +148,7 @@ fn excludes_and_both_directive_prefixes_suppress_reports_and_edits() {
     }
 }
 #[test]
-fn stdin_reports_exact_keyword_positions_without_writes_and_rejects_fix() {
+fn stdin_reports_exact_keyword_positions_without_writes() {
     let dir = project();
     let path = dir.path().join("a.rb");
     fs::write(&path, "untouched\n").unwrap();
@@ -167,12 +167,6 @@ fn stdin_reports_exact_keyword_positions_without_writes_and_rejects_fix() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("a.rb:1:1") && text.contains(BEGIN));
     assert!(text.contains("a.rb:2:1") && text.contains(END));
-    run(
-        dir.path(),
-        &["--only", BOTH, "--fix", "--stdin", "a.rb"],
-        2,
-        [0, 0],
-    );
     assert_eq!(fs::read(&path).unwrap(), b"untouched\n");
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }

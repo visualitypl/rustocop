@@ -113,7 +113,7 @@ fn wrapping_and_chained_edits_are_atomic_across_disabled_lines() {
     );
 }
 #[test]
-fn stdin_selection_and_fix_rejection_never_write_to_disk() {
+fn stdin_selection_never_write_to_disk() {
     let dir = project();
     let path = dir.path().join("x.rb");
     fs::write(&path, "on disk\n").unwrap();
@@ -135,8 +135,6 @@ fn stdin_selection_and_fix_rejection_never_write_to_disk() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-        let out = cli(dir.path(), &["--only", cop, "--fix", "--stdin", "x.rb"]);
-        assert_eq!(out.status.code(), Some(2));
         assert_eq!(fs::read_to_string(&path).unwrap(), "on disk\n");
     }
 }

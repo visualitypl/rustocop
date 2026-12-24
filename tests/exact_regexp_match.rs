@@ -139,7 +139,7 @@ fn excludes_directives_clean_errors_and_strict_settings_preserve_bytes() {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].line, 4);
     }
-    for (s, code) in [("p :clean\n", 0), ("(\n", 2)] {
+    for (s, code) in [("p :clean\n", 0), ("(\n", 1)] {
         unchanged(
             d.path(),
             s.as_bytes(),

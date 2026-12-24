@@ -67,8 +67,7 @@ fn all_original_byte_reference_rows_match_pipeline_exact_ranges_messages() {
             &config,
         );
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty(), "{row}");
-            assert!(report.result.offenses.is_empty());
+            assert!(crate::support::only_syntax_errors(&report), "{row}");
             continue;
         }
         if !report.errors.is_empty() || !report.internal_errors.is_empty() {

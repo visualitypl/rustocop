@@ -201,7 +201,7 @@ fn bom_crlf_encodings_line_data_clean_and_parse_error_sources_are_never_written(
         unchanged(d.path(), source, &["--only", COP, "--fix", "a.rb"], 1);
     }
     unchanged(d.path(), b"x&.foo\n", &["--only", COP, "--fix", "a.rb"], 0);
-    unchanged(d.path(), b"(\n", &["--only", COP, "--fix", "a.rb"], 2);
+    unchanged(d.path(), b"(\n", &["--only", COP, "--fix", "a.rb"], 1);
 }
 fn runtime(source: &str, expected: &str) {
     let d = project();

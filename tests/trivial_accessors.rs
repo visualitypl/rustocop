@@ -122,7 +122,7 @@ fn stdin_clean_and_error_files_do_not_write() {
         .args(["--only", COP, "--fix", "a.rb"])
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.status.code(), Some(1));
     assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), invalid);
     assert_eq!(
         fs::metadata(d.path().join("a.rb"))

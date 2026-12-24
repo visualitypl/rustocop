@@ -669,10 +669,10 @@ fn mixed_errors_and_detection_only_line_length_keep_exit_and_write_contracts() {
     let dir = project(b"puts 'x'  \n", "");
     std::fs::write(dir.path().join("broken.rb"), b"def broken(\n").unwrap();
     let fixed = cli(dir.path(), &["--fix", "."]);
-    assert_eq!(fixed.status.code(), Some(2));
+    assert_eq!(fixed.status.code(), Some(1));
     summary(
         &fixed,
-        "2 files inspected, 2 corrections applied, 0 offenses remaining, 3 errors",
+        "2 files inspected, 2 corrections applied, 2 offenses remaining",
     );
     assert_eq!(
         std::fs::read(dir.path().join("x.rb")).unwrap(),

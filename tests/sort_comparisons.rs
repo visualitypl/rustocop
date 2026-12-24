@@ -140,7 +140,7 @@ fn directives_and_clean_error_files_never_write() {
                 1
             );
         }
-        for (s, code) in [("p :clean\n", 0), ("(\n", 2)] {
+        for (s, code) in [("p :clean\n", 0), ("(\n", 1)] {
             unchanged(
                 d.path(),
                 s.as_bytes(),
@@ -157,33 +157,25 @@ fn directives_and_clean_error_files_never_write() {
     );
 }
 #[test]
-fn stdin_read_only_and_fix_rejected() {
+fn stdin_read_only() {
     let d = project();
     for (i, cop) in COPS.iter().enumerate() {
-        for fix in [false, true] {
-            fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-            let mut cmd = crate::support::cli::command();
-            cmd.current_dir(d.path())
-                .args(["--only", cop, "--stdin", "a.rb"]);
-            if fix {
-                cmd.arg("--fix");
-            }
-            let mut child = cmd
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            stdin::write_stdin(child.stdin.take().unwrap(), SOURCES[i].as_bytes(), fix).unwrap();
-            let o = child.wait_with_output().unwrap();
-            assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }));
-            if fix {
-                assert!(String::from_utf8_lossy(&o.stderr).contains("cannot be used with '--fix'"));
-            } else {
-                assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
-            }
-            assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
-        }
+        fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
+        let mut cmd = crate::support::cli::command();
+        cmd.current_dir(d.path())
+            .args(["--only", cop, "--stdin", "a.rb"]);
+
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        stdin::write_stdin(child.stdin.take().unwrap(), SOURCES[i].as_bytes(), false).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
+        assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
     }
 }
 fn rubies() -> Vec<String> {

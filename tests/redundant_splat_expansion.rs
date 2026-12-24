@@ -125,7 +125,7 @@ fn selectors_strict_toml_enablement_department_and_excludes() {
     }
 }
 #[test]
-fn supplied_paths_stdin_provenance_excludes_and_fix_rejection() {
+fn supplied_paths_stdin_provenance_excludes() {
     let d = project_with_lib();
     for name in [
         "lib/source.arb",
@@ -172,12 +172,6 @@ fn supplied_paths_stdin_provenance_excludes_and_fix_rejection() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/a.rb:3:8"));
         }
     }
-    unchanged(
-        d.path(),
-        SAFE,
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
 }
 #[cfg(unix)]
 #[test]

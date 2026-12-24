@@ -240,8 +240,8 @@ fn missing_finding_is_global_for_empty_and_comment_only_gemspecs() {
     for (path, source, code) in [
         ("Gemfile", &b""[..], 0),
         ("x.rb", b"", 0),
-        ("x.gemspec", b"def (", 2),
-        ("x.gemspec", b"# coding: no-such-encoding\n", 2),
+        ("x.gemspec", b"def (", 1),
+        ("x.gemspec", b"# coding: no-such-encoding\n", 1),
     ] {
         let out = cli(
             d.path(),
@@ -280,7 +280,7 @@ fn encodings_data_sections_and_fatal_inputs_compose() {
             &["--only", &selected, "--stdin", "a.gemspec"],
             Some(&source),
         );
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(counts(&out), [0, 0, 0], "{out:?}");
     }
 }

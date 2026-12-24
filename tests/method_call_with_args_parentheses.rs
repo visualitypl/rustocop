@@ -140,11 +140,6 @@ fn directives_exclusions_and_stdin_preserve_bytes_and_mtime() {
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stdout).contains("lib/a.rb:1:1:"));
-    cli(
-        dir.path(),
-        &["--only", COP, "--fix", "--stdin", "lib/a.rb"],
-        2,
-    );
     assert_eq!(fs::read_to_string(&path).unwrap(), BEFORE);
 }
 
@@ -159,7 +154,7 @@ fn clean_macro_operator_setter_forwarding_and_error_files_are_not_written() {
             0,
         ),
         ("def f(...); object.test(...); end\n", 0),
-        ("object.test(\n", 2),
+        ("object.test(\n", 1),
         ("yield\n", 0),
     ] {
         fs::write(&path, source).unwrap();

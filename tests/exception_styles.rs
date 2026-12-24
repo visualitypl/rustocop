@@ -166,7 +166,7 @@ fn excludes_both_directive_prefixes_and_opt_in_source_controls() {
     );
 }
 #[test]
-fn stdin_opt_in_and_fix_rejection_do_not_write_named_paths() {
+fn stdin_opt_in_do_not_write_named_paths() {
     use std::io::Write;
     use std::process::Stdio;
     let dir = project_with_lib();
@@ -193,14 +193,6 @@ fn stdin_opt_in_and_fix_rejection_do_not_write_named_paths() {
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&output.stdout).contains(cop));
-        let output = crate::support::cli::command()
-            .current_dir(dir.path())
-            .args(["--only", cop, "--fix", "--stdin", "lib/a.rb"])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("--fix"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "untouched\n");
     }
 }

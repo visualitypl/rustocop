@@ -160,7 +160,7 @@ fn plain_lint_preserves_bytes_and_line_values_for_control_flow() {
         ("if first && second\n  work\nend\n", 0, 0),
         ("if var = foo\n  work if var\nend\n", 0, 0),
         ("if first\n  work if second\nelse\n  fallback\nend\n", 0, 0),
-        ("if first\n", 2, 0),
+        ("if first\n", 1, 0),
         (
             "if foo(<<~TEXT)\n  hello\nTEXT\n  if bar\n    work\n  end\nend\n",
             0,

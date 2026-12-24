@@ -2,15 +2,35 @@
 //! with the output of RuboCop 1.92 on the same projects.
 use std::{
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     time::{Duration, SystemTime},
 };
 
-use crate::support::cli::bare_project;
+use crate::support::{cli::bare_project, stdin::write_stdin};
 
 const CONFIG: &str =
     "AllCops:\n  SuggestExtensions: false\n  TargetRubyVersion: 3.4\n  NewCops: disable\n";
 const FSL: &str = "# frozen_string_literal: true\n\n";
+
+/// rustocop's stdout and stderr in `dir` with `source` on stdin, and its exit
+/// code.
+fn run_stdin(dir: &Path, args: &[&str], source: &[u8]) -> (String, String, Option<i32>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+        .current_dir(dir)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write_stdin(child.stdin.take().unwrap(), source, false).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.code(),
+    )
+}
 
 /// rustocop's stdout in `dir`, with `dir` as `ROOT`, and its exit code.
 fn run(dir: &Path, args: &[&str]) -> (String, Option<i32>) {
@@ -283,4 +303,123 @@ fn display_options_are_checked_as_rubocop_checks_them() {
     );
     assert_eq!(code, Some(0), "{stdout}");
     assert_eq!(run(dir.path(), &["--format", "quiet"]).1, Some(0));
+}
+
+/// RuboCop prints the report, a line of `=` and the corrected source, unless
+/// the last format is one for other programs, and writes no file.
+#[test]
+fn a_fix_run_on_stdin_prints_the_corrected_source() {
+    let dir = bare_project(&[
+        (".rubocop.yml", &format!("{CONFIG}  Exclude: ['ex/*']\n")),
+        ("a.rb", "on disk\n"),
+    ]);
+    let source = format!("{FSL}puts \"a\"\n");
+    let fixed = format!("{FSL}puts 'a'\n");
+    let line = "=".repeat(20);
+    let report = format!("a.rb:3:6: C: [Corrected] {STRING_LITERALS}\n");
+    let emacs = |args: &[&str], source: &[u8]| {
+        let args = [&["-f", "emacs", "--stdin", "a.rb"], args].concat();
+        let (out, err, code) = run_stdin(dir.path(), &args, source);
+        let root = format!("{}/", dir.path().canonicalize().unwrap().display());
+        (out.replace(&root, ""), err.replace(&root, ""), code)
+    };
+    for fix in ["-a", "-A"] {
+        assert_eq!(
+            emacs(&[fix], source.as_bytes()),
+            (format!("{report}{line}\n{fixed}"), String::new(), Some(0))
+        );
+    }
+    assert_eq!(
+        emacs(&["-a", "--stderr"], source.as_bytes()),
+        (fixed.clone(), format!("{report}{line}\n"), Some(0))
+    );
+    // A list of the files is followed by the source as it was.
+    assert_eq!(
+        emacs(&["-a", "-L"], source.as_bytes()),
+        (format!("a.rb\n{line}\n{source}"), String::new(), Some(0))
+    );
+    let (out, _, code) = emacs(&["-a"], b"x = \"\xff\"\n");
+    assert_eq!(
+        (out.as_str(), code),
+        (
+            &*format!(
+                "a.rb:1:1: F: Lint/Syntax: Invalid byte sequence in utf-8.\n{line}\nx = \"\u{fffd}\"\n"
+            ),
+            Some(1)
+        )
+    );
+    let args = [
+        "-a",
+        "--force-exclusion",
+        "-f",
+        "clang",
+        "--stdin",
+        "ex/a.rb",
+    ];
+    assert_eq!(
+        run_stdin(dir.path(), &args, source.as_bytes()).0,
+        format!("\n0 files inspected, no offenses detected\n{line}\n{source}")
+    );
+    let (out, err, code) = emacs(&["-a", "-f", "json"], source.as_bytes());
+    assert!(!out.contains(&line), "{out}");
+    assert_eq!((err.as_str(), code), ("", Some(0)));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.rb")).unwrap(),
+        "on disk\n"
+    );
+}
+
+/// `-x` and `--except Lint` select Lint/Syntax out, `--only` does not.
+#[test]
+fn a_syntax_error_is_an_offense_of_lint_syntax() {
+    let dir = bare_project(&[(".rubocop.yml", CONFIG), ("a.rb", "foo(\n")]);
+    let error = "ROOT/a.rb:1:5: F: Lint/Syntax: unexpected end-of-input; expected a `)` to close the arguments (Using Ruby 3.4 parser; configure using `TargetRubyVersion` parameter, under `AllCops`)\n";
+    for (args, reported) in [
+        (&["-a"][..], true),
+        (&["--only", "Layout"], true),
+        (&["-x", "-l"], true),
+        (&["-x"], false),
+        (&["--except", "Lint", "--only", "Style/Send"], false),
+    ] {
+        assert_eq!(
+            run(dir.path(), &[&["-f", "emacs"], args].concat()),
+            (
+                if reported {
+                    error.to_owned()
+                } else {
+                    String::new()
+                },
+                Some(i32::from(reported))
+            ),
+            "{args:?}"
+        );
+    }
+}
+
+/// RuboCop's formats have no place for the error of a file, so it goes to
+/// stderr.
+#[test]
+fn file_errors_are_on_stderr_with_rubocops_formats() {
+    let source = format!("{FSL}alias $MATCH $&\n");
+    let dir = bare_project(&[(".rubocop.yml", CONFIG)]);
+    for format in ["progress", "simple", "emacs", "files", "junit"] {
+        let args = [
+            "-A",
+            "--only",
+            "Style/PerlBackrefs",
+            "-f",
+            format,
+            "--stdin",
+            "a.rb",
+        ];
+        let (out, err, code) = run_stdin(dir.path(), &args, source.as_bytes());
+        assert!(!out.contains("failed validation"), "{out}");
+        assert_eq!(
+            (err.as_str(), code),
+            (
+                "a.rb: error: corrections of Style/PerlBackrefs failed validation and were not applied\n",
+                Some(2)
+            )
+        );
+    }
 }

@@ -722,8 +722,15 @@ fn encoding_is(name: &[u8], wanted: &[u8]) -> bool {
 // handling). This is deliberately separate from effective_name/Prism metadata.
 // Inspect at most the two header lines once per parse, never from a cop node.
 fn match_pattern_encoding(source: &[u8]) -> &'static [u8] {
+    declared_encoding(source)
+        .and_then(canonical_name)
+        .unwrap_or(b"UTF-8")
+}
+
+/// The name in the declaration that `match_pattern_encoding` reads.
+fn declared_encoding(source: &[u8]) -> Option<&[u8]> {
     if source.starts_with(b"\xef\xbb\xbf") {
-        return b"UTF-8";
+        return None;
     }
     let mut lines = source.split(|&b| b == b'\n');
     let first = lines.next().unwrap_or_default();
@@ -733,16 +740,15 @@ fn match_pattern_encoding(source: &[u8]) -> &'static [u8] {
         first
     };
     if !header.starts_with(b"#") {
-        return b"UTF-8";
+        return None;
     }
     static CODING: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
         regex::bytes::Regex::new(r"[ \t\r\n\x0b\x0c#](?:en)?coding[ \t\r\n\x0b\x0c]*[:=][ \t\r\n\x0b\x0c]*(?:(utf8-mac)|([A-Za-z0-9_-]+?)(?:-unix|-dos|-mac)|([A-Za-z0-9_-]+))").unwrap()
     });
-    let Some(captures) = CODING.captures(header) else {
-        return b"UTF-8";
-    };
-    let name = (1..=3).find_map(|i| captures.get(i)).unwrap().as_bytes();
-    canonical_name(name).unwrap_or(b"UTF-8")
+    let captures = CODING.captures(header)?;
+    (1..=3)
+        .find_map(|i| captures.get(i))
+        .map(|name| name.as_bytes())
 }
 
 /// Validate source-buffer bytes beyond Prism's token-only acceptance, including
@@ -751,6 +757,17 @@ fn match_pattern_encoding(source: &[u8]) -> &'static [u8] {
 /// invalidate accepted Ruby3.4 sources or disable existing guarded corrections.
 pub(super) fn source_buffer_error(result: &ParseResult<'_>) -> Option<String> {
     let source = result.source();
+    // RuboCop's buffer does not know the declared encoding either.
+    if let Some(name) = declared_encoding(source).filter(|name| canonical_name(name).is_none())
+        && result
+            .errors()
+            .any(|error| error.id() == ruby_prism_sys::PM_ERR_INVALID_ENCODING_MAGIC_COMMENT)
+    {
+        return Some(format!(
+            "Unknown encoding name - {}.",
+            String::from_utf8_lossy(name).to_ascii_lowercase()
+        ));
+    }
     let ruby_prism::Node::ProgramNode { parser, .. } = result.node() else {
         unreachable!("parse root is a ProgramNode")
     };

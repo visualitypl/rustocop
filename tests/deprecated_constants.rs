@@ -163,12 +163,6 @@ fn supplied_paths_stdin_and_builtin_exclusions() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/main.rb:2:2"));
         }
     }
-    unchanged(
-        dir.path(),
-        SAFE,
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
 }
 #[test]
 fn canonical_byte_envelopes_preserve_comments_encoding_bom_and_crlf() {

@@ -117,15 +117,15 @@ fn encoded_syntax_errors_are_printable_for_files_stdin_and_fix_in_both_formats()
                     "fix" => args.extend(["--fix", "a.rb", "other.rb"]),
                     _ => args.push("a.rb"),
                 }
-                let stdout = cli(dir.path(), &args, &source, 2);
+                let stdout = cli(dir.path(), &args, &source, 1);
                 let message = format!(
-                    "syntax error on line 3: {}: no such local variable",
+                    "{}: no such local variable",
                     String::from_utf8_lossy(identifier)
                 );
                 assert!(stdout.contains(&message), "{stdout}");
                 if format == "github" {
                     assert!(
-                        stdout.contains("file=a.rb,line=3,col=5,title=rustocop::"),
+                        stdout.contains("file=a.rb,line=3,col=5,title=Lint/Syntax::"),
                         "{stdout}"
                     );
                 }

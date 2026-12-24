@@ -226,7 +226,7 @@ fn selected_style_and_layout_composition_is_deterministic_and_clean_errors_do_no
             .modified()
             .unwrap();
         let o = cli(d.path(), &["--only", cop, "--fix", "a.rb"]);
-        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
         assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"if broken\n");
         assert_eq!(
             fs::metadata(d.path().join("a.rb"))

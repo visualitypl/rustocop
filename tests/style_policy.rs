@@ -40,12 +40,6 @@ fn rejecting_stdin(root: &std::path::Path, args: &[&str], source: &str) -> Outpu
     // Usage, selector and config rejections all print one `error:` diagnostic.
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.starts_with("error: "), "{output:?}");
-    if args.contains(&"--fix") {
-        assert!(
-            stderr.contains("cannot be used with") && stderr.contains("'--fix'"),
-            "{output:?}"
-        );
-    }
     output
 }
 
@@ -250,7 +244,7 @@ fn method_call_parentheses_only_writes_reviewed_safe_corrections() {
             "# rubocop:disable Style/MethodCallWithArgsParentheses\nobject.test 1\n",
             0,
         ),
-        ("object.test(\n", 2),
+        ("object.test(\n", 1),
         ("yield\n", 0),
     ] {
         for fix in [false, true] {
@@ -261,7 +255,7 @@ fn method_call_parentheses_only_writes_reviewed_safe_corrections() {
             }
             args.push("lib/a.rb");
             let run = cli(dir.path(), "", &args, None);
-            let corrected = fix && status == 1;
+            let corrected = fix && source == "object.test 1\n";
             assert_eq!(
                 run.status.code(),
                 Some(if corrected { 0 } else { status }),
@@ -471,9 +465,9 @@ fn endless_method_report_only_honors_directive_spans() {
     let mut cases = vec![
         ("def foo = [\n  1]\n".to_string(), 1),
         ("def foo = 1\n".to_string(), 0),
-        ("def foo = [\n  1\n".to_string(), 2),
-        ("def foo=(value) = [\n  value]\n".to_string(), 2),
-        ("def []=(index, value) = [\n  value]\n".to_string(), 2),
+        ("def foo = [\n  1\n".to_string(), 1),
+        ("def foo=(value) = [\n  value]\n".to_string(), 1),
+        ("def []=(index, value) = [\n  value]\n".to_string(), 1),
         // Report-only mode preserves literal values, line observations, CRLF and data.
         (
             "def foo = \"first\nsecond\"\np __LINE__\n__END__\nraw\n".to_string(),
@@ -588,7 +582,7 @@ fn arguments_forwarding_honors_directives_and_never_writes_without_fix() {
     let mut cases = vec![
         (bad.to_owned(), 1),
         ("def foo(*items); bar(*items); end\n".to_owned(), 0),
-        ("def foo(*args)\n  bar(*args)\n".to_owned(), 2),
+        ("def foo(*args)\n  bar(*args)\n".to_owned(), 1),
         ("# encoding: UTF-8\r\ndef foo(*args); bar(*args); end\r\np __LINE__\r\n__END__\r\nraw data\r\n".to_owned(), 1),
     ];
     for prefix in ["rustocop", "rubocop"] {
@@ -618,16 +612,6 @@ fn arguments_forwarding_honors_directives_and_never_writes_without_fix() {
     }
     let bytes = fs::read(&path).unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-    let run = rejecting_stdin(
-        dir.path(),
-        &["--only", cop, "--fix", "--stdin", "lib/a.rb"],
-        bad,
-    );
-    assert!(
-        String::from_utf8_lossy(&run.stderr)
-            .contains("the argument '--fix' cannot be used with '--stdin <PATH>'"),
-        "{run:?}"
-    );
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
 }
@@ -732,7 +716,7 @@ fn block_delimiters_directives_and_detection_mode_preserve_bytes() {
     let mut cases = vec![
         (bad.to_owned(), 1),
         ("each { |x| x }\n".to_owned(), 0),
-        ("each do\n".to_owned(), 2),
+        ("each do\n".to_owned(), 1),
         (
             "# encoding: UTF-8\r\neach do |x| next x end\r\np __LINE__\r\n__END__\r\nraw\r\n"
                 .to_owned(),
@@ -963,11 +947,6 @@ fn security_eval_detection_only_preserves_findings_bytes_and_mtime() {
     }
     let bytes = fs::read(&path).unwrap();
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-    rejecting_stdin(
-        dir.path(),
-        &["--only", cop, "--fix", "--stdin", "lib/a.rb"],
-        "eval(code)\n",
-    );
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
 }
@@ -1144,11 +1123,6 @@ fn ns04_directives_protect_the_entire_atomic_binding_and_stdin_never_writes() {
         }
         let bytes = fs::read(&path).unwrap();
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-        rejecting_stdin(
-            dir.path(),
-            &["--only", cop, "--fix", "--stdin", "lib/a.rb"],
-            statement,
-        );
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
     }
@@ -1580,7 +1554,7 @@ fn ns10_path_matrix_uses_actual_stdin_paths_and_never_accesses_or_creates_them()
             assert!(
                 output.contains(&format!(
                     ":1:1: C: {} ({FILE_NAME})",
-                    message.as_str().unwrap()
+                    message.as_str().unwrap().replace('\n', " ")
                 )),
                 "{output}"
             );
@@ -1609,7 +1583,7 @@ fn ns10_path_matrix_uses_actual_stdin_paths_and_never_accesses_or_creates_them()
 }
 
 #[test]
-fn ns10_root_stdin_reports_exact_basename_without_writes_and_rejects_fix() {
+fn ns10_root_stdin_reports_exact_basename_without_writes() {
     let dir = project_with_lib();
     let witness = dir.path().join("lib/BadName.rb");
     for source in [
@@ -1639,11 +1613,6 @@ fn ns10_root_stdin_reports_exact_basename_without_writes_and_rejects_fix() {
                 format!(
                     "{shown}:1:1: C: The name of this source file (`/`) should use snake_case. ({FILE_NAME})\n\n1 file inspected, 1 offense detected\n"
                 )
-            );
-            rejecting_stdin(
-                dir.path(),
-                &["--only", FILE_NAME, "--fix", "--stdin", file],
-                source,
             );
         }
         assert_eq!(fs::read(&witness).unwrap(), source.as_bytes());
@@ -1703,11 +1672,6 @@ fn ns10_fix_preserves_bytes_mtime_filename_permissions_and_findings() {
             assert!(!dir.path().join("lib/bad_name.rb").exists());
         }
     }
-    rejecting_stdin(
-        dir.path(),
-        &["--only", FILE_NAME, "--fix", "--stdin", "lib/badName.rb"],
-        "print 1\n",
-    );
     // Directory discovery must still pass actual names (only .rb recursively).
     let run = cli(dir.path(), "", &["--only", FILE_NAME, "lib"], None);
     assert_eq!(run.status.code(), Some(1), "{run:?}");
@@ -2501,11 +2465,6 @@ fn fixed_naming_detection_only_preserves_envelopes_findings_bytes_and_mtime() {
         }
         let before = fs::read(&path).unwrap();
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-        rejecting_stdin(
-            dir.path(),
-            &["--only", cop, "--fix", "--stdin", "lib/a.rb"],
-            statement,
-        );
         assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
     }
@@ -3689,11 +3648,6 @@ fn ns05_atomic_directives_stdin_path_and_no_write_controls() {
         String::from_utf8_lossy(&run.stdout).contains("a.rb:1:9:"),
         "{run:?}"
     );
-    rejecting_stdin(
-        dir.path(),
-        &["--only", BLOCK_FORWARDING, "--fix", "--stdin", "lib/a.rb"],
-        BLOCK_FORWARDING_BEFORE,
-    );
     assert_eq!(fs::read(&path).unwrap(), BLOCK_FORWARDING_BEFORE.as_bytes());
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
 }
@@ -4158,7 +4112,7 @@ fn ns06_pinned_calls_source_and_syntax_matrix_run_through_cli() {
                     "lib/a.rb:{}:{}: C: {} ({cop})",
                     position[0],
                     position[1],
-                    message.as_str().unwrap()
+                    message.as_str().unwrap().replace('\n', " ")
                 )),
                 "{output}"
             );
@@ -4270,11 +4224,6 @@ fn ns06_atomic_disabled_anchors_comments_stdin_provenance_and_no_write() {
     assert!(
         String::from_utf8_lossy(&run.stdout).starts_with("a.rb:3:1"),
         "{run:?}"
-    );
-    rejecting_stdin(
-        dir.path(),
-        &["--only", NS06_CASE, "--fix", "--stdin", "lib/a.rb"],
-        source,
     );
     assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);

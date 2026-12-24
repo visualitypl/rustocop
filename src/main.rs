@@ -148,24 +148,18 @@ struct Cli {
     plugin: Vec<String>,
 
     /// Apply the corrections of `rubocop -a` and rewrite files in place.
-    #[arg(
-        long,
-        short = 'a',
-        visible_alias = "autocorrect",
-        group = "fixing",
-        conflicts_with = "stdin"
-    )]
+    #[arg(long, short = 'a', visible_alias = "autocorrect", group = "fixing")]
     fix: bool,
 
     /// Also apply the corrections RuboCop marks unsafe, as `rubocop -A` does.
-    #[arg(long, short = 'A', group = "fixing", conflicts_with = "stdin")]
+    #[arg(long, short = 'A', group = "fixing")]
     autocorrect_all: bool,
 
     /// Stop after N correction passes over each file (default: until nothing changes).
     #[arg(long, value_name = "N", requires = "fixing")]
     fix_passes: Option<usize>,
 
-    /// Read source from stdin, as the file at PATH.
+    /// Read source from stdin, as the file at PATH; -a and -A print it corrected.
     #[arg(short = 's', long, value_name = "PATH")]
     stdin: Option<PathBuf>,
 
@@ -324,6 +318,9 @@ fn real_main() -> i32 {
             fail_fast: cli.fail_fast && !cli.write_baseline,
             pending_cops,
             fail_on_correctable,
+            // `--only` adds Lint/Syntax to its cops, as in RuboCop; `-x` does not.
+            hide_syntax_errors: cli.except.iter().any(|name| name == "Lint")
+                || cli.fix_layout && !cli.lint && cli.only.is_empty(),
             // A baseline silences every offense, shown or not.
             display: if cli.write_baseline {
                 pipeline::Display::All
@@ -341,12 +338,27 @@ fn real_main() -> i32 {
                 .any(|(format, _)| matches!(format, output::Format::Junit)),
         };
         let report = pipeline::run(&cli.paths, &options, &config, &registry)?;
+        // RuboCop's `maybe_print_corrected_source`: the source of `--stdin`
+        // after a line of `=`, but not for the formats that tools read.
+        let print_corrected_source = || {
+            const INTEGRATION_FORMATS: [&str; 8] =
+                ["h", "html", "j", "json", "ju", "junit", "sa", "sarif"];
+            let integration = last_format
+                .is_some_and(|format| INTEGRATION_FORMATS.iter().any(|name| format == *name));
+            if let Some(source) = report.stdin_source.as_ref().filter(|_| options.fix)
+                && !integration
+            {
+                print(&format!("{}\n", "=".repeat(20)), cli.stderr);
+                print(source, false);
+            }
+        };
         if cli.list_target_files {
             let mut listed = String::new();
             for path in &report.inspected {
                 listed.push_str(&format!("{}\n", path.display()));
             }
             print(&listed, cli.stderr);
+            print_corrected_source();
             return Ok(pipeline::EXIT_CLEAN);
         }
         for warning in &report.config_warnings {
@@ -390,6 +402,11 @@ fn real_main() -> i32 {
                 None => print(&rendered, cli.stderr),
             }
         }
+        if outputs.iter().any(|(format, _)| format.hides_file_errors()) {
+            let hidden = report.errors.iter().filter(|e| e.position.is_none());
+            eprint!("{}", output::render_file_errors(hidden));
+        }
+        print_corrected_source();
         // RuboCop's `elapsed_time.round(5)`, on stdout.
         if cli.display_time || cli.debug {
             let seconds = (started.elapsed().as_secs_f64() * 1e5).round() / 1e5;
@@ -447,17 +464,14 @@ fn outputs(cli: &Cli, matches: &clap::ArgMatches) -> Vec<(output::Format, Option
 /// Write `text` to stdout, or to stderr with `--stderr`. When the reader has
 /// closed the pipe, as `head`
 /// does, the text is dropped; `print!` panics there.
-fn print(text: &str, stderr: bool) {
+fn print(text: &(impl AsRef<[u8]> + ?Sized), stderr: bool) {
+    let text = text.as_ref();
     let written = if stderr {
         let mut stderr = std::io::stderr().lock();
-        stderr
-            .write_all(text.as_bytes())
-            .and_then(|()| stderr.flush())
+        stderr.write_all(text).and_then(|()| stderr.flush())
     } else {
         let mut stdout = std::io::stdout().lock();
-        stdout
-            .write_all(text.as_bytes())
-            .and_then(|()| stdout.flush())
+        stdout.write_all(text).and_then(|()| stdout.flush())
     };
     if let Err(err) = written
         && err.kind() != std::io::ErrorKind::BrokenPipe
@@ -472,7 +486,8 @@ const BASELINE_PASSES: usize = 10;
 
 /// Write the baseline config for `report`, the run of `paths` with `config`,
 /// and say what it covers. The baseline is added to the config file of the
-/// run when there is one. File errors are listed: no config can silence them.
+/// run when there is one. Syntax errors and file errors are listed: no config
+/// can silence them.
 fn write_baseline(
     mut report: pipeline::RunReport,
     paths: &[PathBuf],
@@ -517,7 +532,7 @@ fn write_baseline(
     };
     let mut baseline = baseline::Baseline::default();
     for _ in 0..BASELINE_PASSES {
-        if report.offense_count() == 0 {
+        if report.offense_count() == report.syntax_error_count() {
             break;
         }
         baseline.add(&report, &config.root);
@@ -530,12 +545,8 @@ fn write_baseline(
         next.ruby_version_source = config.ruby_version_source.clone();
         report = pipeline::run(paths, options, &next, registry)?;
     }
-    for error in &report.errors {
-        print(
-            &format!("{}: error: {}\n", error.path.display(), error.message),
-            false,
-        );
-    }
+    print(&output::render_syntax_errors(&report), false);
+    print(&output::render_file_errors(&report.errors), false);
     if baseline.offenses() == 0 {
         print("No offenses; no baseline is needed.\n", false);
     } else {
@@ -553,13 +564,15 @@ fn write_baseline(
             &format!("{verb} {}: {}.\n", path.display(), baseline.summary()),
             false,
         );
-        let left = report.offense_count();
+        let left = report.offense_count() - report.syntax_error_count();
         if left > 0 {
             print(&format!("Still reported: {left}.\n"), false);
         }
     }
     Ok(if report.has_errors() {
         pipeline::EXIT_ERRORS
+    } else if report.syntax_error_count() > 0 {
+        pipeline::EXIT_OFFENSES
     } else {
         pipeline::EXIT_CLEAN
     })

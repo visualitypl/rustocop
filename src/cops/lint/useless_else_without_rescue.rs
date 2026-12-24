@@ -184,8 +184,8 @@ mod tests {
                 &[],
                 &crate::config::ResolvedConfig::default(),
             );
-            assert!(fixed.result.offenses.is_empty());
-            assert!(!fixed.errors.is_empty());
+            assert!(!fixed.result.offenses.is_empty());
+            assert!(fixed.result.offenses.iter().all(|o| o.cop == "Lint/Syntax"));
         }
     }
 

@@ -256,10 +256,5 @@ fn stdin_uses_display_path_excludes_and_never_writes() {
         }
         assert_eq!(fs::read(&path).unwrap(), b"original bytes\n");
     }
-    cli(
-        dir.path(),
-        &["--only", BAN, "--stdin", "lib/a.rb", "--fix"],
-        2,
-    );
     assert_eq!(fs::read(&path).unwrap(), b"original bytes\n");
 }

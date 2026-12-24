@@ -172,7 +172,7 @@ fn actual_candidate_atomic_readonly_symlink_validation_and_layout_composition() 
             dir.path(),
             format!("{safe}(\n").as_bytes(),
             &["--only", cop, "--fix", "a.rb"],
-            2,
+            1,
         );
         fs::write(&path, safe).unwrap();
         let inode = fs::metadata(&path).unwrap().ino();
@@ -204,47 +204,31 @@ fn actual_candidate_atomic_readonly_symlink_validation_and_layout_composition() 
     }
 }
 #[test]
-fn genuine_candidates_stdin_provenance_is_detection_only_and_fix_is_rejected() {
+fn genuine_candidates_stdin_provenance_is_detection_only() {
     use std::process::Stdio;
     let dir = project();
     for (cop, safe) in [(BIG, BIG_SAFE), (ERB, ERB_SAFE)] {
-        for fix in [false, true] {
-            let mut command = crate::support::cli::command();
-            command.current_dir(dir.path()).args([
-                "--only",
-                cop,
-                "--stdin",
-                "virtual/candidate.rb",
-            ]);
-            if fix {
-                command.arg("--fix");
-            }
-            let mut child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // Rejection may happen before stdin is read: a broken pipe is allowed
-            // only for that documented error path, never detection-only input.
-            stdin_support::write_stdin(child.stdin.take().unwrap(), safe.as_bytes(), fix).unwrap();
-            let out = child.wait_with_output().unwrap();
-            assert_eq!(out.status.code(), Some(if fix { 2 } else { 1 }), "{out:?}");
-            if fix {
-                assert!(out.stdout.is_empty(), "{out:?}");
-                assert!(
-                    String::from_utf8_lossy(&out.stderr)
-                        .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                    "{out:?}"
-                );
-            } else {
-                assert!(
-                    String::from_utf8_lossy(&out.stdout).contains("virtual/candidate.rb:"),
-                    "{out:?}"
-                );
-            }
-            assert!(!dir.path().join("virtual").exists());
-        }
+        let mut command = crate::support::cli::command();
+        command
+            .current_dir(dir.path())
+            .args(["--only", cop, "--stdin", "virtual/candidate.rb"]);
+
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Rejection may happen before stdin is read: a broken pipe is allowed
+        // only for that documented error path, never detection-only input.
+        stdin_support::write_stdin(child.stdin.take().unwrap(), safe.as_bytes(), false).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("virtual/candidate.rb:"),
+            "{out:?}"
+        );
+        assert!(!dir.path().join("virtual").exists());
     }
 }
 

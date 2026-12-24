@@ -91,10 +91,9 @@ fn pinned_main_source_and_original_bytes_match_pipeline_without_edits() {
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
             assert!(
-                !report.errors.is_empty(),
+                crate::support::only_syntax_errors(&report),
                 "reference rejection accepted: {row}: {report:?}"
             );
-            assert!(report.result.offenses.is_empty());
             continue;
         }
         assert!(report.errors.is_empty(), "{row}: {report:?}");
@@ -138,7 +137,7 @@ fn every_original_byte_row_matches_rebuilt_cli_lint_and_fix_no_write() {
             args.push("lib/a.rb");
             if row.get("parser_rejection").is_some() {
                 assert_eq!(
-                    count(&unchanged(dir.path(), &bytes, &args, Some(2)), cop),
+                    count(&unchanged(dir.path(), &bytes, &args, Some(1)), cop),
                     0
                 );
                 continue;
@@ -321,12 +320,6 @@ fn supplied_file_stdin_path_provenance_and_fixed_path_policies() {
                     .unwrap()
             );
         }
-        assert_eq!(
-            run(dir.path(), &["--only", cop, "--stdin", "lib/a.rb", "--fix"])
-                .status
-                .code(),
-            Some(2)
-        );
         fs::write(
             dir.path().join("rustocop.toml"),
             crate::support::cli::TEST_CONFIG,
@@ -504,7 +497,7 @@ fn observer_bytes_parser_gate_peer_composition_and_symlink_atomic_failure() {
                     dir.path(),
                     &invalid,
                     &["--only", cop, "--fix", "lib/a.rb"],
-                    Some(2)
+                    Some(1)
                 ),
                 cop
             ),

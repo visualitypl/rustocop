@@ -124,7 +124,7 @@ fn defaults_gates_selectors_strict_toml_and_department_precedence() {
     }
 }
 #[test]
-fn supplied_file_stdin_paths_built_in_exclusions_and_stdin_fix_rejection() {
+fn supplied_file_stdin_paths_built_in_exclusions() {
     let dir = project_with_lib();
     for path in [
         "lib/a.rb",
@@ -163,12 +163,6 @@ fn supplied_file_stdin_paths_built_in_exclusions_and_stdin_fix_rejection() {
             );
         }
     }
-    assert_eq!(
-        run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }
 
 #[test]

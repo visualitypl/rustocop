@@ -295,7 +295,7 @@ fn no_writes_for_source_envelopes_clean_and_error_files() {
         &["--only", COP, "--fix", "a.rb"],
         1,
     );
-    for (source, code) in [("number.zero?\n", 0), ("number != 0\n", 0), ("(\n", 2)] {
+    for (source, code) in [("number.zero?\n", 0), ("number != 0\n", 0), ("(\n", 1)] {
         unchanged(
             d.path(),
             source.as_bytes(),
@@ -374,33 +374,22 @@ fn bounded_6000_siblings_have_exact_positions() {
     }
 }
 #[test]
-fn stdin_no_write_and_fix_rejection() {
+fn stdin_no_write() {
     let d = project();
-    for fix in [false, true] {
-        fs::write(d.path().join("a.rb"), b"disk bytes\n").unwrap();
-        let mut c = crate::support::cli::command();
-        c.current_dir(d.path())
-            .args(["--only", COP, "--stdin", "a.rb"]);
-        if fix {
-            c.arg("--fix");
-        }
-        let mut child = c
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        stdin::write_stdin(child.stdin.take().unwrap(), b"number == 0\n", fix).unwrap();
-        let o = child.wait_with_output().unwrap();
-        assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }));
-        if fix {
-            assert!(o.stdout.is_empty(), "{o:?}");
-            assert!(
-                String::from_utf8_lossy(&o.stderr)
-                    .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                "{o:?}"
-            );
-        }
-        assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
-    }
+    fs::write(d.path().join("a.rb"), b"disk bytes\n").unwrap();
+    let mut c = crate::support::cli::command();
+    c.current_dir(d.path())
+        .args(["--only", COP, "--stdin", "a.rb"]);
+
+    let mut child = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    stdin::write_stdin(child.stdin.take().unwrap(), b"number == 0\n", false).unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+
+    assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
 }

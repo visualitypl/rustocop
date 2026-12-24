@@ -203,7 +203,7 @@ fn encodings_data_sections_and_fatal_inputs_compose() {
             &["--only", &selected, "--stdin", "a.gemspec"],
             Some(&source),
         );
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(counts(&out), [0, 0, 0, 0], "{out:?}");
     }
 }

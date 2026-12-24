@@ -3,7 +3,7 @@
 module Oracle
   # Syntax's eight pinned examples assert real Commissioner/global-error facts,
   # not expect_offense annotations. Assert them, then compare the rebuilt CLI's
-  # fatal file-error channel separately. Never execute the supplied Ruby source.
+  # fatal offenses separately. Never execute the supplied Ruby source.
   module SyntaxLifecycle
     def parser_engine
       :parser_prism
@@ -35,9 +35,7 @@ module Oracle
 
     def expect(actual)
       unless @__syntax_recorded
-        # Explicit fixed3.4/native-Prism source accounting. The translated
-        # EOF fixture has one diagnostic; native Prism additionally reports
-        # its opening keyword. Both must survive, not become baseline masks.
+        # Explicit fixed3.4 source accounting.
         positions = case source.b
                     when '('.b then [[1, 1]]
                     when "# warning: ambiguous `*` has been interpreted as an argument prefix\nfoo *some_array\n(\n".b then [[3, 2]]
@@ -76,19 +74,15 @@ module Oracle
     def self.lint(cases, binary, root)
       by_path = cases.to_h { |kase| [kase.path, kase] }
       stdout, stderr, status = Open3.capture3(binary, '--only', 'Lint/Syntax', '--format', 'github', *by_path.keys, chdir: root)
-      raise "Syntax lifecycle CLI failed: #{stdout}#{stderr}" unless status.exitstatus == 2 && stderr.empty?
+      raise "Syntax lifecycle CLI failed: #{stdout}#{stderr}" unless status.exitstatus == 1 && stderr.empty?
 
       stdout.each_line do |line|
         next unless line.start_with?('::error ')
 
-        match = /\A::error file=(?<path>[^,]+)(?:,line=(?<line>\d+),col=(?<col>\d+))?,title=rustocop::(?<message>.*)/.match(line)
+        match = /\A::error file=(?<path>[^,]+)(?:,line=(?<line>\d+),col=(?<col>\d+))?,title=Lint\/Syntax::(?<message>.*)/.match(line)
         raise "Syntax lifecycle: unexpected annotation #{line}" unless match
 
         kase = by_path.fetch(match[:path])
-        unless match[:message].end_with?(' (Lint/Syntax)')
-          kase.errors << "unnamed fatal error: #{line}"
-          next
-        end
         global = kase.expectation.source.b == "# \xf9\n".b
         if global != match[:line].nil?
           kase.errors << "wrong global/ranged fatal location: #{line}"

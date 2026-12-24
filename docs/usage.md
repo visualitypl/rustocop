@@ -87,11 +87,12 @@ as in RuboCop. A cop's own excludes always apply.
 | Code | Meaning |
 | ---: | --- |
 | 0 | No offenses |
-| 1 | Offenses remain, of the fail level or above |
-| 2 | Errors: configuration, unreadable or unparseable files, internal cop errors |
+| 1 | Offenses remain, of the fail level or above; a syntax error is an offense |
+| 2 | Errors: configuration, files that cannot be read or written, internal cop errors |
 
 Other files continue after a file error, and other cops continue after a cop
-crash. Severities are RuboCop's defaults: Lint and Security offenses, and
+crash. As in RuboCop, a file with syntax errors gets only those, as offenses of
+`Lint/Syntax` with the severity `fatal` (`F`). Severities are RuboCop's defaults: Lint and Security offenses, and
 those of the few other cops RuboCop marks so, are warnings (`W`); Metrics
 offenses are refactors (`R`); the rest are conventions (`C`). A
 `.rubocop.yml` may set a cop's or a department's `Severity` (`info`,
@@ -124,15 +125,14 @@ stdout prints each in full in turn, where RuboCop interleaves them.
 `progress`, `clang` and `tap` show each offense's line with a `^` under it,
 which marks one character: an offense records where it starts but not where it
 ends, unless it goes on to a later line, when the mark goes to the end of the
-line, as in RuboCop.
+line, as in RuboCop. RuboCop's formats, `json` aside, have no place for a file
+that could not be read or written, so the error goes to stderr.
 
 The JSON output differs from RuboCop's in these ways:
 
 - An offense records where it starts and not where it ends. Each `location`
   is the one character at the start, so an editor marks that character and
   not the whole expression.
-- `correctable` says that the cop has corrections, not that this offense has
-  one.
 - `metadata` holds `rustocop_version` only, and the summary has an
   `error_count` when there are errors.
 - A syntax error is an offense of `Lint/Syntax` with the severity `fatal`, as
@@ -165,8 +165,11 @@ require("lint").linters.rubocop.cmd = "rustocop"
 let g:ale_ruby_rubocop_executable = 'rustocop'
 ```
 
-Fix-on-save integrations that run `rubocop -a --stdin` do not work yet:
-corrections cannot be combined with `--stdin`.
+Fix-on-save integrations that run `rubocop -a --stdin` work too. `-a --stdin
+PATH` and `-A --stdin PATH` write no file: as in RuboCop, they print the
+report, a line of 20 `=` and the corrected source. With `--stderr`, only the
+source goes to stdout. With `json` or `junit` as the last `--format`,
+only the report is printed.
 
 ## Autocorrection
 
@@ -206,8 +209,9 @@ RuboCop writes it: the file keeps its permissions, owner, hard links and
 extended attributes, and a symlink is written through. As in RuboCop, the
 write is not atomic. A file the user may not write is reported as an error
 and left as it is. If a pass fails validation, the
-corrections of the cops that broke it are not applied in that file, the
-error names those cops, and the other cops' corrections still apply. RuboCop
+corrections of the cops that broke it are left out of that pass, and the next
+pass tries them again. When they still break the file at the end, the error
+names those cops, and the other cops' corrections still apply. RuboCop
 writes such corrections even when they break the file, for example
 `Style/PerlBackrefs` in `alias $MATCH $&`. Path exclusions and files with syntax
 errors are never rewritten. An offense on a line where its cop is disabled

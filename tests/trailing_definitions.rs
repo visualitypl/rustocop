@@ -216,7 +216,7 @@ fn clean_error_and_individually_uncertain_files_preserve_bytes_and_mtime() {
     let path = dir.path().join("lib/a.rb");
     for (source, status) in [
         ("def f = 1\nclass C; 1; end\nmodule M; 1; end\n", 0),
-        ("def f(\n", 2),
+        ("def f(\n", 1),
         (
             "def f\n 1 end\nclass C; 2\nend\nmodule M; 3\nend\np __LINE__\n",
             1,

@@ -251,19 +251,6 @@ fn user_exclusions_supplied_paths_and_stdin_provenance() {
         count(&run(dir.path(), &["--only", COP, "lib/source.arb"])),
         0
     );
-    let out = stdin(
-        dir.path(),
-        SOURCE.as_bytes(),
-        &["--only", COP, "--stdin", "lib/display.rb", "--fix"],
-        true,
-    );
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty(), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-        "{out:?}"
-    );
     assert_eq!(fs::read(&sentinel).unwrap(), b"sentinel\n");
     let new = fs::metadata(sentinel).unwrap();
     assert_eq!(old.modified().unwrap(), new.modified().unwrap());
@@ -352,7 +339,7 @@ fn envelopes_parser_failures_readonly_symlinks_and_no_external_index() {
         dir.path(),
         format!("{SOURCE}def broken(\n").as_bytes(),
         &["--only", COP, "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert_eq!(count(&out), 0);
     assert_eq!(

@@ -376,7 +376,7 @@ fn detection_only_preserves_bom_crlf_encodings_line_data_and_error_files() {
             cop,
             b"class A; def (",
             &["--only", cop, "--fix", "lib/a.rb"],
-            2,
+            1,
             0,
         );
         unchanged(

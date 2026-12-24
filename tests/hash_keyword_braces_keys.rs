@@ -186,42 +186,30 @@ fn directives_disabled_spans_and_independent_siblings() {
     );
 }
 #[test]
-fn stdin_lints_but_rejected_fix_never_writes_either_cop() {
+fn stdin_lints_never_writes_either_cop() {
     use std::process::Stdio;
     let d = project();
     let p = d.path().join("a.rb");
     fs::write(&p, b"on disk\n").unwrap();
     let time = fs::metadata(&p).unwrap().modified().unwrap();
     for (cop, source) in [(BRACES, "f(**{a: 1})\n"), (KEYS, "{'a'=>1}\n")] {
-        for fixing in [false, true] {
-            let mut c = crate::support::cli::command();
-            c.current_dir(d.path())
-                .args(["--only", cop, "--stdin", "a.rb"]);
-            if fixing {
-                c.arg("--fix");
-            }
-            let mut child = c
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), fixing).unwrap();
-            let o = child.wait_with_output().unwrap();
-            assert_eq!(o.status.code(), Some(if fixing { 2 } else { 1 }), "{o:?}");
-            if fixing {
-                assert!(o.stdout.is_empty());
-                assert!(
-                    String::from_utf8_lossy(&o.stderr).contains("cannot be used with '--fix'"),
-                    "{o:?}"
-                );
-            } else {
-                assert!(o.stderr.is_empty());
-                assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
-            }
-            assert_eq!(fs::read(&p).unwrap(), b"on disk\n");
-            assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
-        }
+        let mut c = crate::support::cli::command();
+        c.current_dir(d.path())
+            .args(["--only", cop, "--stdin", "a.rb"]);
+
+        let mut child = c
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), false).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
+        assert!(o.stderr.is_empty());
+        assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
+        assert_eq!(fs::read(&p).unwrap(), b"on disk\n");
+        assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
     }
 }
 #[test]

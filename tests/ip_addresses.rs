@@ -237,7 +237,7 @@ fn source_envelopes_and_clean_or_error_files_keep_bytes_and_mtime() {
         .args(["--only", COP, "--fix", "a.rb"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(1));
     assert_eq!(fs::read(&path).unwrap(), b"(\n");
     assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), mtime);
 }
@@ -249,7 +249,7 @@ fn stdin_honors_opt_in_and_pinned_paths_without_writing_display_files() {
         ("a.rb", false, false, 0),
         ("a.rb", true, false, 1),
         ("Gemfile", true, false, 0),
-        ("a.rb", true, true, 2),
+        ("a.rb", true, true, 1),
     ] {
         let path = dir.path().join(name);
         fs::write(&path, b"sentinel\n").unwrap();
@@ -270,18 +270,9 @@ fn stdin_honors_opt_in_and_pinned_paths_without_writing_display_files() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // Only the expected `--fix --stdin` rejection may exit before reading.
-        stdin_support::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), fix).unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), false).unwrap();
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(status), "{out:?}");
-        if fix {
-            assert!(out.stdout.is_empty(), "{out:?}");
-            assert!(
-                String::from_utf8_lossy(&out.stderr)
-                    .contains("the argument '--fix' cannot be used with '--stdin <PATH>'"),
-                "{out:?}"
-            );
-        }
         assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
         assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), mtime);
     }

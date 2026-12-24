@@ -191,7 +191,7 @@ module Differential
         path = fields.fetch("file")
         raise Error, "unexpected rustocop path: #{path}" unless batch.include?(path)
 
-        if fields.fetch("title") == "rustocop" && message.include?("error: syntax error")
+        if fields.fetch("title") == "Lint/Syntax"
           result.rejected[path] = message.strip
         elsif fields.fetch("title") == cop
           result.positions << [path, Integer(fields.fetch("line")), Integer(fields.fetch("col"))]

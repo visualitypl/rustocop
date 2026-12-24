@@ -269,7 +269,7 @@ fn stdin_clean_and_parser_error_paths_never_write() {
             .args(["--only", cop, "--fix", "a.rb"])
             .output()
             .unwrap();
-        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
         assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), bad);
         assert_eq!(
             fs::metadata(d.path().join("a.rb"))

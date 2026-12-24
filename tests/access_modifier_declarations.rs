@@ -243,7 +243,7 @@ fn fix_never_changes_unsafe_clean_disabled_or_byte_sensitive_files() {
         .args(["--only", COP, "--fix", "lib/a.rb"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(1));
     assert_eq!(fs::read(&path).unwrap(), source);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }

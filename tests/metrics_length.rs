@@ -358,7 +358,7 @@ fn parse_errors_missing_files_and_stdin_fix_never_write() {
         d.path(),
         bytes.as_bytes(),
         &["--only", "Metrics", "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert!(found(&out).is_empty());
     assert_eq!(
@@ -367,12 +367,6 @@ fn parse_errors_missing_files_and_stdin_fix_never_write() {
             .code(),
         Some(2)
     );
-    let out = run(
-        d.path(),
-        &["--only", "Metrics", "--stdin", "lib/a.rb", "--fix"],
-    );
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
 }
 
 #[test]

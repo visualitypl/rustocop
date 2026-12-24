@@ -109,12 +109,6 @@ fn supplied_file_stdin_config_and_selection_remain_existing_policy_only() {
         .code(),
         Some(2)
     );
-    assert_eq!(
-        cli(d.path(), &["--stdin", "script.rb", "--fix"], None)
-            .status
-            .code(),
-        Some(2)
-    );
     fs::write(
         d.path().join("rustocop.toml"),
         crate::support::cli::with_test_config("[cops.\"Lint/Debugger\"]\npermission = true\n"),

@@ -79,7 +79,7 @@ fn encoded_argument_diagnostics_match_reference_in_real_lint_fix_and_stdin() {
                         "{path}:{}:{}: W: {} ({ERB})",
                         f[0],
                         f[1],
-                        f[3].as_str().unwrap()
+                        f[3].as_str().unwrap().replace('\n', " ")
                     )),
                     "{row}\n{out:?}"
                 );

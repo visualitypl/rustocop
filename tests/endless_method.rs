@@ -146,11 +146,6 @@ fn encoding_bom_crlf_data_and_stdin_contract() {
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stdout).contains(COP));
-    cli(
-        dir.path(),
-        &["--only", COP, "--fix", "--stdin", "lib/a.rb"],
-        2,
-    );
     assert_eq!(fs::read_to_string(&path).unwrap(), BEFORE);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }

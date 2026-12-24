@@ -251,7 +251,7 @@ fn both_prefixes_multiline_next_and_push_directive_scopes() {
 }
 
 #[test]
-fn stdin_path_is_provenance_never_a_write_target_and_stdin_fix_is_rejected() {
+fn stdin_path_is_provenance_never_a_write_target() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, b"sentinel\n").unwrap();
@@ -292,11 +292,6 @@ fn stdin_path_is_provenance_never_a_write_target_and_stdin_fix_is_rejected() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("lib/a.rb:1:1: W:"));
         }
     }
-    let out = run(
-        dir.path(),
-        &["--only", BOTH, "--stdin", "lib/a.rb", "--fix"],
-    );
-    assert_eq!(out.status.code(), Some(2));
     assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
     let new = fs::metadata(path).unwrap();
     assert_eq!(old.modified().unwrap(), new.modified().unwrap());
@@ -327,7 +322,7 @@ fn invalid_source_atomic_failure_and_readonly_symlink_inputs_preserve_bytes_and_
         dir.path(),
         invalid,
         &["--only", BOTH, "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert_eq!((count(&out, BLOCK), count(&out, CLASS)), (0, 0));
     let missing = run(dir.path(), &["--only", BOTH, "--fix", "missing.rb"]);

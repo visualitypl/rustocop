@@ -153,12 +153,6 @@ fn defaults_selectors_toml_department_provenance_and_strict_keys() {
             assert_eq!(count(&run(d.path(), &["--only", cop, path]), cop), 1);
         }
     }
-    assert_eq!(
-        run(d.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }
 #[cfg(unix)]
 #[test]

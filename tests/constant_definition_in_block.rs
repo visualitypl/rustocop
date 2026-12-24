@@ -296,7 +296,7 @@ fn both_prefixes_multiline_next_push_and_source_activation() {
 }
 
 #[test]
-fn stdin_path_is_provenance_and_fix_is_rejected() {
+fn stdin_path_is_provenance() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, b"sentinel\n").unwrap();
@@ -326,12 +326,6 @@ fn stdin_path_is_provenance_and_fix_is_rejected() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("lib/a.rb:1:8: W:"));
         }
     }
-    assert_eq!(
-        run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
     assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
     let new = fs::metadata(path).unwrap();
     assert_eq!(old.modified().unwrap(), new.modified().unwrap());
@@ -420,7 +414,7 @@ fn invalid_resource_io_and_detection_only_readonly_symlinks_preserve_originals()
             dir.path(),
             source.as_bytes(),
             &["--only", COP, "--fix", "lib/a.rb"],
-            Some(2),
+            Some(crate::support::rejection_code(source.as_bytes())),
         );
         assert_eq!(count(&out), 0);
     }

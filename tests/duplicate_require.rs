@@ -238,12 +238,6 @@ fn review_identities_compose_with_cli_config_directives_stdin_and_atomic_peer() 
                 .contains("virtual/review.rb:2:1: W: Duplicate `require` detected.")
         );
         assert!(!dir.path().join("virtual").exists());
-        unchanged(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-            Some(2),
-        );
         #[cfg(unix)]
         {
             use std::io::Read;
@@ -374,12 +368,6 @@ fn projected_identity_composes_with_real_cli_gates_stdin_and_atomic_old_peer() {
             .contains("virtual/projected.rb:2:20: W: Duplicate `require` detected.")
     );
     assert!(!dir.path().join("virtual").exists());
-    unchanged(
-        dir.path(),
-        source.as_bytes(),
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
     #[cfg(unix)]
     {
         use std::io::Read;
@@ -682,12 +670,6 @@ fn supplied_paths_stdin_no_filesystem_resolution_and_no_stdin_fix() {
         assert_eq!(count(&out), n);
         assert!(!dir.path().join("virtual/main.rb").exists());
     }
-    unchanged(
-        dir.path(),
-        SOURCE,
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
     // Existing and nonexistent feature names are equally syntactic; never load them.
     fs::write(dir.path().join("lib/x.rb"), "this is not Ruby").unwrap();
     fs::write(
@@ -783,7 +765,7 @@ fn atomic_validation_readonly_symlink_failure_and_layout_peer_composition() {
                 dir.path(),
                 &source,
                 &["--only", COP, "--fix", "lib/a.rb"],
-                Some(2)
+                Some(1)
             )),
             0
         );

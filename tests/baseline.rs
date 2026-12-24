@@ -70,7 +70,7 @@ fn json_format_is_what_an_editor_plugin_for_rubocop_reads() {
     // The arguments of nvim-lint, with a file in place of `--stdin`.
     let args = ["--format", "json", "--force-exclusion", "--server", "lib"];
     let (code, stdout, stderr) = rustocop(dir.path(), &args);
-    assert_eq!((code, stderr.as_str()), (2, ""), "{stdout}");
+    assert_eq!((code, stderr.as_str()), (1, ""), "{stdout}");
     let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         json["metadata"]["rustocop_version"],
@@ -235,7 +235,7 @@ fn a_baseline_also_silences_a_cop_that_an_enable_comment_switches_on() {
 }
 
 #[test]
-fn no_baseline_is_written_for_clean_code_and_file_errors_stay_errors() {
+fn no_baseline_is_written_for_clean_code_and_syntax_errors_remain() {
     let dir = project(&[("clean.rb", &format!("{FROZEN}puts 1\n"))]);
     assert_eq!(
         rustocop(dir.path(), &["--write-baseline"]),
@@ -249,11 +249,8 @@ fn no_baseline_is_written_for_clean_code_and_file_errors_stay_errors() {
 
     let dir = project(&[("debug.rb", DEBUGGER), ("broken.rb", "def (\n")]);
     let (code, stdout, stderr) = rustocop(dir.path(), &["--write-baseline"]);
-    assert_eq!((code, stderr.as_str()), (2, ""), "{stdout}");
-    assert!(
-        stdout.starts_with("broken.rb: error: syntax error on line 1: "),
-        "{stdout}"
-    );
+    assert_eq!((code, stderr.as_str()), (1, ""), "{stdout}");
+    assert!(stdout.starts_with("broken.rb:1:1: F: "), "{stdout}");
     assert!(
         stdout.ends_with(
             "rustocop.toml: 1 offense silenced, 0 cops switched off, 1 cop with skipped files.\n"
@@ -261,11 +258,9 @@ fn no_baseline_is_written_for_clean_code_and_file_errors_stay_errors() {
         "{stdout}"
     );
     let (code, stdout, _) = rustocop(dir.path(), &[]);
-    assert_eq!(code, 2);
-    assert!(
-        stdout.contains("\n2 files inspected, no offenses detected, "),
-        "{stdout}"
-    );
+    assert_eq!(code, 1);
+    assert!(stdout.starts_with("broken.rb:1:1: F: "), "{stdout}");
+    assert!(!stdout.contains("debug.rb"), "{stdout}");
 }
 
 #[test]

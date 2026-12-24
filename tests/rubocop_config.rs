@@ -780,7 +780,7 @@ fn paths_are_shown_relative_to_the_current_directory() {
     let out = lint(&sub, &[&only[..], &["bad.rb", "b.rb"]].concat(), None);
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
-        text.lines().any(|line| line.starts_with("bad.rb: error: ")),
+        text.lines().any(|line| line.starts_with("bad.rb:1:")),
         "{text}"
     );
     let out = lint(
@@ -829,7 +829,7 @@ fn paths_are_shown_relative_to_the_current_directory() {
         let out = lint(&root, &args, None);
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         let errors = |name: &str| {
-            let prefix = format!("{name}: error: ");
+            let prefix = format!("{name}:1:");
             text.lines().filter(|l| l.starts_with(&prefix)).count()
         };
         assert!(errors("broken.rb") > 0, "{text}");

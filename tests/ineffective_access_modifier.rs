@@ -238,12 +238,6 @@ fn supplied_path_stdin_excludes_and_no_fixed_path_gate() {
                 .unwrap()
         );
     }
-    assert_eq!(
-        run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
     fs::write(
         dir.path().join("rustocop.toml"),
         crate::support::cli::TEST_CONFIG,
@@ -326,7 +320,7 @@ fn observer_bytes_invalid_syntax_composition_and_atomic_symlink_failure() {
         dir.path(),
         b"class C;private;def self.f;end;end;def broken(\n",
         &["--only", COP, "--fix", "lib/a.rb"],
-        Some(2),
+        Some(1),
     );
     let peers = format!("{COP},Style/StringLiterals,Layout/SpaceAfterComma");
     let before = b"class C;private;def self.f;end;end\nx = ['a',2]\n";

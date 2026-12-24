@@ -121,7 +121,7 @@ fn default_selection_config_exclusions_and_no_write_contract() {
         crate::support::cli::TEST_CONFIG,
     )
     .unwrap();
-    for (s, code) in [("p(/a/)\n", 0), ("(\n", 2)] {
+    for (s, code) in [("p(/a/)\n", 0), ("(\n", 1)] {
         unchanged(
             d.path(),
             s.as_bytes(),

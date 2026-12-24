@@ -111,7 +111,7 @@ fn default_selectors_config_excludes_directives_and_no_write() {
             &["--only", cop, "--fix", "a.rb"],
             0,
         );
-        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
+        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 1);
     }
 }
 #[test]

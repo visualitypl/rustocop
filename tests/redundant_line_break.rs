@@ -288,7 +288,7 @@ fn stdin_reports_positions_and_parse_errors_report_nothing() {
         dir.path(),
         b"x = foo(1,\n  2\n",
         &["--only", COP, "--fix"],
-        Some(2),
+        Some(1),
     );
     assert_eq!(count(&out, COP), 0, "{out:?}");
 }

@@ -318,7 +318,7 @@ fn stdin_reports_positions_and_parse_errors_report_nothing() {
         b"test {\n  foo }\n}\n",
         b"test do |x,\n  y| foo\n",
     ] {
-        let out = unchanged(dir.path(), broken, &["--only", BOTH, "--fix"], Some(2));
+        let out = unchanged(dir.path(), broken, &["--only", BOTH, "--fix"], Some(1));
         assert_eq!(count(&out, MBL) + count(&out, BEN), 0, "{out:?}");
     }
 }

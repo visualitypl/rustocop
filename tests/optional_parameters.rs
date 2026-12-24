@@ -202,11 +202,6 @@ fn config_relative_excludes_and_stdin_do_not_write() {
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains(cop));
-        cli(
-            dir.path(),
-            &["--only", cop, "--fix", "--stdin", "nested/x.rb"],
-            2,
-        );
         assert_eq!(fs::read_to_string(nested.join("x.rb")).unwrap(), source);
     }
 }
@@ -226,7 +221,7 @@ fn bom_crlf_non_utf8_line_data_and_error_files_retain_bytes_and_mtime() {
             .concat();
             unchanged(dir.path(), cop, &bytes, 1);
         }
-        unchanged(dir.path(), cop, b"def f(\n", 2);
+        unchanged(dir.path(), cop, b"def f(\n", 1);
         unchanged(dir.path(), cop, b"def f(value:, **kw, &block)\nend\n", 0);
         let deep = format!("{}x{}\n{source}", "[".repeat(4100), "]".repeat(4100));
         unchanged(dir.path(), cop, deep.as_bytes(), 2);

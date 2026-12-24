@@ -142,11 +142,6 @@ fn directives_excludes_and_stdin_do_not_write() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-        cli(
-            dir.path(),
-            &["--only", cop, "--fix", "--stdin", "lib/a.rb"],
-            2,
-        );
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
     }
 }

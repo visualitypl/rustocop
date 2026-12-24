@@ -169,7 +169,7 @@ fn directives_multiline_ranges_and_error_files_never_write() {
     }
     for (s, status) in [
         ("format('%%')\nx+y\n", 0),
-        ("format(\n", 2),
+        ("format(\n", 1),
         ("\"#{x}\" + y\n", 0),
     ] {
         unchanged(

@@ -185,7 +185,7 @@ fn default_selectors_enabling_excludes_and_directives_use_real_cli() {
                 }
             }
         }
-        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
+        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 1);
     }
 }
 #[test]
@@ -219,7 +219,7 @@ fn parentheses_semicolon_and_layout_peers_preserve_single_pass_binding() {
     }
 }
 #[test]
-fn stdin_never_writes_and_fix_is_explicitly_rejected() {
+fn stdin_never_writes() {
     let d = project();
     let p = d.path().join("a.rb");
     fs::write(&p, "# on-disk sentinel\n").unwrap();
@@ -229,29 +229,20 @@ fn stdin_never_writes_and_fix_is_explicitly_rejected() {
         "(1..10) === 7\n",
         "defined?(Foo) && defined?(Foo::Bar)\n",
     ]) {
-        for fix in [false, true] {
-            let mut cmd = crate::support::cli::command();
-            cmd.current_dir(d.path())
-                .args(["--only", cop, "--stdin", "a.rb"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped());
-            if fix {
-                cmd.arg("--fix");
-            }
-            let mut child = cmd.spawn().unwrap();
-            stdin_support::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), fix)
-                .unwrap();
-            let out = child.wait_with_output().unwrap();
-            assert_eq!(out.status.code(), Some(if fix { 2 } else { 1 }), "{out:?}");
-            if fix {
-                assert!(String::from_utf8_lossy(&out.stderr).contains("--fix"));
-            } else {
-                assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-            }
-            assert_eq!(fs::read(&p).unwrap(), b"# on-disk sentinel\n");
-            assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), mtime);
-        }
+        let mut cmd = crate::support::cli::command();
+        cmd.current_dir(d.path())
+            .args(["--only", cop, "--stdin", "a.rb"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        let mut child = cmd.spawn().unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), false).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
+        assert_eq!(fs::read(&p).unwrap(), b"# on-disk sentinel\n");
+        assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), mtime);
     }
 }
 fn rubies() -> Vec<String> {

@@ -7,3 +7,5 @@ pub mod parallel_rows;
 pub mod runtime;
 pub mod source_getter;
 pub mod stdin;
+mod syntax;
+pub use syntax::{only_syntax_errors, rejection_code};

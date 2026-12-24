@@ -213,42 +213,29 @@ fn source_envelopes_clean_and_error_files_retain_bytes_and_mtime() {
         d.path(),
         b"while true\n",
         &["--only", COP, "--fix", "a.rb"],
-        2,
+        1,
     );
 }
 
 use crate::support::stdin as stdin_support;
 #[test]
-fn stdin_reports_without_writing_and_rejects_fix() {
+fn stdin_reports_without_writing() {
     let d = project();
     fs::write(d.path().join("a.rb"), b"# sentinel\n").unwrap();
-    for fix in [false, true] {
-        let mut cmd = crate::support::cli::command();
-        cmd.current_dir(d.path())
-            .args(["--only", COP, "--stdin", "a.rb"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        if fix {
-            cmd.arg("--fix");
-        }
-        let mut child = cmd.spawn().unwrap();
-        stdin_support::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), fix).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.code(), Some(if fix { 2 } else { 1 }), "{out:?}");
-        if fix {
-            assert!(out.stdout.is_empty(), "{out:?}");
-            assert!(
-                String::from_utf8_lossy(&out.stderr)
-                    .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                "{out:?}"
-            );
-        }
-        if !fix {
-            assert!(String::from_utf8_lossy(&out.stdout).contains("a.rb:1:1:"));
-        }
-        assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"# sentinel\n");
-    }
+    let mut cmd = crate::support::cli::command();
+    cmd.current_dir(d.path())
+        .args(["--only", COP, "--stdin", "a.rb"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    let mut child = cmd.spawn().unwrap();
+    stdin_support::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), false).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+
+    assert!(String::from_utf8_lossy(&out.stdout).contains("a.rb:1:1:"));
+    assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"# sentinel\n");
 }
 
 fn rubies() -> Vec<String> {

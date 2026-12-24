@@ -169,12 +169,6 @@ fn supplied_file_stdin_provenance_and_builtin_exclusions() {
             assert!(text.contains("aes-virtual/main.rb"), "{out:?}");
         }
     }
-    unchanged(
-        dir.path(),
-        SOURCE,
-        &["--only", COP, "--stdin", "example.rb", "--fix"],
-        Some(2),
-    );
 }
 #[test]
 fn native_34_parses_reference_and_upstream_edits_but_never_executes_them() {

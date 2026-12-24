@@ -126,12 +126,6 @@ fn defaults_selectors_toml_precedence_and_path_stdin_provenance() {
         fs::write(d.path().join(path), SOURCE).unwrap();
         assert_eq!(count(&run(d.path(), &["--only", COP, path])), 1);
     }
-    assert_eq!(
-        run(d.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }
 #[test]
 fn source_file_advice_uses_supplied_path_not_display_or_canonical_path() {

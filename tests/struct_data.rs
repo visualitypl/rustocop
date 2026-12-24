@@ -281,7 +281,7 @@ fn detection_only_preserves_bytes_line_data_encodings_and_error_files() {
             b"class A; def (",
             &["--only", cop, "--fix", "lib/a.rb"],
             0,
-            2,
+            1,
         );
         unchanged(
             dir.path(),

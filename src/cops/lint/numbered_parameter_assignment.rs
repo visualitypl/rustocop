@@ -156,8 +156,9 @@ mod tests {
             let path = std::path::Path::new("example.rb");
             let report =
                 crate::pipeline::lint_one(path, path, Some(source.as_bytes()), &active, &config);
-            assert!(!report.errors.is_empty(), "{source}");
-            assert!(report.result.offenses.is_empty());
+            let offenses = &report.result.offenses;
+            assert!(!offenses.is_empty(), "{source}");
+            assert!(offenses.iter().all(|o| o.cop == "Lint/Syntax"));
         }
     }
 }

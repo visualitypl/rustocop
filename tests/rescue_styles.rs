@@ -148,7 +148,7 @@ fn excludes_and_both_directive_prefixes_suppress_reports_and_edits() {
     }
 }
 #[test]
-fn stdin_reports_both_cops_without_writes_and_rejects_fix() {
+fn stdin_reports_both_cops_without_writes() {
     use std::process::Stdio;
     let dir = project();
     let path = dir.path().join("a.rb");
@@ -168,13 +168,6 @@ fn stdin_reports_both_cops_without_writes_and_rejects_fix() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("a.rb:2:3") && text.contains(MODIFIER));
     assert!(text.contains("a.rb:3:1") && text.contains(STANDARD));
-    let out = crate::support::cli::command()
-        .current_dir(dir.path())
-        .args(["--only", BOTH, "--fix", "--stdin", "a.rb"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert_eq!(fs::read(&path).unwrap(), b"untouched\n");
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }

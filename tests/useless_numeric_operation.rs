@@ -69,8 +69,7 @@ fn all_original_bytes_exact_pipeline_findings_ranges_messages() {
             &config,
         );
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty(), "{row}");
-            assert!(report.result.offenses.is_empty());
+            assert!(crate::support::only_syntax_errors(&report), "{row}");
             continue;
         }
         assert!(
@@ -195,12 +194,6 @@ fn defaults_selectors_strict_toml_department_precedence_and_path_stdin_provenanc
         fs::write(d.path().join(path), SOURCE).unwrap();
         assert_eq!(count(&run(d.path(), &["--only", COP, path])), 1);
     }
-    assert_eq!(
-        run(d.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }
 #[test]
 fn both_prefixes_multiline_next_push_and_selection_scopes() {

@@ -142,7 +142,7 @@ fn both_directive_prefixes_disable_enable_and_uncorrectable_bytes_mtime() {
                 d.path(),
                 source.as_bytes(),
                 &["--only", name, "--fix", "a.rb"],
-                if source == "(\n" { 2 } else { 0 },
+                if source == "(\n" { 1 } else { 0 },
             );
         }
         if !safe {

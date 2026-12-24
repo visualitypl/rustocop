@@ -28,11 +28,16 @@ fn all_main_specs_and_structural_controls_match_exact_reference() {
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         let rejected = row.get("parser_errors").is_some();
-        assert_eq!(!report.errors.is_empty(), rejected, "{row}: {report:?}");
+        assert_eq!(
+            crate::support::only_syntax_errors(&report),
+            rejected,
+            "{row}: {report:?}"
+        );
         let mut found: Vec<_> = report
             .result
             .offenses
             .into_iter()
+            .filter(|o| o.cop != "Lint/Syntax")
             .map(|o| {
                 assert_eq!(o.cop, cop);
                 assert!(o.correction.is_none());
@@ -88,7 +93,7 @@ fn fixture_cli_lint_and_fix_match_exact_reference_and_preserve_open_file_identit
             assert_eq!(
                 out.status.code(),
                 Some(if rejected {
-                    2
+                    1
                 } else {
                     i32::from(!expected.is_empty())
                 }),
@@ -337,7 +342,11 @@ fn both_directives_and_syntax_encoding_resource_io_failures_compose() {
                 &["--only", "Gemspec", "--stdin", path],
                 Some(&bytes),
             );
-            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            assert_eq!(
+                out.status.code(),
+                Some(crate::support::rejection_code(&bytes)),
+                "{out:?}"
+            );
             assert_eq!(count(&out), 0, "{out:?}");
         }
     }
@@ -362,18 +371,6 @@ fn both_directives_and_syntax_encoding_resource_io_failures_compose() {
     );
     fs::write(d.path().join("a.gemspec"), b"sentinel").unwrap();
     let old = fs::metadata(d.path().join("a.gemspec")).unwrap();
-    let out = cli(
-        d.path(),
-        &["--only", "Gemspec", "--stdin", "a.gemspec", "--fix"],
-        Some(SOURCE.as_bytes()),
-    );
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-        "{out:?}"
-    );
     assert_eq!(fs::read(d.path().join("a.gemspec")).unwrap(), b"sentinel");
     assert_eq!(
         old.modified().unwrap(),

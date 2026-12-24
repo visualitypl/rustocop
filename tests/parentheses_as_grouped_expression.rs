@@ -82,8 +82,10 @@ fn all_pinned_main_source_and_original_byte_controls_match_pipeline() {
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty(), "{row}: {report:?}");
-            assert!(report.result.offenses.is_empty());
+            assert!(
+                crate::support::only_syntax_errors(&report),
+                "{row}: {report:?}"
+            );
             continue;
         }
         if !report.errors.is_empty() {
@@ -287,12 +289,6 @@ fn defaults_selectors_strict_toml_and_supplied_paths() {
         assert_eq!(
             fs::read(dir.path().join("lib/a.rb")).unwrap(),
             b"sentinel\n"
-        );
-        assert_eq!(
-            run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-                .status
-                .code(),
-            Some(2)
         );
     }
 }

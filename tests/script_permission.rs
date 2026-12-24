@@ -160,12 +160,6 @@ fn stdin_existing_missing_and_symlink_names_never_acquire_disk_metadata() {
             ))
             .is_empty()
         );
-        assert_eq!(
-            cli(dir.path(), &["--only", COP, "--stdin", name, "--fix"], None)
-                .status
-                .code(),
-            Some(2)
-        );
         unchanged(&dir.path().join("script.rb"), &before, SOURCE);
     }
     assert!(!dir.path().join("missing.rb").exists());
@@ -322,7 +316,8 @@ fn fatal_inputs_and_read_errors_never_turn_into_permission_diagnostics() {
     symlink("missing.rb", dir.path().join("dangling.rb")).unwrap();
     for name in ["script.rb", "missing.rb", "dangling.rb"] {
         let out = cli(dir.path(), &["--only", COP, "--fix", name], None);
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let code = if name == "script.rb" { 1 } else { 2 };
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
         assert!(!String::from_utf8_lossy(&out.stdout).contains("doesn't have execute permission"));
         unchanged(&dir.path().join("script.rb"), &before, source);
     }

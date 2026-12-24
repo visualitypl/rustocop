@@ -142,7 +142,7 @@ fn both_directives_all_scopes_and_reenable() {
                 1
             );
         }
-        for (source, code) in [("[]\n", 0), ("(\n", 2)] {
+        for (source, code) in [("[]\n", 0), ("(\n", 1)] {
             unchanged(
                 d.path(),
                 source.as_bytes(),

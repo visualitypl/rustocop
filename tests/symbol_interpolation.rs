@@ -228,7 +228,7 @@ fn unicode_positions_and_no_write_clean_error_or_boundary_hazard() {
     }
     for (name, src, status) in [
         (ALL, "p [:word, :\"two words\", :'\\n', '\\#@x']\n", 0),
-        (ALL, "p :\"unterminated\n", 2),
+        (ALL, "p :\"unterminated\n", 1),
         (S, "p :\"a\"?1:2\n", 1),
         (S, "p :\"a\"and true\n", 1),
     ] {

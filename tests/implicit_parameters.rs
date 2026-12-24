@@ -145,7 +145,7 @@ fn excludes_both_directive_prefixes_and_source_enable() {
     }
 }
 #[test]
-fn stdin_reports_and_never_writes_and_fix_stdin_is_rejected() {
+fn stdin_reports_and_never_writes() {
     use std::{io::Write, process::Stdio};
     let d = project();
     for (cop, source, _) in CASES {
@@ -168,7 +168,6 @@ fn stdin_reports_and_never_writes_and_fix_stdin_is_rejected() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-        cli(d.path(), &["--only", cop, "--fix", "--stdin", "x.rb"], 2);
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), m);
     }
@@ -209,9 +208,9 @@ fn unsafe_uncorrectable_clean_and_error_files_keep_bytes_and_mtime() {
         ("foo do\n puts it\nend\n", 1),
         ("foo { _1 }\n", 0),
         ("foo { puts _2 }\n", 0),
-        ("foo { || _1 }\n", 2),
-        ("foo { |x| _1 }\n", 2),
-        ("foo { use(_1)\n", 2),
+        ("foo { || _1 }\n", 1),
+        ("foo { |x| _1 }\n", 1),
+        ("foo { use(_1)\n", 1),
     ] {
         unchanged(
             d.path(),

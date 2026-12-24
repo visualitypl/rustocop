@@ -204,7 +204,7 @@ fn disabled_interior_spans_and_inline_directives() {
     );
 }
 #[test]
-fn stdin_detection_and_fix_rejection_never_write() {
+fn stdin_detection_never_write() {
     let dir = project();
     let path = dir.path().join("x.rb");
     fs::write(&path, "on disk\n").unwrap();
@@ -225,12 +225,6 @@ fn stdin_detection_and_fix_rejection_never_write() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-        assert_eq!(
-            cli(dir.path(), &["--only", cop, "--fix", "--stdin", "x.rb"])
-                .status
-                .code(),
-            Some(2)
-        );
         assert_eq!(fs::read_to_string(&path).unwrap(), "on disk\n");
     }
 }

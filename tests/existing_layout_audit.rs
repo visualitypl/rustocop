@@ -369,19 +369,6 @@ fn every_audited_cop_corrects_or_holds_through_stdin_crlf_bom_and_data() {
         );
         assert_eq!(out.status.code(), Some(1), "{cop}: {out:?}");
         assert_eq!(positions(&out, cop), expected, "{cop}");
-        let out = stdin(
-            dir.path(),
-            &["--stdin", "x.rb", "--fix", "--only", cop],
-            source.as_bytes(),
-            true,
-        );
-        assert_eq!(out.status.code(), Some(2), "{cop}: stdin cannot be fixed");
-        assert!(out.stdout.is_empty(), "{cop}: {out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr)
-                .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-            "{cop}: {out:?}"
-        );
         assert!(!dir.path().join("x.rb").exists(), "{cop}");
 
         let path = dir.path().join("x.rb");
@@ -651,9 +638,9 @@ fn legacy_encoded_bytes_survive_and_syntax_errors_never_write() {
         fs::write(&path, &broken).unwrap();
         let before = identity(&path);
         let out = cli(dir.path(), &["--fix", "--only", cop, "x.rb"]);
-        assert_eq!(out.status.code(), Some(2), "{cop}: {out:?}");
+        assert_eq!(out.status.code(), Some(1), "{cop}: {out:?}");
         assert!(
-            String::from_utf8_lossy(&out.stdout).contains("x.rb: error: syntax error"),
+            String::from_utf8_lossy(&out.stdout).contains("(Lint/Syntax)"),
             "{cop}: {out:?}"
         );
         assert!(positions(&out, cop).is_empty(), "{cop}: {out:?}");

@@ -272,11 +272,6 @@ fn stdin_path_is_display_and_exclusion_provenance_never_a_write_target() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("lib/a.rb:1:5: W:"));
         }
     }
-    let out = run(
-        dir.path(),
-        &["--only", PREC, "--stdin", "lib/a.rb", "--fix"],
-    );
-    assert_eq!(out.status.code(), Some(2));
     assert_eq!(fs::read_to_string(path).unwrap(), "sentinel\n");
 }
 
@@ -287,7 +282,7 @@ fn invalid_source_remains_atomic_and_symlinks_keep_permissions() {
         dir.path(),
         b"a + b * c\ndef broken(\n",
         b"a + b * c\ndef broken(\n",
-        2,
+        1,
     );
     #[cfg(unix)]
     {

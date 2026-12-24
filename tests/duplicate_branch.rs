@@ -234,7 +234,7 @@ fn both_prefixes_multiline_owner_range_next_and_push_pop_scopes() {
     }
 }
 #[test]
-fn supplied_paths_empty_fixed_path_policy_stdin_provenance_and_rejected_stdin_fix() {
+fn supplied_paths_empty_fixed_path_policy_stdin_provenance() {
     let dir = project_with_lib();
     for path in ["lib/a.arb", "lib/a.jb", "Rakefile", "lib/.hidden.rb"] {
         fs::write(dir.path().join(path), SOURCE).unwrap();
@@ -285,12 +285,6 @@ fn supplied_paths_empty_fixed_path_policy_stdin_provenance_and_rejected_stdin_fi
         }
         assert!(!dir.path().join("virtual/main.rb").exists());
     }
-    unchanged(
-        dir.path(),
-        SOURCE,
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
 }
 #[test]
 fn source_file_value_uses_supplied_file_and_stdin_paths_not_display_or_realpath() {
@@ -449,7 +443,7 @@ fn shared_atomic_validation_readonly_symlink_failure_and_peer_composition() {
                 dir.path(),
                 &source,
                 &["--only", COP, "--fix", "lib/a.rb"],
-                Some(2)
+                Some(1)
             )),
             0
         );

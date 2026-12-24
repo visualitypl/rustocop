@@ -394,7 +394,7 @@ fn clean_error_and_withheld_files_are_not_rewritten() {
     for (source, status) in [
         ("p %(hi); p %q(hi); p %w[hi]; p %r{hi}\n", 0),
         ("p %q!a\\!b!\n", 0),
-        ("p %Q(\n", 2),
+        ("p %Q(\n", 1),
     ] {
         unchanged(dir.path(), ALL, source.as_bytes(), status);
     }

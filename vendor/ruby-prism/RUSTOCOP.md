@@ -77,6 +77,12 @@ ISO-8859-1, Windows-1252 and Shift_JIS, UTF-8/ASCII borrowing, byte ranges,
 plain/stdin lint, no-write fixes, neighboring safe fixes and printable syntax
 errors in both output formats.
 
+## Diagnostic kinds
+
+**`Diagnostic::id()`** returns the diagnostic's `PM_ERR_*` or `PM_WARN_*`
+constant, which upstream does not expose. rustocop rewords some errors by it,
+as `Prism::Translation::Parser#error_diagnostic` does.
+
 ## Upgrade and distribution checklist
 
 1. Keep this binding and `ruby-prism-sys` pinned together. Prefer a suitable

@@ -255,7 +255,7 @@ fn both_directive_prefixes_multiline_next_push_and_source_enable_scopes() {
 }
 
 #[test]
-fn stdin_provenance_never_reads_or_writes_the_display_path_and_fix_is_rejected() {
+fn stdin_provenance_never_reads_or_writes_the_display_path() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, "sentinel\n").unwrap();
@@ -283,19 +283,6 @@ fn stdin_provenance_never_reads_or_writes_the_display_path_and_fix_is_rejected()
                 assert!(String::from_utf8_lossy(&out.stdout).contains("lib/a.rb:1:1: W:"));
             }
         }
-        let out = stdin(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", cop, "--stdin", "lib/a.rb", "--fix"],
-            true,
-        );
-        assert_eq!(out.status.code(), Some(2));
-        assert!(out.stdout.is_empty(), "{out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr)
-                .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-            "{out:?}"
-        );
     }
     assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
     let new = fs::metadata(path).unwrap();
@@ -337,7 +324,7 @@ fn parser_failure_missing_inputs_and_readonly_symlinks_reuse_shared_no_write_con
         dir.path(),
         b"()\ndef broken(\n",
         &["--only", both, "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert_eq!((count(&out, EXPR), count(&out, FILE)), (0, 0));
     let out = run(dir.path(), &["--only", both, "--fix", "missing.rb"]);

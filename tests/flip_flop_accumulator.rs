@@ -276,12 +276,6 @@ fn supplied_path_exclusions_stdin_and_both_directive_prefixes_keep_provenance() 
                 .unwrap()
         );
     }
-    assert_eq!(
-        run(dir.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
     fs::write(
         dir.path().join("rustocop.toml"),
         crate::support::cli::TEST_CONFIG,
@@ -341,7 +335,7 @@ fn source_observers_encoding_data_heredocs_comments_and_atomic_peers_keep_findin
         dir.path(),
         invalid,
         &["--only", BOTH, "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert_eq!(counts(&out), (0, 0));
     let path = dir.path().join("lib/a.rb");

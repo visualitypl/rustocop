@@ -440,7 +440,7 @@ fn both_prefixes_multiline_next_push_and_opt_in_source_activation() {
 }
 
 #[test]
-fn stdin_path_provenance_and_fix_rejection_preserve_existing_file() {
+fn stdin_path_provenance_preserve_existing_file() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, b"sentinel\n").unwrap();
@@ -473,12 +473,6 @@ fn stdin_path_provenance_and_fix_rejection_preserve_existing_file() {
             assert_eq!(count(&out, cop), expected, "{out:?}");
             assert_eq!(out.status.code(), Some(i32::from(expected != 0)));
         }
-        assert_eq!(
-            run(dir.path(), &["--only", cop, "--stdin", "lib/a.rb", "--fix"])
-                .status
-                .code(),
-            Some(2)
-        );
     }
     assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
     let new = fs::metadata(path).unwrap();
@@ -527,7 +521,11 @@ fn encodings_observers_control_flow_and_invalid_inputs_keep_bytes_and_findings()
                 bytes.as_bytes(),
                 &["--only", cop, "--fix", "lib/a.rb"],
             );
-            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            assert_eq!(
+                out.status.code(),
+                Some(crate::support::rejection_code(bytes.as_bytes())),
+                "{out:?}"
+            );
             assert_eq!(count(&out, cop), 0);
         }
         assert_eq!(

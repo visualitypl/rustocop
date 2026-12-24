@@ -156,7 +156,7 @@ fn both_directive_prefixes_all_scopes_clean_and_error_files_preserve_bytes_and_m
                 1
             );
         }
-        for (s, code) in [("[]\n", 0), ("(\n", 2)] {
+        for (s, code) in [("[]\n", 0), ("(\n", 1)] {
             unchanged(
                 d.path(),
                 s.as_bytes(),
@@ -167,38 +167,24 @@ fn both_directive_prefixes_all_scopes_clean_and_error_files_preserve_bytes_and_m
     }
 }
 #[test]
-fn stdin_is_diagnostic_only_and_rejects_fix() {
+fn stdin_is_diagnostic_only() {
     let d = project();
     for (cop, s) in COPS {
-        for fix in [false, true] {
-            let mut args = vec!["--only", cop, "--stdin", "a.rb"];
-            if fix {
-                args.push("--fix");
-            }
-            let mut child = crate::support::cli::command()
-                .current_dir(d.path())
-                .args(&args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // Only the expected `--stdin --fix` rejection may exit before reading.
-            stdin_support::write_stdin(child.stdin.take().unwrap(), s.as_bytes(), fix).unwrap();
-            let o = child.wait_with_output().unwrap();
-            assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }), "{o:?}");
-            if fix {
-                assert!(o.stdout.is_empty(), "{o:?}");
-                assert!(
-                    String::from_utf8_lossy(&o.stderr)
-                        .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                    "{o:?}"
-                );
-            } else {
-                assert!(String::from_utf8_lossy(&o.stdout).contains("a.rb:1:1:"));
-            }
-            assert!(!d.path().join("a.rb").exists());
-        }
+        let args = vec!["--only", cop, "--stdin", "a.rb"];
+
+        let mut child = crate::support::cli::command()
+            .current_dir(d.path())
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), s.as_bytes(), false).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
+        assert!(String::from_utf8_lossy(&o.stdout).contains("a.rb:1:1:"));
+        assert!(!d.path().join("a.rb").exists());
     }
 }
 

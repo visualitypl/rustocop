@@ -36,8 +36,7 @@ fn spawn(mut command: Command, root: &Path, args: &[&str], source: Option<&[u8]>
         .spawn()
         .unwrap();
     if let Some(bytes) = source {
-        stdin_support::write_stdin(child.stdin.take().unwrap(), bytes, args.contains(&"--fix"))
-            .unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), bytes, false).unwrap();
     }
     child.wait_with_output().unwrap()
 }
@@ -200,6 +199,7 @@ fn ruby_gem_inputs_keep_fatal_syntax_encoding_resource_and_status_contracts() {
             b"# encoding: unknown\n",
             deep.as_bytes(),
         ] {
+            let code = crate::support::rejection_code(bytes);
             let path = d.path().join(name);
             fs::write(&path, bytes).unwrap();
             let old = fs::metadata(&path).unwrap();
@@ -209,9 +209,9 @@ fn ruby_gem_inputs_keep_fatal_syntax_encoding_resource_and_status_contracts() {
                     args.push("--fix");
                 }
                 let out = unforced(d.path(), &args, None);
-                status(&out, 2);
+                status(&out, code);
                 let text = String::from_utf8(out.stdout).unwrap();
-                assert!(text.contains(&format!("{name}: error:")), "{text}");
+                assert!(text.starts_with(name), "{text}");
                 assert!(!text.contains("(Lint/Debugger)"));
                 unchanged(&path, bytes, &old);
             }
@@ -221,7 +221,7 @@ fn ruby_gem_inputs_keep_fatal_syntax_encoding_resource_and_status_contracts() {
                     &["--only", "Lint/Debugger", "--stdin", name],
                     Some(bytes),
                 ),
-                2,
+                code,
             );
         }
     }
@@ -447,17 +447,6 @@ fn future_selectors_config_and_stdin_fix_are_rejected_without_writes() {
         )
         .unwrap();
     }
-    let out = cli(
-        d.path(),
-        &["--stdin", "gems.locked", "--fix"],
-        Some(&vec![b'('; 100_000]),
-    );
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("the argument '--stdin <PATH>' cannot be used with '--fix'")
-    );
     unchanged(&path, bytes, &old);
 }
 

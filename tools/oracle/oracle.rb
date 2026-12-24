@@ -91,7 +91,7 @@ module Oracle
   }xm.freeze
   # An offense record whose message continues on the next output line.
   OFFENSE_START = %r{\Ae\d+/.*?:\d+:\d+:\s[CEFRW]:\s}.freeze
-  # A syntax error on stdout, an internal error (a panic) on stderr.
+  # A file error on stdout, an internal error (a panic) on stderr.
   ERROR_LINE = %r{\A(?<path>e\d+/.*?)(?::\d+:\d+)?: (?<message>(?:internal )?error: .*)\z}.freeze
 
   # A location-free finding. RuboCop's expect_offense writes one as a `^{}`
@@ -491,6 +491,7 @@ module Oracle
         pending = nil
         if (match = OFFENSE_LINE.match(line))
           kase = by_path[match[:path]]
+          kase.errors << match[:message] if kase && match[:cop] == 'Lint/Syntax'
           next unless kase && match[:cop] == cop
 
           kase.actual << { line: match[:line].to_i, col: match[:col].to_i,
@@ -499,6 +500,7 @@ module Oracle
           by_path[match[:path]]&.errors&.push(match[:message])
         elsif (match = GLOBAL_LINE.match(line))
           kase = by_path[match[:path]]
+          kase.errors << match[:message] if kase && match[:cop] == 'Lint/Syntax'
           next unless kase && match[:cop] == cop
 
           kase.actual << { line: 1, col: 1, message: match[:message] }

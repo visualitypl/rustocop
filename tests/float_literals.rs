@@ -358,8 +358,6 @@ fn encoded_defaults_config_paths_directives_and_stdin_keep_projected_positions()
     let path = dir.path().join("lib/a.rb");
     let old = fs::metadata(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
-    let out = run(dir.path(), &["--stdin", "lib/a.rb", "--fix"]);
-    assert_eq!(out.status.code(), Some(2));
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(
         old.modified().unwrap(),
@@ -530,15 +528,6 @@ fn supplied_paths_exclusions_and_stdin_are_provenance_not_write_targets() {
             old.modified().unwrap()
         );
     }
-    assert_eq!(
-        run(
-            dir.path(),
-            &["--only", BOTH, "--stdin", "lib/a.rb", "--fix"]
-        )
-        .status
-        .code(),
-        Some(2)
-    );
     fs::write(
         dir.path().join("rustocop.toml"),
         crate::support::cli::TEST_CONFIG,
@@ -694,7 +683,7 @@ fn invalid_source_failure_and_readonly_symlinks_preserve_bytes_permissions_and_l
         dir.path(),
         b"x == 0.1\n1e400\ndef broken(\n",
         &["--only", BOTH, "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert_eq!((count(&out, COMPARISON), count(&out, RANGE)), (0, 0));
     assert_eq!(

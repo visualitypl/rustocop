@@ -146,7 +146,7 @@ fn envelopes_and_clean_error_files_are_never_written() {
         unchanged(d.path(), source, &["--only", COP, "a.rb"], 1);
         unchanged(d.path(), source, &["--only", COP, "--fix", "a.rb"], 1);
     }
-    for (source, code) in [("!false\n", 0), ("def foo; !!false; end\n", 0), ("(\n", 2)] {
+    for (source, code) in [("!false\n", 0), ("def foo; !!false; end\n", 0), ("(\n", 1)] {
         unchanged(
             d.path(),
             source.as_bytes(),
@@ -176,7 +176,6 @@ fn stdin_display_path_is_not_a_write_target() {
         fs::read_to_string(d.path().join("a.rb")).unwrap(),
         "original bytes"
     );
-    cli(d.path(), &["--only", COP, "--fix", "--stdin", "a.rb"], 2);
 }
 #[test]
 fn truthiness_custom_negation_equality_and_evaluation_are_not_rewritten() {

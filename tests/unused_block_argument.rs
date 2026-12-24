@@ -32,7 +32,7 @@ fn pinned_main_source_and_all_original_bytes_match_exact_pipeline_findings() {
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
             assert!(
-                !report.errors.is_empty() && report.result.offenses.is_empty(),
+                crate::support::only_syntax_errors(&report),
                 "{row}: {report:?}"
             );
             continue;

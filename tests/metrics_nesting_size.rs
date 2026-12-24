@@ -404,7 +404,7 @@ fn parse_errors_missing_files_and_stdin_fix_never_write() {
         d.path(),
         bytes.as_bytes(),
         &["--only", "Metrics", "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert!(found(&out).is_empty());
     assert_eq!(
@@ -412,19 +412,6 @@ fn parse_errors_missing_files_and_stdin_fix_never_write() {
             .status
             .code(),
         Some(2)
-    );
-    let out = run_stdin(
-        d.path(),
-        &["--only", "Metrics", "--stdin", "lib/a.rb", "--fix"],
-        source().as_bytes(),
-        true,
-    );
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-        "{out:?}"
     );
 }
 

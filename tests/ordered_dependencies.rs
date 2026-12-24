@@ -64,7 +64,7 @@ fn cli(root: &Path, args: &[&str], input: Option<&[u8]>) -> std::process::Output
         .spawn()
         .unwrap();
     if let Some(input) = input {
-        stdin::write_stdin(child.stdin.take().unwrap(), input, args.contains(&"--fix")).unwrap();
+        stdin::write_stdin(child.stdin.take().unwrap(), input, false).unwrap();
     }
     drop(child.stdin.take());
     child.wait_with_output().unwrap()
@@ -301,7 +301,7 @@ fn encodings_data_sections_and_fatal_inputs_compose() {
             &["--only", GEMS, "--stdin", "Gemfile"],
             Some(&source),
         );
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(count(&out, GEMS), 0, "{out:?}");
     }
     // Windows-1252 bytes compare as bytes and are never rewritten.

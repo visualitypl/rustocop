@@ -182,13 +182,8 @@ fn a_run_at_ruby_4_parses_and_validates_with_the_ruby_4_grammar() {
         assert!(accepted.errors.is_empty(), "{:?}", accepted.errors);
         config.ruby_version = DEFAULT_RUBY_VERSION;
         let rejected = run_project(dir.path(), &config, &registry, false);
-        assert!(
-            rejected.errors[0]
-                .message
-                .starts_with("syntax error on line 2"),
-            "{:?}",
-            rejected.errors
-        );
+        let offense = &rejected.results[0].offenses[0];
+        assert_eq!((offense.cop, offense.line), ("Lint/Syntax", 2));
     }
 }
 
@@ -747,6 +742,29 @@ fn a_cop_whose_edits_break_the_file_does_not_block_the_others() {
     assert_eq!(report.exit_code(), EXIT_ERRORS);
 }
 
+/// Two corrections that break the file only together: the cop that is left
+/// out of the first pass corrects in the next, as after RuboCop's two runs.
+#[test]
+fn a_cop_left_out_of_one_pass_corrects_in_the_next() {
+    let source = "def f a, k = 1\n  g k do\n    yield\n  end\nend\n";
+    let registry = Registry::new();
+    let (dir, config) = project(source);
+    let options = RunOptions {
+        only: vec![
+            "Style/ExplicitBlockArgument".into(),
+            "Style/MethodDefParentheses".into(),
+        ],
+        fix: true,
+        ..Default::default()
+    };
+    let report = run(&[dir.path().to_path_buf()], &options, &config, &registry).unwrap();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("x.rb")).unwrap(),
+        "def f(a, k = 1, &block)\n  g k, &block\nend\n"
+    );
+}
+
 #[test]
 fn a_fix_run_repeats_passes_until_nothing_changes() {
     let registry = rewriting(&[
@@ -877,7 +895,8 @@ fn syntax_errors_and_cop_panics_prevent_rewrites() {
         }
         let (dir, config) = project(source);
         let report = run_project(dir.path(), &config, &registry, true);
-        assert!(report.has_errors());
+        assert_eq!(report.has_errors(), source.contains("boom"));
+        assert_ne!(report.exit_code(), EXIT_CLEAN);
         assert_eq!(report.corrections_applied, 0);
         assert_eq!(fs::read_to_string(dir.path().join("x.rb")).unwrap(), source);
     }
@@ -988,34 +1007,6 @@ fn several_files_and_deferred_fixes_use_a_single_pass() {
     for path in ["a.rb", "x.rb"] {
         assert_eq!(fs::read(dir.path().join(path)).unwrap(), b"after\n");
     }
-}
-
-#[test]
-fn write_failure_reports_an_error_and_leaves_original_offenses() {
-    let (dir, config) = project("before\n");
-    // Use a directory as the write destination, but supply source bytes to
-    // exercise the same write-error path without depending on user privileges.
-    let report = lint_one_with_fix(
-        dir.path(),
-        Path::new("x.rb"),
-        Path::new("x.rb"),
-        Some(b"before\n"),
-        &CopSelection::new(&registry(), &config, &[], &[]),
-        &config,
-        Some(Passes {
-            max: MAX_CORRECTION_PASSES,
-            explicit: false,
-            unsafe_fixes: false,
-        }),
-    );
-    assert_eq!(report.corrections_applied, 0);
-    assert_eq!(report.result.offenses.len(), 1);
-    assert!(
-        report.errors[0]
-            .message
-            .starts_with("could not write corrections:")
-    );
-    assert_eq!(fs::read(dir.path().join("x.rb")).unwrap(), b"before\n");
 }
 
 #[cfg(unix)]
@@ -1189,20 +1180,6 @@ fn alias_fixes_merge_path_eligibility_in_one_pass_and_relint_every_path() {
         assert_eq!(report.results[real].offenses[1].cop, "Lint/Unfixable");
         assert_eq!(report.results[real].offenses[1].col, 16);
     }
-}
-
-#[test]
-fn fix_with_stdin_is_rejected_before_reading_or_writing() {
-    let options = RunOptions {
-        fix: true,
-        stdin: Some("x.rb".into()),
-        ..Default::default()
-    };
-    let err = run(&[], &options, &ResolvedConfig::default(), &registry()).unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("--fix cannot be used with --stdin")
-    );
 }
 
 /// Each pass lints the corrected source afresh. RuboCop keeps the ranges a

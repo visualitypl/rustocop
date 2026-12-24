@@ -87,10 +87,9 @@ fn pinned_main_source_original_bytes_and_safe_navigation_shapes_match() {
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
             assert!(
-                !report.errors.is_empty(),
+                crate::support::only_syntax_errors(&report),
                 "reference rejection unexpectedly accepted: {row}: {report:?}"
             );
-            assert!(report.result.offenses.is_empty());
             continue;
         }
         assert!(report.errors.is_empty(), "{row}: {report:?}");

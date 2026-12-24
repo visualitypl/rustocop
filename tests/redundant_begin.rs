@@ -135,7 +135,7 @@ fn excludes_and_both_directive_prefixes_suppress_reports_and_edits() {
     }
 }
 #[test]
-fn stdin_reports_positions_without_writes_and_rejects_fix() {
+fn stdin_reports_positions_without_writes() {
     use std::process::Stdio;
     let dir = project();
     fs::write(dir.path().join("a.rb"), "untouched\n").unwrap();
@@ -152,12 +152,6 @@ fn stdin_reports_positions_without_writes_and_rejects_fix() {
     assert_eq!(out.status.code(), Some(1));
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("a.rb:1:1") && text.contains("Redundant `begin` block detected."));
-    run(
-        dir.path(),
-        &["--only", COP, "--fix", "--stdin", "a.rb"],
-        2,
-        0,
-    );
     assert_eq!(fs::read(dir.path().join("a.rb")).unwrap(), b"untouched\n");
 }
 

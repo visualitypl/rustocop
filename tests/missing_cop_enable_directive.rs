@@ -387,21 +387,21 @@ fn source_envelopes_remain_detection_only_with_unchanged_bytes_mtime_permissions
     fs::write(&path, b"# rubocop:disable Layout/LineLength\ndef broken(\n").unwrap();
     let source = fs::read(&path).unwrap();
     let old = fs::metadata(&path).unwrap();
-    cli(d.path(), &["--only", COP, "--fix", "lib/a.rb"], 2);
+    cli(d.path(), &["--only", COP, "--fix", "lib/a.rb"], 1);
     unchanged(&path, &source, &old);
 }
 
 #[test]
-fn supplied_file_stdin_paths_and_stdin_fix_rejection() {
+fn supplied_file_stdin_paths() {
     let d = project_with_lib();
     let path = d.path().join("lib/a.rb");
     fs::write(&path, BEFORE).unwrap();
     let old = fs::metadata(&path).unwrap();
     let out = cli(&d.path().join("lib"), &["--only", COP, "a.rb"], 1);
     assert!(String::from_utf8_lossy(&out.stdout).contains("a.rb:1:1: W:"));
-    for (args, code) in [
-        (vec!["--only", COP, "--stdin", "virtual/custom.rb"], 1),
-        (vec!["--only", COP, "--stdin", "lib/a.rb", "--fix"], 2),
+    for args in [
+        vec!["--only", COP, "--stdin", "virtual/custom.rb"],
+        vec!["--only", COP, "--stdin", "virtual/custom.rb", "--fix"],
     ] {
         let mut child = crate::support::cli::command()
             .current_dir(d.path())
@@ -411,20 +411,10 @@ fn supplied_file_stdin_paths_and_stdin_fix_rejection() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // `--stdin --fix` is rejected (exit 2) before stdin is read.
-        stdin::write_stdin(child.stdin.take().unwrap(), BEFORE.as_bytes(), code == 2).unwrap();
+        stdin::write_stdin(child.stdin.take().unwrap(), BEFORE.as_bytes(), false).unwrap();
         let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.code(), Some(code), "{out:?}");
-        if code == 1 {
-            assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/custom.rb:1:1: W:"));
-        } else {
-            assert!(out.stdout.is_empty(), "{out:?}");
-            assert!(
-                String::from_utf8_lossy(&out.stderr)
-                    .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                "{out:?}"
-            );
-        }
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/custom.rb:1:1: W:"));
         unchanged(&path, BEFORE.as_bytes(), &old);
     }
 }

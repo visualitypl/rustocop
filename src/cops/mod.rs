@@ -149,17 +149,6 @@ pub trait Cop: Send + Sync {
     ) {
     }
 
-    /// Opt in to fatal delivery on rejected input. Ordinary parse/source/node
-    /// hooks never run there. The mandatory file-error gate is independent of
-    /// selection and cannot be suppressed by this bounded lifecycle.
-    fn wants_fatal_diagnostics(&self) -> bool {
-        false
-    }
-
-    /// Fatal findings from the owned main-parse snapshot, without AST access,
-    /// candidate parses or source corrections. Only opted-in cops receive this.
-    fn check_fatal(&self, _file: &SourceFile, _out: &mut Vec<crate::source::FatalDiagnostic>) {}
-
     /// Opt in to the pipeline's bounded post-investigation phase. This runs
     /// once after all ordinary callbacks, before directive filtering, only on
     /// valid input and only if this cop completed ordinary investigation.

@@ -188,11 +188,11 @@ fn noncorrectable_sources_keep_encoding_bom_crlf_line_and_data_bytes_and_mtime()
         unchanged(d.path(), source, &["--only", COP, "--fix", "a.rb"], 1);
     }
     unchanged(d.path(), b"x&.a&.b\n", &["--only", COP, "--fix", "a.rb"], 0);
-    unchanged(d.path(), b"(\n", &["--only", COP, "--fix", "a.rb"], 2);
+    unchanged(d.path(), b"(\n", &["--only", COP, "--fix", "a.rb"], 1);
 }
 
 #[test]
-fn stdin_selectors_and_fix_rejection_never_write_the_display_path() {
+fn stdin_selectors_never_write_the_display_path() {
     let d = project();
     let path = d.path().join("a.rb");
     fs::write(&path, b"sentinel\n").unwrap();
@@ -200,7 +200,7 @@ fn stdin_selectors_and_fix_rejection_never_write_the_display_path() {
     for (args, code) in [
         (vec!["--only", COP, "--stdin", "a.rb"], 1),
         (vec!["--only", COP, "--except", COP, "--stdin", "a.rb"], 0),
-        (vec!["--only", COP, "--fix", "--stdin", "a.rb"], 2),
+        (vec!["--only", COP, "--fix", "--stdin", "a.rb"], 1),
     ] {
         let mut child = crate::support::cli::command()
             .current_dir(d.path())
@@ -210,19 +210,9 @@ fn stdin_selectors_and_fix_rejection_never_write_the_display_path() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // Only the expected `--fix --stdin` rejection may exit before reading.
-        stdin_support::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), code == 2)
-            .unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), false).unwrap();
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(code), "{out:?}");
-        if code == 2 {
-            assert!(out.stdout.is_empty(), "{out:?}");
-            assert!(
-                String::from_utf8_lossy(&out.stderr)
-                    .contains("the argument '--fix' cannot be used with '--stdin <PATH>'"),
-                "{out:?}"
-            );
-        }
         assert_eq!(fs::read(&path).unwrap(), b"sentinel\n");
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
     }

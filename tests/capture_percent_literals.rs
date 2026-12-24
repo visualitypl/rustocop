@@ -316,7 +316,7 @@ fn directives_both_prefixes_multiline_range_next_push_pop_and_activation() {
     }
 }
 #[test]
-fn supplied_file_stdin_paths_builtins_and_stdin_fix_rejection() {
+fn supplied_file_stdin_paths_builtins() {
     let dir = project_with_lib();
     for (cop, source) in COPS.into_iter().zip(SOURCES) {
         for path in [
@@ -361,12 +361,6 @@ fn supplied_file_stdin_paths_builtins_and_stdin_fix_rejection() {
                 );
             }
         }
-        assert_eq!(
-            run(dir.path(), &["--only", cop, "--stdin", "lib/a.rb", "--fix"])
-                .status
-                .code(),
-            Some(2)
-        );
     }
 }
 #[cfg(unix)]
@@ -405,7 +399,7 @@ fn readonly_symlink_fd_invalid_source_atomic_failure_and_real_peer_correction() 
             dir.path(),
             format!("{source}(\n").as_bytes(),
             &["--only", cop, "--fix", "lib/a.rb"],
-            Some(2),
+            Some(1),
         );
         let before = source.replace('\n', "  \n");
         let only = format!("{cop},Layout/TrailingWhitespace");

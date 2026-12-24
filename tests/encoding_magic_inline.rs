@@ -267,7 +267,7 @@ fn invalid_utf8_editor_replacements_are_withheld_without_lossy_transcoding() {
         &["--only", "Style/Encoding", "--fix", "lib/a.rb"],
         // Syntax now owns the real global buffer exception. Invalid source
         // never reaches ordinary Style hooks, even with Syntax unselected.
-        2,
+        1,
     );
     assert_eq!(fs::read(&path).unwrap(), source);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);

@@ -13,7 +13,7 @@ use std::{
 
 use toml_edit::{Array, DocumentMut, Item, Value};
 
-use crate::pipeline::RunReport;
+use crate::{cops::lint::syntax::NAME, pipeline::RunReport};
 
 /// The most files a cop skips before it is switched off instead: the default
 /// of RuboCop's `--exclude-limit`.
@@ -99,7 +99,9 @@ impl Baseline {
             };
             let located = result.offenses.iter().map(|offense| offense.cop);
             let global = result.global_offenses.iter().map(|offense| offense.cop);
-            for cop in located.chain(global) {
+            // No config silences a syntax error.
+            let cops = located.chain(global).filter(|cop| *cop != NAME);
+            for cop in cops {
                 let silenced = self.cops.entry(cop).or_default();
                 silenced.offenses += 1;
                 silenced.files.insert(pattern.clone());

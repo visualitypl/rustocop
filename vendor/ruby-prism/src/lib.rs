@@ -410,6 +410,12 @@ impl<'pr> Diagnostic<'pr> {
         }
     }
 
+    /// The kind of the diagnostic, a `PM_ERR_*` or `PM_WARN_*` constant.
+    #[must_use]
+    pub const fn id(&self) -> ruby_prism_sys::pm_diagnostic_id_t {
+        unsafe { self.diag.as_ref().diag_id }
+    }
+
     /// The location of the diagnostic in the source.
     #[must_use]
     pub const fn location(&self) -> Location<'pr> {

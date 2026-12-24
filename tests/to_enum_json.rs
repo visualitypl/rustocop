@@ -83,7 +83,7 @@ fn fixed_defaults_selectors_toml_paths_and_directives() {
     }
 }
 #[test]
-fn stdin_provenance_no_fix_and_mandatory_parser_rejection() {
+fn stdin_provenance_and_mandatory_parser_rejection() {
     use std::io::Write;
     use std::process::Stdio;
     let d = project();
@@ -117,12 +117,6 @@ fn stdin_provenance_no_fix_and_mandatory_parser_rejection() {
             }
         }
     }
-    // --stdin --fix is rejected before reading stdin; no racing writer needed.
-    let out = run(
-        d.path(),
-        &["--only", "Lint/ToJSON", "--stdin", "virtual.rb", "--fix"],
-    );
-    assert_eq!(out.status.code(), Some(2));
     let path = d.path().join("example.rb");
     for s in [
         "if false\n def to_json\n end\nend\n",
@@ -131,11 +125,7 @@ fn stdin_provenance_no_fix_and_mandatory_parser_rejection() {
         fs::write(&path, s).unwrap();
         let meta = fs::metadata(&path).unwrap();
         let out = run(d.path(), &["--only", "Lint/ToJSON", "example.rb"]);
-        assert_eq!(
-            out.status.code(),
-            Some(if s.contains("broken") { 2 } else { 1 }),
-            "{out:?}"
-        );
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(fs::read_to_string(&path).unwrap(), s);
         assert_eq!(
             meta.modified().unwrap(),
@@ -143,7 +133,7 @@ fn stdin_provenance_no_fix_and_mandatory_parser_rejection() {
         );
         if s.contains("broken") {
             let out = run(d.path(), &["--only", "Lint/ToJSON", "--fix", "example.rb"]);
-            assert_eq!(out.status.code(), Some(2));
+            assert_eq!(out.status.code(), Some(1));
             assert_eq!(fs::read_to_string(&path).unwrap(), s);
         }
     }

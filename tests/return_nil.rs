@@ -279,12 +279,12 @@ fn clean_unsafe_and_syntax_error_inputs_are_not_rewritten() {
         dir.path(),
         &["--only", BOTH, "--fix", "a.rb"],
         b"def f?\nreturn nil\n",
-        2,
+        1,
         [0, 0],
     );
 }
 #[test]
-fn stdin_selection_and_fix_rejection_never_write_display_path() {
+fn stdin_selection_never_write_display_path() {
     use std::{io::Write, process::Stdio};
     let dir = project();
     fs::write(dir.path().join("a.rb"), "untouched\n").unwrap();
@@ -305,14 +305,6 @@ fn stdin_selection_and_fix_rejection_never_write_display_path() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stdout).contains(cop));
-        let out = crate::support::cli::command()
-            .current_dir(dir.path())
-            .args(["--only", cop, "--fix", "--stdin", "a.rb"])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&out.stderr).contains("--fix"));
         assert_eq!(
             fs::read_to_string(dir.path().join("a.rb")).unwrap(),
             "untouched\n"

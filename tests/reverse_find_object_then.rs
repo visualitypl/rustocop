@@ -169,7 +169,7 @@ fn directives_errors_and_clean_files_never_write() {
     }
     for (source, code) in [
         (b"obj.then { it }\n".as_slice(), 0),
-        (b"(\n", 2),
+        (b"(\n", 1),
         (b"obj.yield_self\n", 0),
     ] {
         unchanged(d.path(), source, &["--only", THEN, "--fix", "a.rb"], code);

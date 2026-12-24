@@ -128,7 +128,7 @@ fn directives_and_clean_or_error_files_do_not_write() {
                 1
             );
         }
-        for (source, code) in [("p :clean\n", 0), ("(\n", 2), ("0d0008\n(\n", 2)] {
+        for (source, code) in [("p :clean\n", 0), ("(\n", 1), ("0d0008\n(\n", 1)] {
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -240,34 +240,23 @@ fn stdin_never_writes_to_the_named_disk_file() {
     use std::process::Stdio;
     let d = project();
     for (cop, source, _) in CASES {
-        for fix in [false, true] {
-            fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-            let mut command = crate::support::cli::command();
-            command
-                .current_dir(d.path())
-                .args(["--only", cop, "--stdin", "a.rb"]);
-            if fix {
-                command.arg("--fix");
-            }
-            let mut child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), fix).unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert_eq!(output.status.code(), Some(if fix { 2 } else { 1 }));
-            if fix {
-                assert!(output.stdout.is_empty(), "{output:?}");
-                assert!(
-                    String::from_utf8_lossy(&output.stderr)
-                        .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                    "{output:?}"
-                );
-            }
-            assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
-        }
+        fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
+        let mut command = crate::support::cli::command();
+        command
+            .current_dir(d.path())
+            .args(["--only", cop, "--stdin", "a.rb"]);
+
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), false).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+
+        assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
     }
 }
 #[test]

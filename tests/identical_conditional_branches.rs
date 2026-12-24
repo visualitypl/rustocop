@@ -349,7 +349,7 @@ fn detection_only_preserves_source_envelopes_and_errors() {
         dir.path(),
         b"if test\n",
         &["--only", COP, "--fix", "a.rb"],
-        Some(2),
+        Some(1),
     );
     for option in [
         "EnforcedStyle = 'hoist'",

@@ -123,10 +123,6 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
         child.stdin.take().unwrap().write_all(source).unwrap();
         assert_eq!(count(&child.wait_with_output().unwrap()), expected);
     }
-    assert_eq!(
-        cli(d.path(), &["--stdin", "a.rb", "--fix"]).status.code(),
-        Some(2)
-    );
     fs::write(
         d.path().join("rustocop.toml"),
         crate::support::cli::with_test_config(
@@ -265,7 +261,7 @@ fn invalid_input_is_fatal_and_symlink_atomic_controls_remain_shared() {
     let source = b"# rubocop:disable Lint/Debugger\ndef bad(\n";
     fs::write(&path, source).unwrap();
     let old = fs::metadata(&path).unwrap();
-    assert_eq!(cli(d.path(), &["--fix", "lib/a.rb"]).status.code(), Some(2));
+    assert_eq!(cli(d.path(), &["--fix", "lib/a.rb"]).status.code(), Some(1));
     assert_eq!(fs::read(&path).unwrap(), source);
     assert_eq!(
         old.modified().unwrap(),

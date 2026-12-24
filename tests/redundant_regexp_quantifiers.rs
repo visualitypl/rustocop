@@ -184,7 +184,7 @@ fn default_on_metadata_selectors_strict_toml_and_department_precedence() {
     }
 }
 #[test]
-fn supplied_paths_stdin_provenance_and_stdin_fix_rejection() {
+fn supplied_paths_stdin_provenance() {
     let dir = project_with_lib();
     for path in [
         "lib/a.rb",
@@ -223,10 +223,4 @@ fn supplied_paths_stdin_provenance_and_stdin_fix_rejection() {
             );
         }
     }
-    assert_eq!(
-        run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }

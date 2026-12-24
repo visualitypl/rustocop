@@ -65,16 +65,16 @@ fn review_implicit_else_recovery_never_reaches_production_dispatch() {
         for args in [
             vec!["--only", ELSE, "lib/a.rb"],
             vec!["--only", ELSE, "--fix", "lib/a.rb"],
-            vec!["--except", "Lint,Style,Layout,Security,Naming", "lib/a.rb"],
+            vec!["--except", "Style,Layout,Security,Naming", "lib/a.rb"],
         ] {
-            cli(dir.path(), &args, None, 2);
+            cli(dir.path(), &args, None, 1);
             unchanged(&path, source.as_bytes(), &old);
         }
         cli(
             dir.path(),
             &["--only", ELSE, "--stdin", "lib/a.rb"],
             Some(source.as_bytes()),
-            2,
+            1,
         );
     }
 }
@@ -93,19 +93,18 @@ fn all_pinned_examples_use_fixed_parser_lifecycle_and_never_write() {
     for row in rows.as_array().unwrap() {
         let source = row["source"].as_str().unwrap().as_bytes();
         let report = lint_one(&path, Path::new("lib/a.rb"), Some(source), &active, &config);
-        assert_eq!(
-            !report.errors.is_empty(),
-            row["fixed_parser_error"].as_bool().unwrap(),
-            "{row}: {report:?}"
-        );
-        assert!(report.internal_errors.is_empty() && report.result.offenses.is_empty());
+        let rejected = crate::support::only_syntax_errors(&report);
+        assert_eq!(rejected, row["fixed_parser_error"], "{row}: {report:?}");
+        assert!(report.internal_errors.is_empty());
+        assert!(rejected || report.result.offenses.is_empty());
         if row["cop"] == ELSE && row["fixed_parser_error"] == true {
             let expected_line = if row["origin"] == "spec" { 3 } else { 4 };
-            assert_eq!(report.errors[0].position, Some((expected_line, 1)));
+            let offense = &report.result.offenses[0];
+            assert_eq!((offense.line, offense.col), (expected_line, 1));
         }
         fs::write(&path, source).unwrap();
         let old = fs::metadata(&path).unwrap();
-        let code = if report.errors.is_empty() { 0 } else { 2 };
+        let code = i32::from(rejected);
         for fix in [false, true] {
             let mut args = vec!["--only", BOTH];
             if fix {
@@ -236,30 +235,17 @@ fn no_write_byte_controls_parser_failures_strict_keys_stdin_and_supplied_paths()
         for args in [
             vec!["--only", BOTH, "lib/a.rb"],
             vec!["--only", BOTH, "--fix", "lib/a.rb"],
-            vec![
-                "--except",
-                "Lint,Style,Layout,Security,Naming",
-                "--fix",
-                "lib/a.rb",
-            ],
         ] {
-            let out = cli(dir.path(), &args, None, if invalid { 2 } else { 0 });
+            let out = cli(dir.path(), &args, None, if invalid { 1 } else { 0 });
             if invalid {
                 assert!(
-                    String::from_utf8_lossy(&out.stdout)
-                        .contains("lib/a.rb: error: syntax error on line 3:"),
+                    String::from_utf8_lossy(&out.stdout).contains("lib/a.rb:3:1: F: "),
                     "{out:?}"
                 );
             }
             unchanged(&path, source, &old);
         }
     }
-    cli(
-        dir.path(),
-        &["--only", BOTH, "--stdin", "lib/a.rb", "--fix"],
-        None,
-        2,
-    );
     cli(
         dir.path(),
         &["--only", BOTH, "missing.rb", "--fix"],

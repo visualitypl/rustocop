@@ -147,7 +147,7 @@ fn config_relative_excludes_and_directives_prevent_writes() {
         .args(["--only", COP, "--fix", "lib/a.rb"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         fs::read_to_string(dir.path().join("lib/a.rb")).unwrap(),
         invalid

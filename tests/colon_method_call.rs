@@ -158,7 +158,7 @@ fn clean_exempt_and_error_files_are_not_rewritten() {
         (AFTER, 0),
         ("Tip::Top(arg)\nJava::com::method_name\n", 0),
         ("object&.method_name(arg)\n", 0),
-        ("object::method_name(\n", 2),
+        ("object::method_name(\n", 1),
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();

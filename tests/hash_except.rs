@@ -76,7 +76,7 @@ fn directives_clean_error_and_stdin_no_write() {
             1
         );
     }
-    for (s, code) in [("hash.except(:bar)\n", 0), ("(\n", 2)] {
+    for (s, code) in [("hash.except(:bar)\n", 0), ("(\n", 1)] {
         unchanged(
             d.path(),
             s.as_bytes(),
@@ -84,39 +84,26 @@ fn directives_clean_error_and_stdin_no_write() {
             code,
         );
     }
-    for fix in [false, true] {
-        let p = d.path().join("a.rb");
-        fs::write(&p, "disk bytes\n").unwrap();
-        let time = fs::metadata(&p).unwrap().modified().unwrap();
-        let mut c = crate::support::cli::command();
-        c.current_dir(d.path())
-            .args(["--only", COP, "--stdin", "a.rb"]);
-        if fix {
-            c.arg("--fix");
-        }
-        let mut child = c
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        stdin::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), fix).unwrap();
-        let o = child.wait_with_output().unwrap();
-        assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }), "{o:?}");
-        if fix {
-            assert!(o.stdout.is_empty(), "{o:?}");
-            assert!(
-                String::from_utf8_lossy(&o.stderr)
-                    .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                "{o:?}"
-            );
-        } else {
-            assert!(o.stderr.is_empty(), "{o:?}");
-            assert!(String::from_utf8_lossy(&o.stdout).contains(COP), "{o:?}");
-        }
-        assert_eq!(fs::read(&p).unwrap(), b"disk bytes\n");
-        assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
-    }
+    let p = d.path().join("a.rb");
+    fs::write(&p, "disk bytes\n").unwrap();
+    let time = fs::metadata(&p).unwrap().modified().unwrap();
+    let mut c = crate::support::cli::command();
+    c.current_dir(d.path())
+        .args(["--only", COP, "--stdin", "a.rb"]);
+
+    let mut child = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    stdin::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), false).unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(o.stderr.is_empty(), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stdout).contains(COP), "{o:?}");
+    assert_eq!(fs::read(&p).unwrap(), b"disk bytes\n");
+    assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
 }
 #[test]
 fn all_13_applicable_pinned_correction_calls_are_never_edits() {

@@ -127,12 +127,6 @@ fn defaults_selectors_strict_toml_department_and_file_stdin_provenance() {
         fs::write(d.path().join(path), SOURCE).unwrap();
         assert_eq!(count(&run(d.path(), &["--only", COP, path])), 1);
     }
-    assert_eq!(
-        run(d.path(), &["--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
 }
 #[test]
 fn both_prefixes_multiline_next_push_scopes_and_selection_boundaries() {

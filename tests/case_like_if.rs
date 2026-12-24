@@ -310,7 +310,7 @@ fn source_envelopes_control_flow_and_error_files_never_change() {
         }
     }
     for (source, code) in [
-        ("if x == 1\n", 2),
+        ("if x == 1\n", 1),
         ("if x == 1; elsif x == 2; end", 0),
         ("case x; when 1; :one; end", 0),
     ] {
@@ -327,44 +327,27 @@ use crate::support::stdin as stdin_support;
 fn stdin_positions_and_no_write_contract() {
     let dir = project();
     fs::write(dir.path().join("a.rb"), "# sentinel\n").unwrap();
-    for fix in [false, true] {
-        let mut cmd = crate::support::cli::command();
-        cmd.current_dir(dir.path())
-            .args(["--only", COP, "--stdin", "a.rb"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        if fix {
-            cmd.arg("--fix");
-        }
-        let mut child = cmd.spawn().unwrap();
-        stdin_support::write_stdin(child.stdin.take().unwrap(), BAD.as_bytes(), fix).unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(if fix { 2 } else { 1 }),
-            "{output:?}"
-        );
-        if fix {
-            assert!(output.stdout.is_empty(), "{output:?}");
-            assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                "{output:?}"
-            );
-        }
-        if !fix {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                stdout.contains("a.rb:1:1:") && stdout.contains(MESSAGE),
-                "{stdout}"
-            );
-        }
-        assert_eq!(
-            fs::read_to_string(dir.path().join("a.rb")).unwrap(),
-            "# sentinel\n"
-        );
-    }
+    let mut cmd = crate::support::cli::command();
+    cmd.current_dir(dir.path())
+        .args(["--only", COP, "--stdin", "a.rb"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    let mut child = cmd.spawn().unwrap();
+    stdin_support::write_stdin(child.stdin.take().unwrap(), BAD.as_bytes(), false).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("a.rb:1:1:") && stdout.contains(MESSAGE),
+        "{stdout}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.rb")).unwrap(),
+        "# sentinel\n"
+    );
 }
 #[test]
 fn threshold_and_version_are_not_public_options() {

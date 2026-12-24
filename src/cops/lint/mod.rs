@@ -145,7 +145,7 @@ mod uri_escape_unescape;
 mod uri_regexp;
 pub(crate) mod useless_access_modifier;
 pub use useless_access_modifier::UselessAccessModifier;
-mod syntax;
+pub(crate) mod syntax;
 mod useless_assignment;
 pub(crate) mod useless_constant_scoping;
 mod useless_else_without_rescue;

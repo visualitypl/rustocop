@@ -127,10 +127,10 @@ fn disabled_spans_and_error_uncorrectable_and_clean_files_are_not_written() {
             )
         })
         .collect();
-    let out = cli(d.path(), &["--fix", "--only", ONLY, "."], 2);
+    let out = cli(d.path(), &["--fix", "--only", ONLY, "."], 1);
     summary(
         &out,
-        "4 files inspected, 3 corrections applied, 2 offenses remaining, 3 errors",
+        "4 files inspected, 3 corrections applied, 5 offenses remaining",
     );
     assert_eq!(fs::read(d.path().join("x.rb")).unwrap(), AFTER);
     for (name, (bytes, time)) in paths.iter().zip(before) {

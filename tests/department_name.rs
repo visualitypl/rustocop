@@ -257,19 +257,6 @@ fn stdin_uses_display_path_and_never_writes() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(found(&out).len(), 4);
     assert!(found(&out)[0].starts_with("lib/a.rb:1:16"));
-    let out = run_stdin(
-        d.path(),
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        SOURCE.as_bytes(),
-        true,
-    );
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(out.stdout.is_empty(), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-        "{out:?}"
-    );
     fs::write(
         d.path().join("rustocop.toml"),
         crate::support::cli::with_test_config("exclude=['lib/a.rb']\n"),

@@ -270,7 +270,7 @@ fn fatal_syntax_and_fixed_path_exclusion_survive_force_and_fix() {
             "test.rb",
         ],
     );
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
     fs::write(d.path().join("test.jb"), "return 7, 8\n").unwrap();
     fs::write(
         d.path().join("rustocop.toml"),
@@ -328,45 +328,36 @@ fn explicit_lint_style_layout_naming_security_composition_has_exact_output() {
 }
 
 #[test]
-fn canonical_stdin_is_detection_only_and_fix_rejected_without_touching_named_file() {
+fn canonical_stdin_is_detection_only_without_touching_named_file() {
     let d = project();
     let source = "if false\n  number + 0\nend\n";
-    for fix in [false, true] {
-        fs::write(d.path().join("test.rb"), "sentinel\n").unwrap();
-        let metadata = fs::metadata(d.path().join("test.rb")).unwrap();
-        let mut command = crate::support::cli::command();
-        command.current_dir(d.path()).args([
-            "--only",
-            "Lint/UselessNumericOperation",
-            "--stdin",
-            "test.rb",
-        ]);
-        if fix {
-            command.arg("--fix");
-        }
-        command
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), fix).unwrap();
-        let out = child.wait_with_output().unwrap();
-        if fix {
-            assert!(
-                String::from_utf8_lossy(&out.stderr).contains("--stdin"),
-                "{out:?}"
-            );
-        }
-        assert_eq!(out.status.code(), Some(if fix { 2 } else { 1 }), "{out:?}");
-        assert_eq!(fs::read(d.path().join("test.rb")).unwrap(), b"sentinel\n");
-        assert_eq!(
-            fs::metadata(d.path().join("test.rb"))
-                .unwrap()
-                .modified()
-                .unwrap(),
-            metadata.modified().unwrap()
-        );
-    }
+    fs::write(d.path().join("test.rb"), "sentinel\n").unwrap();
+    let metadata = fs::metadata(d.path().join("test.rb")).unwrap();
+    let mut command = crate::support::cli::command();
+    command.current_dir(d.path()).args([
+        "--only",
+        "Lint/UselessNumericOperation",
+        "--stdin",
+        "test.rb",
+    ]);
+
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), false).unwrap();
+    let out = child.wait_with_output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(fs::read(d.path().join("test.rb")).unwrap(), b"sentinel\n");
+    assert_eq!(
+        fs::metadata(d.path().join("test.rb"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        metadata.modified().unwrap()
+    );
 }
 
 #[test]
@@ -545,7 +536,7 @@ fn script_permission_has_no_chmod_and_fatal_encoding_never_fixes() {
             "test.rb",
         ],
     );
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(
         fs::metadata(&path).unwrap().modified().unwrap(),

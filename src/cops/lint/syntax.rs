@@ -1,45 +1,86 @@
-//! `Lint/Syntax`: fatal main-parse diagnostics, never recovered-AST checks.
+//! `Lint/Syntax`: the errors of a file that does not parse, the only offenses
+//! it gets.
+
+use std::collections::HashSet;
 
 use crate::{
     cops::Cop,
-    source::{FatalDiagnostic, SourceFile},
+    offense::{GlobalOffense, Offense, Severity},
+    source::{ParseDiagnostic, SourceFile},
 };
 
-/// Fatal Syntax findings are file errors (exit2), not ordinary lint offenses.
+/// The cop's name.
+pub const NAME: &str = "Lint/Syntax";
+
+/// The cop runs on every file, whatever the selection, configuration and
+/// directives say, so it is no part of the ordinary dispatch: see [`offenses`].
 pub struct Syntax;
 
 impl Cop for Syntax {
     fn name(&self) -> &'static str {
-        "Lint/Syntax"
+        NAME
     }
 
-    fn wants_fatal_diagnostics(&self) -> bool {
-        true
-    }
-
-    fn check_fatal(&self, file: &SourceFile, out: &mut Vec<FatalDiagnostic>) {
-        check_fatal_with_width(file, out, |bytes| file.encoded_character_width(bytes));
+    fn wants_node(&self, _node: &ruby_prism::Node<'_>) -> bool {
+        false
     }
 }
 
-fn check_fatal_with_width(
-    file: &SourceFile,
-    out: &mut Vec<FatalDiagnostic>,
-    mut character_width: impl FnMut(&[u8]) -> usize,
-) {
-    let diagnostics = file.diagnostics();
-    if let Some(message) = &diagnostics.buffer_error {
-        out.push(FatalDiagnostic {
+/// The offenses of a file that does not parse, none for one that does. An
+/// encoding error concerns the whole file.
+pub fn offenses(file: &SourceFile) -> (Vec<Offense>, Vec<GlobalOffense>) {
+    if let Some(message) = &file.diagnostics().buffer_error {
+        let offense = GlobalOffense {
+            cop: NAME,
+            severity: Severity::Fatal,
             message: message.clone(),
-            range: None,
-        });
-        return;
+        };
+        return (Vec::new(), vec![offense]);
     }
+    let errors = errors(file, |bytes| file.encoded_character_width(bytes));
+    let starts = file.line_cols(errors.iter().map(|error| error.range.start));
+    let mut offenses: Vec<Offense> = errors
+        .iter()
+        .zip(starts)
+        .map(|(error, (line, col))| Offense {
+            correction: None,
+            cop: NAME,
+            severity: Severity::Fatal,
+            message: format!(
+                "{}\n(Using Ruby {} parser; configure using `TargetRubyVersion` parameter, \
+                 under `AllCops`)",
+                error.message,
+                file.ruby_version()
+            ),
+            line,
+            // The line after a newline that the range ends with, as in RuboCop.
+            end_line: file.line_col(error.range.end).0,
+            col,
+        })
+        .collect();
+    offenses.sort_by(|a, b| (a.line, a.col, &a.message).cmp(&(b.line, b.col, &b.message)));
+    (offenses, Vec::new())
+}
+
+/// The parser's errors with the ranges that RuboCop shows: an empty one takes
+/// in the next character, or the last one at the end of the file. As
+/// `add_offense` does, only the first error at a range counts.
+fn errors(
+    file: &SourceFile,
+    mut character_width: impl FnMut(&[u8]) -> usize,
+) -> Vec<ParseDiagnostic> {
     // All empty EOF ranges share one encoded-character boundary. Cache it
     // lazily so repeated errors cannot multiply a long final-line scan.
     let mut eof_start = None;
-    out.extend(diagnostics.errors.iter().map(|diagnostic| {
-        let mut range = diagnostic.range.clone();
+    let crlf = file.bytes.ends_with(b"\r\n");
+    let mut seen = HashSet::new();
+    let mut errors = Vec::new();
+    for error in &file.diagnostics().errors {
+        let mut range = error.range.clone();
+        // RuboCop reads `\r\n` as `\n`, the last character.
+        if crlf && range.end == file.bytes.len() && range.len() <= 1 {
+            range.start = file.bytes.len() - 2;
+        }
         if range.is_empty() {
             if range.end < file.bytes.len() {
                 // Expand to a whole source-encoded character, not one byte.
@@ -62,11 +103,14 @@ fn check_fatal_with_width(
                 });
             }
         }
-        FatalDiagnostic {
-            message: diagnostic.message.clone(),
-            range: Some(range),
+        if seen.insert(range.clone()) {
+            errors.push(ParseDiagnostic {
+                message: error.message.clone(),
+                range,
+            });
         }
-    }));
+    }
+    errors
 }
 
 #[cfg(test)]
@@ -74,16 +118,20 @@ mod tests {
     //! Fixtures ported from RuboCop's lint/syntax_spec.rb (MIT License,
     //! Copyright (c) 2012-26 Bozhidar Batsov). Sources are never executed.
     use super::*;
-    use crate::{cops::Cop, pipeline::lint_one, source::SourceFile};
+    use crate::pipeline::lint_one;
     use std::path::Path;
 
-    fn diagnostics(source: &[u8]) -> Vec<FatalDiagnostic> {
+    fn diagnostics(source: &[u8]) -> Vec<ParseDiagnostic> {
         let file = SourceFile::new("test.rb".into(), source.to_vec());
-        let parsed = crate::parser::parse(&file.bytes);
-        file.record_diagnostics(&parsed);
-        let mut out = Vec::new();
-        Syntax.check_fatal(&file, &mut out);
-        out
+        errors(&file, |bytes| file.encoded_character_width(bytes))
+    }
+
+    /// The message of the encoding error of `source`.
+    fn buffer_error(source: &[u8]) -> Option<String> {
+        let file = SourceFile::new("test.rb".into(), source.to_vec());
+        let (located, global) = offenses(&file);
+        assert!(global.is_empty() || located.is_empty() && global.len() == 1);
+        global.first().map(|offense| offense.message.clone())
     }
 
     #[test]
@@ -100,7 +148,7 @@ mod tests {
             assert_eq!(raw, source.len()..source.len());
             let found = diagnostics(source.as_bytes());
             assert_eq!(found.len(), 1);
-            assert_eq!(found[0].range, Some(range.clone()));
+            assert_eq!(found[0].range, range);
             assert_eq!(file.line_col(range.start), position);
             assert_eq!(
                 found[0].message,
@@ -136,19 +184,14 @@ mod tests {
             assert_eq!(raw.len(), 100);
             assert!(raw.iter().all(|d| d.range == (source.len()..source.len())));
             let mut width_calls = 0;
-            let mut out = Vec::new();
-            check_fatal_with_width(&file, &mut out, |bytes| {
+            let found = errors(&file, |bytes| {
                 width_calls += 1;
                 file.encoded_character_width(bytes)
             });
-            assert_eq!(out.len(), raw.len());
-            for (found, original) in out.iter().zip(&raw) {
-                assert_eq!(found.message, original.message);
-                assert_eq!(
-                    found.range,
-                    Some(source.len() - character.len()..source.len())
-                );
-            }
+            // Only the first error at a range counts.
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].message, raw[0].message);
+            assert_eq!(found[0].range, source.len() - character.len()..source.len());
             assert!(
                 width_calls <= source.len(),
                 "{width_calls} width calls for {} source bytes and {} EOF errors",
@@ -176,7 +219,7 @@ mod tests {
             assert_eq!(raw[0].range, offset..offset);
             let found = diagnostics(&source);
             assert_eq!(found.len(), 1);
-            assert_eq!(found[0].range, Some(offset..offset + character.len()));
+            assert_eq!(found[0].range, offset..offset + character.len());
             assert_eq!(found[0].message, raw[0].message);
             assert_eq!(
                 found[0].message,
@@ -215,7 +258,7 @@ mod tests {
             } else {
                 character.len()
             };
-            assert_eq!(found[0].range, Some(source.len() - width..source.len()));
+            assert_eq!(found[0].range, source.len() - width..source.len());
             assert_eq!(
                 found[0].message,
                 "unexpected end-of-input; expected a `)` to close the arguments"
@@ -239,13 +282,16 @@ mod tests {
             &[&Syntax],
             &Default::default(),
         );
-        assert_eq!(report.errors.len(), 1);
-        assert_eq!(report.errors[0].position, Some((3, 2)));
+        assert!(report.errors.is_empty());
+        let [offense] = &report.result.offenses[..] else {
+            panic!("{report:?}");
+        };
+        assert_eq!((offense.line, offense.col), (3, 2));
         assert_eq!(
-            report.errors[0].message,
-            "syntax error on line 3: expected a matching `)` (Lint/Syntax)"
+            offense.message,
+            "expected a matching `)`\n(Using Ruby 3.4 parser; configure using \
+             `TargetRubyVersion` parameter, under `AllCops`)"
         );
-        assert!(report.result.offenses.is_empty());
         assert_eq!(report.corrections_applied, 0);
     }
 
@@ -254,8 +300,8 @@ mod tests {
         let source = b"if true\n  puts 'x'\n";
         let found = diagnostics(source);
         assert_eq!(found.len(), 2);
-        assert_eq!(found[0].range, Some(source.len() - 1..source.len()));
-        assert_eq!(found[1].range, Some(0..2));
+        assert_eq!(found[0].range, source.len() - 1..source.len());
+        assert_eq!(found[1].range, 0..2);
     }
 
     #[test]
@@ -263,24 +309,79 @@ mod tests {
         let source = b"# \xf9\n";
         let file = SourceFile::new("test.rb".into(), source.to_vec());
         assert!(file.diagnostics().errors.is_empty());
-        let found = diagnostics(source);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].range, None);
-        assert_eq!(found[0].message, "Invalid byte sequence in utf-8.");
+        for (source, message) in [
+            (source.as_slice(), "Invalid byte sequence in utf-8."),
+            (b"# encoding: Nope\n(\n", "Unknown encoding name - nope."),
+        ] {
+            assert_eq!(buffer_error(source).as_deref(), Some(message));
+        }
+    }
+
+    #[test]
+    fn errors_are_those_of_rubocops_parser() {
+        // The first error at a range, in the words of RuboCop's parser.
+        for (source, expected) in [
+            (
+                "def x(\n",
+                &[
+                    (1, 1, 1, "expected an `end` to close the `def` statement"),
+                    (
+                        1,
+                        2,
+                        7,
+                        "unexpected end-of-input; expected a `)` to close the parameters",
+                    ),
+                ][..],
+            ),
+            ("end\n", &[(1, 1, 1, "unexpected token end")]),
+            (
+                "class a; end\n",
+                &[(1, 1, 7, "class or module name must be a constant literal")],
+            ),
+            (
+                "@1\n",
+                &[
+                    (1, 1, 1, "`@1' is not allowed as an instance variable name"),
+                    (1, 1, 2, "unexpected integer, expecting end-of-input"),
+                ],
+            ),
+            (
+                "a = 1\r\nfoo(\r\n",
+                &[(
+                    2,
+                    3,
+                    5,
+                    "unexpected end-of-input; expected a `)` to close the arguments",
+                )],
+            ),
+            ("/a/xyz\n", &[(1, 1, 3, "unknown regexp options: xyz")]),
+        ] {
+            let file = SourceFile::new("test.rb".into(), source.into());
+            let (found, _) = offenses(&file);
+            let found: Vec<_> = found
+                .iter()
+                .map(|o| {
+                    let message = o.message.lines().next().unwrap();
+                    (o.line, o.end_line, o.col, message)
+                })
+                .collect();
+            assert_eq!(found, expected, "{source}");
+        }
     }
 
     #[test]
     fn only_actual_native_eof_payloads_are_opaque_not_literal_or_comment_markers() {
         for marker in [0, 4, 26] {
             let opaque = [b"p 1\n".as_slice(), &[marker], b"\xff payload\n"].concat();
-            assert!(diagnostics(&opaque).is_empty());
+            assert_eq!(buffer_error(&opaque), None);
             let literal = [b"\"".as_slice(), &[marker], b"\"; # \xff\n"].concat();
             let comment = [b"# ".as_slice(), &[marker], b" \xff\n"].concat();
             for source in [literal, comment] {
-                let found = diagnostics(&source);
-                assert_eq!(found.len(), 1, "{source:?}");
-                assert_eq!(found[0].range, None);
-                assert_eq!(found[0].message, "Invalid byte sequence in utf-8.");
+                assert_eq!(
+                    buffer_error(&source).as_deref(),
+                    Some("Invalid byte sequence in utf-8."),
+                    "{source:?}"
+                );
             }
         }
     }
@@ -297,6 +398,7 @@ mod tests {
             b"# coding: ISO-8859-1\n# \xf9\n",
         ] {
             assert!(diagnostics(source).is_empty(), "{source:?}");
+            assert_eq!(buffer_error(source), None, "{source:?}");
         }
     }
 }

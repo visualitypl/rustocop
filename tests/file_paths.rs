@@ -137,7 +137,7 @@ fn legacy_encoding_clean_error_and_disabled_files_do_not_write() {
         ("Style/ExpandPathArguments", b"# encoding: ISO-8859-1\nFile.expand_path(\"../\\u00e9\", __FILE__)\n".as_slice(), 1),
         ("Style/RedundantCurrentDirectoryInPath", b"# encoding: ISO-8859-1\r\nrequire_relative './caf\xe9'\r\n".as_slice(), 1),
         ("Style/NestedFileDirname", b"File.dirname(path, 2)\n".as_slice(), 0),
-        ("Style/ExpandPathArguments", b"File.expand_path(\n".as_slice(), 2),
+        ("Style/ExpandPathArguments", b"File.expand_path(\n".as_slice(), 1),
         ("Style/RedundantCurrentDirectoryInPath", b"require_relative('./feature') # rustocop:disable Style/RedundantCurrentDirectoryInPath\n".as_slice(), 0),
     ] {
         let path = dir.path().join("a.rb");

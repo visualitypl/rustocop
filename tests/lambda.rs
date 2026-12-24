@@ -92,7 +92,7 @@ fn directives_excludes_and_atomic_disabled_delimiters() {
     }
 }
 #[test]
-fn stdin_reports_and_rejects_fix_without_disk_writes() {
+fn stdin_reports_without_disk_writes() {
     let dir = project();
     fs::write(dir.path().join("x.rb"), "on disk\n").unwrap();
     let mut child = crate::support::cli::command()
@@ -112,12 +112,6 @@ fn stdin_reports_and_rejects_fix_without_disk_writes() {
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains(COP));
-    let rejected = crate::support::cli::command()
-        .current_dir(dir.path())
-        .args(["--only", COP, "--fix", "--stdin", "x.rb"])
-        .output()
-        .unwrap();
-    assert_eq!(rejected.status.code(), Some(2));
     assert_eq!(
         fs::read_to_string(dir.path().join("x.rb")).unwrap(),
         "on disk\n"

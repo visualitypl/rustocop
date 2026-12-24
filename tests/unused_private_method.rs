@@ -240,19 +240,6 @@ fn exclusions_supplied_paths_and_stdin_provenance_never_provide_an_index() {
             .status
             .success()
     );
-    let out = stdin(
-        dir.path(),
-        SOURCE.as_bytes(),
-        &["--only", COP, "--stdin", "lib/display.rb", "--fix"],
-        true,
-    );
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty(), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-        "{out:?}"
-    );
     assert_eq!(fs::read(&sentinel).unwrap(), b"sentinel\n");
     let new = fs::metadata(sentinel).unwrap();
     assert_eq!(old.modified().unwrap(), new.modified().unwrap());
@@ -326,7 +313,7 @@ fn byte_observers_encoding_and_parser_errors_are_not_fix_opportunities() {
         dir.path(),
         format!("{SOURCE}def broken(\n").as_bytes(),
         &["--only", COP, "--fix", "lib/a.rb"],
-        2,
+        1,
     );
     assert_eq!(
         run(dir.path(), &["--only", COP, "--fix", "missing.rb"])

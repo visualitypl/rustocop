@@ -146,7 +146,7 @@ fn directives_clean_errors_and_raw_data_preserve_bytes_and_mtime() {
     }
     for (s, status) in [
         ("format(\"%<x>s\", x: 1)\n", 0),
-        ("format(\n", 2),
+        ("format(\n", 1),
         ("\"%{x}\"\n", 1),
         ("redirect(\"%{x}\")\n", 1),
         ("format(\"%s %s\", 1, 2)\n", 1),

@@ -46,7 +46,7 @@ fn complete_main_custom_source_encoding_and_adversarial_exact_detection() {
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         let rejected = row.get("parser_rejection").is_some();
-        if !report.errors.is_empty() != rejected {
+        if crate::support::only_syntax_errors(&report) != rejected {
             mismatches.push(format!("parser {row}: {report:?}"));
             continue;
         }
@@ -54,6 +54,7 @@ fn complete_main_custom_source_encoding_and_adversarial_exact_detection() {
             .result
             .offenses
             .into_iter()
+            .filter(|o| o.cop != "Lint/Syntax")
             .map(|o| {
                 assert_eq!(o.severity, Severity::Convention);
                 (o.line, o.col, o.end_line, o.message)
@@ -340,13 +341,6 @@ fn supplied_paths_stdin_fatal_resource_encoding_bom_crlf_and_opaque_data() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         unchanged(&path, b"sentinel\n", &old);
-        assert_eq!(
-            run(d.path(), &["--fix", "--only", COP, "--stdin", "input.arb"])
-                .status
-                .code(),
-            Some(2)
-        );
-        unchanged(&path, b"sentinel\n", &old);
     }
     for source in [
         b"f(a,\nb)\ndef broken(\n".to_vec(),
@@ -356,11 +350,12 @@ fn supplied_paths_stdin_fatal_resource_encoding_bom_crlf_and_opaque_data() {
     ] {
         fs::write(&path, &source).unwrap();
         let old = fs::metadata(&path).unwrap();
+        let code = crate::support::rejection_code(&source);
         assert_eq!(
             run(d.path(), &["--fix", "--only", COP, "input.arb"])
                 .status
                 .code(),
-            Some(2)
+            Some(code)
         );
         unchanged(&path, &source, &old);
         let mut child = crate::support::cli::command()
@@ -373,7 +368,7 @@ fn supplied_paths_stdin_fatal_resource_encoding_bom_crlf_and_opaque_data() {
             .unwrap();
         child.stdin.take().unwrap().write_all(&source).unwrap();
         let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
         assert!(!String::from_utf8_lossy(&out.stdout).contains(COP));
         unchanged(&path, &source, &old);
     }

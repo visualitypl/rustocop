@@ -3487,7 +3487,7 @@ class LintOutputTest < Minitest::Test
         #!/bin/sh
         echo 'e0/example.rb:2:3: E: Remove debugger entry point `pry`. (Lint/Debugger)'
         echo 'e0/example.rb:1:1: C: Other cop. (Style/Semicolon)'
-        echo 'e1/lib/a b.rb: error: syntax error on line 1: unexpected end'
+        echo 'e1/lib/a b.rb:1:1: F: unexpected token end (Lint/Syntax)'
         echo 'e1/lib/a b.rb:1:1: internal error: Lint/Debugger panicked: boom' >&2
         exit 2
       SH
@@ -3500,7 +3500,7 @@ class LintOutputTest < Minitest::Test
 
       assert_equal [[2, 3]], cases[0].actual_positions
       assert_empty cases[0].errors
-      assert_equal ["error: syntax error on line 1: unexpected end",
+      assert_equal ["unexpected token end",
                     "internal error: Lint/Debugger panicked: boom"], cases[1].errors
       assert File.exist?(File.join(dir, "snippets", "config0", "e1", "lib", "a b.rb"))
     end

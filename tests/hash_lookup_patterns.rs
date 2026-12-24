@@ -174,7 +174,7 @@ fn directives_clean_error_and_no_write() {
                 1
             );
         }
-        for (source, code) in [("hash.dig(:a,:b)\n", 0), ("(\n", 2)] {
+        for (source, code) in [("hash.dig(:a,:b)\n", 0), ("(\n", 1)] {
             unchanged(
                 d.path(),
                 source.as_bytes(),
@@ -192,32 +192,23 @@ fn stdin_reports_opt_in_and_never_changes_display_path() {
         let path = d.path().join("a.rb");
         fs::write(&path, b"disk bytes\n").unwrap();
         let time = fs::metadata(&path).unwrap().modified().unwrap();
-        for fix in [false, true] {
-            let mut cmd = crate::support::cli::command();
-            cmd.current_dir(d.path())
-                .args(["--only", name, "--stdin", "a.rb"]);
-            if fix {
-                cmd.arg("--fix");
-            }
-            let mut child = cmd
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), fix).unwrap();
-            let o = child.wait_with_output().unwrap();
-            assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }), "{o:?}");
-            if fix {
-                assert!(o.stdout.is_empty());
-                assert!(String::from_utf8_lossy(&o.stderr).contains("cannot be used with '--fix'"));
-            } else {
-                assert!(o.stderr.is_empty());
-                assert!(String::from_utf8_lossy(&o.stdout).contains(name));
-            }
-            assert_eq!(fs::read(&path).unwrap(), b"disk bytes\n");
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
-        }
+        let mut cmd = crate::support::cli::command();
+        cmd.current_dir(d.path())
+            .args(["--only", name, "--stdin", "a.rb"]);
+
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        stdin::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), false).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
+        assert!(o.stderr.is_empty());
+        assert!(String::from_utf8_lossy(&o.stdout).contains(name));
+        assert_eq!(fs::read(&path).unwrap(), b"disk bytes\n");
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
     }
 }
 

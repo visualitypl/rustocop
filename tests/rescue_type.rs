@@ -105,12 +105,6 @@ fn defaults_selectors_strict_config_paths_and_supplied_provenance() {
             fs::metadata(&file).unwrap().modified().unwrap()
         );
     }
-    unchanged(
-        dir.path(),
-        BEFORE.as_bytes(),
-        &["--only", COP, "--stdin", "lib/foo.rb", "--fix"],
-        Some(2),
-    );
     assert_eq!(
         String::from_utf8_lossy(&run(dir.path(), &["--version"]).stdout).trim(),
         "rustocop 1.9.0"
@@ -369,8 +363,7 @@ fn all_original_byte_reference_rows_match_pipeline_and_canonical_edits() {
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         if row.get("parser_rejection").is_some() {
-            assert!(!report.errors.is_empty(), "{row}");
-            assert!(report.result.offenses.is_empty());
+            assert!(crate::support::only_syntax_errors(&report), "{row}");
             continue;
         }
         assert!(report.errors.is_empty(), "{row}: {report:?}");

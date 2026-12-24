@@ -10,21 +10,12 @@ use super::SourceFile;
 /// not a transcoded buffer or an expanded display highlight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseDiagnostic {
-    /// Prism's printable message, without cop prefixes or configuration advice.
+    /// The printable message, without cop prefixes or configuration advice:
+    /// Prism's, but for the errors that RuboCop's parser rewords.
     pub message: String,
     /// Original byte offsets, including zero-length EOF locations. These are
     /// diagnostic locations, not correction ranges or expanded highlights.
     pub range: Range<usize>,
-}
-
-/// A fatal lifecycle finding. A buffer exception has no source location;
-/// parser errors carry a display range, never a correction or recovered AST.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FatalDiagnostic {
-    /// Printable diagnostic, without cop prefixes.
-    pub message: String,
-    /// Original-byte display highlight; `None` for a global buffer exception.
-    pub range: Option<Range<usize>>,
 }
 
 /// Backward-compatible name for warning consumers.
@@ -52,7 +43,10 @@ impl ParseDiagnostics {
                 range: location.start_offset()..location.end_offset(),
             }
         };
-        let errors = result.errors().map(collect).collect();
+        let errors = result
+            .errors()
+            .map(|error| translated_error(&error, result.source()))
+            .collect();
         let mut warnings: Vec<_> = result.warnings().map(collect).collect();
         warnings.sort_by_key(|warning| (warning.range.start, warning.range.end));
         Self {
@@ -60,6 +54,78 @@ impl ParseDiagnostics {
             errors,
             warnings,
         }
+    }
+}
+
+/// The error as RuboCop's parser gives it
+/// (`Prism::Translation::Parser#error_diagnostic`), which replaces the message
+/// of some errors, and the range of a few, with those of the parser gem.
+fn translated_error(error: &ruby_prism::Diagnostic<'_>, source: &[u8]) -> ParseDiagnostic {
+    use ruby_prism_sys::*;
+
+    let location = error.location();
+    let start = location.start_offset();
+    let end = match error.id() {
+        PM_ERR_BEGIN_LONELY_ELSE => start + 4,
+        PM_ERR_INCOMPLETE_VARIABLE_CLASS
+        | PM_ERR_INCOMPLETE_VARIABLE_CLASS_3_3
+        | PM_ERR_INCOMPLETE_VARIABLE_INSTANCE
+        | PM_ERR_INCOMPLETE_VARIABLE_INSTANCE_3_3 => location.end_offset() + 1,
+        _ => location.end_offset(),
+    }
+    .min(source.len());
+    let slice = String::from_utf8_lossy(&source[start..end]);
+    let message = match error.id() {
+        PM_ERR_ARGUMENT_BLOCK_MULTI => {
+            "both block argument and literal block are passed".to_owned()
+        }
+        PM_ERR_ARGUMENT_FORMAL_CONSTANT => "formal argument cannot be a constant".to_owned(),
+        PM_ERR_ARGUMENT_FORMAL_CLASS => "formal argument cannot be a class variable".to_owned(),
+        PM_ERR_ARGUMENT_FORMAL_GLOBAL => "formal argument cannot be a global variable".to_owned(),
+        PM_ERR_ARGUMENT_FORMAL_IVAR => "formal argument cannot be an instance variable".to_owned(),
+        PM_ERR_ARGUMENT_NO_FORWARDING_STAR => "no anonymous rest parameter".to_owned(),
+        PM_ERR_ARGUMENT_NO_FORWARDING_STAR_STAR => "no anonymous keyword rest parameter".to_owned(),
+        PM_ERR_BEGIN_LONELY_ELSE => "else without rescue is useless".to_owned(),
+        PM_ERR_CLASS_NAME | PM_ERR_MODULE_NAME => {
+            "class or module name must be a constant literal".to_owned()
+        }
+        PM_ERR_CLASS_IN_METHOD => "class definition in method body".to_owned(),
+        PM_ERR_DEF_ENDLESS_SETTER => {
+            "setter method cannot be defined in an endless method definition".to_owned()
+        }
+        PM_ERR_EMBDOC_TERM => {
+            "embedded document meets end of file (and they embark on a romantic journey)".to_owned()
+        }
+        PM_ERR_INCOMPLETE_VARIABLE_CLASS | PM_ERR_INCOMPLETE_VARIABLE_CLASS_3_3 => {
+            format!("`{slice}' is not allowed as a class variable name")
+        }
+        PM_ERR_INCOMPLETE_VARIABLE_INSTANCE | PM_ERR_INCOMPLETE_VARIABLE_INSTANCE_3_3 => {
+            format!("`{slice}' is not allowed as an instance variable name")
+        }
+        PM_ERR_INVALID_VARIABLE_GLOBAL | PM_ERR_INVALID_VARIABLE_GLOBAL_3_3 => {
+            format!("`{slice}' is not allowed as a global variable name")
+        }
+        PM_ERR_MODULE_IN_METHOD => "module definition in method body".to_owned(),
+        PM_ERR_NUMBERED_PARAMETER_ORDINARY => "ordinary parameter is defined".to_owned(),
+        PM_ERR_PARAMETER_CIRCULAR => format!("circular argument reference {slice}"),
+        PM_ERR_PARAMETER_NUMBERED_RESERVED => {
+            format!("{slice} is reserved for numbered parameter")
+        }
+        PM_ERR_REGEXP_UNKNOWN_OPTIONS => format!(
+            "unknown regexp options: {}",
+            slice.chars().skip(1).collect::<String>()
+        ),
+        PM_ERR_SINGLETON_FOR_LITERALS => {
+            "cannot define a singleton method for a literal".to_owned()
+        }
+        PM_ERR_STRING_LITERAL_EOF => "unterminated string meets end of file".to_owned(),
+        PM_ERR_UNEXPECTED_TOKEN_IGNORE => format!("unexpected token {slice}"),
+        PM_ERR_WRITE_TARGET_IN_METHOD => "dynamic constant assignment".to_owned(),
+        _ => error.message().into_owned(),
+    };
+    ParseDiagnostic {
+        message,
+        range: start..end,
     }
 }
 

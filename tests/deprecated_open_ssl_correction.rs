@@ -142,7 +142,7 @@ fn genuine_candidate_atomic_readonly_symlink_validation_and_peer_composition() {
         dir.path(),
         format!("{SAFE}(\n").as_bytes(),
         &["--only", COP, "--fix", "a.rb"],
-        2,
+        1,
     );
     fs::write(&path, SAFE).unwrap();
     let inode = fs::metadata(&path).unwrap().ino();

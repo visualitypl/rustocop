@@ -168,7 +168,7 @@ fn clean_error_unsafe_shadowed_and_non_utf8_files_keep_bytes_and_mtime() {
     let path = dir.path().join("a.rb");
     for (cop, source, status, counts) in [
         (FETCH, b"ENV.fetch('X', nil)\n".as_slice(), 0, [0, 0, 0]),
-        (FETCH, b"ENV[\n".as_slice(), 2, [0, 0, 0]),
+        (FETCH, b"ENV[\n".as_slice(), 1, [0, 0, 0]),
         (
             FETCH,
             b"# encoding: ISO-8859-1\r\nENV['caf\xe9']\r\n__END__\r\nraw\xff\r\n".as_slice(),

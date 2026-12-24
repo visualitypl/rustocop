@@ -219,7 +219,7 @@ fn canonical_fixes_detection_only_and_clean_error_withheld_no_write() {
     );
     for (source, status, counts) in [
         ("x.is_a?(String)\n", 0, [0, 0, 0]),
-        ("x.kind_of?(\n", 2, [0, 0, 0]),
+        ("x.kind_of?(\n", 1, [0, 0, 0]),
         ("x.class == Date\ndef method_missing; end\n", 1, [0, 1, 1]),
         (
             "def is_a?(x); false; end\nx.kind_of?(String)\n",
@@ -281,12 +281,6 @@ fn stdin_is_lint_only_and_uses_the_display_path_for_excludes() {
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), "unchanged disk bytes");
     }
-    run(
-        dir.path(),
-        &["--only", ALL, "--stdin", "lib/a.rb", "--fix"],
-        2,
-        [0, 0, 0],
-    );
 }
 fn ruby(dir: &Path) -> Option<Output> {
     Command::new("ruby")

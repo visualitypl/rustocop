@@ -346,9 +346,21 @@ fn selected_filename_callbacks_cannot_mask_ruby_syntax_encoding_or_depth_errors(
             deep.as_bytes(),
         ] {
             let report = selected(&registry, path, bytes, &ResolvedConfig::default(), &[], &[]);
-            assert!(!report.errors.is_empty(), "{path} {bytes:?}: {report:?}");
-            assert!(report.result.global_offenses.is_empty());
-            assert!(report.result.offenses.is_empty());
+            assert!(report.rejected(), "{path} {bytes:?}: {report:?}");
+            assert!(
+                report
+                    .result
+                    .global_offenses
+                    .iter()
+                    .all(|o| o.cop == "Lint/Syntax")
+            );
+            assert!(
+                report
+                    .result
+                    .offenses
+                    .iter()
+                    .all(|o| o.cop == "Lint/Syntax")
+            );
             assert!(report.internal_errors.is_empty());
         }
     }
@@ -651,8 +663,14 @@ fn real_ruby_gem_inputs_keep_mandatory_fatal_syntax_gate() {
             &[&OrdinaryMustNotRun],
             &ResolvedConfig::default(),
         );
-        assert!(!report.errors.is_empty(), "{path}: {report:?}");
+        assert!(!report.result.offenses.is_empty(), "{path}: {report:?}");
         assert!(report.internal_errors.is_empty());
-        assert!(report.result.offenses.is_empty());
+        assert!(
+            report
+                .result
+                .offenses
+                .iter()
+                .all(|o| o.cop == "Lint/Syntax")
+        );
     }
 }

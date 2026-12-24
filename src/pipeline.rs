@@ -49,6 +49,8 @@ pub struct RunOptions {
     pub pending_cops: Option<bool>,
     /// `--fail-level autocorrect`: a correctable offense fails the run.
     pub fail_on_correctable: bool,
+    /// Show no syntax errors: the options select Lint/Syntax out.
+    pub hide_syntax_errors: bool,
     /// `--display-only-*`: the offenses shown, which alone fail the run.
     pub display: Display,
     /// `--format junit`: the report lists the cops of each file's config.
@@ -75,8 +77,8 @@ pub const MAX_CORRECTION_PASSES: usize = 200;
 pub const EXIT_CLEAN: i32 = 0;
 /// Exit code: offenses detected.
 pub const EXIT_OFFENSES: i32 = 1;
-/// Exit code: errors (bad config, unreadable or unparseable files, internal
-/// errors).
+/// Exit code: errors (bad config, files that could not be read, corrected or
+/// written, internal errors). A syntax error is an offense, as in RuboCop.
 pub const EXIT_ERRORS: i32 = 2;
 
 /// The outcome of a run.
@@ -99,7 +101,7 @@ pub struct RunReport {
     /// Offense lists, one per inspected file with findings, in the order of
     /// the run's targets.
     pub results: Vec<FileResult>,
-    /// Errors encountered while linting (io, syntax), sorted by path.
+    /// Errors encountered while linting, sorted by path.
     pub errors: Vec<LintError>,
     /// Panics caught while linting, sorted by path (in run order within a
     /// file). Reported on stderr.
@@ -118,7 +120,7 @@ pub struct RunReport {
     /// With [`RunOptions::list_cops`], the cops that each config enables
     /// ([`enabled_cops`]): the run's, then each folder's.
     pub cops: Vec<Vec<&'static str>>,
-    /// The source read from stdin, for `--stdin`.
+    /// With `--stdin`, the source read, corrected in a fix run.
     pub stdin_source: Option<Vec<u8>>,
     /// The lowest severity of an offense that fails the run, as the config
     /// sets it (`AllCops: FailLevel`); `None` for RuboCop's default,
@@ -145,13 +147,14 @@ pub struct FileResult {
     pub corrected: Vec<(Offense, String)>,
 }
 
-/// An error for one file (read failure, syntax or excessive AST depth). The run continues.
+/// An error for one file (it could not be read, corrected or written, or its
+/// AST is too deep). The run continues.
 #[derive(Debug)]
 pub struct LintError {
     /// The file's path, as the output shows it.
     pub path: PathBuf,
-    /// The 1-based (line, column) of a syntax/depth error; `None` for a read
-    /// failure, which concerns the whole file.
+    /// The 1-based (line, column) of a depth error; `None` for the others,
+    /// which concern the whole file.
     pub position: Option<(u32, u32)>,
     /// What went wrong.
     pub message: String,
@@ -200,9 +203,11 @@ pub struct FileReport {
     pub corrections_applied: usize,
     /// The file's offenses.
     pub result: FileResult,
-    /// Read, syntax/depth, correction-validation or write errors. Read and
-    /// initial syntax/depth errors prevent cops from running.
+    /// Read, depth, correction-validation or write errors. Read and initial
+    /// depth errors prevent cops from running.
     pub errors: Vec<LintError>,
+    /// The corrected source of an input that is not a file on disk.
+    pub corrected_source: Option<Vec<u8>>,
     /// Panics caught while linting the file.
     pub internal_errors: Vec<InternalError>,
     /// Warnings about the config that the file's offenses bring out.
@@ -222,9 +227,20 @@ impl FileReport {
                 corrected: Vec::new(),
             },
             errors: Vec::new(),
+            corrected_source: None,
             internal_errors: Vec::new(),
             warnings: Vec::new(),
         }
+    }
+
+    /// Whether the file could not be linted in full: it has a syntax error or
+    /// any other error.
+    fn rejected(&self) -> bool {
+        let syntax = crate::cops::lint::syntax::NAME;
+        !self.errors.is_empty()
+            || !self.internal_errors.is_empty()
+            || self.result.offenses.iter().any(|o| o.cop == syntax)
+            || self.result.global_offenses.iter().any(|o| o.cop == syntax)
     }
 }
 
@@ -234,6 +250,18 @@ impl RunReport {
         self.results
             .iter()
             .map(|r| r.offenses.len() + r.global_offenses.len())
+            .sum()
+    }
+
+    /// How many of the offenses are syntax errors.
+    pub fn syntax_error_count(&self) -> usize {
+        let syntax = crate::cops::lint::syntax::NAME;
+        self.results
+            .iter()
+            .map(|r| {
+                r.offenses.iter().filter(|o| o.cop == syntax).count()
+                    + r.global_offenses.iter().filter(|o| o.cop == syntax).count()
+            })
             .sum()
     }
 
@@ -326,9 +354,6 @@ pub fn run(
     config: &ResolvedConfig,
     registry: &Registry,
 ) -> Result<RunReport> {
-    if options.fix && options.stdin.is_some() {
-        bail!("--fix cannot be used with --stdin; pass file paths to rewrite files");
-    }
     if options.fix_passes == Some(0) {
         bail!("--fix-passes must be at least 1");
     }
@@ -356,12 +381,14 @@ pub fn run(
     // `.rubocop.yml` of their folder, the nearest one, when that is not the
     // run's.
     let mut folders = FolderConfigs::new(config, registry, &cwd);
+    let mut stdin_source = None;
     let targets: Vec<(PathBuf, PathBuf, Option<Vec<u8>>)> = if let Some(stdin_path) = &options.stdin
     {
         let mut bytes = Vec::new();
         std::io::stdin()
             .read_to_end(&mut bytes)
             .context("could not read source from stdin")?;
+        stdin_source = Some(bytes.clone());
         let display_path = crate::discovery::display_path(stdin_path, &config.root);
         if options.force_exclusion && selection.excluded(stdin_path) {
             Vec::new()
@@ -377,7 +404,6 @@ pub fn run(
             })
             .collect()
     };
-    let stdin_source = targets.iter().find_map(|(_, _, bytes)| bytes.clone());
 
     let config_of = targets
         .iter()
@@ -470,6 +496,7 @@ pub fn run(
                     PathBuf::from(crate::config::rubocop::relative_path(&absolute, &base))
                 })
                 .collect(),
+            stdin_source,
             ..RunReport::default()
         });
     }
@@ -524,8 +551,7 @@ pub fn run(
         match original {
             Ok((bytes, metadata)) => correct_files(
                 read_path,
-                &bytes,
-                metadata,
+                SourceInput::DiskSnapshot(&bytes, metadata),
                 reports,
                 active,
                 config,
@@ -539,24 +565,20 @@ pub fn run(
     let fails = |correctable: bool, severity: Severity, corrected: bool| {
         options.fail_on_correctable && correctable || !corrected && severity >= config.fail_level
     };
-    let displayed =
-        |cop: &str, correctable: bool, severity: Severity, corrected: bool| match options.display {
+    let displayed = |cop: &str, correctable: bool, severity: Severity, corrected: bool| {
+        if options.hide_syntax_errors && cop == crate::cops::lint::syntax::NAME {
+            return false;
+        }
+        match options.display {
             Display::All => true,
             Display::FailLevel => fails(correctable, severity, corrected),
             Display::SafeCorrectable => {
                 correctable && registry.cop(cop).is_some_and(|cop| cop.safe_fixes())
             }
             Display::Correctable => correctable,
-        };
-    let settle = |report: &mut FileReport| {
-        // A syntax error is RuboCop's Lint/Syntax offense, which has no
-        // correction.
-        if matches!(
-            options.display,
-            Display::Correctable | Display::SafeCorrectable
-        ) {
-            report.errors.retain(|error| error.position.is_none());
         }
+    };
+    let settle = |report: &mut FileReport| {
         let result = &mut report.result;
         // RuboCop's whole-file cops do not correct.
         result
@@ -607,6 +629,9 @@ pub fn run(
     let mut inspected_cops = Vec::new();
     reports.into_iter().for_each(|(config, mut file)| {
         corrections_applied += file.corrections_applied;
+        if let Some(source) = file.corrected_source.take() {
+            stdin_source = Some(source);
+        }
         inspected.push(file.result.shown.clone());
         inspected_cops.push(config);
         for warning in file.warnings.drain(..) {
@@ -1116,66 +1141,11 @@ fn lint_file(
     };
     let mut result = crate::parser::parse_with_tokens(&file.bytes, file.ruby_version());
     // Retain actual errors AND warnings, with encoding, even on rejected
-    // input. Fatal delivery and later warning consumers share this main parse.
+    // input. Lint/Syntax and later warning consumers share this main parse.
     file.record_diagnostics(&result);
-    let diagnostics = file.diagnostics();
-    if let Some(message) = &diagnostics.buffer_error {
-        report.errors.push(LintError {
-            path: shown.to_path_buf(),
-            position: None,
-            message: message.clone(),
-        });
-    } else {
-        let positions = file.line_cols(diagnostics.errors.iter().map(|d| d.range.start));
-        for (diagnostic, (line, col)) in diagnostics.errors.iter().zip(positions) {
-            report.errors.push(LintError {
-                path: shown.to_path_buf(),
-                position: Some((line, col)),
-                message: format!("syntax error on line {line}: {}", diagnostic.message),
-            });
-        }
-    }
-    if !report.errors.is_empty() {
-        // Only the bounded fatal lifecycle may inspect this snapshot. No
-        // directives/recovered AST, ordinary cop hook or correction is reached.
-        // Selection filters the named presentation, NEVER mandatory rejection.
-        for (&cop, _) in enabled()
-            .filter(allowed)
-            .filter(|(c, _)| c.wants_fatal_diagnostics())
-        {
-            let mut findings = Vec::new();
-            match catch(|| cop.check_fatal(&file, &mut findings)) {
-                Ok(()) if !findings.is_empty() => {
-                    report.errors = findings
-                        .into_iter()
-                        .map(|finding| {
-                            let position = finding.range.map(|range| file.line_col(range.start));
-                            let message = if let Some((line, _)) = position {
-                                format!(
-                                    "syntax error on line {line}: {} ({})",
-                                    finding.message,
-                                    cop.name()
-                                )
-                            } else {
-                                format!("{} ({})", finding.message, cop.name())
-                            };
-                            LintError {
-                                path: shown.to_path_buf(),
-                                position,
-                                message,
-                            }
-                        })
-                        .collect();
-                }
-                Ok(()) => {}
-                Err(panic) => report.internal_errors.push(InternalError {
-                    path: shown.to_path_buf(),
-                    cop: Some(cop.name()),
-                    position: None,
-                    panic,
-                }),
-            }
-        }
+    (report.result.offenses, report.result.global_offenses) =
+        crate::cops::lint::syntax::offenses(&file);
+    if report.rejected() {
         // Parsed bounds teardown of recovered trees, even on early return.
         return report;
     }
@@ -1344,8 +1314,11 @@ fn lint_file(
     };
     correct_files(
         read_path,
-        &file.bytes,
-        metadata,
+        if from_disk {
+            SourceInput::DiskSnapshot(&file.bytes, metadata)
+        } else {
+            SourceInput::Memory(&file.bytes)
+        },
         vec![report],
         active,
         config,
@@ -1382,15 +1355,15 @@ fn sort_global_offenses(offenses: &mut [GlobalOffense]) {
 
 /// Merge eligible corrections across aliases, repeat passes in memory until a
 /// pass changes nothing, write once, and retain a separate post-fix report for
-/// each display path. When a pass fails validation, the edits of the cops
-/// that broke it are withheld for the rest of the file, with an error, and
-/// the pass is retried without them. Passes stop with an error when one
+/// each display path. An input that is not from disk is not written: its
+/// report has the corrected source. When a pass fails validation, the edits of
+/// the cops that broke it wait for the next pass, and it is an error when they
+/// still break the file with no other edits left. Passes stop with an error when one
 /// restores an earlier version of the file or the built-in limit is reached;
 /// an explicit `--fix-passes` limit stops without an error.
 fn correct_files(
     read_path: &Path,
-    original: &[u8],
-    metadata: Option<SuppliedInputMetadata>,
+    input: SourceInput<'_>,
     mut reports: Vec<FileReport>,
     active: &CopSelection<'_>,
     config: &ResolvedConfig,
@@ -1404,12 +1377,14 @@ fn correct_files(
         || reports
             .iter()
             .any(|report| crate::discovery::is_filename_only(&report.result.path))
-        || reports
-            .iter()
-            .any(|report| !report.errors.is_empty() || !report.internal_errors.is_empty())
+        || reports.iter().any(FileReport::rejected)
     {
         return reports;
     }
+    let original = match input {
+        SourceInput::Disk => unreachable!("corrections start from the bytes linted"),
+        SourceInput::DiskSnapshot(bytes, _) | SourceInput::Memory(bytes) => bytes,
+    };
     let shown = reports[0].result.shown.clone();
     let max_passes = passes.max;
     let mut seen = HashSet::from([content_key(original)]);
@@ -1417,8 +1392,8 @@ fn correct_files(
     let mut total = 0;
     let mut done = 0;
     let mut stopped = None;
-    // Cops whose edits made a pass fail validation: their corrections are
-    // withheld for the rest of the file, and the other cops' still apply.
+    // Cops whose edits made this pass fail validation, often because of the
+    // edits of another cop: their corrections wait for the next pass.
     let mut withheld: Vec<&'static str> = Vec::new();
     let mut withheld_panics = Vec::new();
     // The config warnings of every pass, as RuboCop warns in each.
@@ -1433,11 +1408,7 @@ fn correct_files(
     warn(&reports);
     // The offenses that passes corrected, with their lines.
     let mut fixed: Vec<(Offense, String)> = Vec::new();
-    let invalid = |reports: &[FileReport]| {
-        reports
-            .iter()
-            .any(|report| !report.errors.is_empty() || !report.internal_errors.is_empty())
-    };
+    let invalid = |reports: &[FileReport]| reports.iter().any(FileReport::rejected);
     loop {
         let (source, pending) = accepted
             .as_ref()
@@ -1488,7 +1459,7 @@ fn correct_files(
             }
             break;
         }
-        if max_passes > 1 && !seen.insert(content_key(&bytes)) {
+        if max_passes > 1 && seen.contains(&content_key(&bytes)) {
             stopped = Some(
                 "corrections restored an earlier version of the file; later passes were skipped"
                     .into(),
@@ -1505,7 +1476,12 @@ fn correct_files(
                         read_path,
                         &report.result.path,
                         &report.result.shown,
-                        SourceInput::DiskSnapshot(bytes, metadata),
+                        match input {
+                            SourceInput::DiskSnapshot(_, metadata) => {
+                                SourceInput::DiskSnapshot(bytes, metadata)
+                            }
+                            _ => SourceInput::Memory(bytes),
+                        },
                         active,
                         config,
                         CorrectionMode::Collect,
@@ -1527,6 +1503,9 @@ fn correct_files(
             }
             continue;
         }
+        seen.insert(content_key(&bytes));
+        withheld.clear();
+        withheld_panics.clear();
         total += applied.count;
         done += 1;
         warn(&next);
@@ -1569,7 +1548,9 @@ fn correct_files(
         reports[0].internal_errors.append(&mut withheld_panics);
         return reports;
     };
-    if let Err(error) = write_corrected(read_path, original, &bytes) {
+    if let SourceInput::Memory(_) = input {
+        corrected[0].corrected_source = Some(bytes);
+    } else if let Err(error) = write_corrected(read_path, original, &bytes) {
         reports[0].errors.push(LintError {
             path: shown,
             position: None,
@@ -1738,8 +1719,7 @@ pub(crate) fn lint_str_in(
         config,
         CorrectionMode::Collect,
     );
-    assert!(report.internal_errors.is_empty(), "{source:?}");
-    assert!(report.errors.is_empty(), "{source:?}: {:?}", report.errors);
+    assert!(!report.rejected(), "{source:?}: {report:?}");
     report.result.offenses
 }
 
@@ -1770,7 +1750,7 @@ pub(crate) fn lint_path_with_corrections(
         CorrectionMode::Collect,
     );
     assert!(report.internal_errors.is_empty(), "{source:?}");
-    report.result.offenses
+    offenses_of_cops(report)
 }
 
 #[cfg(test)]
@@ -1812,7 +1792,16 @@ fn lint_str_selected(
         }
         panic!("linting {source:?} panicked:{details}");
     }
-    report.result.offenses
+    offenses_of_cops(report)
+}
+
+/// The offenses without those of Lint/Syntax, so that the test of a cop can
+/// show that it leaves a source with syntax errors alone.
+#[cfg(test)]
+fn offenses_of_cops(report: FileReport) -> Vec<Offense> {
+    let mut offenses = report.result.offenses;
+    offenses.retain(|o| o.cop != crate::cops::lint::syntax::NAME);
+    offenses
 }
 
 #[cfg(test)]
@@ -1938,14 +1927,15 @@ mod tests {
             &[],
             &ResolvedConfig::default(),
         );
-        assert!(!report.errors.is_empty());
+        assert!(report.errors.is_empty());
+        assert!(!report.result.offenses.is_empty());
         assert!(
             report
-                .errors
+                .result
+                .offenses
                 .iter()
-                .all(|error| error.message.starts_with("syntax error"))
+                .all(|o| o.cop == "Lint/Syntax")
         );
-        assert!(report.result.offenses.is_empty());
         assert!(report.internal_errors.is_empty());
     }
 
@@ -2280,23 +2270,21 @@ mod tests {
 
         let report = run(&[tmp.path().to_path_buf()], &options, &config, &registry).unwrap();
         assert_eq!(report.files_inspected, 2);
-        assert!(!report.errors.is_empty());
-        assert!(report.errors[0].message.contains("syntax error"));
-        assert_eq!(report.offense_count(), 0);
-        assert!(report.has_errors());
+        assert!(report.errors.is_empty());
+        assert_eq!(report.results[0].offenses[0].cop, "Lint/Syntax");
+        assert_eq!(report.offense_count(), report.syntax_error_count());
+        assert_eq!(report.exit_code(), EXIT_OFFENSES);
     }
 
     #[test]
     fn syntax_errors_carry_their_position() {
         let report = run_files(&Registry::new(), &[("x.rb", "x = 1\nfoo(1, ]\n")]);
         // Prism reports several diagnostics, all at the stray `]`.
-        assert!(!report.errors.is_empty());
-        for error in &report.errors {
-            assert_eq!(error.position, Some((2, 8)), "{error:?}");
-            assert!(
-                error.message.starts_with("syntax error on line 2: "),
-                "{error:?}"
-            );
+        let offenses = &report.results[0].offenses;
+        assert!(!offenses.is_empty());
+        for offense in offenses {
+            assert_eq!(offense.cop, "Lint/Syntax");
+            assert_eq!((offense.line, offense.col), (2, 8), "{offense:?}");
         }
     }
 
@@ -2356,10 +2344,10 @@ mod tests {
                 &ResolvedConfig::default(),
             );
             assert!(report.internal_errors.is_empty(), "{report:?}");
-            assert!(!report.errors.is_empty(), "{source:?}");
-            for error in &report.errors {
-                assert_eq!(error.position, Some((2, col + 7)), "{source:?}: {error:?}");
-                assert!(error.message.starts_with("syntax error on line 2: "));
+            assert!(!report.result.offenses.is_empty(), "{source:?}");
+            for offense in &report.result.offenses {
+                assert_eq!(offense.cop, "Lint/Syntax");
+                assert_eq!((offense.line, offense.col), (2, col + 7), "{source:?}");
             }
         }
     }
@@ -2400,11 +2388,12 @@ mod tests {
             let registry = Registry::new();
             let plain = run_files(&registry, &[("x.rb", source)]);
             let bom = run_files(&registry, &[("x.rb", &format!("\u{feff}{source}"))]);
-            assert!(!plain.errors.is_empty());
-            assert_eq!(bom.errors.len(), plain.errors.len());
-            for (actual, expected) in bom.errors.iter().zip(&plain.errors) {
-                assert_eq!(expected.position, Some((1, col)));
-                assert_eq!(actual.position, expected.position, "{source:?}");
+            let (plain, bom) = (&plain.results[0].offenses, &bom.results[0].offenses);
+            assert!(!plain.is_empty());
+            assert_eq!(bom.len(), plain.len());
+            for (actual, expected) in bom.iter().zip(plain) {
+                assert_eq!((expected.line, expected.col), (1, col));
+                assert_eq!((actual.line, actual.col), (1, col), "{source:?}");
                 assert_eq!(actual.message, expected.message);
             }
         }
@@ -2590,7 +2579,7 @@ mod tests {
     fn panics_are_not_reported_for_files_that_do_not_parse() {
         let report = run_files(&panicking_registry(), &[("x.rb", "boom(\n")]);
         assert!(report.internal_errors.is_empty());
-        assert!(report.errors[0].message.contains("syntax error"));
+        assert_eq!(report.results[0].offenses[0].cop, "Lint/Syntax");
     }
 
     #[test]

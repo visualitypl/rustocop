@@ -78,6 +78,14 @@ impl Format {
             Format::Progress | Format::Clang | Format::Tap | Format::Markdown
         )
     }
+
+    /// Whether the format is one of RuboCop's that show no file errors.
+    pub fn hides_file_errors(self) -> bool {
+        !matches!(
+            self,
+            Format::Text | Format::Github | Format::Offenses | Format::Json
+        )
+    }
 }
 
 /// The report in `format`.
@@ -126,9 +134,20 @@ pub fn render(
 /// 2 files inspected, 1 offense detected
 /// ```
 pub fn render_text(report: &RunReport) -> String {
+    let mut out = text_offenses(report, |_| true);
+    push_errors_and_summary(&mut out, report);
+    out
+}
+
+/// The offenses of `Lint/Syntax` in the lines of [`render_text`].
+pub fn render_syntax_errors(report: &RunReport) -> String {
+    text_offenses(report, |cop| cop == crate::cops::lint::syntax::NAME)
+}
+
+fn text_offenses(report: &RunReport, shows: impl Fn(&str) -> bool) -> String {
     let mut out = String::new();
     for result in &report.results {
-        for offense in &result.global_offenses {
+        for offense in result.global_offenses.iter().filter(|o| shows(o.cop)) {
             let _ = writeln!(
                 out,
                 "{}: {}: {} ({})",
@@ -138,7 +157,7 @@ pub fn render_text(report: &RunReport) -> String {
                 offense.cop
             );
         }
-        for offense in &result.offenses {
+        for offense in result.offenses.iter().filter(|o| shows(o.cop)) {
             let _ = writeln!(
                 out,
                 "{}:{}:{}: {}: {} ({})",
@@ -146,12 +165,23 @@ pub fn render_text(report: &RunReport) -> String {
                 offense.line,
                 offense.col,
                 offense.severity.letter(),
-                offense.message,
+                // A syntax error's has two lines.
+                offense.message.replace('\n', " "),
                 offense.cop
             );
         }
     }
-    push_errors_and_summary(&mut out, report);
+    out
+}
+
+/// One line per error: `path/to/file.rb: error: could not read file: ...`.
+pub fn render_file_errors<'a>(
+    errors: impl IntoIterator<Item = &'a crate::pipeline::LintError>,
+) -> String {
+    let mut out = String::new();
+    for error in errors {
+        let _ = writeln!(out, "{}: error: {}", error.path.display(), error.message);
+    }
     out
 }
 
@@ -208,8 +238,8 @@ pub fn render_offenses(report: &RunReport) -> String {
 /// - `correctable` says that this offense has a correction, safe or unsafe;
 ///   never for a cop with `autocorrect = false`.
 /// - A syntax error is an offense of `Lint/Syntax` with the severity
-///   `fatal`, as in RuboCop. Any other file error, and each internal error,
-///   is a string in the `errors` of its file and counts in `error_count` of
+///   `fatal`, as in RuboCop. A file error, and each internal error, is a
+///   string in the `errors` of its file and counts in `error_count` of
 ///   the summary. Both keys are absent when there are no such errors.
 pub fn render_json(
     report: &RunReport,
@@ -368,9 +398,7 @@ pub fn render_json(
 /// The end of the text formats: one line per file error, a blank line and
 /// the summary line.
 fn push_errors_and_summary(out: &mut String, report: &RunReport) {
-    for error in &report.errors {
-        let _ = writeln!(out, "{}: error: {}", error.path.display(), error.message);
-    }
+    out.push_str(&render_file_errors(&report.errors));
     out.push('\n');
     out.push_str(&summary_line(report));
     out.push('\n');
@@ -378,15 +406,14 @@ fn push_errors_and_summary(out: &mut String, report: &RunReport) {
 
 /// Render the report as GitHub Actions error annotations, plus a summary line.
 ///
-/// Offenses come first, then one annotation per file error (read failure or
-/// syntax error), titled `rustocop`, at the error's line and column when it
-/// has one and on the whole file otherwise:
+/// Offenses come first, then one annotation per file error, titled
+/// `rustocop`, at the error's line and column when it has one and on the whole
+/// file otherwise:
 ///
 /// ```text
 /// ::error file=app/a.rb,line=8,col=5,title=Lint/Debugger::app/a.rb:8:5: Lint/Debugger: Remove …
-/// ::error file=lib/b.rb,line=3,col=7,title=rustocop::lib/b.rb: error: syntax error on line 3: …
 /// ::error file=lib/c.rb,title=rustocop::lib/c.rb: error: could not read file: …
-/// 3 files inspected, 1 offense detected, 2 errors
+/// 2 files inspected, 1 offense detected, 1 error
 /// ```
 ///
 /// Internal errors are not annotated: they are rustocop bugs, not problems in

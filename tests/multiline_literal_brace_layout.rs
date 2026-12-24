@@ -260,7 +260,7 @@ fn stdin_reports_positions_and_parse_errors_report_nothing() {
         assert!(text.contains(&format!("x.rb:{position}: C: ")), "{text}");
     }
     let broken = b"x = [1,\n  2\n";
-    let out = unchanged(dir.path(), broken, &["--only", BOTH, "--fix"], Some(2));
+    let out = unchanged(dir.path(), broken, &["--only", BOTH, "--fix"], Some(1));
     assert_eq!(count(&out, ARRAY), 0, "{out:?}");
 }
 

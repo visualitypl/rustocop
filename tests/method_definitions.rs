@@ -192,7 +192,7 @@ fn directives_excludes_parse_errors_and_detection_only_never_write() {
                 }
             }
         }
-        for (source, status) in [("def f(", 2), ("x = 1\n", 0)] {
+        for (source, status) in [("def f(", 1), ("x = 1\n", 0)] {
             fs::write(&path, source).unwrap();
             let modified = fs::metadata(&path).unwrap().modified().unwrap();
             cli(
@@ -329,11 +329,6 @@ fn stdin_is_diagnostic_only_for_every_assigned_cop() {
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&output.stdout).contains(name));
-        cli(
-            dir.path(),
-            &["--only", name, "--fix", "--stdin", "lib/a.rb"],
-            Some(2),
-        );
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }

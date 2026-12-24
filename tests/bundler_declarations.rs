@@ -335,7 +335,11 @@ fn encodings_data_sections_and_fatal_inputs_compose() {
             &["--only", "Bundler", "--stdin", "Gemfile"],
             Some(&source),
         );
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(
+            out.status.code(),
+            Some(crate::support::rejection_code(&source)),
+            "{out:?}"
+        );
         assert_eq!(count(&out, "Bundler/DuplicatedGem"), 0, "{out:?}");
     }
     assert_eq!(

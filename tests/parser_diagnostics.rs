@@ -94,15 +94,20 @@ fn syntax_and_resource_errors_never_dispatch_ordinary_lifecycles() {
             &[&cop],
             &ResolvedConfig::default(),
         );
-        assert!(!report.errors.is_empty());
-        assert!(report.result.offenses.is_empty());
-        assert!(report.internal_errors.is_empty());
+        assert_ne!(
+            report.errors.is_empty(),
+            report.result.offenses.is_empty(),
+            "{report:?}"
+        );
         assert!(
             report
-                .errors
+                .result
+                .offenses
                 .iter()
-                .all(|e| e.path == Path::new("display.rb"))
+                .all(|o| o.cop == "Lint/Syntax")
         );
+        assert!(report.internal_errors.is_empty());
+        assert_eq!(report.result.path, Path::new("display.rb"));
         assert_eq!(cop.0.load(Ordering::SeqCst), 0);
     }
     let report = lint_one(
@@ -129,14 +134,12 @@ fn syntax_and_resource_errors_never_dispatch_ordinary_lifecycles() {
             &active,
             &ResolvedConfig::default(),
         );
-        assert_eq!(report.errors.len(), 1);
-        assert_eq!(report.errors[0].position, None);
-        assert!(
-            report.errors[0]
-                .message
-                .starts_with("Invalid byte sequence in utf-8.")
-        );
-        assert!(report.result.offenses.is_empty());
+        assert!(report.errors.is_empty());
+        assert!(crate::support::only_syntax_errors(&report));
+        let [offense] = &report.result.global_offenses[..] else {
+            panic!("{report:?}")
+        };
+        assert_eq!(offense.message, "Invalid byte sequence in utf-8.");
         assert_eq!(cop.0.load(Ordering::SeqCst), 0);
     }
 }
@@ -165,7 +168,7 @@ fn fatal_errors_ignore_cop_selection_configuration_and_directives_without_writes
                 vec![],
                 vec!["--only", WARNINGS],
                 vec!["--only", "Style/SignalException"],
-                vec!["--except", "Lint,Style,Layout,Naming,Security"],
+                vec!["--except", "Style,Layout,Naming,Security"],
                 vec!["--only", "Lint/UselessElseWithoutRescue"],
             ] {
                 for fix in [false, true] {
@@ -174,12 +177,9 @@ fn fatal_errors_ignore_cop_selection_configuration_and_directives_without_writes
                         args.push("--fix");
                     }
                     args.push("lib/a.rb");
-                    let out = cli(dir.path(), &args, None, 2);
+                    let out = cli(dir.path(), &args, None, 1);
                     let text = String::from_utf8(out.stdout).unwrap();
-                    assert!(
-                        text.contains("lib/a.rb: error: syntax error on line 6:"),
-                        "{text}"
-                    );
+                    assert!(text.contains("lib/a.rb:6:2: F: "), "{text}");
                     assert!(
                         !text.contains("(Lint/Ambiguous") && !text.contains("(Style/"),
                         "{text}"
@@ -191,12 +191,12 @@ fn fatal_errors_ignore_cop_selection_configuration_and_directives_without_writes
                 dir.path(),
                 &["--only", WARNINGS, "--stdin", "virtual/supplied.rb"],
                 Some(source.as_bytes()),
-                2,
+                1,
             );
             assert!(
                 String::from_utf8(out.stdout)
                     .unwrap()
-                    .contains("virtual/supplied.rb: error: syntax error on line 6:")
+                    .contains("virtual/supplied.rb:6:2: F: ")
             );
         }
     }
@@ -210,12 +210,12 @@ fn syntax_named_fatal_selection_and_global_buffer_errors_never_write() {
         fs::write(&path, source).unwrap();
         let old = fs::metadata(&path).unwrap();
         let mut held = fs::File::open(&path).unwrap();
-        for (config, selection, named) in [
+        for (config, selection, reported) in [
             ("", vec![], true),
             ("", vec!["--only", "Lint/Syntax"], true),
             ("", vec!["--only", "Lint/Syntax", "--except", "Lint"], false),
-            ("", vec!["--only", "Style/SignalException"], false),
-            ("[cops.Lint]\nenabled = false\n", vec![], false),
+            ("", vec!["--only", "Style/SignalException"], true),
+            ("[cops.Lint]\nenabled = false\n", vec![], true),
             (
                 "[cops.Lint]\nenabled = false\n[cops.\"Lint/Syntax\"]\nenabled = true\n",
                 vec![],
@@ -224,7 +224,7 @@ fn syntax_named_fatal_selection_and_global_buffer_errors_never_write() {
             (
                 "[cops.Lint]\nenabled = true\n[cops.\"Lint/Syntax\"]\nenabled = false\n",
                 vec![],
-                false,
+                true,
             ),
             (
                 "[cops.\"Lint/Syntax\"]\nenabled = false\n",
@@ -234,7 +234,7 @@ fn syntax_named_fatal_selection_and_global_buffer_errors_never_write() {
             (
                 "[cops.\"Lint/Syntax\"]\nexclude = ['lib/**']\n",
                 vec!["--only", "Lint/Syntax"],
-                false,
+                true,
             ),
         ] {
             fs::write(
@@ -248,34 +248,21 @@ fn syntax_named_fatal_selection_and_global_buffer_errors_never_write() {
                     args.push("--fix");
                 }
                 args.push("lib/a.rb");
-                let out = cli(dir.path(), &args, None, 2);
+                let out = cli(dir.path(), &args, None, i32::from(reported));
                 let text = String::from_utf8(out.stdout).unwrap();
-                assert_eq!(text.contains("(Lint/Syntax)"), named, "{config}: {text}");
-                assert!(
-                    text.contains(if fix {
-                        "0 offenses remaining, 1 error"
-                    } else {
-                        "no offenses detected, 1 error"
-                    }),
-                    "{text}"
-                );
+                assert_eq!(text.contains("(Lint/Syntax)"), reported, "{config}: {text}");
                 unchanged(&path, source, &old);
             }
             let mut args = selection.clone();
             args.extend(["--format", "github", "--stdin", "lib/a.rb"]);
-            let out = cli(dir.path(), &args, Some(source), 2);
+            let out = cli(dir.path(), &args, Some(source), i32::from(reported));
             let text = String::from_utf8(out.stdout).unwrap();
-            assert_eq!(text.contains("(Lint/Syntax)"), named, "{text}");
-            if source == b"(" {
-                let col = if named { 1 } else { 2 };
-                assert!(
-                    text.contains(&format!("file=lib/a.rb,line=1,col={col},")),
-                    "{text}"
-                );
+            let start = if source == b"(" {
+                "file=lib/a.rb,line=1,col=1,title=Lint/Syntax::"
             } else {
-                assert!(text.contains("file=lib/a.rb,title=rustocop::"), "{text}");
-                assert!(!text.contains(",line="), "{text}");
-            }
+                "file=lib/a.rb,title=Lint/Syntax::"
+            };
+            assert_eq!(text.contains(start), reported, "{text}");
         }
         let mut observed = Vec::new();
         held.read_to_end(&mut observed).unwrap();
@@ -299,10 +286,10 @@ fn syntax_directive_scopes_never_suppress_fatal_delivery() {
                     dir.path(),
                     &["--only", "Lint/Syntax", "--stdin", "virtual/input.rb"],
                     Some(&source),
-                    2,
+                    1,
                 );
                 let text = String::from_utf8(out.stdout).unwrap();
-                assert!(text.contains("virtual/input.rb: error:"), "{text}");
+                assert!(text.contains("virtual/input.rb:"), "{text}");
                 assert!(text.contains("(Lint/Syntax)"), "{text}");
             }
         }
@@ -337,10 +324,10 @@ fn syntax_expanded_positions_keep_encoded_original_bytes_and_observers() {
                     "lib/a.rb",
                 ],
                 None,
-                2,
+                1,
             );
             let text = String::from_utf8(out.stdout).unwrap();
-            assert!(text.contains("(Lint/Syntax)"), "{text}");
+            assert!(text.contains("title=Lint/Syntax::"), "{text}");
             if bytes.ends_with(b"foo(") {
                 let line = if prefix.starts_with(b"#") { 2 } else { 1 };
                 assert!(
@@ -382,103 +369,6 @@ fn syntax_admission_keeps_minimal_strict_configuration() {
                 .contains("(Lint/Syntax)")
         );
         unchanged(&path, b"(", &old);
-    }
-}
-
-#[test]
-fn empty_fatal_hooks_retain_rejection_and_never_run_on_valid_input() {
-    struct NoFindings(AtomicUsize);
-    impl Cop for NoFindings {
-        fn name(&self) -> &'static str {
-            "Lint/NoFatalFindings"
-        }
-        fn wants_fatal_diagnostics(&self) -> bool {
-            true
-        }
-        fn check_fatal(&self, _: &SourceFile, _: &mut Vec<rustocop::source::FatalDiagnostic>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-    let empty = NoFindings(AtomicUsize::new(0));
-    let ordinary = Canary(AtomicUsize::new(0));
-    let syntax = rustocop::cops::lint::Syntax;
-    for source in [b"(".as_slice(), b"# \xf9\n(", b"foo *args\n("] {
-        for active in [
-            vec![&empty as &dyn Cop, &ordinary],
-            vec![&empty as &dyn Cop, &syntax, &ordinary],
-            vec![&syntax as &dyn Cop, &empty, &ordinary],
-        ] {
-            empty.0.store(0, Ordering::SeqCst);
-            let named = active.iter().any(|c| c.name() == "Lint/Syntax");
-            let report = lint_one(
-                Path::new("file.rb"),
-                Path::new("display.rb"),
-                Some(source),
-                &active,
-                &ResolvedConfig::default(),
-            );
-            assert_eq!(empty.0.load(Ordering::SeqCst), 1);
-            assert_eq!(ordinary.0.load(Ordering::SeqCst), 0);
-            assert_eq!(report.errors.len(), 1);
-            assert_eq!(report.errors[0].path, Path::new("display.rb"));
-            assert_eq!(report.errors[0].message.contains("(Lint/Syntax)"), named);
-            if source.starts_with(b"#") {
-                assert_eq!(report.errors[0].position, None);
-                assert!(
-                    report.errors[0]
-                        .message
-                        .starts_with("Invalid byte sequence in utf-8.")
-                );
-            } else {
-                assert!(report.errors[0].position.is_some());
-            }
-            assert!(report.result.offenses.is_empty());
-            assert!(report.internal_errors.is_empty());
-            assert_eq!(report.corrections_applied, 0);
-        }
-    }
-    empty.0.store(0, Ordering::SeqCst);
-    for source in [b"".as_slice(), b"foo *args\n", b"foo(*args)\n"] {
-        let report = lint_one(
-            Path::new("file.rb"),
-            Path::new("display.rb"),
-            Some(source),
-            &[&empty, &syntax],
-            &ResolvedConfig::default(),
-        );
-        assert!(report.errors.is_empty());
-        assert!(report.result.offenses.is_empty());
-        assert_eq!(empty.0.load(Ordering::SeqCst), 0);
-    }
-}
-
-#[test]
-fn fatal_lifecycle_is_opt_in_isolated_and_cannot_bypass_rejection() {
-    struct FatalCanary(bool);
-    impl Cop for FatalCanary {
-        fn name(&self) -> &'static str {
-            "Lint/FatalCanary"
-        }
-        fn wants_fatal_diagnostics(&self) -> bool {
-            self.0
-        }
-        fn check_fatal(&self, _: &SourceFile, _: &mut Vec<rustocop::source::FatalDiagnostic>) {
-            panic!("fatal hook isolated");
-        }
-    }
-    for opted_in in [false, true] {
-        let cop = FatalCanary(opted_in);
-        let report = lint_one(
-            Path::new("file.rb"),
-            Path::new("file.rb"),
-            Some(b"("),
-            &[&cop],
-            &ResolvedConfig::default(),
-        );
-        assert_eq!(report.errors.len(), 1);
-        assert_eq!(report.internal_errors.len(), usize::from(opted_in));
-        assert!(report.result.offenses.is_empty());
-        assert_eq!(report.corrections_applied, 0);
     }
 }
 
@@ -530,24 +420,12 @@ fn rejected_input_preserves_readonly_symlink_target_and_other_files_can_fix() {
             "lib/good.rb",
         ],
         None,
-        2,
+        1,
     );
     unchanged(&path, source, &old);
     assert_eq!(fs::read_link(alias).unwrap(), Path::new("a.rb"));
     assert_eq!(
         fs::read(dir.path().join("lib/good.rb")).unwrap(),
         b"raise\n"
-    );
-    // The shared stdin+fix rejection happens before parsing or source reading.
-    let out = crate::support::cli::command()
-        .current_dir(dir.path())
-        .args(["--stdin", "virtual.rb", "--fix"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(
-        String::from_utf8(out.stderr)
-            .unwrap()
-            .contains("cannot be used with")
     );
 }

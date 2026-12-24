@@ -136,7 +136,7 @@ fn all_original_bytes_match_rebuilt_cli_and_fix_never_writes() {
                 let status = if row.get("reference_only_rejection").is_some() {
                     i32::from(n != 0)
                 } else {
-                    2
+                    1
                 };
                 let out = unchanged(dir.path(), &bytes, &args, Some(status));
                 assert_eq!(count(&out, cop), n);
@@ -311,12 +311,6 @@ fn supplied_file_stdin_path_provenance_and_no_writes() {
                     .unwrap()
             );
         }
-        assert_eq!(
-            run(dir.path(), &["--only", cop, "--stdin", "lib/a.rb", "--fix"])
-                .status
-                .code(),
-            Some(2)
-        );
         fs::write(
             dir.path().join("rustocop.toml"),
             crate::support::cli::TEST_CONFIG,
@@ -426,7 +420,7 @@ fn observer_bytes_parser_gate_peer_composition_and_symlink_atomic_failure() {
             dir.path(),
             &invalid,
             &["--only", cop, "--fix", "lib/a.rb"],
-            Some(2),
+            Some(1),
         );
     }
     let cops = COPS.join(",");

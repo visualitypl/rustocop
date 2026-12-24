@@ -223,13 +223,6 @@ fn supplied_paths_stdin_provenance_and_builtin_exclusions() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/main.rb:1:3"));
         }
     }
-    let out = unchanged(
-        dir.path(),
-        SOURCE,
-        &["--only", BOTH, "--stdin", "lib/a.rb", "--fix"],
-        Some(2),
-    );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("--stdin"));
 }
 
 #[test]
@@ -310,7 +303,7 @@ fn symlink_readonly_invalid_and_atomic_composition_reuse_shared_controls() {
         dir.path(),
         b"X ||= 1\n(\n",
         &["--only", BOTH, "--fix", "lib/a.rb"],
-        Some(2),
+        Some(1),
     );
     fs::write(&path, b"X ||= 1\ndef initialize\n @x ||= 1\nend\np [1,2]\n").unwrap();
     let out = run(

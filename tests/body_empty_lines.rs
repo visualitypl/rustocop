@@ -233,7 +233,7 @@ fn directives_stdin_and_parse_errors() {
             dir.path(),
             invalid.as_bytes(),
             &["--only", cop, "--fix"],
-            Some(2),
+            Some(1),
         );
         assert_eq!(count(&out, cop), 0, "{out:?}");
     }

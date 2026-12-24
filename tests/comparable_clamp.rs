@@ -134,7 +134,7 @@ fn directives_clean_and_error_files_never_write() {
             1
         );
     }
-    for (s, code) in [("p :clean\n", 0), ("(\n", 2)] {
+    for (s, code) in [("p :clean\n", 0), ("(\n", 1)] {
         unchanged(
             d.path(),
             s.as_bytes(),
@@ -146,33 +146,22 @@ fn directives_clean_and_error_files_never_write() {
 #[test]
 fn stdin_is_read_only() {
     let d = project();
-    for fix in [false, true] {
-        fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
-        let mut c = crate::support::cli::command();
-        c.current_dir(d.path())
-            .args(["--only", COP, "--stdin", "a.rb"]);
-        if fix {
-            c.arg("--fix");
-        }
-        let mut child = c
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        stdin::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), fix).unwrap();
-        let o = child.wait_with_output().unwrap();
-        assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }));
-        if fix {
-            assert!(o.stdout.is_empty(), "{o:?}");
-            assert!(
-                String::from_utf8_lossy(&o.stderr)
-                    .contains("the argument '--stdin <PATH>' cannot be used with '--fix'"),
-                "{o:?}"
-            );
-        }
-        assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
-    }
+    fs::write(d.path().join("a.rb"), "disk bytes\n").unwrap();
+    let mut c = crate::support::cli::command();
+    c.current_dir(d.path())
+        .args(["--only", COP, "--stdin", "a.rb"]);
+
+    let mut child = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    stdin::write_stdin(child.stdin.take().unwrap(), SOURCE.as_bytes(), false).unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+
+    assert_eq!(fs::read(d.path().join("a.rb")).unwrap(), b"disk bytes\n");
 }
 #[derive(serde::Deserialize)]
 struct Case {

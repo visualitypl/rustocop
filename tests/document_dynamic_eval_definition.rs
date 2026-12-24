@@ -224,7 +224,7 @@ fn no_writes_preserve_bom_crlf_legacy_encodings_line_literals_data_clean_and_err
         (b"eval(\"#{name}\") # example\r\n".as_slice(), 0, 0),
         (b"eval <<~EOT\r\n# def foo; end\r\ndef #{name}; end\r\nEOT\r\n".as_slice(), 0, 0),
         (b"eval(\"literal\")\n".as_slice(), 0, 0),
-        (b"eval(\"#{name}\"\n".as_slice(), 2, 0),
+        (b"eval(\"#{name}\"\n".as_slice(), 1, 0),
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();

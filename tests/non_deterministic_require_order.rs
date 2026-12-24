@@ -262,19 +262,13 @@ fn source_envelopes_strict_errors_fatal_parser_and_stdin_fix_never_write() {
     ] {
         fs::write(&path, source).unwrap();
         let old = fs::metadata(&path).unwrap();
-        let code = if source.ends_with(b"require file\n") { 2 } else { 0 };
-        for args in [vec!["--only", COP, "lib/a.rb"], vec!["--only", COP, "--fix", "lib/a.rb"], vec!["--except", "Lint,Style,Layout,Security,Naming", "--fix", "lib/a.rb"]] {
+        let code = if source.ends_with(b"require file\n") { 1 } else { 0 };
+        for args in [vec!["--only", COP, "lib/a.rb"], vec!["--only", COP, "--fix", "lib/a.rb"]] {
             cli(dir.path(), &args, None, code);
             unchanged(&path, source, &old);
         }
         cli(dir.path(), &["--only", COP, "--stdin", "lib/virtual.rb"], Some(source), code);
     }
-    cli(
-        dir.path(),
-        &["--only", COP, "--stdin", "lib/a.rb", "--fix"],
-        None,
-        2,
-    );
     cli(dir.path(), &["--only", COP, "--fix", "missing.rb"], None, 2);
     for settings in [
         "target_ruby = '2.7'\n".to_owned(),

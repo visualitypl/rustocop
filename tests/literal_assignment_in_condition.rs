@@ -125,6 +125,7 @@ fn all_original_bytes_match_rebuilt_cli_and_fix_never_writes() {
             assert_eq!(count(&out), expected.len(), "{row}: {out:?}");
             let mut stdout = String::new();
             for (line, col, _, message) in &expected {
+                let message = message.replace('\n', " ");
                 stdout.push_str(&format!("lib/a.rb:{line}:{col}: W: {message} ({COP})\n"));
             }
             let n = expected.len();
@@ -270,12 +271,6 @@ fn supplied_file_and_stdin_paths_keep_provenance_and_never_write() {
                 .unwrap()
         );
     }
-    assert_eq!(
-        run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"])
-            .status
-            .code(),
-        Some(2)
-    );
     fs::write(
         dir.path().join("rustocop.toml"),
         crate::support::cli::TEST_CONFIG,
@@ -375,7 +370,7 @@ fn observer_bytes_parser_gate_style_layout_composition_and_symlink_failure() {
         dir.path(),
         b"if x = 1;end; def broken(\n",
         &["--only", COP, "--fix", "lib/a.rb"],
-        Some(2),
+        Some(1),
     );
     let peers = format!("{COP},Style/StringLiterals,Layout/SpaceAfterComma");
     let before = b"if x = 1;end\nx = ['a',2]\n";

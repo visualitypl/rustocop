@@ -24,7 +24,7 @@ fn unchanged(dir: &Path, s: &[u8], args: &[&str], code: i32) -> std::process::Ou
 }
 use crate::support::stdin as stdin_support;
 #[test]
-fn stdin_never_writes_and_fix_is_explicitly_rejected() {
+fn stdin_never_writes() {
     let d = project();
     let p = d.path().join("a.rb");
     fs::write(&p, "# sentinel\n").unwrap();
@@ -33,29 +33,20 @@ fn stdin_never_writes_and_fix_is_explicitly_rejected() {
         .into_iter()
         .zip(["!foo.none?\n", "a=1; a == 1 || a == 2\n"])
     {
-        for fix in [false, true] {
-            let mut cmd = crate::support::cli::command();
-            cmd.current_dir(d.path())
-                .args(["--only", cop, "--stdin", "a.rb"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped());
-            if fix {
-                cmd.arg("--fix");
-            }
-            let mut child = cmd.spawn().unwrap();
-            stdin_support::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), fix)
-                .unwrap();
-            let o = child.wait_with_output().unwrap();
-            assert_eq!(o.status.code(), Some(if fix { 2 } else { 1 }), "{o:?}");
-            if fix {
-                assert!(String::from_utf8_lossy(&o.stderr).contains("--fix"));
-            } else {
-                assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
-            }
-            assert_eq!(fs::read(&p).unwrap(), b"# sentinel\n");
-            assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
-        }
+        let mut cmd = crate::support::cli::command();
+        cmd.current_dir(d.path())
+            .args(["--only", cop, "--stdin", "a.rb"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        let mut child = cmd.spawn().unwrap();
+        stdin_support::write_stdin(child.stdin.take().unwrap(), source.as_bytes(), false).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
+        assert!(String::from_utf8_lossy(&o.stdout).contains(cop));
+        assert_eq!(fs::read(&p).unwrap(), b"# sentinel\n");
+        assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), time);
     }
 }
 #[derive(Deserialize)]
@@ -215,7 +206,7 @@ fn defaults_selectors_config_excludes_directives_and_no_write() {
                 }
             }
         }
-        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
+        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 1);
         unchanged(d.path(), b"a=1\n", &["--only", cop, "--fix", "a.rb"], 0);
     }
 }

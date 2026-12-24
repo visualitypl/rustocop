@@ -245,7 +245,7 @@ fn unsafe_fix_preserves_bom_crlf_encodings_line_and_data_and_error_files() {
         dir.path(),
         b"class Foo::Bar\n def (",
         &["--only", COP, "--fix", "lib/a.rb"],
-        2,
+        1,
         0,
     );
 }

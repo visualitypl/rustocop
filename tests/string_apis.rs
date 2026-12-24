@@ -96,7 +96,7 @@ fn directives_clean_error_and_unsafe_files_keep_bytes_and_mtime() {
     }
     for (s, status) in [
         ("'x'.to_sym\n'x'.strip\ns.chars\n", 0),
-        ("broken(\n", 2),
+        ("broken(\n", 1),
         ("s.split('')\n", 1),
     ] {
         unchanged(

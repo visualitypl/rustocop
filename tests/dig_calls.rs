@@ -168,7 +168,7 @@ fn directives_config_disabled_source_enabling_clean_and_parse_errors() {
         )
         .unwrap();
         unchanged(d.path(), b"nil\n", &["--only", cop, "--fix", "a.rb"], 0);
-        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 2);
+        unchanged(d.path(), b"(\n", &["--only", cop, "--fix", "a.rb"], 1);
     }
 }
 #[test]

@@ -144,7 +144,7 @@ fn supplied_paths_have_no_cop_gate_and_builtin_directory_exclusions_remain() {
     }
 }
 #[test]
-fn stdin_path_provenance_exclusions_and_fix_rejection() {
+fn stdin_path_provenance_exclusions() {
     let dir = project_with_lib();
     fs::write(dir.path().join("lib/a.rb"), b"untouched\n").unwrap();
     let old = fs::metadata(dir.path().join("lib/a.rb")).unwrap();
@@ -173,8 +173,6 @@ fn stdin_path_provenance_exclusions_and_fix_rejection() {
             assert!(String::from_utf8_lossy(&out.stdout).contains("virtual/main.rb:3:8"));
         }
     }
-    let out = run(dir.path(), &["--only", COP, "--stdin", "lib/a.rb", "--fix"]);
-    assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         fs::read(dir.path().join("lib/a.rb")).unwrap(),
         b"untouched\n"
@@ -225,7 +223,7 @@ fn atomic_symlink_readonly_validation_and_composition_share_existing_controls() 
         dir.path(),
         b"begin; nil; rescue => Error; end\n(\n",
         &["--only", COP, "--fix", "lib/a.rb"],
-        Some(2),
+        Some(1),
     );
     fs::write(&path, b"begin; nil; rescue => Error; end\np [1,2]\n").unwrap();
     let out = run(

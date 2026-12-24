@@ -35,7 +35,7 @@ fn complete_pinned_custom_source_and_adversarial_original_byte_detection() {
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
         let rejected = row.get("parser_rejection").is_some();
-        if !report.errors.is_empty() != rejected {
+        if crate::support::only_syntax_errors(&report) != rejected {
             mismatches.push(format!("parser {row}: {report:?}"));
             continue;
         }
@@ -43,6 +43,7 @@ fn complete_pinned_custom_source_and_adversarial_original_byte_detection() {
             .result
             .offenses
             .into_iter()
+            .filter(|o| o.cop != "Lint/Syntax")
             .map(|o| {
                 assert_eq!(o.severity, Severity::Convention);
                 (o.line, o.col, o.end_line, o.message)
@@ -108,7 +109,7 @@ fn every_pinned_source_control_and_encoding_uses_actual_read_only_cli() {
         assert_eq!(
             out.status.code(),
             Some(if rejected {
-                2
+                1
             } else {
                 i32::from(!findings.is_empty())
             }),
@@ -942,9 +943,6 @@ fn supplied_paths_stdin_bom_crlf_legacy_encoding_and_data_ranges() {
         assert_unchanged(&path, b"sentinel\n", &old);
     }
     let old = fs::metadata(&path).unwrap();
-    let out = run(d.path(), &["--fix", "--only", BOTH, "--stdin", "input.arb"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
     assert_unchanged(&path, b"sentinel\n", &old);
 }
 #[test]

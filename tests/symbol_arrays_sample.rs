@@ -153,7 +153,7 @@ fn directives_all_scopes_reenable_clean_and_error_no_write() {
                 1
             );
         }
-        for (s, code) in [("[]\n", 0), ("(\n", 2)] {
+        for (s, code) in [("[]\n", 0), ("(\n", 1)] {
             unchanged(
                 d.path(),
                 s.as_bytes(),

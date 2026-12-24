@@ -172,8 +172,8 @@ fn both_directive_prefixes_ranges_and_clean_error_no_write() {
     for (source, status) in [
         ("foo \\\n + 2\n", 0),
         ("foo +\\\n bar\n", 0),
-        ("[1, \\\n", 2),
-        ("foo \\", 2),
+        ("[1, \\\n", 1),
+        ("foo \\", 1),
         ("'literal \\\n text'\n", 0),
     ] {
         unchanged(

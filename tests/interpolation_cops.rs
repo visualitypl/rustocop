@@ -148,7 +148,7 @@ fn directives_excludes_clean_error_and_unsafe_files_preserve_bytes_and_mtime() {
         )
         .unwrap();
         unchanged(d.path(), name, b"p 'clean'\n", 0);
-        unchanged(d.path(), name, b"p \"unterminated\n", 2);
+        unchanged(d.path(), name, b"p \"unterminated\n", 1);
     }
     unchanged(d.path(), R, b"p \"#{value}\"\n", 1);
 }

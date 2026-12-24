@@ -251,7 +251,7 @@ fn encoding_percent_arrays_bom_crlf_line_data_and_unsafe_sources_stay_byte_ident
                 d.path(),
                 s.as_bytes(),
                 &["--only", cop, "--fix", "a.rb"],
-                if s == "(\n" { 2 } else { 0 },
+                if s == "(\n" { 1 } else { 0 },
             );
         }
     }

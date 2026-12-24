@@ -136,7 +136,7 @@ fn clean_errors_inner_backticks_and_unsupported_options_never_write() {
     let dir = project();
     for (source, status) in [
         (b"`no`\n".as_slice(), 0),
-        (b"%x(\n", 2),
+        (b"%x(\n", 1),
         (b"`echo \\`no\\``\n", 1),
         (b"%x(echo `no`)\n", 0),
     ] {
