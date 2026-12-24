@@ -1,4 +1,4 @@
-//! real CLI policy and detection-only preservation of mutable values.
+//! real CLI policy.
 use crate::support::cli::project_with_lib;
 use std::{
     fs,

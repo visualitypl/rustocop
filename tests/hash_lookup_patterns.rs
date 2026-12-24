@@ -1,4 +1,4 @@
-//! all three fixed hash suggestions are detection-only.
+//! the three fixed hash suggestions.
 use crate::support::cli::project;
 use crate::support::stdin;
 use std::{

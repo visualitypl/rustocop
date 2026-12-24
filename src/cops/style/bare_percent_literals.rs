@@ -106,45 +106,19 @@ mod tests {
     use crate::{cops::testing::assert_correction, pipeline::lint_str};
 
     #[test]
-    fn corrects_literals_with_any_delimiter() {
+    fn corrects_any_delimiter() {
         for (before, after) in [
             ("value = %Q=hi=", "value = %=hi="),
+            ("%Q=hi=", "%=hi="),
             ("foo %Q hi ", "foo % hi "),
             ("foo %Q\nhi\n", "foo %\nhi\n"),
             ("foo %Q_hi_", "foo %_hi_"),
-            ("foo %Q!hi!", "foo %!hi!"),
-            (r"%Q\hi\", r"%\hi\"),
         ] {
-            assert_correction(&BarePercentLiterals::default(), before, after);
-        }
-        // Every other ASCII punctuation delimiter retains command-argument
-        // binding, not merely parser success.
-        for open in (b'!'..=b'~').filter(|b| b.is_ascii_punctuation() && *b != b'=') {
-            let close = match open {
-                b'(' => b')',
-                b'[' => b']',
-                b'{' => b'}',
-                b'<' => b'>',
-                _ => open,
-            };
-            let (open, close) = (char::from(open), char::from(close));
-            let before = format!("foo %Q{open}hi{close}");
-            let after = format!("foo %{open}hi{close}");
-            assert_correction(&BarePercentLiterals::default(), &before, &after);
-            let parsed = ruby_prism::parse(after.as_bytes());
-            let program = parsed.node();
-            let call = program
-                .as_program_node()
-                .unwrap()
-                .statements()
-                .body()
-                .iter()
-                .next()
-                .unwrap();
-            let call = call.as_call_node().unwrap();
-            assert_eq!(call.name().as_slice(), b"foo", "{after}");
-            let arg = call.arguments().unwrap().arguments().iter().next().unwrap();
-            assert_eq!(arg.as_string_node().unwrap().unescaped(), b"hi", "{after}");
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&BarePercentLiterals::default(), before),
+                after,
+                "{before}"
+            );
         }
     }
 

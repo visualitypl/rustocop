@@ -388,7 +388,7 @@ fn unicode_scalar_coordinates_and_strict_fixed_policy_config() {
 }
 
 #[test]
-fn clean_error_and_withheld_files_are_not_rewritten() {
+fn clean_and_invalid_files_are_not_rewritten() {
     let dir = project();
     unchanged(dir.path(), &format!("{DELIM},{Q}"), b"p [%Q(), %s[]]\n", 0);
     for (source, status) in [

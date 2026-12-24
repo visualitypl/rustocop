@@ -204,7 +204,12 @@ fn flatten(node: &Node<'_>, children: &[Node<'_>], file: &SourceFile) -> Option<
         let first_comment = file
             .comments()
             .iter()
-            .find(|c| c.start >= previous_end && c.end <= start)
+            // A comment that ends the line of the node before belongs to that node.
+            .find(|c| {
+                c.start >= previous_end
+                    && c.end <= start
+                    && file.line_of(c.start) > file.line_of(previous_end - 1)
+            })
             .map(|c| c.start)
             .filter(|&c| file.line_of(c) < file.line_of(start));
         let begin = file

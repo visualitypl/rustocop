@@ -1,4 +1,4 @@
-//! fixed numeric-predicate policy and detection-only CLI contracts.
+//! fixed numeric-predicate policy and CLI contracts.
 use crate::support::cli::project;
 use crate::support::stdin;
 use std::{

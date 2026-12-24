@@ -9,15 +9,16 @@
 //! - its last argument does not contain a `create_additions:` pair anywhere
 //!   (RuboCop searches the argument's whole subtree).
 //!
-//! `JSON.load` without arguments is not reported. One deviation: a block
-//! argument (`&blk`) is ignored, where RuboCop's AST takes it for the last
-//! argument, so `JSON.load(s, nil, create_additions: false, &blk)` passes
-//! (as does the broken `JSON.load(&blk)`).
+//! `JSON.load` without arguments is not reported. A block argument (`&blk`)
+//! is an argument too, so it hides a `create_additions:` before it.
 
 use ruby_prism::{AssocNode, Node, Visit};
 
 use crate::{
-    cops::{Cop, NodeContext, ast::is_global_const},
+    cops::{
+        Cop, NodeContext,
+        ast::{call_arguments, is_global_const},
+    },
     offense::Offense,
     source::SourceFile,
 };
@@ -56,10 +57,7 @@ impl Cop for JsonLoad {
         {
             return;
         }
-        let arguments: Vec<Node<'pr>> = call
-            .arguments()
-            .map(|arguments| arguments.arguments().iter().collect())
-            .unwrap_or_default();
+        let arguments = call_arguments(&call);
         let insecure = match arguments.as_slice() {
             [] => false,
             [_, options] if is_hash(options) => true,
@@ -251,11 +249,12 @@ JSON.load(arg, -> {}, { max_nesting: 19, create_additions: false, allow_nan: tru
     }
 
     #[test]
-    fn accepts_an_explicit_create_additions_with_a_block_argument() {
-        // RuboCop counts `&blk` as the last argument and flags this; the
-        // option is passed explicitly, so rustocop does not.
-        assert!(found("JSON.load(arg, nil, create_additions: true, &blk)\n").is_empty());
-        assert!(found("JSON.load(&blk)\n").is_empty());
+    fn a_block_argument_is_the_last_argument() {
+        assert_eq!(
+            found("JSON.load(arg, nil, create_additions: true, &blk)\n"),
+            [at(1, 6, "load")]
+        );
+        assert_eq!(found("JSON.load(&blk)\n"), [at(1, 6, "load")]);
         assert_eq!(
             found("JSON.load(arg, { create_additions: true }, &blk)\n"),
             [at(1, 6, "load")]

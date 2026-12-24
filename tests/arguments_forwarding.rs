@@ -190,13 +190,10 @@ fn clean_and_error_files_are_not_written_and_other_methods_still_correct() {
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
-    let uncertain = "def uncertain(*args); bar(*args); args; end\n";
-    fs::write(&path, format!("{uncertain}{BEFORE}")).unwrap();
+    let used = "def used(*args); bar(*args); args; end\n";
+    fs::write(&path, format!("{used}{BEFORE}")).unwrap();
     fix(dir.path(), COP);
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        format!("{uncertain}{AFTER}")
-    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), format!("{used}{AFTER}"));
 }
 
 #[test]

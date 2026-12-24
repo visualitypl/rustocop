@@ -59,9 +59,8 @@ fn correction(
     let start = assignment.location().start_offset();
     let read = reference.location();
     // RuboCop's `comments_between_assignment_and_reference?`.
-    let lines = file.line_start(file.line_of(start))
-        ..file.line_start(file.line_of(read.start_offset()) + 1);
-    if super::correction::contains_comment(file, lines) {
+    let lines = file.line_of(start)..file.line_of(read.start_offset()) + 1;
+    if file.has_comment_in_lines(lines) {
         return None;
     }
     let value = assignment.as_local_variable_write_node()?.value();

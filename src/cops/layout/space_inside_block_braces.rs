@@ -10,6 +10,7 @@ use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
+        style::correction::{blank_end, spaces_end},
     },
     offense::Offense,
     source::SourceFile,
@@ -220,16 +221,8 @@ impl SpaceInsideBlockBraces {
                 offense(left + 1..pipe, "Space between { and | detected.");
             }
         } else if self.no_space {
-            // `range_with_surrounding_space(side: :right)`: blanks, then
-            // line breaks.
-            let mut end = left + 1;
-            while end < right && matches!(bytes[end], b' ' | b'\t') {
-                end += 1;
-            }
-            let blanks_end = end;
-            while end < bytes.len() && bytes[end] == b'\n' {
-                end += 1;
-            }
+            let blanks_end = spaces_end(bytes, left + 1);
+            let end = blank_end(bytes, blanks_end);
             let comment = file.comments().iter().any(|c| c.start == end);
             if end == blanks_end && !comment {
                 offense(left + 1..end, "Space inside { detected.");

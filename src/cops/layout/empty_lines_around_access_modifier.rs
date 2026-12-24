@@ -159,6 +159,10 @@ impl EmptyLinesAroundAccessModifier {
             .get(&start)
             .copied()
             .unwrap_or_default();
+        // RuboCop's cop fails on a modifier without a line after it.
+        if last_line >= processed_line_count(file) && !state.body_end(last_line) {
+            return None;
+        }
         let before_empty = previous_line_empty(file, first_line, state);
         let after_empty = next_line_empty(file, last_line, state);
         let name = String::from_utf8_lossy(node.as_call_node()?.name().as_slice());
@@ -297,7 +301,7 @@ fn previous_line_empty(file: &SourceFile, line: u32, state: State) -> bool {
 
 /// `next_line_empty?(last_send_line)`.
 fn next_line_empty(file: &SourceFile, line: u32, state: State) -> bool {
-    state.body_end(line) || line >= processed_line_count(file) || blank(file.line_text(line + 1))
+    state.body_end(line) || blank(file.line_text(line + 1))
 }
 
 /// Upstream's instance variables when it reaches a modifier.

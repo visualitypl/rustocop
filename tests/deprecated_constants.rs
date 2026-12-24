@@ -9,7 +9,7 @@ use std::{
 };
 const COP: &str = "Lint/DeprecatedConstants";
 const SAFE: &[u8] = b"NIL = nil\n[::NIL]\n";
-const UNCERTAIN: &[u8] = b"NIL\n";
+const NIL: &[u8] = b"NIL\n";
 fn rows() -> Vec<serde_json::Value> {
     serde_json::from_str(include_str!("fixtures/deprecated_constants.json")).unwrap()
 }
@@ -122,7 +122,7 @@ fn metadata_selectors_toml_department_precedence_and_exclusions() {
 fn supplied_paths_stdin_and_builtin_exclusions() {
     let dir = project_with_lib();
     for path in ["lib/a.arb", "lib/a.jb", "Rakefile", "lib/.hidden.rb"] {
-        fs::write(dir.path().join(path), UNCERTAIN).unwrap();
+        fs::write(dir.path().join(path), NIL).unwrap();
         let out = run(dir.path(), &["--only", COP, path]);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(count(&out), 1);

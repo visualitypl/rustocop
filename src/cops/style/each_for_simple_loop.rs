@@ -1,5 +1,4 @@
 //! `Style/EachForSimpleLoop` — fixed-count, parameterless range iteration.
-use super::correction::contains_comment;
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},
@@ -63,39 +62,15 @@ impl Cop for EachForSimpleLoop {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                // each returns the Range, times the Integer. Only a top-level
-                // discarded statement is currently proven not to expose this.
-                let mut parents = cx.ancestors();
-                if !parents
-                    .next()
-                    .is_some_and(|p| p.as_statements_node().is_some())
-                    || !parents
-                        .next()
-                        .is_some_and(|p| p.as_program_node().is_some())
-                {
-                    return None;
-                }
-                let root = cx.ancestors().next_back()?;
-                if file.each_with_object_facts(root).custom_dispatch
-                    || contains_comment(file, start..end)
-                {
-                    return None;
-                }
                 let min = integer_value(min.value())?;
                 let max = integer_value(max.value())?;
                 let count = max
                     .checked_sub(min)?
                     .checked_add(i128::from(!range.is_exclude_end()))?;
-                let replacement = if count < 0 {
-                    format!("({count}).times")
-                } else {
-                    format!("{count}.times")
-                };
-                let edit = Correction {
+                Some(Correction {
                     range: start..end,
-                    replacement,
-                };
-                Some(edit)
+                    replacement: format!("{count}.times"),
+                })
             })
             .flatten();
         let (line, col) = file.line_col(start);
@@ -203,8 +178,20 @@ mod tests {
         assert!(o[0].correction.is_none());
     }
     #[test]
+    fn corrects_a_loop_whose_value_is_used() {
+        for (before, after) in [
+            ("p((0..3).each {})", "p(4.times {})"),
+            (
+                "def times; end\nx = (0..3).each {}",
+                "def times; end\nx = 4.times {}",
+            ),
+        ] {
+            assert_correction(&EachForSimpleLoop, before, after);
+        }
+    }
+    #[test]
     fn signed_radix_and_descending_counts() {
-        for (range, n) in [("-3..2", "6"), ("0x2...0b101", "3"), ("7..3", "(-3)")] {
+        for (range, n) in [("-3..2", "6"), ("0x2...0b101", "3"), ("7..3", "-3")] {
             assert_correction(
                 &EachForSimpleLoop,
                 &format!("({range}).each {{}}"),

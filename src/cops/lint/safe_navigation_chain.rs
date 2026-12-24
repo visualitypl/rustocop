@@ -101,7 +101,6 @@ fn correction(
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
 ) -> Option<crate::offense::Correction> {
-    let call = node.as_call_node()?;
     let ancestors: Vec<_> = cx
         .ancestors()
         .filter(|n| {
@@ -117,6 +116,15 @@ fn correction(
     {
         return None;
     }
+    let Some(call) = node.as_call_node() else {
+        // The getter send of a compound assignment.
+        return file.bytes[start..]
+            .starts_with(b".")
+            .then(|| crate::offense::Correction {
+                range: start..start,
+                replacement: "&".into(),
+            });
+    };
     let end = crate::cops::bundler::ordered_gem_node::send_end(&call);
     let name = call.name().as_slice();
     let mut source = if matches!(name, b"[]" | b"[]=") {
@@ -290,8 +298,8 @@ fn same_node(a: &Node<'_>, b: &Node<'_>) -> bool {
         && a.location().end_offset() == b.location().end_offset()
 }
 fn same_structure(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
-    // Detection-only literal tokens preserve Ruby Complex#== across numeric
-    // component kinds; ordinary fingerprints remain strict for correction proofs.
+    // These literal tokens preserve Ruby Complex#== across numeric component
+    // kinds.
     ast::fingerprint_for_conditional_scope(a, file)
         .source_buffer_scope_eq(&ast::fingerprint_for_conditional_scope(b, file), file)
 }

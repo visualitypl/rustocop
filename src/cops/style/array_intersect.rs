@@ -1,4 +1,4 @@
-//! `Style/ArrayIntersect`: Ruby >= 3.1 intersection predicates, detection only.
+//! `Style/ArrayIntersect`: Ruby >= 3.1 intersection predicates.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

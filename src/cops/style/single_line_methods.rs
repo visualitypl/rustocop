@@ -116,7 +116,7 @@ fn rewrite(
         && let Some(body) = sole.filter(|body| endless_body(body, cx, file))
     {
         // `correct_to_endless`
-        let receiver = match def.receiver() {
+        let receiver = match crate::cops::ast::def_receiver(def) {
             Some(receiver) => format!("{}.", text(file, &receiver.location())?),
             None => String::new(),
         };

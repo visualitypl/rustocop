@@ -1,4 +1,4 @@
-//! selectors, directive immunity, conservative fixes and Ruby observations.
+//! selectors, directive immunity, fixes and Ruby observations.
 use crate::support::cli::{also_except, project_with_lib};
 use std::{fs, path::Path, process::Output};
 const SCOPE: &str = "Style/DirectiveScope";

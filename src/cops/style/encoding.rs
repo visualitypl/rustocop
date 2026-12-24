@@ -1,5 +1,5 @@
 //! `Style/Encoding` — unnecessary UTF-8 declarations in the magic header.
-use super::magic_comment::{MagicComment, leading_end};
+use super::magic_comment::MagicComment;
 use crate::{
     cops::{Cop, NodeContext},
     offense::{Correction, Offense},
@@ -29,9 +29,6 @@ impl Cop for Encoding {
         if node.as_program_node().is_none() {
             return;
         }
-        // Removing a header line can promote a previously inert declaration
-        // into Ruby's encoding slot. Compute this conservative guard only once.
-        let safe_header = cx.corrections_requested().then(|| safe_header(file));
         let mut comments = file.comments().iter().peekable();
         for line in 1..=file.code_line_count() as u32 {
             // A comment after a BOM is not a magic comment to RuboCop.
@@ -54,24 +51,22 @@ impl Cop for Encoding {
                 .encoding
                 .is_some_and(|e| e.eq_ignore_ascii_case(b"utf-8"))
             {
-                let correction = safe_header.filter(|safe| *safe).and_then(|_| {
-                    let replacement = comment.without_encoding()?;
-                    if replacement.as_bytes() == text {
-                        return None;
-                    }
-                    // Remove only this line's terminator, never surrounding
-                    // whitespace: preserve CRLF and directive line boundaries.
-                    let end = if replacement.is_empty() {
-                        file.line_start(line + 1)
-                    } else {
-                        start + text.len()
-                    };
-                    let edit = Correction {
-                        range: start..end,
-                        replacement,
-                    };
-                    Some(edit)
-                });
+                let correction = cx
+                    .corrections_requested()
+                    .then(|| comment.without_encoding())
+                    .flatten()
+                    .map(|replacement| {
+                        let end = start + text.len();
+                        Correction {
+                            // Nothing left: the line goes with the blank lines after it.
+                            range: start..if replacement.is_empty() {
+                                super::correction::blank_end(&file.bytes, end)
+                            } else {
+                                end
+                            },
+                            replacement,
+                        }
+                    });
                 out.push(Offense {
                     correction,
                     cop: self.name(),
@@ -84,30 +79,6 @@ impl Cop for Encoding {
             }
         }
     }
-}
-
-fn safe_header(file: &SourceFile) -> bool {
-    use regex::bytes::Regex;
-    use std::sync::LazyLock;
-    static ENCODINGS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i-u:coding\s*[:=]\s*([a-z0-9_-]+))").unwrap());
-    if !file.is_utf8() {
-        return false;
-    }
-    let end = leading_end(file);
-    !file
-        .comments()
-        .iter()
-        .take_while(|c| c.start < end)
-        .any(|c| {
-            // Do not promote a noninitial shebang into an executable header.
-            if file.bytes[c.clone()].starts_with(b"#!") && file.line_of(c.start) > 1 {
-                return true;
-            }
-            ENCODINGS
-                .captures_iter(&file.bytes[c.clone()])
-                .any(|m| !m.get(1).unwrap().as_bytes().eq_ignore_ascii_case(b"utf-8"))
-        })
 }
 
 #[cfg(test)]
@@ -191,15 +162,22 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_emacs_delimiters_keep_offenses_without_corrections() {
-        for source in [
-            "# -*- encoding: utf-8; encoding: utf-8 -*-; frozen_string_literal: true -*-\np \"a\".frozen?\n",
-            "# -*- encoding: utf-8; encoding: utf-8 -*-; frozen_string_literal: true -*- -*-\np \"a\".frozen?\n",
+    fn removes_the_encoding_before_other_comments() {
+        for (before, after) in [
+            (
+                "# -*- encoding: utf-8; encoding: utf-8 -*-; frozen_string_literal: true -*-\np \"a\".frozen?\n",
+                "# -*- frozen_string_literal: true -*-\np \"a\".frozen?\n",
+            ),
+            (
+                "# encoding: utf-8\n#!/usr/bin/env ruby\nx\n",
+                "#!/usr/bin/env ruby\nx\n",
+            ),
         ] {
-            let found = crate::cops::testing::correction_offenses(&Encoding, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert_eq!((found[0].line, found[0].col), (1, 1));
-            assert!(found[0].correction.is_none(), "{source}");
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&Encoding, before),
+                after,
+                "{before}"
+            );
         }
     }
 
@@ -222,15 +200,6 @@ mod tests {
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (1, 1));
         }
-    }
-
-    #[test]
-    fn misplaced_shebangs_are_not_promoted_by_deleting_a_header() {
-        crate::cops::testing::assert_correction(
-            &Encoding,
-            "# encoding: utf-8\n#!/usr/bin/env ruby\nx\n",
-            "# encoding: utf-8\n#!/usr/bin/env ruby\nx\n",
-        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! `Lint/UnifiedInteger` — obsolete unqualified/root integer class aliases.
 use crate::{
     cops::{Cop, NodeContext},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -49,57 +49,12 @@ impl Cop for UnifiedInteger {
                 "Use `Integer` instead of `{}`.",
                 String::from_utf8_lossy(name.as_slice())
             ),
-            correction: cx
-                .corrections_requested()
-                .then(|| closed_consumed_alias(node, cx, name.as_slice()))
-                .flatten()
-                .filter(|_| file.data_start().is_none()),
+            correction: cx.corrections_requested().then(|| Correction {
+                range: loc.end_offset() - name.as_slice().len()..loc.end_offset(),
+                replacement: "Integer".into(),
+            }),
         });
     }
-}
-
-/// A closed two-statement program establishes the actual alias before consuming
-/// it in a one-element array. Ruby 3.4 removed both native aliases: bare reads
-/// raise NameError (even `defined?` changes nil to "constant"). Never repair those
-/// errors or assume that a syntactic name identifies Integer. This bounded proof
-/// preserves the alias binding itself, and replaces only the consumed read's
-/// NAME, retaining any root prefix. No dispatch, namespace body, callbacks,
-/// mutation, delayed execution or other observers are admitted. Main-parse shared
-/// source/code-object/heap guards still apply. No root rescan or candidate parse.
-fn closed_consumed_alias(
-    node: &Node<'_>,
-    cx: &NodeContext<'_, '_>,
-    name: &[u8],
-) -> Option<crate::offense::Correction> {
-    let mut ancestors = cx.ancestors();
-    let array = ancestors.next()?.as_array_node()?;
-    if array.elements().len() != 1 {
-        return None;
-    }
-    let statements = ancestors.next()?.as_statements_node()?;
-    ancestors.next()?.as_program_node()?;
-    if ancestors.next().is_some() || statements.body().len() != 2 {
-        return None;
-    }
-    let body = statements.body();
-    let mut nodes = body.iter();
-    let write = nodes.next()?.as_constant_write_node()?;
-    let read = nodes.next()?;
-    if read.location().start_offset() != array.location().start_offset()
-        || read.location().end_offset() != array.location().end_offset()
-        || write.name().as_slice() != name
-        || write.value().location().as_slice() != b"::Integer"
-        || !write.value().as_constant_path_node().is_some_and(|p| {
-            p.parent().is_none() && p.name().is_some_and(|n| n.as_slice() == b"Integer")
-        })
-    {
-        return None;
-    }
-    let loc = node.location();
-    Some(crate::offense::Correction {
-        range: loc.end_offset() - name.len()..loc.end_offset(),
-        replacement: "Integer".into(),
-    })
 }
 
 // Scoped write targets are const nodes in Prism but casgn in RuboCop.

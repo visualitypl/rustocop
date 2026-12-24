@@ -21,7 +21,7 @@
 //! column past the method name (the argument, after a single space or
 //! parenthesis). RuboCop keeps one offense per location, so an `attr` call
 //! reports at most one non-snake_case name. A forbidden `attr*` name is
-//! reported at that name; RuboCop reports it at the call's last argument.
+//! reported at the call's last argument.
 
 use memchr::memmem;
 use ruby_prism::{CallNode, DefNode, Node};
@@ -298,6 +298,7 @@ impl MethodName {
             }
             _ if ATTR_METHODS.contains(&method) && call.receiver().is_none() => {
                 let mut reported_case = false;
+                let mut reported_forbidden = false;
                 for argument in &arguments {
                     let Some(name) = literal_name(argument) else {
                         continue;
@@ -306,11 +307,15 @@ impl MethodName {
                         continue;
                     }
                     if self.forbidden(&name) {
-                        report(
-                            argument.location().start_offset(),
-                            argument.location().end_offset(),
-                            forbidden_message(&name),
-                        );
+                        // RuboCop reports and names the last argument.
+                        if let Some(last) = arguments.last().filter(|_| !reported_forbidden) {
+                            reported_forbidden = true;
+                            report(
+                                last.location().start_offset(),
+                                last.location().end_offset(),
+                                forbidden_message(&literal_name(last).unwrap_or_default()),
+                            );
+                        }
                     } else if !reported_case && !is_snake_case(&String::from_utf8_lossy(&name)) {
                         // Every name shares this range; RuboCop keeps the first.
                         reported_case = true;
@@ -653,11 +658,10 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_forbidden_attr_name_at_itself() {
-        // RuboCop reports it at the call's last argument, naming that one.
+    fn reports_a_forbidden_attr_name_at_the_last_argument() {
         assert_eq!(
             found("attr_reader :__id__, :foo\n"),
-            [(1, 13, forbidden("__id__"))]
+            [(1, 22, forbidden("foo"))]
         );
         assert_eq!(
             found("attr_reader :fooBar, :__send__\n"),

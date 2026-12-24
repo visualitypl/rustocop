@@ -82,7 +82,7 @@ pub(super) struct ParsedEncoding {
     // never a pointer into the parse or its source.
     char_width: Option<CharacterWidth>,
     // Unlike diagnostic widths, literal validity must not replace zero with 1
-    // or skip US-ASCII's high-byte rejection. Used by Strip's exception proof.
+    // or skip US-ASCII's high-byte rejection.
     validation_width: Option<CharacterWidth>,
     // Prism callback fallback for binary/ASCII and profiles without projected
     // alnum facts. Decodable legacy profiles use generated source-buffer facts.

@@ -3,7 +3,7 @@
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -88,24 +88,7 @@ fn java_interop(mut receiver: Node<'_>) -> bool {
         let parent = if let Some(call) = receiver.as_call_node() {
             call.receiver()
         } else if let Some(definition) = receiver.as_def_node() {
-            definition.receiver().map(|receiver| {
-                // The reference AST drops the definition receiver's syntactic
-                // parentheses, but retains any additional grouping boundary.
-                let Some(body) = receiver
-                    .as_parentheses_node()
-                    .and_then(|group| group.body())
-                else {
-                    return receiver;
-                };
-                if let Some(statements) = body.as_statements_node() {
-                    if statements.body().len() != 1 {
-                        return receiver;
-                    }
-                    statements.body().first().unwrap()
-                } else {
-                    body
-                }
-            })
+            ast::def_receiver(&definition)
         } else {
             None
         };

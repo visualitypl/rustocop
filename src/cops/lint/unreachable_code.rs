@@ -174,12 +174,11 @@ impl<'pr> Walker<'_, 'pr> {
                 self.is_flow_statements(&body) && self.is_flow_else(&other)
             }
             Node::UnlessNode { .. } => {
-                // The parser gem's `(if c else-body body)`: `else` first.
                 let branch = node.as_unless_node().unwrap();
                 let (Some(body), Some(other)) = (branch.statements(), branch.else_clause()) else {
                     return false;
                 };
-                self.is_flow_else(&other.as_node()) && self.is_flow_statements(&body)
+                self.is_flow_statements(&body) && self.is_flow_else(&other.as_node())
             }
             Node::CaseNode { .. } => {
                 let case = node.as_case_node().unwrap();
@@ -533,17 +532,15 @@ mod tests {
     }
 
     #[test]
-    fn unless_branches_are_checked_else_first() {
+    fn unless_bodies_are_walked_after_the_else_body() {
         // The redefinition in the `unless` body comes after the `else` body.
         assert_flags(
             "unless x\n  def raise; end\n  foo\nelse\n  raise\n  bar\nend\n",
             &[(6, 3)],
         );
-        // `flow_expression?` looks at the `else` body first too: here the
-        // `else` body is not flow, so the body's `def raise` is never seen.
-        assert_flags(
+        // `flow_expression?` looks at the `unless` body first.
+        assert_accepts(
             "def m\n  unless x\n    def raise; end\n  else\n    a\n  end\n  b\nend\ndef n\n  raise\n  c\nend\n",
-            &[(11, 3)],
         );
     }
 

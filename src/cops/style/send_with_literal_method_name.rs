@@ -1,4 +1,4 @@
-//! `Style/SendWithLiteralMethodName` — static public sends, detection only.
+//! `Style/SendWithLiteralMethodName`: static public sends.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

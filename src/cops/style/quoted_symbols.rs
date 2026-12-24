@@ -118,8 +118,6 @@ fn check<'pr>(
         return;
     }
     let heads: Vec<_> = super::literal_spelling::character_heads(file, range.clone()).collect();
-    #[cfg(test)]
-    SCANNED_HEADS.with(|n| n.set(n.get() + heads.len()));
     // Union of upstream wrong_quotes? and invalid_double_quotes?: the
     // latter permits harmless/unknown escapes, but never real escapes or
     // interpolation. Character boundaries exclude legacy trailing bytes.
@@ -162,58 +160,32 @@ fn check<'pr>(
     });
 }
 
-/// Convert only single-quote escape rules at encoded character boundaries.
-/// Preserve physical newlines and double unknown backslashes: simply changing
-/// quotes (as upstream does for e.g. \\q) would lose decoded bytes. No candidate
-/// parsing, dynamic evaluation or whole-source scans are needed. To single
-/// quotes (`single`), the escapes are `\\` and `\"`, which loses its backslash.
+/// `correct_quotes`: to single quotes (`single`) or double ones.
 fn quoted_correction(
     file: &SourceFile,
     open: &ruby_prism::Location<'_>,
     close: &ruby_prism::Location<'_>,
     single: bool,
 ) -> Option<Correction> {
-    #[cfg(test)]
-    CORRECTION_BUILDS.with(|n| n.set(n.get() + 1));
-    let range = open.end_offset()..close.start_offset();
-    let mut replacement = Vec::with_capacity(range.len() + 4);
-    if open.as_slice().starts_with(b":") {
-        replacement.push(b':');
-    }
-    let (quote, other) = if single { (b'\'', b'"') } else { (b'"', b'\'') };
-    replacement.push(quote);
-    let mut offsets = file.character_offsets(range.clone()).peekable();
-    while let Some(i) = offsets.next() {
-        let end = offsets.peek().copied().unwrap_or(range.end);
-        if file.bytes[i] == b'\\' {
-            match offsets.peek().map(|&n| file.bytes[n]) {
-                Some(escaped) if escaped == other => {
-                    offsets.next();
-                    replacement.push(other);
-                }
-                Some(b'\\') => {
-                    offsets.next();
-                    replacement.extend_from_slice(b"\\\\");
-                }
-                _ => replacement.extend_from_slice(b"\\\\"),
-            }
-        } else {
-            replacement.extend_from_slice(&file.bytes[i..end]);
-        }
-    }
-    replacement.push(quote);
+    let raw = &file.bytes[open.end_offset()..close.start_offset()];
+    let text = if single {
+        super::correction::to_string_literal(raw, file)?
+    } else {
+        let raw = std::str::from_utf8(raw).ok()?.replace("\\'", "'");
+        String::from_utf8(super::correction::inspect(raw.as_bytes(), file)).ok()?
+    };
+    let text = text.replace("\\\\", "\\").replace("\\\"", "\"");
+    let symbol = if open.as_slice().starts_with(b":") {
+        ":"
+    } else {
+        ""
+    };
     // The `:` of a hash key stays.
     let colon = usize::from(close.as_slice().ends_with(b":"));
     Some(Correction {
         range: open.start_offset()..close.end_offset() - colon,
-        replacement: String::from_utf8(replacement).ok()?,
+        replacement: format!("{symbol}{text}"),
     })
-}
-
-#[cfg(test)]
-thread_local! {
-    static SCANNED_HEADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static CORRECTION_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -316,11 +288,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_escape_corrections_preserve_decoded_backslashes() {
+    fn a_backslash_before_another_character_is_not_escaped() {
         for (before, after) in [
-            (r":'a\v'", r#":"a\\v""#),
-            (r":'a\8'", r#":"a\\8""#),
-            (r":'a\\\n'", r#":"a\\\\n""#),
+            (r":'a\v'", r#":"a\v""#),
+            (r":'a\8'", r#":"a\8""#),
+            (r":'a\\\n'", r#":"a\\\n""#),
         ] {
             assert_correction(&DoubleQuotes, before, after);
         }
@@ -330,11 +302,10 @@ mod tests {
         for (before, after) in [
             ("p 'a-b': 1", "p \"a-b\": 1"),
             ("p '': 1", "p \"\": 1"),
-            ("p 'a\nb': 1", "p \"a\nb\": 1"),
+            ("p 'a\nb': 1", "p \"a\\nb\": 1"),
             (":'abc-def'", ":\"abc-def\""),
             (":'café'", ":\"café\""),
-            (":'a\r\n'", ":\"a\r\n\""),
-            (r":'a\q'", r#":"a\\q""#),
+            (r":'a\q'", r#":"a\q""#),
         ] {
             assert_correction(&DoubleQuotes, before, after);
         }

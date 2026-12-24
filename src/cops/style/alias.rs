@@ -69,9 +69,6 @@ impl Cop for Alias {
             let Some(selector) = call.message_loc() else {
                 return;
             };
-            // Unknown dispatch, inherited targets, hooks and consumed values are
-            // not equivalent to lexical alias. The lazy closed-source proof is
-            // intentionally much narrower than detection.
             let correction = cx.corrections_requested().then(|| {
                 replace(
                     node,

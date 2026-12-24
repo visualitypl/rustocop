@@ -610,20 +610,12 @@ pub fn run(
         // Lint all aliases against the same snapshot, retaining path-specific
         // eligibility. If reading fails, report each alias's own read error.
         let original = read_disk_input(read_path);
-        // Every merged edit must be safe under every known loading alias,
-        // even an alias excluded for this cop. Use an incompatible path as
-        // the snapshot's provenance for all aliases when one is present.
-        let load_path = group
-            .iter()
-            .map(|&index| &targets[index].0)
-            .find(|path| SourceFile::path_is_noncanonical(path))
-            .unwrap_or(read_path);
         let reports = group
             .iter()
             .map(|&index| {
                 let (path, display, _) = &targets[index];
                 lint_one_in_mode(
-                    if original.is_ok() { load_path } else { path },
+                    path,
                     display,
                     &shown[index],
                     original
@@ -1230,11 +1222,6 @@ fn lint_file(
         .with_source_path(read_path)
         .with_shown_path(shown)
         .with_supplied_input_metadata(metadata);
-    let file = if from_disk {
-        file.with_read_path(read_path)
-    } else {
-        file
-    };
     let mut result = crate::parser::parse_with_tokens(&file.bytes, file.ruby_version());
     // Retain actual errors AND warnings, with encoding, even on rejected
     // input. Lint/Syntax and later warning consumers share this main parse.

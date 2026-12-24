@@ -12,17 +12,12 @@
 //! and `in` clauses set the count from their literal regexp conditions or
 //! patterns (the most groups among them), or make it unknown when there are
 //! none. Named groups, when present, are the only captures. Interpolated
-//! regexps are never counted.
-//!
-//! One deliberate deviation: RuboCop ignores a bare regexp used as a
-//! condition (`if /(a)(b)/`, which matches `$_`) and so reports its valid
-//! references; here it sets the count like any other match (an interpolated
-//! one makes it unknown).
+//! regexps are never counted. A bare regexp condition (`if /(a)/`, which
+//! matches `$_`) changes nothing.
 
 use ruby_prism::{
     CallAndWriteNode, CallNode, CallOperatorWriteNode, CallOrWriteNode, InNode, IndexAndWriteNode,
-    IndexOperatorWriteNode, IndexOrWriteNode, InterpolatedMatchLastLineNode, MatchLastLineNode,
-    Node, NumberedReferenceReadNode, Visit, WhenNode,
+    IndexOperatorWriteNode, IndexOrWriteNode, Node, NumberedReferenceReadNode, Visit, WhenNode,
 };
 
 use crate::{
@@ -300,22 +295,6 @@ impl<'pr> Visit<'pr> for Tracker<'_> {
         if let Some(statements) = node.statements() {
             self.visit_statements_node(&statements);
         }
-    }
-
-    // A bare regexp condition matches `$_` (see the module docs).
-    fn visit_match_last_line_node(&mut self, node: &MatchLastLineNode<'pr>) {
-        self.valid_refs = Some(capture_count(
-            node.content_loc().as_slice(),
-            node.is_extended(),
-        ));
-    }
-
-    fn visit_interpolated_match_last_line_node(
-        &mut self,
-        node: &InterpolatedMatchLastLineNode<'pr>,
-    ) {
-        ruby_prism::visit_interpolated_match_last_line_node(self, node);
-        self.valid_refs = None;
     }
 
     fn visit_numbered_reference_read_node(&mut self, node: &NumberedReferenceReadNode<'pr>) {
@@ -881,14 +860,10 @@ mod tests {
     }
 
     #[test]
-    fn bare_regexp_condition_sets_the_count() {
-        // Deviation from RuboCop, which ignores `match_current_line`.
-        assert!(found("if /(a)(b)/\n  $2\nend\n").is_empty());
-        assert!(found("if /#{x}(a)/\n  $2\nend\n").is_empty());
-        assert_eq!(
-            found("if /(a)(b)/\n  $3\nend\n"),
-            vec![(2, 3, msg(3, "2", "groups"))]
-        );
+    fn bare_regexp_conditions_do_not_count() {
+        for source in ["if /(a)(b)/\n  $2\nend\n", "if /#{x}(a)/\n  $2\nend\n"] {
+            assert_eq!(found(source), vec![(2, 3, msg(2, "no", "groups"))]);
+        }
     }
 
     #[test]

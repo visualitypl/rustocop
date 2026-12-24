@@ -49,23 +49,9 @@ impl Node {
         matches!(self, Node::Null)
     }
 
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Node::Bool(value) => Some(*value),
-            _ => None,
-        }
-    }
-
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Node::Str(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub fn as_seq(&self) -> Option<&[Node]> {
-        match self {
-            Node::Seq(items) => Some(items),
             _ => None,
         }
     }
@@ -1574,11 +1560,11 @@ mod tests {
         .unwrap()
         .root;
         let cop = root.get("Style/Foo").unwrap();
-        assert_eq!(cop.get("Enabled").and_then(Node::as_bool), Some(false));
+        assert_eq!(cop.get("Enabled"), Some(&Node::Bool(false)));
         assert_eq!(cop.get("Max"), Some(&Node::Int(3)));
         assert_eq!(
-            cop.get("List").and_then(Node::as_seq),
-            Some(&[Node::Str("a".into())][..])
+            cop.get("List"),
+            Some(&Node::Seq(vec![Node::Str("a".into())]))
         );
         assert!(cop.get("Other").is_some_and(Node::is_null));
         assert_eq!(cop.get("Missing"), None);

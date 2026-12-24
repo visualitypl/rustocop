@@ -533,44 +533,6 @@ fn arguments<'pr>(node: &Node<'pr>) -> Vec<Node<'pr>> {
     args
 }
 
-/// The methods that can see parameter names, for Style/SuperArguments.
-pub(super) fn observer(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"local_variables"
-            | b"binding"
-            | b"eval"
-            | b"class_eval"
-            | b"module_eval"
-            | b"instance_eval"
-            | b"method"
-            | b"public_method"
-            | b"singleton_method"
-            | b"instance_method"
-            | b"public_instance_method"
-            | b"parameters"
-            | b"arity"
-            | b"source_location"
-            | b"set_trace_func"
-            | b"send"
-            | b"__send__"
-            | b"public_send"
-            | b"to_proc"
-            | b"enum_for"
-            | b"to_enum"
-            | b"alias_method"
-            | b"const_get"
-            | b"load"
-            | b"require"
-            | b"require_relative"
-            | b"method_added"
-            | b"singleton_method_added"
-            | b"inherited"
-            | b"method_missing"
-            | b"respond_to_missing?"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop's `spec/rubocop/cop/style/arguments_forwarding_spec.rb`

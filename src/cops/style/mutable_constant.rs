@@ -368,7 +368,7 @@ pub(crate) struct MagicState {
 impl MagicState {
     pub(crate) fn build(file: &SourceFile) -> Self {
         use super::magic_comment::{MagicComment, leading_end};
-        let first_code_line = file.line_of(leading_end(file).saturating_sub(1));
+        let first_code_line = file.line_of(leading_end(file));
         let mut result = Self::default();
         for line in 1..=file.line_count() as u32 {
             // A leading BOM is a part of its line, as in RuboCop.

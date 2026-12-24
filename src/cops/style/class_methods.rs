@@ -30,10 +30,9 @@ impl Cop for ClassMethods {
             let Some(def) = child.as_def_node() else {
                 continue;
             };
-            let Some(original_receiver) = def.receiver() else {
+            let Some(receiver) = ast::def_receiver(&def) else {
                 continue;
             };
-            let receiver = ungroup(def.receiver().unwrap());
             if std::mem::discriminant(&name) != std::mem::discriminant(&receiver)
                 || name_key != ast::fingerprint(&receiver)
             {
@@ -54,28 +53,11 @@ impl Cop for ClassMethods {
                 end_line: file.last_line_of(loc),
                 message: format!("Use `self.{method}` instead of `{class}.{method}`."),
                 correction: cx.corrections_requested().then(|| Correction {
-                    range: original_receiver.location().start_offset()
-                        ..original_receiver.location().end_offset(),
+                    range: receiver.location().start_offset()..receiver.location().end_offset(),
                     replacement: "self".into(),
                 }),
             });
         }
-    }
-}
-
-// The pinned AST drops the receiver's syntactic parentheses, but retains
-// additional grouping as begin nodes. Strip exactly one layer, not all groups.
-fn ungroup(node: Node<'_>) -> Node<'_> {
-    let Some(body) = node.as_parentheses_node().and_then(|group| group.body()) else {
-        return node;
-    };
-    if let Some(statements) = body.as_statements_node() {
-        if statements.body().len() != 1 {
-            return node;
-        }
-        statements.body().first().unwrap()
-    } else {
-        body
     }
 }
 

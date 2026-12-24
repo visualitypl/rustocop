@@ -1,11 +1,10 @@
-//! all three cops are unsafe/detection-only. Runtime scripts below
-//! are controlled ordinary counterexamples, never application or command code.
+//! `Style/ArrayCoercion`, `Style/ArrayFirstLast` and `Style/ArrayIntersect`.
 use crate::support::cli::project;
 use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const COPS: [(&str, &str, bool); 3] = [
     ("Style/ArrayCoercion", "[*paths]\n", false),
@@ -369,68 +368,5 @@ fn dense_candidates_use_bounded_main_ast_work_and_never_write() {
                 .count(),
             6000
         );
-    }
-}
-const WITNESSES: &str = r#"
-# Kernel.Array may retain identity, unlike a splat copy; nil/hash conversion
-# differs from simply wrapping a value after an Array class check.
-x = []; y = [*x]; raise unless y == x && !y.equal?(x) && Array(x).equal?(x)
-x = nil; x = [x] unless x.is_a?(Array); raise unless x == [nil] && Array(nil) == []
-x = {a: 1}; y = [x]; raise unless y == [{a: 1}] && Array(x) == [[:a, 1]]
-class ArrayLike
-  def to_ary; [1]; end
-  def to_a; [2]; end
-  def [](n); [:indexed, n]; end
-  def first; :not_indexed; end
-end
-x = ArrayLike.new; raise unless [*x] == [2] && Array(x) == [1]
-raise unless x[0] == [:indexed, 0] && x.first == :not_indexed
-h = {0 => :zero}; raise unless h[0] == :zero && h.first == [0, :zero]
-s = 'abc'; raise unless s[0] == 'a' && !s.respond_to?(:first)
-# any? filters false/nil values; intersect? only asks if an element is shared.
-raise unless ([nil] & [nil]).any? == false && [nil].intersect?([nil]) == true
-raise unless ([false] & [false]).none? == true && ![false].intersect?([false]) == false
-# Moving a block receiver changes evaluation count/order and drops early exit.
-events = []
-left = [1, 2]
-result = left.any? { |e| events << e; [2].member?(e) }
-raise unless result && events == [1, 2]
-events = []
-result = left.intersect?((events << :once; [2]))
-raise unless result && events == [:once]
-# Mutation/identity and compound assignment are deliberately not rewritten.
-a = [1]; a[0] += 1; raise unless a == [2]
-a = nil; raise unless a&.intersection([])&.none? == nil && !a&.intersect?([]) == true
-puts 'array witnesses ok'
-"#;
-fn witnesses(ruby: &str) {
-    let out = Command::new(ruby).args(["-e", WITNESSES]).output().unwrap();
-    assert!(out.status.success(), "{ruby}: {out:?}");
-    assert_eq!(out.stdout, b"array witnesses ok\n");
-}
-#[test]
-fn controlled_host_ruby_counterexamples() {
-    if Command::new("ruby")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        witnesses("ruby");
-    }
-}
-#[test]
-fn controlled_fixed_34_ruby_counterexamples() {
-    if let Ok(ruby) = crate::support::runtime::ruby() {
-        let out = Command::new(&ruby)
-            .args(["-e", "print RUBY_VERSION"])
-            .output()
-            .unwrap();
-        assert!(
-            String::from_utf8_lossy(&out.stdout)
-                .starts_with(crate::support::runtime::version_prefix())
-        );
-        witnesses(&ruby);
-    } else {
-        eprintln!("SKIP native Ruby 3.4 runtime; set RUSTOCOP_RUBY34");
     }
 }

@@ -27,15 +27,7 @@ impl Cop for TrailingBodyOnModule {
         let Some(module) = node.as_module_node() else {
             return;
         };
-        super::trailing_body_on_class::check_body(
-            self,
-            node,
-            module.body(),
-            module.constant_path().location().end_offset(),
-            cx,
-            file,
-            out,
-        );
+        super::trailing_body_on_class::check_body(self, node, module.body(), cx, file, out);
     }
 }
 #[cfg(test)]

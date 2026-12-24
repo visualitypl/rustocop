@@ -70,11 +70,6 @@ impl Cop for ParenthesesAsGroupedExpression {
     }
 }
 
-// Removing the gap repurposes the group's delimiters as call delimiters.
-// A singleton value with clean horizontal margins has identical binding,
-// dispatch, evaluation and allocation. Do not repurpose statement groups,
-// assignments, control flow, nested commands, comments, continuations or blocks.
-// Global source/code-object/heap/DATA/encoding/atomic guards still apply.
 /// RuboCop's corrector: remove the space before the parenthesis.
 fn correction(gap: std::ops::Range<usize>) -> Option<crate::offense::Correction> {
     Some(crate::offense::Correction {

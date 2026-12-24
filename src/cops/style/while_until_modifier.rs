@@ -1,8 +1,5 @@
 //! `Style/WhileUntilModifier` — single-expression pre-test loops.
-use super::if_unless_modifier::{
-    body_source, compression_binding_safe, correction_parens, first_comment, needs_parens,
-    semantic_parent,
-};
+use super::if_unless_modifier::{body_source, first_comment, needs_parens, semantic_parent};
 use crate::{
     cops::{
         Companions, Cop, NodeContext, variables,
@@ -158,14 +155,19 @@ impl Cop for WhileUntilModifier {
             return;
         }
         let parens = semantic_parent(cx).is_some_and(needs_parens);
-        if self.render(&c, &body, parens, file).is_none() {
+        let Some(modifier) = self.render(&c, &body, parens, file) else {
             return;
-        }
-        let correction = if cx.corrections_requested() {
-            self.rewrite(node, &c, &body, cx, file)
-        } else {
-            None
         };
+        let correction = cx
+            .corrections_requested()
+            .then(|| {
+                let loc = node.location();
+                Some(Correction {
+                    range: loc.start_offset()..loc.end_offset(),
+                    replacement: String::from_utf8(modifier).ok()?,
+                })
+            })
+            .flatten();
         let (line, col) = file.line_col(c.keyword.start_offset());
         out.push(Offense {
             cop: self.name(),
@@ -222,59 +224,7 @@ impl WhileUntilModifier {
         }
         Some(result)
     }
-    fn rewrite(
-        &self,
-        node: &Node<'_>,
-        c: &Loop<'_>,
-        body: &Node<'_>,
-        cx: &NodeContext<'_, '_>,
-        file: &SourceFile,
-    ) -> Option<Correction> {
-        let loc = node.location();
-        let range = loc.start_offset()..loc.end_offset();
-        let root = cx.ancestors().next_back()?;
-        if range.len() > REWRITE_BUDGET
-            || file.contains_heredoc(root, node)
-            || file.heredoc_pending_at(root, range.start)
-        {
-            return None;
-        }
-        #[cfg(test)]
-        REWRITE_BYTES.with(|v| v.set(v.get() + range.len()));
-        if !compression_binding_safe(body, &c.predicate) {
-            return None;
-        }
-        let parens = correction_parens(cx)?;
-        let replacement = String::from_utf8(self.render(c, body, parens, file)?).ok()?;
-        // A newline embedded in a literal or a continuation must not be moved.
-        if c.predicate.location().as_slice().contains(&b'\n')
-            || body.location().as_slice().contains(&b'\n')
-        {
-            return None;
-        }
-        let rendered_body = body_source(body);
-        // Unsupported wrappers around omitted hash values and endless ranges
-        // need an operand boundary that the shared renderer cannot establish.
-        if rendered_body.ends_with(b":") || rendered_body.ends_with(b"..") {
-            return None;
-        }
-        let comment = first_comment(file, file.line_of(c.keyword.start_offset()));
-        let comments = file.comments();
-        let first = comments.partition_point(|r| r.end <= range.start);
-        if comment.is_some_and(|c| !super::correction::comment_relocation_safe(c))
-            || comments[first..]
-                .iter()
-                .take_while(|r| r.start < range.end)
-                .any(|r| Some(&file.bytes[r.clone()]) != comment)
-        {
-            return None;
-        }
-        Some(Correction { range, replacement })
-    }
 }
-const REWRITE_BUDGET: usize = 16 * 1024;
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop while_until_modifier_spec.rb and condition_modifier_cop.rb
@@ -325,24 +275,22 @@ mod tests {
         }
     }
     #[test]
-    fn for_loop_bodies_report_without_uncertain_corrections() {
-        for word in ["while", "until"] {
-            for body in ["for x in xs; end", "for x in xs; work(x); end"] {
-                let source = format!("{word} cond\n {body}\nend\n");
-                let offenses: Vec<_> = lint_str(&source)
-                    .into_iter()
-                    .filter(|o| o.cop == "Style/WhileUntilModifier")
-                    .collect();
-                assert_eq!(offenses.len(), 1, "{source}");
-                assert_eq!((offenses[0].line, offenses[0].col), (1, 1));
-                assert_eq!(
-                    offenses[0].message,
-                    format!("Favor modifier `{word}` usage when having a single-line body.")
-                );
-                let offenses = correction_offenses(&WhileUntilModifier::default(), &source);
-                assert_eq!(offenses.len(), 1, "{source}");
-                assert!(offenses[0].correction.is_none(), "{source}");
-            }
+    fn corrects_a_loop_around_a_for() {
+        for (before, after) in [
+            (
+                "while cond\n for x in xs; end\nend\n",
+                "for x in xs; end while cond\n",
+            ),
+            (
+                "until cond\n for x in xs; work(x); end\nend\n",
+                "for x in xs; work(x); end until cond\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&WhileUntilModifier::default(), before),
+                after,
+                "{before}"
+            );
         }
     }
     #[test]
@@ -400,28 +348,6 @@ mod tests {
             s,
             "work while condition\n",
         );
-    }
-    #[test]
-    fn correction_work_is_lazy_and_bounded_per_candidate() {
-        let source = "while cond\n work\nend\n".repeat(2000);
-        REWRITE_BYTES.with(|v| v.set(0));
-        assert_eq!(
-            lint_str(&source)
-                .iter()
-                .filter(|o| o.cop == "Style/WhileUntilModifier")
-                .count(),
-            2000
-        );
-        REWRITE_BYTES.with(|v| assert_eq!(v.get(), 0));
-        let o = correction_offenses(&WhileUntilModifier::default(), &source);
-        assert_eq!(o.len(), 2000);
-        REWRITE_BYTES.with(|v| assert_eq!(v.get(), source.len() - 2000));
-        let large = format!("while cond\n \"{}\"\nend\n", "x".repeat(REWRITE_BUDGET));
-        REWRITE_BYTES.with(|v| v.set(0));
-        let o = correction_offenses(&WhileUntilModifier { max: None }, &large);
-        assert_eq!(o.len(), 1);
-        assert!(o[0].correction.is_none());
-        REWRITE_BYTES.with(|v| assert_eq!(v.get(), 0));
     }
     #[test]
     fn declaration_only_bodies_keep_their_loop_guard() {

@@ -44,7 +44,7 @@ impl Cop for ZeroLengthPredicate {
             (length, false, false)
         } else {
             let [argument] = args.as_slice() else { return };
-            let integer = |n: &Node<'_>| super::even_odd::integer(n, Some(file));
+            let integer = |n: &Node<'_>| super::even_odd::integer(n, file);
             if let Some(length) = length_call(&receiver) {
                 let nonzero = match (op, integer(argument)) {
                     (b"==", Some(0)) | (b"<", Some(1)) => false,
@@ -103,7 +103,7 @@ impl Cop for ZeroLengthPredicate {
             .then(|| {
                 if op == b"zero?" {
                     return Some(Correction {
-                        range: start..node.location().end_offset(),
+                        range: start..ast::source_end(node),
                         replacement: "empty?".into(),
                     });
                 }
@@ -115,7 +115,7 @@ impl Cop for ZeroLengthPredicate {
                     ""
                 };
                 Some(Correction {
-                    range: node.location().start_offset()..node.location().end_offset(),
+                    range: node.location().start_offset()..ast::source_end(node),
                     replacement: format!(
                         "{bang}{}{}empty?",
                         String::from_utf8_lossy(receiver.location().as_slice()),

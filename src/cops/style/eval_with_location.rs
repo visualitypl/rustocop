@@ -197,7 +197,7 @@ fn correct_line(line: &Node<'_>, diff: i64) -> bool {
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's style/eval_with_location_spec.rb (MIT License,
-    //! Copyright (c) 2012-26 Bozhidar Batsov). Source-observable edits are withheld.
+    //! Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
     use crate::pipeline::lint_str;
     fn offenses(source: &str) -> Vec<Offense> {

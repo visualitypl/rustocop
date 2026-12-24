@@ -413,19 +413,34 @@ fn ambiguous_names_are_reported_but_never_qualified() {
 }
 
 #[test]
-fn case_variants_that_would_start_suppressing_are_held() {
-    // Upstream camel-cases these into registered names, but rustocop's
-    // directives match names literally: the qualified name would newly
-    // suppress (or opt in) a cop, so the comment is left as written.
-    for source in [
-        "# rubocop:disable alias\n",
-        "# rubocop:disable lineLength\n",
-        "# rubocop:disable line_length, Alias\n",
-        "# rubocop:disable Line_length\n",
-        "# rubocop:disable _alias\n",
-        "# rubocop:enable frozenStringLiteralComment\n",
+fn camel_cases_before_it_looks_for_the_department() {
+    for (before, after) in [
+        (
+            "# rubocop:disable alias\n",
+            "# rubocop:disable Style/Alias\n",
+        ),
+        (
+            "# rubocop:disable lineLength\n",
+            "# rubocop:disable Layout/LineLength\n",
+        ),
+        (
+            "# rubocop:disable line_length, Alias\n",
+            "# rubocop:disable Layout/LineLength, Style/Alias\n",
+        ),
+        (
+            "# rubocop:disable _alias\n",
+            "# rubocop:disable Style/Alias\n",
+        ),
+        (
+            "# rubocop:enable frozenStringLiteralComment\n",
+            "# rubocop:enable Style/FrozenStringLiteralComment\n",
+        ),
     ] {
-        assert_held(source, &[(1, offenses(source)[0].col)]);
+        assert_eq!(
+            crate::cops::testing::fix_until_stable(&super::DepartmentName, before),
+            after,
+            "{before}"
+        );
     }
 }
 
@@ -457,31 +472,7 @@ fn edits_only_the_name_bytes_of_crlf_bom_and_legacy_encodings() {
 }
 
 #[test]
-fn qualification_preserves_suppression_and_opt_in_exactly() {
-    // The edit is emitted only when the qualified name selects the same
-    // registered cops as the original token, for suppression and opt-in.
-    for (old, new, same) in [
-        ("Alias", "Style/Alias", true),
-        (
-            "FrozenStringLiteralComment",
-            "Style/FrozenStringLiteralComment",
-            true,
-        ),
-        (
-            "SingleSpaceBeforeFirstArg",
-            "Style/SingleSpaceBeforeFirstArg",
-            true,
-        ),
-        ("MultipleComparison", "Lint/MultipleComparison", false),
-        ("alias", "Style/Alias", false),
-    ] {
-        assert_eq!(
-            selects_same_cops(old, new, crate::directives::comments::registered_names()),
-            same,
-            "{old} -> {new}"
-        );
-    }
-    // End to end: the corrected file suppresses exactly what it did.
+fn a_qualified_name_disables_the_same_lines() {
     let source = "# rubocop:disable Semicolon\nfoo; bar\n# rubocop:enable Semicolon\nfoo; bar\n";
     let semicolons = |s: &str| -> Vec<u32> {
         lint_str(s)

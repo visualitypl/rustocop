@@ -1,4 +1,4 @@
-//! Local spelling proofs shared by the short string/word literal cops.
+//! Helpers of the short string/word literal cops.
 use crate::source::SourceFile;
 
 /// Inspect syntax only at character starts from the main parse's encoding.
@@ -29,27 +29,4 @@ pub(super) fn double_quotes_required(bytes: impl Iterator<Item = u8>) -> bool {
         }
     }
     false
-}
-
-/// Decode only single-quote rules, for comparison with the MAIN parse payload.
-/// A quote not escaped here would terminate the replacement, so reject it.
-pub(super) fn single_quoted_bytes(raw: &[u8]) -> Option<Vec<u8>> {
-    let mut result = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        match raw[i] {
-            b'\'' => return None,
-            b'\\' if raw.get(i + 1).is_some_and(|&b| b == b'\\' || b == b'\'') => {
-                i += 1;
-                result.push(raw[i]);
-            }
-            b'\r' if raw.get(i + 1) == Some(&b'\n') => {
-                i += 1;
-                result.push(b'\n');
-            }
-            b => result.push(b),
-        }
-        i += 1;
-    }
-    Some(result)
 }

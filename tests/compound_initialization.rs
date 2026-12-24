@@ -1,6 +1,5 @@
-//! pinned source-only fixtures and real detection-only CLI controls.
+//! pinned source-only fixtures and real CLI controls.
 //! RuboCop examples: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
-//! Upstream unsafe edits in the fixture are evidence, not project corrections.
 use crate::support::cli::{project_with_lib, run};
 use rustocop::{
     config::ResolvedConfig,
@@ -11,14 +10,14 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const CONSTANT: &str = "Lint/OrAssignmentToConstant";
 const CONSTRUCTOR: &str = "Lint/DisjunctiveAssignmentInConstructor";
 const BOTH: &str = "Lint/OrAssignmentToConstant,Lint/DisjunctiveAssignmentInConstructor";
 const SOURCE: &[u8] = b"X ||= 1\ndef initialize\n @x ||= 1\nend\n";
 #[test]
-fn live_metadata_is_default_on_ruby34_ungated_and_detection_only() {
+fn live_metadata_is_default_on_ruby34_ungated() {
     let registry = Registry::new();
     assert_eq!(registry.cops().len(), 613);
     for name in [CONSTANT, CONSTRUCTOR] {
@@ -327,60 +326,6 @@ fn symlink_readonly_invalid_and_atomic_composition_reuse_shared_controls() {
         0o640
     );
     assert_eq!(fs::read_dir(dir.path().join("lib")).unwrap().count(), 2);
-}
-
-#[test]
-fn native_fixture_syntax_only_and_authored_semantic_counterexamples() {
-    let Ok(ruby) = crate::support::runtime::ruby() else {
-        return;
-    };
-    for row in rows() {
-        for key in ["source", "upstream_after"] {
-            let mut child = Command::new(&ruby)
-                .args(["--parser=prism", "-c", "-"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(row[key].as_str().unwrap().as_bytes())
-                .unwrap();
-            let out = child.wait_with_output().unwrap();
-            assert!(out.status.success(), "{row}\n{out:?}");
-        }
-    }
-    // Only these authored scripts are executed, never reference/corpus sources.
-    let dir = project_with_lib();
-    for source in [
-        "X = :original\nX ||= :replacement\np X\n",
-        "class Base\n def initialize\n  @x ||= :base\n end\n attr_reader :x\nend\nclass Derived < Base\n def initialize\n  @x = :derived\n  super\n end\nend\np Derived.new.x\n",
-    ] {
-        let out = unchanged(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", BOTH, "--fix", "lib/a.rb"],
-            Some(1),
-        );
-        assert_eq!(count(&out, CONSTANT) + count(&out, CONSTRUCTOR), 1);
-        let execute = |s: &str| {
-            let mut child = Command::new(&ruby)
-                .args(["--parser=prism", "-W0", "-"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(s.as_bytes()).unwrap();
-            let out = child.wait_with_output().unwrap();
-            assert!(out.status.success(), "{out:?}");
-            out.stdout
-        };
-        assert_ne!(execute(source), execute(&source.replace("||=", "=")));
-    }
 }
 
 fn rows() -> Vec<serde_json::Value> {

@@ -1,5 +1,4 @@
 //! `Style/PredicateWithKind` — prefer predicate pattern arguments.
-//! Detection only: `===` and kind checks need not have equivalent semantics.
 use crate::{
     cops::{Cop, NodeContext},
     offense::{Correction, Offense},
@@ -94,9 +93,6 @@ impl Cop for PredicateWithKind {
         });
     }
 }
-
-// Bounded local shape checks only: no subtree walk, reparse or scope scan.
-// The receiver must be the block's parameter, not an outer/local lookalike.
 
 #[cfg(test)]
 mod tests {

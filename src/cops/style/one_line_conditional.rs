@@ -1,9 +1,6 @@
 //! `Style/OneLineConditional` — prefer ternaries or multiline conditionals.
 use crate::{
-    cops::{
-        Cop, NodeContext, ast, variables,
-        walk::{NodeVisitor, walk},
-    },
+    cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -117,41 +114,44 @@ fn candidate<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<Parts<'pr>> {
 fn text<'a>(n: &Node<'a>) -> Option<&'a str> {
     std::str::from_utf8(n.location().as_slice()).ok()
 }
+/// RuboCop's `expr_replacement`. A call with a literal block is a `block`
+/// node, which takes no parentheses.
 fn operand(n: &Node<'_>) -> Option<String> {
-    let grouping = crate::cops::ast::is_assignment(n)
-        || matches!(
-            n,
+    let block = |b: Option<Node<'_>>| b.is_some_and(|b| b.as_block_node().is_some());
+    let grouping = ast::is_assignment(n)
+        || match n {
             Node::AndNode { .. }
-                | Node::OrNode { .. }
-                | Node::IfNode { .. }
-                | Node::UnlessNode { .. }
-                | Node::WhileNode { .. }
-                | Node::UntilNode { .. }
-                | Node::RescueModifierNode { .. }
-                | Node::MatchRequiredNode { .. }
-                | Node::MatchPredicateNode { .. }
-        )
-        || n.as_call_node().is_some_and(|c| {
-            c.equal_loc().is_some()
-                || (c.opening_loc().is_none()
-                    && (c.arguments().is_some() || c.block().is_some())
-                    && (c.call_operator_loc().is_some()
-                        || !ast::is_operator_method(c.name().as_slice())))
-                || c.block().is_some_and(|b| b.as_block_node().is_some())
-                || c.message_loc().is_some_and(|l| l.as_slice() == b"not")
-        })
-        || n.as_defined_node()
-            .is_some_and(|n| n.lparen_loc().is_none())
-        || n.as_yield_node()
-            .is_some_and(|n| n.arguments().is_some() && n.lparen_loc().is_none())
-        || n.as_super_node().is_some_and(|n| {
-            (n.arguments().is_some() && n.lparen_loc().is_none()) || n.block().is_some()
-        })
-        || n.as_forwarding_super_node()
-            .is_some_and(|n| n.block().is_some())
-        || n.as_return_node().is_some_and(|n| n.arguments().is_some())
-        || n.as_break_node().is_some_and(|n| n.arguments().is_some())
-        || n.as_next_node().is_some_and(|n| n.arguments().is_some());
+            | Node::OrNode { .. }
+            | Node::IfNode { .. }
+            | Node::UnlessNode { .. }
+            | Node::WhileNode { .. }
+            | Node::UntilNode { .. }
+            | Node::RescueModifierNode { .. }
+            | Node::MatchRequiredNode { .. }
+            | Node::MatchPredicateNode { .. } => true,
+            Node::CallNode { .. } => n.as_call_node().is_some_and(|c| {
+                !block(c.block())
+                    && (c.message_loc().is_some_and(|l| l.as_slice() == b"not")
+                        || c.is_attribute_write()
+                        || c.opening_loc().is_none()
+                            && !ast::call_arguments(&c).is_empty()
+                            && !ast::is_operator_method(c.name().as_slice()))
+            }),
+            Node::SuperNode { .. } => n
+                .as_super_node()
+                .is_some_and(|s| s.lparen_loc().is_none() && !block(s.block())),
+            Node::DefinedNode { .. } => n
+                .as_defined_node()
+                .is_some_and(|d| d.lparen_loc().is_none()),
+            Node::YieldNode { .. } => n
+                .as_yield_node()
+                .is_some_and(|y| y.arguments().is_some() && y.lparen_loc().is_none()),
+            Node::ReturnNode { .. } => n.as_return_node().is_some_and(|r| r.arguments().is_some()),
+            Node::BreakNode { .. } => n.as_break_node().is_some_and(|b| b.arguments().is_some()),
+            Node::NextNode { .. } => n.as_next_node().is_some_and(|n| n.arguments().is_some()),
+            Node::DefNode { .. } => n.as_def_node().is_some_and(|d| d.parameters().is_some()),
+            _ => false,
+        };
     Some(if grouping {
         format!("({})", text(n)?)
     } else {
@@ -167,17 +167,14 @@ fn tight_parent(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
         return false;
     };
     let same = |n: Node<'_>| n.location().start_offset() == node.location().start_offset();
-    matches!(
-        parent,
-        Node::AndNode { .. }
-            | Node::OrNode { .. }
-            | Node::RangeNode { .. }
-            | Node::FlipFlopNode { .. }
-    ) || parent.as_call_node().is_some_and(|c| {
-        c.receiver().is_some_and(same) || ast::is_operator_method(c.name().as_slice())
-    }) || parent
-        .as_constant_path_node()
-        .is_some_and(|c| c.parent().is_some_and(same))
+    matches!(parent, Node::AndNode { .. } | Node::OrNode { .. })
+        || parent.as_call_node().is_some_and(|c| {
+            c.receiver().is_some_and(same)
+                || !c.is_safe_navigation() && ast::is_operator_method(c.name().as_slice())
+        })
+        || parent
+            .as_constant_path_node()
+            .is_some_and(|c| c.parent().is_some_and(same))
         || parent
             .as_if_node()
             .is_some_and(|n| n.if_keyword_loc().is_none() && same(n.predicate()))
@@ -189,49 +186,8 @@ fn rewrite(
     file: &SourceFile,
 ) -> Option<Correction> {
     let range = node.location().start_offset()..node.location().end_offset();
-    if range.len() > 16 * 1024 || super::correction::contains_comment(file, range.clone()) {
-        return None;
-    }
-    let root = cx.ancestors().next_back()?;
-    if file.contains_heredoc(root, node) || file.heredoc_pending_at(root, range.start) {
-        return None;
-    }
-    struct Hazards {
-        reorder: bool,
-        unsafe_edit: bool,
-    }
-    impl<'pr> NodeVisitor<'pr> for Hazards {
-        fn enter(&mut self, n: Node<'pr>) {
-            self.unsafe_edit |= matches!(
-                n,
-                Node::DefNode { .. }
-                    | Node::ClassNode { .. }
-                    | Node::ModuleNode { .. }
-                    | Node::SingletonClassNode { .. }
-                    | Node::RetryNode { .. }
-                    | Node::RedoNode { .. }
-            ) || self.reorder
-                && (variables::is_local_assignment(&n)
-                    || matches!(
-                        n,
-                        Node::MatchWriteNode { .. }
-                            | Node::MatchRequiredNode { .. }
-                            | Node::MatchPredicateNode { .. }
-                    ));
-        }
-    }
-    let mut hazards = Hazards {
-        reorder: p.unless && !p.multiline,
-        unsafe_edit: false,
-    };
-    walk(&mut hazards, node);
-    if hazards.unsafe_edit {
-        return None;
-    }
-    #[cfg(test)]
-    REWRITE_BYTES.with(|n| n.set(n.get() + range.len()));
     let replacement = if p.multiline {
-        multiline(node, p, file)?
+        super::correction::if_then(node, 2, file)?
     } else {
         let mut yes = branch(p.body.as_ref())?;
         let mut no = branch(p.other.as_else_node()?.statements().as_ref())?;
@@ -247,69 +203,6 @@ fn rewrite(
     };
     Some(Correction { range, replacement })
 }
-fn multiline(node: &Node<'_>, p: &Parts<'_>, file: &SourceFile) -> Option<String> {
-    if super::multiline_if_then::ends_with_open_range(&p.condition) {
-        return None;
-    }
-    let (_, col) = file.line_col(node.location().start_offset());
-    if col > 16 * 1024 {
-        return None;
-    }
-    let indent = " ".repeat((col - 1) as usize);
-    let end = file.line_start(file.line_of(node.location().start_offset()) + 1);
-    let nl = if file.bytes.get(end.saturating_sub(2)..end) == Some(b"\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let body = |s: Option<&StatementsNode<'_>>| -> Option<String> {
-        s.map_or_else(
-            || Some("nil".into()),
-            |s| {
-                std::str::from_utf8(s.location().as_slice())
-                    .ok()
-                    .map(str::to_owned)
-            },
-        )
-    };
-    let mut result = format!(
-        "{} {}{nl}{indent}  {}{nl}{indent}",
-        if p.unless { "unless" } else { "if" },
-        text(&p.condition)?,
-        body(p.body.as_ref())?
-    );
-    let mut other = p
-        .other
-        .as_else_node()
-        .map(|n| n.as_node())
-        .or_else(|| p.other.as_if_node().map(|n| n.as_node()));
-    while let Some(n) = other {
-        if result.len() > 16 * 1024 {
-            return None;
-        }
-        if let Some(e) = n.as_else_node() {
-            result.push_str(&format!(
-                "else{nl}{indent}  {}{nl}{indent}",
-                body(e.statements().as_ref())?
-            ));
-            break;
-        }
-        let e = n.as_if_node()?;
-        if super::multiline_if_then::ends_with_open_range(&e.predicate()) {
-            return None;
-        }
-        result.push_str(&format!(
-            "elsif {}{nl}{indent}  {}{nl}{indent}",
-            text(&e.predicate())?,
-            body(e.statements().as_ref())?
-        ));
-        other = e.subsequent();
-    }
-    result.push_str("end");
-    (result.len() <= 16 * 1024).then_some(result)
-}
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 mod tests {
     //! RuboCop one_line_conditional_spec.rb examples (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
@@ -377,45 +270,21 @@ mod tests {
         }
     }
     #[test]
-    fn literal_blocks_and_transfer_arguments_keep_binding() {
+    fn parenthesizes_operands_whose_precedence_changes() {
         for (before, after) in [
             (
                 "if c then foo() do 1 end else 2 end\n",
-                "c ? (foo() do 1 end) : 2\n",
-            ),
-            (
-                "def f; if c then super() do 1 end else 2 end; end\n",
-                "def f; c ? (super() do 1 end) : 2; end\n",
-            ),
-            (
-                "def f; if c then super do 1 end else 2 end; end\n",
-                "def f; c ? (super do 1 end) : 2; end\n",
+                "c ? foo() do 1 end : 2\n",
             ),
             (
                 "def f; if c then return 1 else return 2 end; end\n",
                 "def f; c ? (return 1) : (return 2); end\n",
             ),
             (
-                "loop { if c then next 1 else break 2 end }\n",
-                "loop { c ? (next 1) : (break 2) }\n",
-            ),
-            (
                 "loop { if c then break else 7 end }\n",
                 "loop { c ? break : 7 }\n",
             ),
-            (
-                "if c then obj.+ 1 else obj.[] 2 end\n",
-                "c ? (obj.+ 1) : (obj.[] 2)\n",
-            ),
-        ] {
-            crate::cops::testing::assert_correction(&OneLineConditional, before, after);
-        }
-    }
-    #[test]
-    fn precedence_range_endpoints_and_elsif_association() {
-        for (before, after) in [
-            ("p(1..if c then 2 else 3 end)\n", "p(1..(c ? 2 : 3))\n"),
-            ("p(if c then 2 else 3 end..5)\n", "p((c ? 2 : 3)..5)\n"),
+            ("p(1..if c then 2 else 3 end)\n", "p(1..c ? 2 : 3)\n"),
             (
                 "  if a then 1 elsif b then 2 else 3 end\n",
                 "  if a\n    1\n  elsif b\n    2\n  else\n    3\n  end\n",
@@ -428,60 +297,15 @@ mod tests {
                 "if a then begin b rescue c ensure d end else e end\n",
                 "a ? begin b rescue c ensure d end : e\n",
             ),
+            (
+                "if obj.value = true then :yes else :no end\n",
+                "(obj.value = true) ? :yes : :no\n",
+            ),
         ] {
-            crate::cops::testing::assert_correction(&OneLineConditional, before, after);
-        }
-    }
-    #[test]
-    fn literal_envelope_line_values_and_payload_are_preserved() {
-        crate::cops::testing::assert_correction(
-            &OneLineConditional,
-            "\u{feff}# coding: utf-8\r\nif c then \"é\\nvalue\" else /x/ end\r\np __LINE__\r\n__END__\r\npayload\x00\r\n",
-            "\u{feff}# coding: utf-8\r\nc ? \"é\\nvalue\" : /x/\r\np __LINE__\r\n__END__\r\npayload\x00\r\n",
-        );
-        crate::cops::testing::assert_correction(
-            &OneLineConditional,
-            "if c then 1 elsif d then 2 else 3 end\r\n",
-            "if c\r\n  1\r\nelsif d\r\n  2\r\nelse\r\n  3\r\nend\r\n",
-        );
-    }
-    #[test]
-    fn corrections_are_lazy_bounded_and_outermost_owned() {
-        let source = "if c then 1 else if d then 2 else 3 end end\n".repeat(3000);
-        REWRITE_BYTES.with(|n| n.set(0));
-        assert_eq!(
-            crate::pipeline::lint_str_with(&[&OneLineConditional], &source).len(),
-            6000
-        );
-        assert_eq!(REWRITE_BYTES.with(|n| n.get()), 0);
-        assert_eq!(
-            crate::cops::testing::correction_offenses(&OneLineConditional, &source)
-                .iter()
-                .filter(|o| o.correction.is_some())
-                .count(),
-            3000
-        );
-        assert!(REWRITE_BYTES.with(|n| n.get()) <= source.len());
-        let wide = format!("{}if c then 1 elsif d then 2 end\n", " ".repeat(20000));
-        assert!(
-            crate::cops::testing::correction_offenses(&OneLineConditional, &wide)[0]
-                .correction
-                .is_none()
-        );
-        let huge = format!("if c then 1 else [{}] end\n", "1,".repeat(10000));
-        assert!(
-            crate::cops::testing::correction_offenses(&OneLineConditional, &huge)[0]
-                .correction
-                .is_none()
-        );
-    }
-    #[test]
-    fn setter_assignment_conditions_keep_grouping() {
-        for assignment in ["a[0] = false", "a[0, 1] = nil", "obj.value = true"] {
-            crate::cops::testing::assert_correction(
-                &OneLineConditional,
-                &format!("if {assignment} then :yes else :no end\n"),
-                &format!("({assignment}) ? :yes : :no\n"),
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&OneLineConditional, before),
+                after,
+                "{before}"
             );
         }
     }

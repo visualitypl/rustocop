@@ -13,7 +13,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(Integer)\n",
-    "project_after": "1.is_a?(Fixnum)\n",
+    "project_after": "1.is_a?(Integer)\n",
     "declared_ruby": 2.3,
     "declared_findings": [
       [
@@ -40,7 +40,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(::Integer)\n",
-    "project_after": "1.is_a?(::Fixnum)\n",
+    "project_after": "1.is_a?(::Integer)\n",
     "declared_ruby": 2.3,
     "declared_findings": [
       [
@@ -84,7 +84,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(Integer)\n",
-    "project_after": "1.is_a?(Fixnum)\n",
+    "project_after": "1.is_a?(Integer)\n",
     "declared_ruby": 2.4,
     "declared_findings": [
       [
@@ -111,7 +111,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(::Integer)\n",
-    "project_after": "1.is_a?(::Fixnum)\n",
+    "project_after": "1.is_a?(::Integer)\n",
     "declared_ruby": 2.4,
     "declared_findings": [
       [
@@ -155,7 +155,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(Integer)\n",
-    "project_after": "1.is_a?(Bignum)\n",
+    "project_after": "1.is_a?(Integer)\n",
     "declared_ruby": 2.3,
     "declared_findings": [
       [
@@ -182,7 +182,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(::Integer)\n",
-    "project_after": "1.is_a?(::Bignum)\n",
+    "project_after": "1.is_a?(::Integer)\n",
     "declared_ruby": 2.3,
     "declared_findings": [
       [
@@ -226,7 +226,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(Integer)\n",
-    "project_after": "1.is_a?(Bignum)\n",
+    "project_after": "1.is_a?(Integer)\n",
     "declared_ruby": 2.4,
     "declared_findings": [
       [
@@ -253,7 +253,7 @@
       ]
     ],
     "upstream_after": "1.is_a?(::Integer)\n",
-    "project_after": "1.is_a?(::Bignum)\n",
+    "project_after": "1.is_a?(::Integer)\n",
     "declared_ruby": 2.4,
     "declared_findings": [
       [
@@ -354,7 +354,7 @@
       ]
     ],
     "upstream_after": "# bad\n1.is_a?(Integer)\n1.is_a?(Integer)\n",
-    "project_after": "# bad\n1.is_a?(Fixnum)\n1.is_a?(Bignum)\n"
+    "project_after": "# bad\n1.is_a?(Integer)\n1.is_a?(Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -381,7 +381,7 @@
       ]
     ],
     "upstream_after": "Integer\n",
-    "project_after": "Fixnum\n"
+    "project_after": "Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -397,7 +397,7 @@
       ]
     ],
     "upstream_after": "consume(Integer)\n",
-    "project_after": "consume(Fixnum)\n"
+    "project_after": "consume(Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -413,7 +413,7 @@
       ]
     ],
     "upstream_after": "[Integer]\n",
-    "project_after": "[Fixnum]\n"
+    "project_after": "[Integer]\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -429,7 +429,7 @@
       ]
     ],
     "upstream_after": "defined?(Integer)\n",
-    "project_after": "defined?(Fixnum)\n"
+    "project_after": "defined?(Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -445,7 +445,7 @@
       ]
     ],
     "upstream_after": "module M; Integer; end\n",
-    "project_after": "module M; Fixnum; end\n"
+    "project_after": "module M; Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -461,7 +461,7 @@
       ]
     ],
     "upstream_after": "class C; Integer; end\n",
-    "project_after": "class C; Fixnum; end\n"
+    "project_after": "class C; Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -477,7 +477,7 @@
       ]
     ],
     "upstream_after": "task { Integer }\n",
-    "project_after": "task { Fixnum }\n"
+    "project_after": "task { Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -493,7 +493,7 @@
       ]
     ],
     "upstream_after": "-> { Integer }\n",
-    "project_after": "-> { Fixnum }\n"
+    "project_after": "-> { Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -509,7 +509,7 @@
       ]
     ],
     "upstream_after": "false && Integer\n",
-    "project_after": "false && Fixnum\n"
+    "project_after": "false && Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -525,7 +525,7 @@
       ]
     ],
     "upstream_after": "\"#{Integer}\"\n",
-    "project_after": "\"#{Fixnum}\"\n"
+    "project_after": "\"#{Integer}\"\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -541,7 +541,7 @@
       ]
     ],
     "upstream_after": "<<~DOC\n#{Integer}\nDOC\n\n",
-    "project_after": "<<~DOC\n#{Fixnum}\nDOC\n\n"
+    "project_after": "<<~DOC\n#{Integer}\nDOC\n\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -557,7 +557,7 @@
       ]
     ],
     "upstream_after": "class Integer; end\n",
-    "project_after": "class Fixnum; end\n"
+    "project_after": "class Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -573,7 +573,7 @@
       ]
     ],
     "upstream_after": "module Integer; end\n",
-    "project_after": "module Fixnum; end\n"
+    "project_after": "module Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -589,7 +589,7 @@
       ]
     ],
     "upstream_after": "Integer::Nested\n",
-    "project_after": "Fixnum::Nested\n"
+    "project_after": "Integer::Nested\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -660,7 +660,7 @@
       ]
     ],
     "upstream_after": "::Integer\n",
-    "project_after": "::Fixnum\n"
+    "project_after": "::Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -676,7 +676,7 @@
       ]
     ],
     "upstream_after": "consume(::Integer)\n",
-    "project_after": "consume(::Fixnum)\n"
+    "project_after": "consume(::Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -692,7 +692,7 @@
       ]
     ],
     "upstream_after": "[::Integer]\n",
-    "project_after": "[::Fixnum]\n"
+    "project_after": "[::Integer]\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -708,7 +708,7 @@
       ]
     ],
     "upstream_after": "defined?(::Integer)\n",
-    "project_after": "defined?(::Fixnum)\n"
+    "project_after": "defined?(::Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -724,7 +724,7 @@
       ]
     ],
     "upstream_after": "module M; ::Integer; end\n",
-    "project_after": "module M; ::Fixnum; end\n"
+    "project_after": "module M; ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -740,7 +740,7 @@
       ]
     ],
     "upstream_after": "class C; ::Integer; end\n",
-    "project_after": "class C; ::Fixnum; end\n"
+    "project_after": "class C; ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -756,7 +756,7 @@
       ]
     ],
     "upstream_after": "task { ::Integer }\n",
-    "project_after": "task { ::Fixnum }\n"
+    "project_after": "task { ::Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -772,7 +772,7 @@
       ]
     ],
     "upstream_after": "-> { ::Integer }\n",
-    "project_after": "-> { ::Fixnum }\n"
+    "project_after": "-> { ::Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -788,7 +788,7 @@
       ]
     ],
     "upstream_after": "false && ::Integer\n",
-    "project_after": "false && ::Fixnum\n"
+    "project_after": "false && ::Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -804,7 +804,7 @@
       ]
     ],
     "upstream_after": "\"#{::Integer}\"\n",
-    "project_after": "\"#{::Fixnum}\"\n"
+    "project_after": "\"#{::Integer}\"\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -820,7 +820,7 @@
       ]
     ],
     "upstream_after": "<<~DOC\n#{::Integer}\nDOC\n\n",
-    "project_after": "<<~DOC\n#{::Fixnum}\nDOC\n\n"
+    "project_after": "<<~DOC\n#{::Integer}\nDOC\n\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -836,7 +836,7 @@
       ]
     ],
     "upstream_after": "class ::Integer; end\n",
-    "project_after": "class ::Fixnum; end\n"
+    "project_after": "class ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -852,7 +852,7 @@
       ]
     ],
     "upstream_after": "module ::Integer; end\n",
-    "project_after": "module ::Fixnum; end\n"
+    "project_after": "module ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -868,7 +868,7 @@
       ]
     ],
     "upstream_after": "::Integer::Nested\n",
-    "project_after": "::Fixnum::Nested\n"
+    "project_after": "::Integer::Nested\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1357,7 +1357,7 @@
       ]
     ],
     "upstream_after": "Integer\n",
-    "project_after": "Bignum\n"
+    "project_after": "Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1373,7 +1373,7 @@
       ]
     ],
     "upstream_after": "consume(Integer)\n",
-    "project_after": "consume(Bignum)\n"
+    "project_after": "consume(Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1389,7 +1389,7 @@
       ]
     ],
     "upstream_after": "[Integer]\n",
-    "project_after": "[Bignum]\n"
+    "project_after": "[Integer]\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1405,7 +1405,7 @@
       ]
     ],
     "upstream_after": "defined?(Integer)\n",
-    "project_after": "defined?(Bignum)\n"
+    "project_after": "defined?(Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1421,7 +1421,7 @@
       ]
     ],
     "upstream_after": "module M; Integer; end\n",
-    "project_after": "module M; Bignum; end\n"
+    "project_after": "module M; Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1437,7 +1437,7 @@
       ]
     ],
     "upstream_after": "class C; Integer; end\n",
-    "project_after": "class C; Bignum; end\n"
+    "project_after": "class C; Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1453,7 +1453,7 @@
       ]
     ],
     "upstream_after": "task { Integer }\n",
-    "project_after": "task { Bignum }\n"
+    "project_after": "task { Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1469,7 +1469,7 @@
       ]
     ],
     "upstream_after": "-> { Integer }\n",
-    "project_after": "-> { Bignum }\n"
+    "project_after": "-> { Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1485,7 +1485,7 @@
       ]
     ],
     "upstream_after": "false && Integer\n",
-    "project_after": "false && Bignum\n"
+    "project_after": "false && Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1501,7 +1501,7 @@
       ]
     ],
     "upstream_after": "\"#{Integer}\"\n",
-    "project_after": "\"#{Bignum}\"\n"
+    "project_after": "\"#{Integer}\"\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1517,7 +1517,7 @@
       ]
     ],
     "upstream_after": "<<~DOC\n#{Integer}\nDOC\n\n",
-    "project_after": "<<~DOC\n#{Bignum}\nDOC\n\n"
+    "project_after": "<<~DOC\n#{Integer}\nDOC\n\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1533,7 +1533,7 @@
       ]
     ],
     "upstream_after": "class Integer; end\n",
-    "project_after": "class Bignum; end\n"
+    "project_after": "class Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1549,7 +1549,7 @@
       ]
     ],
     "upstream_after": "module Integer; end\n",
-    "project_after": "module Bignum; end\n"
+    "project_after": "module Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1565,7 +1565,7 @@
       ]
     ],
     "upstream_after": "Integer::Nested\n",
-    "project_after": "Bignum::Nested\n"
+    "project_after": "Integer::Nested\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1636,7 +1636,7 @@
       ]
     ],
     "upstream_after": "::Integer\n",
-    "project_after": "::Bignum\n"
+    "project_after": "::Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1652,7 +1652,7 @@
       ]
     ],
     "upstream_after": "consume(::Integer)\n",
-    "project_after": "consume(::Bignum)\n"
+    "project_after": "consume(::Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1668,7 +1668,7 @@
       ]
     ],
     "upstream_after": "[::Integer]\n",
-    "project_after": "[::Bignum]\n"
+    "project_after": "[::Integer]\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1684,7 +1684,7 @@
       ]
     ],
     "upstream_after": "defined?(::Integer)\n",
-    "project_after": "defined?(::Bignum)\n"
+    "project_after": "defined?(::Integer)\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1700,7 +1700,7 @@
       ]
     ],
     "upstream_after": "module M; ::Integer; end\n",
-    "project_after": "module M; ::Bignum; end\n"
+    "project_after": "module M; ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1716,7 +1716,7 @@
       ]
     ],
     "upstream_after": "class C; ::Integer; end\n",
-    "project_after": "class C; ::Bignum; end\n"
+    "project_after": "class C; ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1732,7 +1732,7 @@
       ]
     ],
     "upstream_after": "task { ::Integer }\n",
-    "project_after": "task { ::Bignum }\n"
+    "project_after": "task { ::Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1748,7 +1748,7 @@
       ]
     ],
     "upstream_after": "-> { ::Integer }\n",
-    "project_after": "-> { ::Bignum }\n"
+    "project_after": "-> { ::Integer }\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1764,7 +1764,7 @@
       ]
     ],
     "upstream_after": "false && ::Integer\n",
-    "project_after": "false && ::Bignum\n"
+    "project_after": "false && ::Integer\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1780,7 +1780,7 @@
       ]
     ],
     "upstream_after": "\"#{::Integer}\"\n",
-    "project_after": "\"#{::Bignum}\"\n"
+    "project_after": "\"#{::Integer}\"\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1796,7 +1796,7 @@
       ]
     ],
     "upstream_after": "<<~DOC\n#{::Integer}\nDOC\n\n",
-    "project_after": "<<~DOC\n#{::Bignum}\nDOC\n\n"
+    "project_after": "<<~DOC\n#{::Integer}\nDOC\n\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1812,7 +1812,7 @@
       ]
     ],
     "upstream_after": "class ::Integer; end\n",
-    "project_after": "class ::Bignum; end\n"
+    "project_after": "class ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1828,7 +1828,7 @@
       ]
     ],
     "upstream_after": "module ::Integer; end\n",
-    "project_after": "module ::Bignum; end\n"
+    "project_after": "module ::Integer; end\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -1844,7 +1844,7 @@
       ]
     ],
     "upstream_after": "::Integer::Nested\n",
-    "project_after": "::Bignum::Nested\n"
+    "project_after": "::Integer::Nested\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3169,7 +3169,7 @@
       ]
     ],
     "upstream_after": "Integer",
-    "project_after": "Fixnum"
+    "project_after": "Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3185,7 +3185,7 @@
       ]
     ],
     "upstream_after": ":: Integer",
-    "project_after": ":: Fixnum"
+    "project_after": ":: Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3201,7 +3201,7 @@
       ]
     ],
     "upstream_after": "::\n Integer",
-    "project_after": "::\n Fixnum"
+    "project_after": "::\n Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3217,7 +3217,7 @@
       ]
     ],
     "upstream_after": "(Integer)",
-    "project_after": "(Fixnum)"
+    "project_after": "(Integer)"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3233,7 +3233,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; Integer",
-    "project_after": "Fixnum = ::Integer; Fixnum"
+    "project_after": "Fixnum = ::Integer; Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3249,7 +3249,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [::Integer, 1]",
-    "project_after": "Fixnum = ::Integer; [::Fixnum, 1]"
+    "project_after": "Fixnum = ::Integer; [::Integer, 1]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3265,7 +3265,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [defined?(::Integer)]",
-    "project_after": "Fixnum = ::Integer; [defined?(::Fixnum)]"
+    "project_after": "Fixnum = ::Integer; [defined?(::Integer)]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3281,7 +3281,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [::Integer]\n__END__\ndata\n",
-    "project_after": "Fixnum = ::Integer; [::Fixnum]\n__END__\ndata\n"
+    "project_after": "Fixnum = ::Integer; [::Integer]\n__END__\ndata\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3297,7 +3297,7 @@
       ]
     ],
     "upstream_after": "Fixnum = Integer; [::Integer]",
-    "project_after": "Fixnum = Integer; [::Fixnum]"
+    "project_after": "Fixnum = Integer; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3313,7 +3313,7 @@
       ]
     ],
     "upstream_after": "::Fixnum = ::Integer; [::Integer]",
-    "project_after": "::Fixnum = ::Integer; [::Fixnum]"
+    "project_after": "::Fixnum = ::Integer; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3329,7 +3329,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [::Integer]\nFile.read(__FILE__)",
-    "project_after": "Fixnum = ::Integer; [::Fixnum]\nFile.read(__FILE__)"
+    "project_after": "Fixnum = ::Integer; [::Integer]\nFile.read(__FILE__)"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3345,7 +3345,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [::Integer]\np __LINE__",
-    "project_after": "Fixnum = ::Integer; [::Fixnum]\np __LINE__"
+    "project_after": "Fixnum = ::Integer; [::Integer]\np __LINE__"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3361,7 +3361,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [::Integer]\nGC.stat",
-    "project_after": "Fixnum = ::Integer; [::Fixnum]\nGC.stat"
+    "project_after": "Fixnum = ::Integer; [::Integer]\nGC.stat"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3377,7 +3377,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [::Integer]\nRubyVM::InstructionSequence.compile('')",
-    "project_after": "Fixnum = ::Integer; [::Fixnum]\nRubyVM::InstructionSequence.compile('')"
+    "project_after": "Fixnum = ::Integer; [::Integer]\nRubyVM::InstructionSequence.compile('')"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3393,7 +3393,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; [::Integer]\nObjectSpace.each_object {}",
-    "project_after": "Fixnum = ::Integer; [::Fixnum]\nObjectSpace.each_object {}"
+    "project_after": "Fixnum = ::Integer; [::Integer]\nObjectSpace.each_object {}"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3409,7 +3409,7 @@
       ]
     ],
     "upstream_after": "Fixnum = String; [::Integer]",
-    "project_after": "Fixnum = String; [::Fixnum]"
+    "project_after": "Fixnum = String; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3425,7 +3425,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; private_constant :Fixnum; [::Integer]",
-    "project_after": "Fixnum = ::Integer; private_constant :Fixnum; [::Fixnum]"
+    "project_after": "Fixnum = ::Integer; private_constant :Fixnum; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3441,7 +3441,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; deprecate_constant :Fixnum; [::Integer]",
-    "project_after": "Fixnum = ::Integer; deprecate_constant :Fixnum; [::Fixnum]"
+    "project_after": "Fixnum = ::Integer; deprecate_constant :Fixnum; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3457,7 +3457,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; Object.send(:remove_const, :Fixnum); [::Integer]",
-    "project_after": "Fixnum = ::Integer; Object.send(:remove_const, :Fixnum); [::Fixnum]"
+    "project_after": "Fixnum = ::Integer; Object.send(:remove_const, :Fixnum); [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3473,7 +3473,7 @@
       ]
     ],
     "upstream_after": "def Object.const_added(name); raise; end; Fixnum = ::Integer; [::Integer]",
-    "project_after": "def Object.const_added(name); raise; end; Fixnum = ::Integer; [::Fixnum]"
+    "project_after": "def Object.const_added(name); raise; end; Fixnum = ::Integer; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3489,7 +3489,7 @@
       ]
     ],
     "upstream_after": "autoload :Fixnum, 'alias'; Integer",
-    "project_after": "autoload :Fixnum, 'alias'; Fixnum"
+    "project_after": "autoload :Fixnum, 'alias'; Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3505,7 +3505,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; eval('Integer = String'); [::Integer]",
-    "project_after": "Fixnum = ::Integer; eval('Integer = String'); [::Fixnum]"
+    "project_after": "Fixnum = ::Integer; eval('Integer = String'); [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3521,7 +3521,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; \"#{::Integer}\"",
-    "project_after": "Fixnum = ::Integer; \"#{::Fixnum}\""
+    "project_after": "Fixnum = ::Integer; \"#{::Integer}\""
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3537,7 +3537,7 @@
       ]
     ],
     "upstream_after": "Fixnum = ::Integer; <<~DOC\n#{::Integer}\nDOC\n",
-    "project_after": "Fixnum = ::Integer; <<~DOC\n#{::Fixnum}\nDOC\n"
+    "project_after": "Fixnum = ::Integer; <<~DOC\n#{::Integer}\nDOC\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3564,7 +3564,7 @@
       ]
     ],
     "upstream_after": "Integer",
-    "project_after": "Bignum"
+    "project_after": "Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3580,7 +3580,7 @@
       ]
     ],
     "upstream_after": ":: Integer",
-    "project_after": ":: Bignum"
+    "project_after": ":: Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3596,7 +3596,7 @@
       ]
     ],
     "upstream_after": "::\n Integer",
-    "project_after": "::\n Bignum"
+    "project_after": "::\n Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3612,7 +3612,7 @@
       ]
     ],
     "upstream_after": "(Integer)",
-    "project_after": "(Bignum)"
+    "project_after": "(Integer)"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3628,7 +3628,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; Integer",
-    "project_after": "Bignum = ::Integer; Bignum"
+    "project_after": "Bignum = ::Integer; Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3644,7 +3644,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [::Integer, 1]",
-    "project_after": "Bignum = ::Integer; [::Bignum, 1]"
+    "project_after": "Bignum = ::Integer; [::Integer, 1]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3660,7 +3660,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [defined?(::Integer)]",
-    "project_after": "Bignum = ::Integer; [defined?(::Bignum)]"
+    "project_after": "Bignum = ::Integer; [defined?(::Integer)]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3676,7 +3676,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [::Integer]\n__END__\ndata\n",
-    "project_after": "Bignum = ::Integer; [::Bignum]\n__END__\ndata\n"
+    "project_after": "Bignum = ::Integer; [::Integer]\n__END__\ndata\n"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3692,7 +3692,7 @@
       ]
     ],
     "upstream_after": "Bignum = Integer; [::Integer]",
-    "project_after": "Bignum = Integer; [::Bignum]"
+    "project_after": "Bignum = Integer; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3708,7 +3708,7 @@
       ]
     ],
     "upstream_after": "::Bignum = ::Integer; [::Integer]",
-    "project_after": "::Bignum = ::Integer; [::Bignum]"
+    "project_after": "::Bignum = ::Integer; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3724,7 +3724,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [::Integer]\nFile.read(__FILE__)",
-    "project_after": "Bignum = ::Integer; [::Bignum]\nFile.read(__FILE__)"
+    "project_after": "Bignum = ::Integer; [::Integer]\nFile.read(__FILE__)"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3740,7 +3740,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [::Integer]\np __LINE__",
-    "project_after": "Bignum = ::Integer; [::Bignum]\np __LINE__"
+    "project_after": "Bignum = ::Integer; [::Integer]\np __LINE__"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3756,7 +3756,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [::Integer]\nGC.stat",
-    "project_after": "Bignum = ::Integer; [::Bignum]\nGC.stat"
+    "project_after": "Bignum = ::Integer; [::Integer]\nGC.stat"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3772,7 +3772,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [::Integer]\nRubyVM::InstructionSequence.compile('')",
-    "project_after": "Bignum = ::Integer; [::Bignum]\nRubyVM::InstructionSequence.compile('')"
+    "project_after": "Bignum = ::Integer; [::Integer]\nRubyVM::InstructionSequence.compile('')"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3788,7 +3788,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; [::Integer]\nObjectSpace.each_object {}",
-    "project_after": "Bignum = ::Integer; [::Bignum]\nObjectSpace.each_object {}"
+    "project_after": "Bignum = ::Integer; [::Integer]\nObjectSpace.each_object {}"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3804,7 +3804,7 @@
       ]
     ],
     "upstream_after": "Bignum = String; [::Integer]",
-    "project_after": "Bignum = String; [::Bignum]"
+    "project_after": "Bignum = String; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3820,7 +3820,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; private_constant :Bignum; [::Integer]",
-    "project_after": "Bignum = ::Integer; private_constant :Bignum; [::Bignum]"
+    "project_after": "Bignum = ::Integer; private_constant :Bignum; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3836,7 +3836,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; deprecate_constant :Bignum; [::Integer]",
-    "project_after": "Bignum = ::Integer; deprecate_constant :Bignum; [::Bignum]"
+    "project_after": "Bignum = ::Integer; deprecate_constant :Bignum; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3852,7 +3852,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; Object.send(:remove_const, :Bignum); [::Integer]",
-    "project_after": "Bignum = ::Integer; Object.send(:remove_const, :Bignum); [::Bignum]"
+    "project_after": "Bignum = ::Integer; Object.send(:remove_const, :Bignum); [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3868,7 +3868,7 @@
       ]
     ],
     "upstream_after": "def Object.const_added(name); raise; end; Bignum = ::Integer; [::Integer]",
-    "project_after": "def Object.const_added(name); raise; end; Bignum = ::Integer; [::Bignum]"
+    "project_after": "def Object.const_added(name); raise; end; Bignum = ::Integer; [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3884,7 +3884,7 @@
       ]
     ],
     "upstream_after": "autoload :Bignum, 'alias'; Integer",
-    "project_after": "autoload :Bignum, 'alias'; Bignum"
+    "project_after": "autoload :Bignum, 'alias'; Integer"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3900,7 +3900,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; eval('Integer = String'); [::Integer]",
-    "project_after": "Bignum = ::Integer; eval('Integer = String'); [::Bignum]"
+    "project_after": "Bignum = ::Integer; eval('Integer = String'); [::Integer]"
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3916,7 +3916,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; \"#{::Integer}\"",
-    "project_after": "Bignum = ::Integer; \"#{::Bignum}\""
+    "project_after": "Bignum = ::Integer; \"#{::Integer}\""
   },
   {
     "cop": "Lint/UnifiedInteger",
@@ -3932,7 +3932,7 @@
       ]
     ],
     "upstream_after": "Bignum = ::Integer; <<~DOC\n#{::Integer}\nDOC\n",
-    "project_after": "Bignum = ::Integer; <<~DOC\n#{::Bignum}\nDOC\n"
+    "project_after": "Bignum = ::Integer; <<~DOC\n#{::Integer}\nDOC\n"
   },
   {
     "cop": "Lint/UnifiedInteger",

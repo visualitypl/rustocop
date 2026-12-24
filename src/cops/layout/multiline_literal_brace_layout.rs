@@ -38,7 +38,7 @@ use super::{
 use crate::{
     cops::{
         Cop, NodeContext,
-        style::correction::blank_start,
+        style::correction::{blank_end, blank_start},
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -426,17 +426,7 @@ fn is_ruby_space(byte: u8) -> bool {
 /// then line breaks (`range_with_surrounding_space(side: :right)`), when it
 /// is `,`.
 fn trailing_comma_end(bytes: &[u8], end: usize) -> Option<usize> {
-    let mut pos = end;
-    while matches!(bytes.get(pos), Some(b' ' | b'\t')) {
-        pos += 1;
-    }
-    loop {
-        match (bytes.get(pos), bytes.get(pos + 1)) {
-            (Some(b'\n'), _) => pos += 1,
-            (Some(b'\r'), Some(b'\n')) => pos += 2,
-            _ => break,
-        }
-    }
+    let pos = blank_end(bytes, end);
     (bytes.get(pos) == Some(&b',')).then_some(pos + 1)
 }
 

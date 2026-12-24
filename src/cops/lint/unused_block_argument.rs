@@ -11,7 +11,7 @@ use crate::{
 use ruby_prism::Node;
 use std::collections::HashMap;
 
-/// Fixed-default unused-block-argument detection and guarded source correction.
+/// Unused block arguments and their corrections.
 pub struct UnusedBlockArgument;
 impl Cop for UnusedBlockArgument {
     fn name(&self) -> &'static str {

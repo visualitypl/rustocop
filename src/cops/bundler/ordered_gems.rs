@@ -81,7 +81,7 @@ impl Cop for OrderedGems {
 mod tests {
     //! Ported from RuboCop's bundler/ordered_gems_spec.rb (MIT, Copyright
     //! (c) 2012-26 Bozhidar Batsov) at the fixed defaults, plus lookalikes
-    //! and the guarded correction.
+    //! and the correction.
     use super::*;
     use crate::cops::bundler::tests::{assert_offenses, lint};
 

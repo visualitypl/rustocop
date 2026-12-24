@@ -1,4 +1,4 @@
-//! `Style/DateTime` — opt-in Time preference, AllowCoercion=false, detection-only.
+//! `Style/DateTime` — opt-in Time preference, AllowCoercion=false.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

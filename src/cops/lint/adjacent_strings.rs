@@ -1,6 +1,6 @@
 //! The two adjacency cops share Prism's real concatenation children. Ordinary
 //! interpolation fragments and heredoc bodies are not adjacent quoted literals.
-use crate::{offense::Correction, source::SourceFile};
+use crate::source::SourceFile;
 use ruby_prism::Node;
 
 pub(super) fn children<'pr>(node: &Node<'pr>) -> Option<Vec<Node<'pr>>> {
@@ -140,44 +140,4 @@ impl<'pr> crate::cops::walk::NodeVisitor<'pr> for StrContent<'_, 'pr> {
     fn leave(&mut self) {
         self.parents.pop();
     }
-}
-
-/// Prove a static, ordinary-encoding literal concatenation. No dynamic string
-/// coercion, String#+, changed allocation dispatch, escaped encoding directives,
-/// or removed line/comment bytes. Global source/code-object/heap/position proofs
-/// are applied by run_cops. Uncertain individual edits retain their findings.
-pub(super) fn static_parts(parts: &[Node<'_>], file: &SourceFile) -> bool {
-    file.data_start().is_none()
-        && parts.iter().all(|part| {
-            part.as_string_node().is_some_and(|s| {
-                s.opening_loc().is_some_and(|open| {
-                    matches!(open.as_slice(), b"\"" | b"'")
-                        && s.closing_loc()
-                            .is_some_and(|close| close.as_slice() == open.as_slice())
-                }) && !s.content_loc().as_slice().contains(&b'\\')
-            })
-        })
-}
-
-/// Caller proves static_parts once per concatenation, not once per pair.
-pub(super) fn removal(remove: &[&Node<'_>], file: &SourceFile) -> Option<Correction> {
-    if remove.is_empty()
-        || remove
-            .iter()
-            .any(|n| !matches!(n.location().as_slice(), b"\"\"" | b"''"))
-    {
-        return None;
-    }
-    let start = remove.first()?.location().start_offset();
-    let end = remove.last()?.location().end_offset();
-    let mut replacement = Vec::new();
-    let mut cursor = start;
-    for part in remove {
-        replacement.extend_from_slice(file.bytes.get(cursor..part.location().start_offset())?);
-        cursor = part.location().end_offset();
-    }
-    Some(Correction {
-        range: start..end,
-        replacement: String::from_utf8(replacement).ok()?,
-    })
 }

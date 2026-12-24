@@ -1,4 +1,4 @@
-//! `Style/StructInheritance` — detection only: changing ancestors is unsafe.
+//! `Style/StructInheritance`: classes that inherit from `Struct.new`.
 use crate::{
     cops::{
         Cop, NodeContext, ast,

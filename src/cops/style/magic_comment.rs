@@ -17,6 +17,8 @@ static SIMPLE: LazyLock<Regex> = LazyLock::new(|| {
 static ENCODING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i-u:^#\s*(?:frozen_string_literal:\s*(?:true|false))?\s*((?:en)?coding): ((?u:[\p{Alphabetic}\p{N}_-]+)))").unwrap()
 });
+static ENCODING_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i-u:^#\s*(?:en)?coding)").unwrap());
 static EDITOR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"(?-u:^({KEYS})\s*:\s*((?u:[\p{{Alphabetic}}\p{{N}}_-]+))$)"
@@ -32,7 +34,6 @@ pub(crate) struct MagicComment<'a> {
     pub encoding: Option<&'a [u8]>,
     pub valid: bool,
     kind: Kind<'a>,
-    rewrite_safe: bool,
 }
 enum Kind<'a> {
     Simple(&'a [u8]),
@@ -46,7 +47,6 @@ impl<'a> MagicComment<'a> {
             encoding: None,
             valid: false,
             kind: Kind::Simple(text),
-            rewrite_safe: true,
         };
         // Upstream's Emacs form is unanchored, including when the caller
         // supplies a whole source line. Simple forms still require a leading #.
@@ -71,15 +71,6 @@ impl<'a> MagicComment<'a> {
                     }
                 }
             }
-            // Ruby String#strip also strips NUL; rebuilding must not turn
-            // an inert NUL-prefixed setting into an effective Ruby directive.
-            // Detection uses the greedy upstream editor grammar, but Ruby can
-            // stop at an interior closing delimiter. Never rebuild that case:
-            // removing a token could activate settings beyond Ruby's delimiter.
-            comment.rewrite_safe = !text.contains(&0)
-                && memchr::memmem::find(&text[start + 3..start + 3 + end], b"-*-").is_none()
-                && trim(&text[..start]) == b"#"
-                && trim(&text[start + 3 + end + 3..]).is_empty();
             comment.kind = Kind::Emacs(tokens);
         } else if !text.starts_with(b"#") {
             return comment;
@@ -95,7 +86,6 @@ impl<'a> MagicComment<'a> {
                 });
             }
             comment.valid = comment.encoding.is_some();
-            comment.rewrite_safe = !text.contains(&0);
             comment.kind = Kind::Vim(tokens);
         } else {
             if let Some(parts) = ENCODING.captures(text) {
@@ -169,34 +159,13 @@ impl<'a> MagicComment<'a> {
     }
 
     pub fn without_encoding(&self) -> Option<String> {
-        if !self.rewrite_safe {
-            return None;
-        }
         let bytes = match &self.kind {
-            Kind::Simple(text) => {
-                if ENCODING
-                    .captures(text)
-                    .is_some_and(|p| trim(&text[1..]).starts_with(p.get(1).unwrap().as_bytes()))
-                {
-                    if directives(text).count() > 1 {
-                        return None;
-                    }
-                    Vec::new()
-                } else {
-                    text.to_vec()
-                }
-            }
+            Kind::Simple(text) if ENCODING_KEY.is_match(text) => Vec::new(),
+            Kind::Simple(text) => text.to_vec(),
             Kind::Emacs(tokens) => {
-                editor_without(tokens, b"coding", b"encoding", "# -*- ", ";", " -*-")
+                editor_without(tokens, &[b"coding", b"encoding"], "# -*- ", ";", " -*-")
             }
-            Kind::Vim(tokens) => editor_without(
-                tokens,
-                b"fileencoding",
-                b"fileencoding",
-                "# vim: ",
-                ", ",
-                "",
-            ),
+            Kind::Vim(tokens) => editor_without(tokens, &[b"fileencoding"], "# vim: ", ", ", ""),
         };
         String::from_utf8(bytes).ok()
     }
@@ -204,22 +173,14 @@ impl<'a> MagicComment<'a> {
 
 fn editor_without(
     tokens: &[&[u8]],
-    key: &[u8],
-    other: &[u8],
+    keys: &[&[u8]],
     prefix: &str,
     separator: &str,
     suffix: &str,
 ) -> Vec<u8> {
     let remaining: Vec<_> = tokens
         .iter()
-        .filter(|t| {
-            ![key, other].iter().any(|k| {
-                t.strip_prefix(*k).is_some_and(|rest| {
-                    rest.first()
-                        .is_some_and(|b| *b == b':' || *b == b'=' || super::is_ruby_whitespace(*b))
-                })
-            })
-        })
+        .filter(|t| !keys.iter().any(|key| t.starts_with(key)))
         .copied()
         .collect();
     if remaining.is_empty() {
@@ -293,7 +254,7 @@ pub(super) fn values(text: &[u8]) -> Vec<Range<usize>> {
     found
 }
 
-/// End of the first code-token line (upstream includes comments on that line).
+/// Start of the first line with code, `leading_comment_lines`' end.
 /// One forward scan of bytes and sorted Prism comments; never lex literal text.
 pub(super) fn leading_end(file: &SourceFile) -> usize {
     let mut offset = if file.bytes.starts_with(b"\xef\xbb\xbf") {
@@ -314,7 +275,7 @@ pub(super) fn leading_end(file: &SourceFile) -> usize {
             b if super::is_ruby_whitespace(b) => offset += 1,
             b'\\' if file.bytes.get(offset + 1) == Some(&b'\n') => offset += 2,
             b'\\' if file.bytes.get(offset + 1..offset + 3) == Some(b"\r\n") => offset += 3,
-            _ => return file.line_start(file.line_of(offset) + 1),
+            _ => return file.line_start(file.line_of(offset)),
         }
     }
     offset

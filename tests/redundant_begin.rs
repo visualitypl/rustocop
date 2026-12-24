@@ -250,9 +250,6 @@ fn runtimes() -> Vec<String> {
 #[test]
 fn controlled_ruby_rescue_ancestry_retry_ensure_returns_and_backtraces() {
     let dir = project();
-    // Keep the controlled observer outside the linted source: the shared
-    // backtrace/source-observation barrier intentionally withholds all edits
-    // when a backtrace selector appears in the main AST.
     fs::write(dir.path().join("observer.rb"), "def observe_error(e); [e.class.name,e.message,e.backtrace.first.split(':')[1],$!.equal?(e)]; end\n").unwrap();
     for source in [
         "def f\n  begin\n    raise 'bad'\n  rescue => e\n    observe_error(e)\n  ensure\n    puts :ensure\n  end\nend\np f\n",

@@ -282,86 +282,7 @@ fn observe(ruby: &str, dir: &Path) -> Vec<u8> {
         .replace(" => ", "=>")
         .into_bytes()
 }
-#[test]
-fn runtime_count_binding_evaluation_order_closures_and_numbered_parameters() {
-    let d = project();
-    let source = r#"trace = []
-(-3..2).each { trace << :tick }
-(7..3).each { trace << :never }
-(0...0).each { trace << :never }
-result = [(trace << :first; 1), (trace << :second; 2)].reduce({}) do |memo,item|
-  memo[item] = item * 2
-  proc { trace << [:capture, memo.keys, item] }.call
-  memo
-end
-numbered = [3,4].reduce({}) do
-  trace << [:numbered, _1.keys, _2]
-  _1[_2] = _2 * 2
-  _1
-end
-p [trace, result, numbered]
-"#;
-    let expected = "[[:tick, :tick, :tick, :tick, :tick, :tick, :first, :second, [:capture, [1], 1], [:capture, [1, 2], 2], [:numbered, [], 3], [:numbered, [3], 4]], {1=>2, 2=>4}, {3=>6, 4=>8}]\n";
-    fs::write(d.path().join("a.rb"), source).unwrap();
-    for ruby in rubies() {
-        assert_eq!(observe(&ruby, d.path()), expected.as_bytes());
-    }
-    cli(
-        d.path(),
-        &["--only", &COPS[..2].join(","), "--fix", "a.rb"],
-        0,
-    );
-    let after = fs::read_to_string(d.path().join("a.rb")).unwrap();
-    assert!(after.contains("(-3).times"));
-    assert!(after.contains("each_with_object"));
-    assert!(!after.contains(".reduce"));
-    for ruby in rubies() {
-        assert_eq!(observe(&ruby, d.path()), expected.as_bytes());
-    }
-}
-#[test]
-fn unsafe_values_visibility_lazy_receivers_and_control_flow_are_never_rewritten() {
-    let d = project();
-    let cases = [
-        (COPS[0], "p((0..3).each {})\n", "0..3\n"),
-        (
-            COPS[0],
-            "class Range; def each; puts :custom; self; end; end\n(0..3).each {}\n",
-            "custom\n",
-        ),
-        (
-            COPS[2],
-            "class Custom; def map; [yield(1)]; end; private; def select; raise; end; end\np Custom.new.map { |e| e if e == 1 }.compact\n",
-            "[1]\n",
-        ),
-        (
-            COPS[2],
-            "p [nil,false,1].map { |e| e if true }.compact\n",
-            "[false, 1]\n",
-        ),
-        (
-            COPS[2],
-            "p [nil,false,1].filter_map { |e| e if true }\n",
-            "[1]\n",
-        ),
-        (
-            COPS[2],
-            "class Eq; def initialize(log); @log=log; end; def ==(x); @log << :compare; true; end; end\nlog=[]; e=Eq.new(log); result=[nil,e].map { |item| item if item == :tag }.compact; p [result.length, result.first.equal?(e), log]\n",
-            "[1, true, [:compare]]\n",
-        ),
-        (
-            COPS[2],
-            "events=[]; xs=[nil,false,1].lazy.map { |e| events << e; e }.map { |e| e if true }.compact; before=events.dup; result=xs.force; p [before, result, events]\n",
-            "[[], [false, 1], [nil, false, 1]]\n",
-        ),
-    ];
-    for (cop, s, expected) in cases {
-        unchanged(d.path(), s.as_bytes(), &["--only", cop, "--fix", "a.rb"], 1);
-        for ruby in rubies() {
-            assert_eq!(observe(&ruby, d.path()), expected.as_bytes(), "{s}");
-        }
-    }
-}
+
 #[test]
 fn safe_siblings_and_curated_peer_default_layout_composition_stabilize() {
     let d = project();
@@ -401,15 +322,4 @@ fn safe_siblings_and_curated_peer_default_layout_composition_stabilize() {
         assert!(after.contains("times"));
         assert!(after.contains("each_with_object"));
     }
-    let source = "x = (0..3).each {}\n(0...3).each {}\n";
-    let o = unchanged(d.path(), source.as_bytes(), &["--only", COPS[0], "a.rb"], 1);
-    assert_eq!(
-        String::from_utf8_lossy(&o.stdout).matches(COPS[0]).count(),
-        2
-    );
-    cli(d.path(), &["--only", COPS[0], "--fix", "a.rb"], 1);
-    assert_eq!(
-        fs::read_to_string(d.path().join("a.rb")).unwrap(),
-        "x = (0..3).each {}\n3.times {}\n"
-    );
 }

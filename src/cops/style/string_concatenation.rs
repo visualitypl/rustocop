@@ -76,18 +76,25 @@ impl Cop for StringConcatenation {
             }
         }
         for (start, (end, root)) in reports {
-            let correction = cx
-                .corrections_requested()
-                .then(|| correction(&roots[root].0, file))
-                .flatten();
             let (line, col) = file.line_col(start);
+            let end_line = file.line_of(end.saturating_sub(1).max(start));
+            // Not inside a concatenation that is corrected
+            // (`corrected_ancestor?`).
+            let correction = (cx.corrections_requested()
+                && !CORRECTED.contains(file, &(start..end))
+                && file.cop_enabled_for_lines(self.name(), line, end_line))
+            .then(|| correction(&roots[root].0, start..end, file))
+            .flatten();
+            if correction.is_some() {
+                CORRECTED.set(file, start..end);
+            }
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
                 message: "Prefer string interpolation to string concatenation.".into(),
                 line,
                 col,
-                end_line: file.line_of(end.saturating_sub(1).max(start)),
+                end_line,
                 correction,
             });
         }
@@ -95,7 +102,14 @@ impl Cop for StringConcatenation {
 }
 /// Upstream's `replacement(parts)` for the topmost plus, unless a part is
 /// multiline, a heredoc or contains a block.
-fn correction(root: &CallNode<'_>, file: &SourceFile) -> Option<Correction> {
+/// The last corrected concatenation.
+static CORRECTED: super::correction::IgnoredNode = super::correction::IgnoredNode::new();
+
+fn correction(
+    root: &CallNode<'_>,
+    range: std::ops::Range<usize>,
+    file: &SourceFile,
+) -> Option<Correction> {
     let mut parts = Vec::new();
     collect_parts(root.as_node(), &mut parts);
     if parts.iter().any(|part| uncorrectable(part, file)) {
@@ -107,9 +121,8 @@ fn correction(root: &CallNode<'_>, file: &SourceFile) -> Option<Correction> {
         text.push_str(if adjusted == "\"" { "\\\"" } else { &adjusted });
     }
     text.push('"');
-    let loc = root.location();
     Some(Correction {
-        range: loc.start_offset()..loc.end_offset(),
+        range,
         replacement: text,
     })
 }

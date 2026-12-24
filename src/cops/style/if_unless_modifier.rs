@@ -531,45 +531,6 @@ pub(super) fn needs_parens(n: &Node<'_>) -> bool {
         || n.as_if_node().is_some_and(|c| c.if_keyword_loc().is_none())
         || n.as_def_node().is_some_and(|d| d.equal_loc().is_some())
 }
-/// Detection mirrors upstream's parent list; corrections need a stricter
-/// boundary proof. In particular `value if condition in pattern` matches the
-/// condition, not the conditional value, and `*value if condition` is invalid
-/// in a collection. Do not infer safety for an unfamiliar expression wrapper.
-pub(super) fn correction_parens(cx: &NodeContext<'_, '_>) -> Option<bool> {
-    let parent = semantic_parent(cx)?;
-    if needs_parens(parent) {
-        return Some(true);
-    }
-    if cx
-        .parent()
-        .is_some_and(|p| p.as_statements_node().is_some())
-    {
-        // Statement lists delimit branch/block/method bodies. Existing required
-        // parentheses (e.g. endless methods) were handled above.
-        return Some(false);
-    }
-    match parent {
-        Node::MatchPredicateNode { .. }
-        | Node::MatchRequiredNode { .. }
-        | Node::SplatNode { .. }
-        | Node::AssocSplatNode { .. }
-        | Node::DefinedNode { .. }
-        | Node::PinnedExpressionNode { .. }
-        | Node::FlipFlopNode { .. }
-        | Node::IfNode { .. }
-        | Node::UnlessNode { .. }
-        | Node::WhileNode { .. }
-        | Node::UntilNode { .. }
-        | Node::ForNode { .. }
-        | Node::CaseNode { .. }
-        | Node::CaseMatchNode { .. }
-        | Node::WhenNode { .. } => Some(true),
-        // Parentheses already supply an operand boundary, even if Prism has
-        // omitted an intervening single-statement list.
-        Node::ParenthesesNode { .. } => Some(false),
-        _ => None,
-    }
-}
 #[derive(Default)]
 struct ConditionFacts {
     pattern: bool,
@@ -695,8 +656,6 @@ impl ModifierIndex {
             }
             impl<'pr> NodeVisitor<'pr> for Sharing<'_> {
                 fn enter(&mut self, n: Node<'pr>) {
-                    #[cfg(test)]
-                    CORRECTION_INDEX_VISITS.with(|v| v.set(v.get() + 1));
                     let Some(children) = collection_children(&n) else {
                         return;
                     };
@@ -766,11 +725,9 @@ impl ModifierIndex {
                         candidates.push(unwrap(pair.key()));
                     }
                     let child = unwrap(child);
-                    if let Some(c) = Conditional::of(&child)
-                        && let Some(end) = c.end
-                    {
+                    if let Some(c) = Conditional::of(&child) {
                         starts.insert(self.file.line_of(child.location().start_offset()));
-                        ends.insert(self.file.line_of(end.start_offset()));
+                        ends.extend(c.end.map(|end| self.file.line_of(end.start_offset())));
                     }
                     candidates.push(child);
                 }
@@ -876,101 +833,6 @@ fn logical_modifiers_share_line(
     walk(&mut count, parent);
     count.count > 1
 }
-// A fixed per-candidate budget bounds reconstruction and lexical walks even
-// for deeply nested eligible expressions. Main-parse safety indexes are cached.
-#[derive(Default)]
-struct LexicalFacts {
-    declarations: bool,
-    capture: bool,
-    ambiguous: bool,
-    names: HashSet<Vec<u8>>,
-    references: HashSet<Vec<u8>>,
-    calls: HashSet<Vec<u8>>,
-    omitted_hash: bool,
-    endless_range: bool,
-}
-impl<'pr> NodeVisitor<'pr> for LexicalFacts {
-    fn enter(&mut self, n: Node<'pr>) {
-        self.declarations |= variables::is_local_assignment(&n);
-        self.endless_range |= n.as_range_node().is_some_and(|r| r.right().is_none());
-        self.omitted_hash |= n
-            .as_keyword_hash_node()
-            .and_then(|h| h.elements().iter().last())
-            .and_then(|p| p.as_assoc_node())
-            .is_some_and(|p| p.value().as_implicit_node().is_some());
-        self.capture |= matches!(
-            n,
-            Node::MatchWriteNode { .. }
-                | Node::MatchPredicateNode { .. }
-                | Node::MatchRequiredNode { .. }
-        );
-        self.ambiguous |= matches!(
-            n,
-            Node::BeginNode { .. }
-                | Node::RescueModifierNode { .. }
-                | Node::DefNode { .. }
-                | Node::ClassNode { .. }
-                | Node::ModuleNode { .. }
-                | Node::SingletonClassNode { .. }
-                | Node::WhileNode { .. }
-                | Node::UntilNode { .. }
-                | Node::ForNode { .. }
-                | Node::CaseNode { .. }
-                | Node::CaseMatchNode { .. }
-                | Node::PreExecutionNode { .. }
-                | Node::PostExecutionNode { .. }
-        );
-        let name = match n {
-            Node::LocalVariableWriteNode { .. } => {
-                Some(n.as_local_variable_write_node().unwrap().name())
-            }
-            Node::LocalVariableTargetNode { .. } => {
-                Some(n.as_local_variable_target_node().unwrap().name())
-            }
-            Node::LocalVariableAndWriteNode { .. } => {
-                Some(n.as_local_variable_and_write_node().unwrap().name())
-            }
-            Node::LocalVariableOrWriteNode { .. } => {
-                Some(n.as_local_variable_or_write_node().unwrap().name())
-            }
-            Node::LocalVariableOperatorWriteNode { .. } => {
-                Some(n.as_local_variable_operator_write_node().unwrap().name())
-            }
-            _ => None,
-        };
-        if let Some(name) = name {
-            self.names.insert(name.as_slice().to_vec());
-        }
-        if let Some(call) = n.as_call_node().filter(|c| c.is_variable_call()) {
-            self.references.insert(call.name().as_slice().to_vec());
-            self.calls.insert(call.name().as_slice().to_vec());
-        } else if let Some(read) = n.as_local_variable_read_node() {
-            self.references.insert(read.name().as_slice().to_vec());
-        }
-    }
-}
-/// Shared lexical proof for moving a pre-test predicate after its body. Reads
-/// already bound as locals keep their binding; only bare calls can be captured
-/// by a declaration moved before them.
-pub(super) fn compression_binding_safe(body: &Node<'_>, predicate: &Node<'_>) -> bool {
-    let mut condition = LexicalFacts::default();
-    walk(&mut condition, predicate);
-    let mut branch = LexicalFacts::default();
-    walk(&mut branch, body);
-    !condition.declarations
-        && !condition.capture
-        && !branch.capture
-        && !branch.ambiguous
-        && !branch
-            .names
-            .iter()
-            .any(|name| condition.calls.contains(name))
-}
-
-#[cfg(test)]
-thread_local! { static CORRECTION_INDEX_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 thread_local! { static INDEX_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 fn regexp_match_statement(condition: &Node<'_>) -> bool {

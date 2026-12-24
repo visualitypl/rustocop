@@ -1,4 +1,5 @@
-//! `Style/TrailingCommaInBlockArgs` — opt-in, strictly detection-only.
+//! `Style/TrailingCommaInBlockArgs`: a trailing comma after several block
+//! parameters.
 
 use crate::{
     cops::{Cop, NodeContext},
@@ -49,6 +50,14 @@ impl Cop for TrailingCommaInBlockArgs {
         else {
             return;
         };
+        // The last token before the closing `|` is the comma, not a comment.
+        let comments = file.comments();
+        if comments
+            .get(comments.partition_point(|c| c.start < comma.location().end_offset()))
+            .is_some_and(|c| c.start < pipes.location().end_offset())
+        {
+            return;
+        }
         // Match upstream's leaf arg/optarg/kwoptarg count (not rest/kwrest,
         // required keywords or block locals). Nested destructuring is counted,
         // not flattened or rewritten. This small parameter-only walk occurs
@@ -108,6 +117,12 @@ mod tests {
     use crate::cops::testing::correction_offenses;
     fn offenses(source: &str) -> Vec<Offense> {
         correction_offenses(&TrailingCommaInBlockArgs, source)
+    }
+
+    #[test]
+    fn a_comment_after_the_comma_is_accepted() {
+        assert!(offenses("test { |a, b, # note\n| a }").is_empty());
+        assert_eq!(offenses("test { |a, b,\n| a }").len(), 1);
     }
 
     #[test]
@@ -179,11 +194,7 @@ mod tests {
 
     #[test]
     fn destructuring_counts_leaf_arguments() {
-        for source in [
-            "test { |(a,b),| a }",
-            "test { |((a,b),c),| a }",
-            "test { |a,b, # comma\n| a }",
-        ] {
+        for source in ["test { |(a,b),| a }", "test { |((a,b),c),| a }"] {
             assert_eq!(
                 ruby_prism::parse(source.as_bytes()).errors().count(),
                 0,

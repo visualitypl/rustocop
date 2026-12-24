@@ -5,7 +5,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const FREEZE: &str = "Style/RedundantFreeze";
 const INIT: &str = "Style/RedundantInitialize";
@@ -252,47 +252,4 @@ fn colon_and_layout_peers_compose_with_the_edits() {
         &["--only", ALL, "--fix", "a.rb"],
         1,
     );
-}
-fn ruby(binary: &str, source: &str) -> Option<Output> {
-    let mut child = match Command::new(binary)
-        .args(["--disable-gems", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => panic!("{e}"),
-    };
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(source.as_bytes())
-        .unwrap();
-    Some(child.wait_with_output().unwrap())
-}
-#[test]
-fn native_witnesses_explain_visibility_missing_dispatch_it_and_safe_navigation_holds() {
-    for binary in ["ruby", "/opt/ruby34/miniruby"] {
-        let Some(o) = ruby(
-            binary,
-            "def missing(call); eval(call); rescue NameError => e; e.class.name; end\np [missing('self.no_such_method'),missing('no_such_method')]\nclass C; private def b; 1; end; def check; [defined?(self.b),defined?(b),self.b,b]; end; end\np C.new.check\n[false,nil].each { |v| p v.instance_eval { self&.object_id } }\n",
-        ) else {
-            continue;
-        };
-        assert!(o.status.success(), "{o:?}");
-        let text = String::from_utf8_lossy(&o.stdout);
-        assert!(
-            text.contains("[\"NoMethodError\", \"NameError\"]"),
-            "{text}"
-        );
-        assert!(text.contains("[nil, \"method\", 1, 1]"), "{text}");
-        assert!(text.lines().last().unwrap() == "nil");
-    }
-    if let Some(o) = ruby("/opt/ruby34/miniruby", "0.times { || it }\n") {
-        assert!(!o.status.success());
-        assert!(String::from_utf8_lossy(&o.stderr).contains("not allowed"));
-    }
 }

@@ -33,6 +33,22 @@ use crate::{
     source::SourceFile,
 };
 
+/// The receiver of a `def` as RuboCop's AST has it: without its syntactic
+/// parentheses, but with any further grouping.
+pub fn def_receiver<'pr>(def: &ruby_prism::DefNode<'pr>) -> Option<Node<'pr>> {
+    let receiver = def.receiver()?;
+    let Some(body) = receiver.as_parentheses_node().and_then(|p| p.body()) else {
+        return Some(receiver);
+    };
+    let Some(statements) = body.as_statements_node() else {
+        return Some(body);
+    };
+    match statements.body().len() {
+        1 => statements.body().first(),
+        _ => Some(receiver),
+    }
+}
+
 /// End-exclusive end of the node's expression as RuboCop's AST sees it.
 /// Prism includes a literal block in a call and subsequent clauses in a
 /// `rescue`; neither belongs to the send/resbody highlight. Cops reporting
@@ -153,7 +169,7 @@ enum Token {
     /// A leaf node and its value.
     Leaf(Kind, Vec<u8>),
     /// Exact literal AST shape for LiteralAssignmentInCondition's scope edges
-    /// ONLY; never changes existing detection keys or correction proofs.
+    /// only.
     ConditionalScopeLiteral(Box<super::lint::literal_assignment_in_condition::ScopeLiteral>),
 }
 
@@ -308,7 +324,6 @@ pub(crate) fn fingerprint_with_source_lines<'pr>(
 /// Detection-only equality for numeric node patterns: RuboCop represents
 /// `__LINE__` as an Integer and compares Rational values and signed float zeros
 /// by value, including inside compound/imaginary bit flag expressions.
-/// Keep the ordinary source-line fingerprints distinct for correction proofs.
 pub(crate) fn fingerprint_with_integer_source_lines<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
@@ -346,8 +361,7 @@ pub(crate) fn fingerprint_for_case_subject<'pr>(
 
 /// Detection-only structural equality for collection and assignment dependency
 /// matching. Compare call selectors rather than their bracket/operator spelling,
-/// numeric and source-line values, and regexp options as sets. Never use this
-/// for correction proofs.
+/// numeric and source-line values, and regexp options as sets.
 pub(crate) fn fingerprint_for_detection<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
@@ -377,7 +391,6 @@ pub(crate) fn fingerprint_for_detection<'pr>(
 /// Canonicalize parser child shapes and truth-value order, not source spelling:
 /// empty/missing else, unless inversion, elsif nesting, loop test position and
 /// def/defs slots. Grouping and structurally distinct children remain distinct.
-/// This is not a correction equivalence proof.
 pub(crate) fn fingerprint_for_branch<'pr>(node: &Node<'pr>, file: &SourceFile) -> Fingerprint<'pr> {
     let mut builder = FingerprintBuilder {
         gemspec_keys: false,
@@ -900,7 +913,6 @@ impl<'pr> FingerprintBuilder<'_, 'pr> {
         true
     }
 
-    /// Keep branch-specific parser normalization out of correction proofs.
     fn branch_equality(&self) -> bool {
         self.normalize_branches
     }

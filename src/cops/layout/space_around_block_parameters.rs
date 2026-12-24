@@ -35,7 +35,7 @@ use std::ops::Range;
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Companions, Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext, style::correction::blank_start},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -162,15 +162,7 @@ fn check_arg(bytes: &[u8], arg: &Node<'_>, out: &mut Vec<Finding>) {
         check_arg(bytes, &element, out);
     }
     let begin = arg.location().start_offset();
-    // `range_with_surrounding_space(side: :left)`: spaces and tabs, then
-    // line breaks.
-    let mut left = begin;
-    while left > 0 && matches!(bytes[left - 1], b' ' | b'\t') {
-        left -= 1;
-    }
-    while left > 0 && bytes[left - 1] == b'\n' {
-        left -= 1;
-    }
+    let left = blank_start(bytes, begin);
     no_space(bytes, left, begin.saturating_sub(1), EXTRA, out);
 }
 

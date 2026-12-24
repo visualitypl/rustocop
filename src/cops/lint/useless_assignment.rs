@@ -708,19 +708,19 @@ mod tests {
     }
 
     #[test]
-    fn block_bearing_and_reflective_binding_reads_are_live() {
-        for acquisition in [
-            "binding(&nil)",
-            "binding(&-> {})",
-            "Kernel.binding(&nil)",
-            "K.binding(&nil)",
-            "(self.binding ||= nil)",
-            "(Kernel.binding ||= nil)",
-            "send(:binding)",
+    fn only_a_binding_call_without_arguments_reads_the_variables() {
+        for (acquisition, reads) in [
+            ("binding", true),
+            ("K.binding", true),
+            ("binding {}", true),
+            ("(self.binding ||= nil)", true),
+            ("binding(&nil)", false),
+            ("K.binding(&nil)", false),
+            ("send(:binding)", false),
         ] {
             let source =
                 format!("def f\n  a = 2\n  {acquisition}.local_variable_get(:a)\nend\np f\n");
-            assert!(offenses(&source).is_empty(), "{source}");
+            assert_eq!(offenses(&source).is_empty(), reads, "{source}");
         }
         // Unknown reflective mutation is not a liveness reference.
         let found = offenses("def f\n  a = 2\n  stash.local_variable_set(:a, 3)\nend\n");
@@ -731,12 +731,7 @@ mod tests {
 
     #[test]
     fn implicit_reads_by_super_and_binding() {
-        // Unlike upstream's childless-argument shortcut, nil is still a
-        // positional argument: core binding raises before exposing locals.
-        assert_eq!(
-            positions("def m(a)\n  a = 1\n  binding(nil)\nend\n"),
-            [(2, 3)]
-        );
+        assert!(offenses("def m(a)\n  a = 1\n  binding(nil)\nend\n").is_empty());
         assert!(offenses("def m(x)\n  x = 2\n  foo { super }\nend\n").is_empty());
         assert_eq!(
             positions("def m(a)\n  a = 1\n  binding(1)\nend\n"),

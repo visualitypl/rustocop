@@ -6,8 +6,6 @@ use crate::{
 };
 use ruby_prism::Node;
 pub struct MultilineMemoization;
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 impl Cop for MultilineMemoization {
     fn name(&self) -> &'static str {
         "Style/MultilineMemoization"
@@ -52,69 +50,29 @@ impl Cop for MultilineMemoization {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                // Copy only a bounded local span, and never move a pending heredoc's
-                // boundary. The shared finish proof protects LINE/DATA/source reads.
-                if value.location().end_offset() - value.location().start_offset() > 16 * 1024 {
-                    return None;
-                }
-                let root = cx.ancestors().next_back()?;
-                if file.contains_heredoc(root, &value)
-                    || file.heredoc_pending_at(root, value.location().start_offset())
-                {
-                    return None;
-                }
-                let opening = group.opening_loc();
-                let closing = group.closing_loc();
-                let newline = if file.bytes.get(
-                    file.line_start(file.line_of(opening.start_offset()) + 1)
-                        .saturating_sub(2)
-                        ..file.line_start(file.line_of(opening.start_offset()) + 1),
-                ) == Some(b"\r\n")
-                {
-                    "\r\n"
-                } else {
-                    "\n"
-                };
+                let (opening, closing) = (group.opening_loc(), group.closing_loc());
                 let column = file.line_col(opening.start_offset()).1 as usize - 1;
-                let closing_line = &file.bytes[file.line_start(file.line_of(closing.start_offset()))
-                    ..file.line_start(file.line_of(closing.start_offset()) + 1)];
-                if column > 16 * 1024 || closing_line.len() > 16 * 1024 {
-                    return None;
-                }
-                #[cfg(test)]
-                REWRITE_BYTES.with(|n| {
-                    n.set(
-                        n.get() + value.location().end_offset() - value.location().start_offset()
-                            + closing_line.len(),
-                    )
-                });
                 let begin = if matches!(file.bytes.get(opening.end_offset()), Some(b'\n' | b'\r')) {
                     "begin".into()
                 } else {
-                    format!("begin{newline}{}", " ".repeat(column + 2))
+                    format!("begin\n{}", " ".repeat(column + 2))
                 };
-                let end = if closing_line
+                let end = if file
+                    .line_text(file.line_of(closing.start_offset()))
                     .iter()
-                    .any(|b| !b.is_ascii_whitespace() && *b != b')')
+                    .any(|b| !super::is_ruby_whitespace(*b) && *b != b')')
                 {
-                    format!("{newline}{}end", " ".repeat(column))
+                    format!("\n{}end", " ".repeat(column))
                 } else {
                     "end".into()
                 };
-                let edit = super::correction::combine(
+                Correction::from_edits(
                     file,
                     vec![
-                        Correction {
-                            range: opening.start_offset()..opening.end_offset(),
-                            replacement: begin,
-                        },
-                        Correction {
-                            range: closing.start_offset()..closing.end_offset(),
-                            replacement: end,
-                        },
+                        (opening.start_offset()..opening.end_offset(), begin),
+                        (closing.start_offset()..closing.end_offset(), end),
                     ],
-                )?;
-                Some(edit)
+                )
             })
             .flatten();
         super::negated_if::report(
@@ -230,36 +188,6 @@ mod tests {
             ),
         ] {
             assert_correction(&MultilineMemoization, before, after);
-        }
-    }
-    #[test]
-    fn bounded_local_source_work_is_lazy_even_for_wide_lines() {
-        let source = "foo ||= (\n  bar\n)\n".repeat(1000);
-        REWRITE_BYTES.with(|n| n.set(0));
-        assert_eq!(
-            lint_str(&source)
-                .iter()
-                .filter(|o| o.cop == MultilineMemoization.name())
-                .count(),
-            1000
-        );
-        REWRITE_BYTES.with(|n| assert_eq!(n.get(), 0));
-        let found = crate::cops::testing::correction_offenses(&MultilineMemoization, &source);
-        assert_eq!(found.len(), 1000);
-        assert!(found.iter().all(|o| o.correction.is_some()));
-        REWRITE_BYTES.with(|n| assert!(n.get() <= source.len() * 2));
-        for source in [
-            format!("foo ||= (\n '{}'\n)", "x".repeat(20_000)),
-            format!("{}foo ||= (bar ||\n baz)", " ".repeat(20_000)),
-            format!("foo ||= (\n bar\n); #{}", "x".repeat(20_000)),
-        ] {
-            REWRITE_BYTES.with(|n| n.set(0));
-            assert!(
-                crate::cops::testing::correction_offenses(&MultilineMemoization, &source)[0]
-                    .correction
-                    .is_none()
-            );
-            REWRITE_BYTES.with(|n| assert_eq!(n.get(), 0));
         }
     }
     #[test]

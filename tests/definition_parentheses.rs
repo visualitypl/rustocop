@@ -292,33 +292,7 @@ fn ruby_endless_outer_operators_definition_results_and_exception_timing() {
         "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING, ARGV[0]); p $events.dup; p [subject, $events]",
     );
 }
-#[test]
-fn ruby_conditional_definition_absence_and_receiver_evaluation_order() {
-    if !ruby_available() {
-        return;
-    }
-    for (operator, value) in [
-        ("if", "false"),
-        ("unless", "true"),
-        ("while", "false"),
-        ("until", "true"),
-        ("if", "true"),
-        ("unless", "false"),
-    ] {
-        let source = format!(
-            "$events = []; $object = Object.new\ndef receiver; $events << :receiver; $object; end\ndef (receiver).subject = ($events << :body; 42) {operator} ($events << :predicate; {value})\n"
-        );
-        let fixed = source.replace(
-            " = ($events << :body; 42)",
-            "\n  ($events << :body; 42)\nend",
-        );
-        runtime_case(
-            &source,
-            &fixed,
-            "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING, ARGV[0]); p [$events.dup, $object.respond_to?(:subject)]; p [$object.subject, $events] if $object.respond_to?(:subject)",
-        );
-    }
-}
+
 #[test]
 fn style_layout_and_forwarding_peer_stabilize_within_four_explicit_passes() {
     let dir = project_with_lib();

@@ -103,9 +103,8 @@ fn candidate<'pr>(
     }
     let start = receiver.location().end_offset();
     let end = call.call_operator_loc()?.end_offset();
-    let comments = file.comments();
-    let i = comments.partition_point(|r| r.end <= start);
-    if comments.get(i).is_some_and(|r| r.start < end) {
+    // `contains_comment?` looks at the whole lines of the range.
+    if file.has_comment_in_lines(file.line_of(start)..file.line_of(end) + 1) {
         return None;
     }
     args.into_iter().next()

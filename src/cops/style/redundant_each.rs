@@ -103,23 +103,32 @@ impl Cop for RedundantEach {
         let parent_call = if call.block.is_some_and(|n| n.as_block_node().is_some()) {
             None
         } else {
-            cx.parent().and_then(read_call)
+            cx.ancestors()
+                .find(|a| a.as_arguments_node().is_none())
+                .and_then(read_call)
+        };
+        // The offense reaches to the dot of a call around the `each`, the
+        // call it is an argument of included. RuboCop's cop fails on a call
+        // without one.
+        let dot = match &parent_call {
+            Some(parent) if name == b"each" => match &parent.operator {
+                Some(dot) => Some(dot.start_offset()..dot.end_offset()),
+                None => return,
+            },
+            _ => None,
         };
         let start = if name == b"each" && parent_call.is_none() {
             call.operator
                 .map_or(selector.start_offset(), |l| l.start_offset())
         } else {
-            selector.start_offset()
+            dot.as_ref().map_or(selector.start_offset(), |dot| {
+                dot.start.min(selector.start_offset())
+            })
         };
         let (line, col) = file.line_col(start);
-        let end = if name == b"each" {
-            parent_call
-                .as_ref()
-                .and_then(|p| p.operator.as_ref())
-                .map_or(selector.end_offset(), |l| l.end_offset())
-        } else {
-            selector.end_offset()
-        };
+        let end = dot.map_or(selector.end_offset(), |dot| {
+            dot.end.max(selector.end_offset())
+        });
         // An `each` goes, and a redundant `each_with_*` next to it (the
         // chained call, else the receiver) becomes `each.with_*`; the other
         // methods become `with_*`.
@@ -300,9 +309,11 @@ mod tests {
             assert!(!found.is_empty(), "{s}");
             assert!(found.iter().all(|o| o.correction.is_none()));
         }
-        // The reference range builder crashes on this native-valid argument
-        // context (a bare parent's dot is nil); our detector remains useful.
-        assert_eq!(offenses("consume(xs.reverse_each.each)").len(), 1);
+        // The range of an argument starts at the dot of the call around it.
+        assert!(offenses("consume(xs.reverse_each.each)").is_empty());
+        let found = offenses("a.b(xs.reverse_each.each)");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].col, 2);
     }
     #[test]
     fn block_bearing_enumeration_and_nonadjacent_lookalikes() {

@@ -25,6 +25,7 @@ use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
+        style::correction::blank_start,
     },
     corrections::Edit,
     offense::{Correction, Offense},
@@ -105,15 +106,7 @@ impl Cop for SpaceBeforeBlockBraces {
         if self.no_space && file.line_of(start) != file.line_of(closing.start_offset()) {
             return;
         }
-        // `range_with_surrounding_space`, to the left: blanks, then line
-        // breaks.
-        let mut space = brace;
-        while space > 0 && matches!(file.bytes[space - 1], b' ' | b'\t') {
-            space -= 1;
-        }
-        while space > 0 && file.bytes[space - 1] == b'\n' {
-            space -= 1;
-        }
+        let space = blank_start(&file.bytes, brace);
         let spaced = space < brace;
         let empty = opening.end_offset() == closing.start_offset();
         let want_none = if empty {

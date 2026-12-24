@@ -14,7 +14,6 @@ use ruby_prism::{CallNode, Node};
 
 use super::declarations::{parser_order_calls, str_value, text};
 use crate::{
-    cops::walk::{NodeVisitor, walk},
     offense::{Correction, Offense, Severity},
     source::SourceFile,
 };
@@ -89,43 +88,6 @@ pub(crate) fn send_end(call: &CallNode<'_>) -> usize {
         call.message_loc()
             .map_or(call.location().start_offset(), |m| m.end_offset())
     }
-}
-
-/// Whether the subtree contains a heredoc or binds a local variable
-/// (assignment, multiple assignment, named capture, pattern capture).
-pub(crate) fn pinned(node: &Node<'_>) -> bool {
-    struct Finder(bool);
-    impl<'pr> NodeVisitor<'pr> for Finder {
-        fn enter(&mut self, node: Node<'pr>) {
-            if matches!(
-                node,
-                Node::LocalVariableWriteNode { .. }
-                    | Node::LocalVariableOperatorWriteNode { .. }
-                    | Node::LocalVariableOrWriteNode { .. }
-                    | Node::LocalVariableAndWriteNode { .. }
-                    | Node::LocalVariableTargetNode { .. }
-            ) {
-                self.0 = true;
-                return;
-            }
-            let opening = match &node {
-                Node::StringNode { .. } => node.as_string_node().unwrap().opening_loc(),
-                Node::InterpolatedStringNode { .. } => {
-                    node.as_interpolated_string_node().unwrap().opening_loc()
-                }
-                Node::XStringNode { .. } => Some(node.as_x_string_node().unwrap().opening_loc()),
-                Node::InterpolatedXStringNode { .. } => {
-                    Some(node.as_interpolated_x_string_node().unwrap().opening_loc())
-                }
-                _ => None,
-            };
-            self.0 |= opening.is_some_and(|o| o.as_slice().starts_with(b"<<"));
-        }
-        fn leave(&mut self) {}
-    }
-    let mut finder = Finder(false);
-    walk(&mut finder, node);
-    finder.0
 }
 
 /// `gem_canonical_name`: without `ConsiderPunctuation`, `-` and `_`

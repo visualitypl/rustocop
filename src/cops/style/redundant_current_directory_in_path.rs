@@ -1,8 +1,7 @@
 //! `Style/RedundantCurrentDirectoryInPath` — trim require_relative's ./ prefix.
-use super::file_api::{argument, replacement};
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -30,64 +29,25 @@ impl Cop for RedundantCurrentDirectoryInPath {
         let Some(first) = ast::call_arguments(&call).into_iter().next() else {
             return;
         };
-        let segment = if first.as_string_node().is_some() {
-            first
-        } else if let Some(string) = first.as_interpolated_string_node() {
-            let Some(part) = string.parts().iter().next() else {
-                return;
-            };
-            part
+        let segment = if let Some(string) = first.as_interpolated_string_node() {
+            string.parts().iter().next()
         } else {
+            first.as_string_node().map(|string| string.as_node())
+        };
+        let Some(string) = segment.as_ref().and_then(Node::as_string_node) else {
             return;
         };
-        let Some(string) = segment.as_string_node() else {
-            return;
-        };
-        let decoded = string.unescaped();
-        let length = prefix_length(decoded);
+        let length = prefix_length(string.unescaped());
         if length == 0 {
             return;
         }
-        let content = string.content_loc();
-        let raw = content.as_slice();
-        let start = content.start_offset();
+        // The first `./` in the argument's source, as RuboCop looks for it.
+        let Some(index) = memchr::memmem::find(first.location().as_slice(), b"./") else {
+            return;
+        };
+        let start = first.location().start_offset() + index;
+        let end = (start + length).min(file.bytes.len());
         let (line, col) = file.line_col(start);
-        let end = start + length.min(raw.len());
-        let correction = (cx.corrections_requested()
-            && argument(&call).is_some()
-            && call
-                .receiver()
-                .is_none_or(|r| ast::is_global_const(&r, &["Kernel"]))
-            && raw.starts_with(&decoded[..length]))
-        .then(|| {
-            // One explicit pass removes every leading ./ component. Do not
-            // expose an interpolation as the first path character: it could
-            // produce an absolute path that was previously relative.
-            let mut removed = length;
-            while let n @ 1.. = prefix_length(&decoded[removed..]) {
-                removed += n;
-            }
-            if removed == decoded.len() || !raw.starts_with(&decoded[..removed]) {
-                return None;
-            }
-            let finish = ast::source_end(node);
-            let before =
-                std::str::from_utf8(&file.bytes[node.location().start_offset()..start]).ok()?;
-            let after = std::str::from_utf8(&file.bytes[start + removed..finish]).ok()?;
-            let mut edit = replacement(
-                node,
-                cx,
-                file,
-                format!("{before}{after}"),
-                "RequireRelative",
-            )?;
-            // Validation covers the entire call; the actual edit only touches
-            // the prefix and composes with quote/layout corrections.
-            edit.range = start..start + removed;
-            edit.replacement.clear();
-            Some(edit)
-        })
-        .flatten();
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
@@ -95,7 +55,10 @@ impl Cop for RedundantCurrentDirectoryInPath {
             line,
             col,
             end_line: file.line_of(end.saturating_sub(1).max(start)),
-            correction,
+            correction: cx.corrections_requested().then(|| Correction {
+                range: start..end,
+                replacement: String::new(),
+            }),
         });
     }
 }
@@ -111,45 +74,38 @@ mod tests {
     //! Examples ported from RuboCop's style/redundant_current_directory_in_path_spec.rb
     //! (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
+    use crate::cops::testing::fix_until_stable;
     use crate::{
         cops::testing::{assert_correction, correction_offenses},
         pipeline::lint_str,
     };
 
     #[test]
-    fn custom_receivers_bindings_and_dynamic_path_boundaries_withhold_edits() {
+    fn any_receiver_and_path_is_corrected() {
+        for (before, after) in [
+            (
+                "loader.require_relative './a'",
+                "loader.require_relative 'a'",
+            ),
+            ("require_relative './a', x()", "require_relative 'a', x()"),
+            (
+                "require_relative('./a') { b }",
+                "require_relative('a') { b }",
+            ),
+            ("require_relative \"./#{a}\"", "require_relative \"#{a}\""),
+            ("require_relative './'", "require_relative ''"),
+            (
+                "Kernel = 1; require_relative './a'",
+                "Kernel = 1; require_relative 'a'",
+            ),
+        ] {
+            assert_correction(&RedundantCurrentDirectoryInPath, before, after);
+        }
         for source in [
-            "loader.require_relative './feature'",
-            "self.require_relative './feature'",
-            "require_relative './feature', extra()",
-            "require_relative './feature', &block",
-            "require_relative('./feature') { effect }",
-            "require_relative \"./#{path}\"",
-            "require_relative \".///./#{path}\"",
-            "require_relative './'",
             "require_relative \"\\x2e/feature\"",
             "require_relative <<~PATH\n ./feature\nPATH\n",
-            "require_relative( # retain\n './feature')",
         ] {
-            let found = correction_offenses(&RedundantCurrentDirectoryInPath, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-        for binding in [
-            "def require_relative(path); path; end",
-            "alias require_relative puts",
-            "define_method(:require_relative) { |p| p }",
-            "attr_reader :require_relative",
-            "Kernel.define_singleton_method(:require_relative) { |p| p }",
-            "Kernel.module_eval { alias require_relative puts }",
-            "Kernel.module_eval(dynamic)",
-            "Kernel = Custom",
-            "Object.send(:const_set, :Kernel, Custom)",
-        ] {
-            let source = format!("{binding}\nrequire_relative './feature'\n");
-            let found = correction_offenses(&RedundantCurrentDirectoryInPath, &source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
+            assert!(correction_offenses(&RedundantCurrentDirectoryInPath, source).is_empty());
         }
     }
     #[test]
@@ -174,7 +130,7 @@ mod tests {
         );
     }
     #[test]
-    fn pinned_offenses_and_single_pass_corrections() {
+    fn pinned_offenses_and_corrections() {
         for (before, after, col) in [
             ("'./path/to/feature'", "'path/to/feature'", 19),
             ("'./path/#{to}/feature'", "'path/#{to}/feature'", 19),
@@ -193,10 +149,9 @@ mod tests {
                 found[0].message,
                 "Remove the redundant current directory path."
             );
-            assert_correction(
-                &RedundantCurrentDirectoryInPath,
-                &source,
-                &format!("# header\n  require_relative {after}\n"),
+            assert_eq!(
+                fix_until_stable(&RedundantCurrentDirectoryInPath, &source),
+                format!("# header\n  require_relative {after}\n"),
             );
         }
     }

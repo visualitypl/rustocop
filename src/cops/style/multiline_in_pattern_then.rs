@@ -1,7 +1,8 @@
 //! `Style/MultilineInPatternThen` — omit unnecessary multiline pattern delimiters.
+use super::correction::spaces_start;
 use crate::{
     cops::{Cop, NodeContext},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -43,30 +44,10 @@ impl Cop for MultilineInPatternThen {
             col,
             end_line: line,
             message: "Do not use `then` for multiline `in` statement.".into(),
-            correction: cx
-                .corrections_requested()
-                .then(|| {
-                    // A guard's open range also consumes the delimiter, but is
-                    // separate from the upstream pattern-only detection exemption.
-                    let full_pattern = n.pattern();
-                    if full_pattern.location().end_offset() != pattern.location().end_offset()
-                        && super::multiline_if_then::ends_with_open_range(&full_pattern)
-                    {
-                        return None;
-                    }
-                    // A standalone `then` can terminate a guard continued with
-                    // `\\` on the previous physical line. Without it a leading
-                    // unary body expression can become part of the guard.
-                    let gap =
-                        &file.bytes[full_pattern.location().end_offset()..then.start_offset()];
-                    if gap.windows(2).any(|w| w == b"\\\n")
-                        || gap.windows(3).any(|w| w == b"\\\r\n")
-                    {
-                        return None;
-                    }
-                    super::multiline_if_then::remove_then(then, false, cx, file)
-                })
-                .flatten(),
+            correction: cx.corrections_requested().then(|| Correction {
+                range: spaces_start(&file.bytes, then.start_offset())..then.end_offset(),
+                replacement: String::new(),
+            }),
         });
     }
 }
@@ -77,28 +58,32 @@ mod tests {
     use crate::cops::testing::{assert_correction, correction_offenses};
 
     #[test]
-    fn guard_endless_range_keeps_its_grammatical_delimiter_but_reports() {
-        for guard in ["if", "unless"] {
-            let source = format!("case value\nin x {guard} 1.. then\n work\nend\n");
-            let found = correction_offenses(&MultilineInPatternThen, &source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-    }
-    #[test]
-    fn multiline_guard_inline_body_and_escaped_newlines_keep_required_then() {
-        for source in [
-            "case 1\nin x if\n true then -1\nend\n",
-            "case 1\nin x unless\n false then -1\nend\n",
-            "case 1\nin x if true \\\n then -1\nend\n",
-            "case 1\nin x if true \\\r\n then -1\r\nend\r\n",
+    fn removes_then_after_guards() {
+        for (before, after) in [
+            (
+                "case value\nin x if 1.. then\n work\nend\n",
+                "case value\nin x if 1..\n work\nend\n",
+            ),
+            (
+                "case 1\nin x if\n true then -1\nend\n",
+                "case 1\nin x if\n true -1\nend\n",
+            ),
+            (
+                "case 1\nin x if true \\\n then -1\nend\n",
+                "case 1\nin x if true \\\n -1\nend\n",
+            ),
+            (
+                "case value\nin x    then\n work\nend\n",
+                "case value\nin x\n work\nend\n",
+            ),
         ] {
-            let found = correction_offenses(&MultilineInPatternThen, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&MultilineInPatternThen, before),
+                after,
+                "{before}"
+            );
         }
     }
-
     #[test]
     fn guards_pins_and_comments_preserve_pattern_binding_and_lines() {
         let source = "\u{feff}# coding: utf-8\r\npin = 1\r\ncase value\r\nin [x, ^pin] if x > 0 then # keep\r\n [x, __LINE__, \"é\"]\r\nin {key: y} unless y.nil?\r\n  then [y, __LINE__]\r\nend\r\n__END__\r\npayload\x00\r\n";
@@ -133,29 +118,6 @@ mod tests {
             "case x\nin (1..) then\n work\nend",
             "case x\nin (1..)\n work\nend",
         );
-    }
-
-    #[test]
-    fn whitespace_deletion_is_lazy_disjoint_and_individually_capped() {
-        let source = "case value\nin [x, y] then\n work(x, y)\nend\n".repeat(6000);
-        let found = crate::pipeline::lint_str_with(&[&MultilineInPatternThen], &source);
-        assert_eq!(found.len(), 6000);
-        assert!(found.iter().all(|o| o.correction.is_none()));
-        let found = correction_offenses(&MultilineInPatternThen, &source);
-        assert_eq!(
-            found.iter().filter(|o| o.correction.is_some()).count(),
-            6000
-        );
-        assert_eq!(
-            crate::corrections::apply(source.as_bytes(), &found)
-                .unwrap()
-                .bytes,
-            source.replace(" then", "").as_bytes()
-        );
-        let source = format!("case value\nin x{}then\n work\nend", " ".repeat(20000));
-        let found = correction_offenses(&MultilineInPatternThen, &source);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
     }
 
     #[test]

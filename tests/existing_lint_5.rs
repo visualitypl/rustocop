@@ -15,13 +15,8 @@ const CASES: [(&str, &[u8]); 5] = [
     ("Lint/SuppressedException", b"begin; x; rescue; end\n"),
     ("Lint/UnreachableCode", b"def f; raise; x; end\n"),
 ];
-/// The rows of the cops that are still detection-only.
 fn rows() -> Vec<serde_json::Value> {
-    let rows: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("fixtures/existing_lint_5.json")).unwrap();
-    rows.into_iter()
-        .filter(|row| row["cop"] != "Lint/UselessAssignment" && row["cop"] != "Lint/Void")
-        .collect()
+    serde_json::from_str(include_str!("fixtures/existing_lint_5.json")).unwrap()
 }
 fn unchanged(root: &Path, bytes: &[u8], args: &[&str], status: Option<i32>) -> Output {
     let path = root.join("lib/a.rb");

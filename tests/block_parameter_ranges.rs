@@ -1,4 +1,4 @@
-//! exact fixed-pin ranges, native syntax and detection-only CLI.
+//! exact fixed-pin ranges, native syntax and CLI.
 //! RuboCop examples: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
 use std::{fs, process::Command};
 

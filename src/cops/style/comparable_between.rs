@@ -1,4 +1,4 @@
-//! `Style/ComparableBetween` — inclusive logical comparisons; unsafe, detection only.
+//! `Style/ComparableBetween` — inclusive logical comparisons.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

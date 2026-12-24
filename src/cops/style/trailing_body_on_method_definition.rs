@@ -31,20 +31,7 @@ impl Cop for TrailingBodyOnMethodDefinition {
         if def.equal_loc().is_some() {
             return;
         }
-        let header_end = def
-            .rparen_loc()
-            .map(|l| l.end_offset())
-            .or_else(|| def.parameters().map(|p| p.location().end_offset()))
-            .unwrap_or(def.name_loc().end_offset());
-        super::trailing_body_on_class::check_body(
-            self,
-            node,
-            def.body(),
-            header_end,
-            cx,
-            file,
-            out,
-        );
+        super::trailing_body_on_class::check_body(self, node, def.body(), cx, file, out);
     }
 }
 
@@ -53,10 +40,7 @@ mod tests {
     //! Ported from RuboCop's style/trailing_body_on_method_definition_spec.rb
     //! (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
-    use crate::{
-        cops::testing::{assert_correction, correction_offenses},
-        pipeline::lint_str,
-    };
+    use crate::{cops::testing::assert_correction, pipeline::lint_str};
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
@@ -139,44 +123,23 @@ mod tests {
         }
     }
     #[test]
-    fn visibility_comments_stay_before_the_complete_wrapper() {
-        for visibility in ["private", "protected", "public"] {
-            let before = format!("  {visibility} def f; 1 # docs\n  end\n  def g; end\n");
-            let after = format!(
-                "  # docs\n  {visibility} def f \n{}1 \n  end\n  def g; end\n",
-                " ".repeat(visibility.len() + 5)
-            );
-            assert_correction(&TrailingBodyOnMethodDefinition, &before, &after);
-        }
-    }
-    #[test]
-    fn sibling_deferred_heredocs_withhold_newlines_but_keep_the_offense() {
-        for opener in [
-            "<<TXT",
-            "<<-TXT",
-            "<<~TXT",
-            "<<'TXT'",
-            "<<\"TXT\"",
-            "<<`TXT`",
+    fn breaks_the_line_of_a_heredoc_and_moves_the_comment() {
+        for (before, after) in [
+            ("def f; \"a\nb\"\nend\n", "def f \n  \"a\nb\"\nend\n"),
+            ("def f; (1\n); 2\nend\n", "def f \n  (1\n); 2\nend\n"),
+            (
+                "x = <<TXT;def f; 1\npayload\nTXT\nend\n",
+                "x = <<TXT;def f \n            1\npayload\nTXT\nend\n",
+            ),
+            (
+                "  private def f; 1 # docs\n  end\n  def g; end\n",
+                "  private # docs\n          def f \n            1 \n  end\n  def g; end\n",
+            ),
         ] {
-            let source = format!("x = {opener};def f; 1\npayload\nTXT\nend\n");
-            let found = correction_offenses(&TrailingBodyOnMethodDefinition, &source);
-            assert_eq!(found.len(), 1, "{source}");
             assert_eq!(
-                (found[0].line, found[0].col),
-                (1, source.find("1\n").unwrap() as u32 + 1)
-            );
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-        // A lookalike or an already completed heredoc is not pending here.
-        for prefix in ["x = '<<TXT';", "x = 1 << 2;", "x = <<TXT\npayload\nTXT\n"] {
-            assert_correction(
-                &TrailingBodyOnMethodDefinition,
-                &format!("{prefix}def f; 1\nend\n"),
-                &format!(
-                    "{prefix}def f \n{}1\nend\n",
-                    " ".repeat(prefix.rsplit('\n').next().unwrap().len() + 2)
-                ),
+                crate::cops::testing::fix_until_stable(&TrailingBodyOnMethodDefinition, before),
+                after,
+                "{before}"
             );
         }
     }
@@ -192,7 +155,6 @@ mod tests {
             "def !",
             "def end",
             "def f()",
-            "def f(x = (side_effect; 1), *rest, k: 2, **kw, &block)",
             "def f(a, b = 1, *rest, k:, **kw, &block)",
             "def f(a, ...)",
             "def f arg1, arg2",
@@ -215,7 +177,7 @@ mod tests {
         }
     }
     #[test]
-    fn parentheses_highlight_inner_expression_but_move_the_whole_group() {
+    fn a_parenthesized_body_is_reported_at_its_first_expression() {
         for (body, line, col, last) in [
             ("(1)", 1, 9, 1),
             ("(1\n)", 1, 9, 1),
@@ -233,9 +195,6 @@ mod tests {
                 (line, col, last),
                 "{before}"
             );
-            let after = format!("def f \n  {body}\nend\n");
-            assert_correction(&TrailingBodyOnMethodDefinition, &before, &after);
-            assert!(offenses(&after).is_empty());
         }
     }
     #[test]
@@ -264,12 +223,12 @@ mod tests {
         }
     }
     #[test]
-    fn literal_contents_and_parameter_semicolons_are_not_reformatted() {
-        for body in ["\"a\nb\"", "/a\nb/", "%w[a\nb]", "(1; 2)"] {
+    fn removes_the_first_semicolon_and_keeps_literal_contents() {
+        for body in ["\"a\nb\"", "/a\nb/", "%w[a\nb]"] {
             assert_correction(
                 &TrailingBodyOnMethodDefinition,
                 &format!("def f(x = (side_effect; 1)); {body}\nend\n"),
-                &format!("def f(x = (side_effect; 1)) \n  {body}\nend\n"),
+                &format!("def f(x = (side_effect 1)); \n  {body}\nend\n"),
             );
         }
         assert_correction(

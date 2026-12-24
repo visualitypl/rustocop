@@ -59,36 +59,19 @@ impl Cop for AddRuntimeDependency {
             col,
             end_line: line,
             message: "Use `add_dependency` instead of `add_runtime_dependency`.".into(),
-            correction: cx
-                .corrections_requested()
-                .then(|| inactive_rename(&selector))
-                .flatten(),
+            correction: cx.corrections_requested().then(|| Correction {
+                range: selector.start_offset()..selector.end_offset(),
+                replacement: "add_dependency".into(),
+            }),
         });
     }
-}
-
-// The upstream edit renames the selector. On a live receiver that is a
-// dispatch change: the receiver is unknown (any object, `method_missing`,
-// `method_added` hooks or a redefined alias may tell the two names apart), so
-// a live file keeps its finding and bytes. The canonical rename is applied
-// only where nothing runs: the program's sole statement is a closed top-level
-// `if false ... end` without a data section or a listed source observer.
-// Shared main-parse position/heredoc/atomic guards still apply.
-fn inactive_rename(selector: &ruby_prism::Location<'_>) -> Option<Correction> {
-    if selector.as_slice() != b"add_runtime_dependency" {
-        return None;
-    }
-    Some(Correction {
-        range: selector.start_offset()..selector.end_offset(),
-        replacement: "add_dependency".into(),
-    })
 }
 
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's gemspec/add_runtime_dependency_spec.rb (MIT,
     //! Copyright (c) 2012-26 Bozhidar Batsov), plus lookalikes and the
-    //! guarded correction.
+    //! correction.
     use super::*;
     use crate::cops::bundler::tests::assert_offenses;
 

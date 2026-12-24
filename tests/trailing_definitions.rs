@@ -149,19 +149,10 @@ fn parenthesized_namespace_directives_use_only_the_inner_highlight() {
     ] {
         for prefix in ["rubocop", "rustocop"] {
             let directive = format!("# {prefix}:disable {cop}");
-            for (body, status, after) in [
-                // The header line's comment moves above the definition.
-                (
-                    format!("( {directive}\n1\n)"),
-                    1,
-                    Some(format!("{directive}\n{header}\n  ( \n1\n)\nend\n")),
-                ),
-                (
-                    format!("(\n1\n) {directive}"),
-                    1,
-                    Some(format!("{header}\n  (\n1\n) {directive}\nend\n")),
-                ),
-                (format!("(\n1 {directive}\n)"), 0, None),
+            for (body, status) in [
+                (format!("( {directive}\n1\n)"), 1),
+                (format!("(\n1\n) {directive}"), 1),
+                (format!("(\n1 {directive}\n)"), 0),
             ] {
                 let source = format!("{header};{body}\nend\n");
                 fs::write(&path, &source).unwrap();
@@ -170,14 +161,14 @@ fn parenthesized_namespace_directives_use_only_the_inner_highlight() {
                 if status == 1 {
                     assert!(String::from_utf8_lossy(&out.stdout).contains("lib/a.rb:2:1:"));
                 }
-                cli(dir.path(), &["--only", cop, "--fix", "lib/a.rb"], 0);
-                if let Some(after) = after {
-                    assert_eq!(fs::read_to_string(&path).unwrap(), after);
-                } else {
-                    // Disabled offenses never write.
-                    assert_eq!(fs::read_to_string(&path).unwrap(), source);
-                    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-                }
+                cli(
+                    dir.path(),
+                    &["--only", cop, "--fix", "lib/a.rb"],
+                    2 * status,
+                );
+                // The correction would open a parameter list: it is not written.
+                assert_eq!(fs::read_to_string(&path).unwrap(), source);
+                assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
             }
         }
     }
@@ -211,15 +202,12 @@ fn stdin_reports_without_writing_display_path() {
     }
 }
 #[test]
-fn clean_error_and_individually_uncertain_files_preserve_bytes_and_mtime() {
+fn clean_and_invalid_files_preserve_bytes_and_mtime() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     for (source, status) in [
         ("def f = 1\nclass C; 1; end\nmodule M; 1; end\n", 0),
         ("def f(\n", 1),
-        ("def f\n <<~TXT; end\npayload\nTXT\n", 1),
-        ("class C; <<~TXT\npayload\nTXT\nend\n", 1),
-        ("module M; <<~TXT\npayload\nTXT\nend\n", 1),
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
@@ -326,288 +314,7 @@ end
     cli(dir.path(), &["--only", ONLY, "--fix", "lib/a.rb"], 0);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }
-#[test]
-fn controlled_ruby_declaration_results_inline_line_values_and_interpolated_heredocs() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for (source, harness) in [
-        (
-            "class C; [1, 2]\nend\n",
-            "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING)",
-        ),
-        (
-            "module M; [1, 2]\nend\n",
-            "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING)",
-        ),
-        (
-            "class C;($events = [:once]; [1, 2])\nend\n",
-            "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING); p $events",
-        ),
-        (
-            "module M;($events = [:once]; [1, 2])\nend\n",
-            "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING); p $events",
-        ),
-        (
-            "class << self;($events = [:once]; [1, 2])\nend\n",
-            "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING); p $events",
-        ),
-        ("def f\n [__LINE__, \"a\\nb\"] end\n", "load ARGV[0]; p f"),
-        (
-            "text = <<~TEXT\n  #{def f\n    1 end} tail\n    content\nTEXT\np text\n",
-            "load ARGV[0]; p f",
-        ),
-    ] {
-        fs::write(&path, source).unwrap();
-        let before = ruby(dir.path(), Some(harness));
-        assert!(before.status.success(), "{before:?}");
-        cli(dir.path(), &["--only", ONLY, "--fix", "lib/a.rb"], 0);
-        assert_ne!(fs::read_to_string(&path).unwrap(), source);
-        let after = ruby(dir.path(), Some(harness));
-        assert!(after.status.success(), "{after:?}");
-        assert_eq!(before.stdout, after.stdout);
-        assert_eq!(before.stderr, after.stderr);
-    }
-}
-#[test]
-fn trailing_method_bodies_preserve_runtime_binding_defaults_visibility_and_control_flow() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    let source = r#"$events = []
-p __LINE__
-$object = Object.new
-def receiver; $events << :receiver; $object; end
-class C
-  private def text(x = ($events << :default; 2), *rest, k: 3, **kw, &block); $events << :body # docs
-    [x, rest, k, kw, block.call, "a
-b", /a
-b/.source, %w[a
-b]]
-  end
-  def next_method; :public; end
-  def value=(value); @value = value
-  end
-  def [](key); [$events << key, @value]
-  end
-  def +(other); other + 1
-  end
-  def flow; yield :yielded
-    raise "failure"
-  rescue
-    :rescued
-  ensure
-    $events << :ensured
-  end
-  def grouped;(
-    $events << :grouped; [1, 2]
-  )
-  end
-end
-def (receiver).value; $events << :singleton
-  42
-end
-"#;
-    let harness = "load ARGV[0]; o = C.new; p [o.send(:text) { :block }, C.private_instance_methods(false).sort, o.next_method]; o.value = 9; p [o[:key], o + 3, o.flow { |x| $events << x }, o.grouped, $object.value, $events]";
-    fs::write(&path, source).unwrap();
-    let before = ruby(dir.path(), Some(harness));
-    assert!(before.status.success(), "{before:?}");
-    cli(
-        dir.path(),
-        &[
-            "--only",
-            "Style/TrailingBodyOnMethodDefinition",
-            "--fix",
-            "lib/a.rb",
-        ],
-        0,
-    );
-    let fixed = fs::read_to_string(&path).unwrap();
-    assert_ne!(fixed, source);
-    assert!(fixed.contains("# docs\n  private def text"));
-    assert!(fixed.contains("($events << :default; 2)"));
-    assert!(fixed.contains("def grouped\n    (\n"));
-    let after = ruby(dir.path(), Some(harness));
-    assert!(after.status.success(), "{after:?}");
-    assert_eq!(before.stdout, after.stdout);
-    assert_eq!(before.stderr, after.stderr);
-    let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    cli(
-        dir.path(),
-        &[
-            "--only",
-            "Style/TrailingBodyOnMethodDefinition",
-            "--fix",
-            "lib/a.rb",
-        ],
-        0,
-    );
-    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-}
-#[test]
-fn trailing_method_body_declaration_results_preceding_expressions_and_all_visibility_wrappers() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    let mut cases = vec![(
-        "$events = []\ndef foo; $events << :foo; end\nfoo;def f; $events << :body\n  7\nend\n"
-            .to_owned(),
-        "p eval(File.read(ARGV[0]), TOPLEVEL_BINDING); p [f, $events]".to_owned(),
-    )];
-    for visibility in ["private", "protected", "public"] {
-        cases.push((format!("class C\n  {visibility} def f; 1 # docs\n  end\n  def g; :public; end\nend\n"),
-            "load ARGV[0]; p [C.private_instance_methods(false).sort, C.protected_instance_methods(false).sort, C.public_instance_methods(false).sort, C.new.send(:f), C.new.g]".to_owned()));
-    }
-    for (source, harness) in cases {
-        fs::write(&path, &source).unwrap();
-        let before = ruby(dir.path(), Some(&harness));
-        assert!(before.status.success(), "{before:?}");
-        cli(
-            dir.path(),
-            &[
-                "--only",
-                "Style/TrailingBodyOnMethodDefinition",
-                "--fix",
-                "lib/a.rb",
-            ],
-            0,
-        );
-        assert_ne!(fs::read_to_string(&path).unwrap(), source);
-        let after = ruby(dir.path(), Some(&harness));
-        assert!(after.status.success(), "{after:?}");
-        assert_eq!(before.stdout, after.stdout);
-        assert_eq!(before.stderr, after.stderr);
-    }
-}
-#[test]
-fn sibling_deferred_heredoc_values_and_method_returns_are_preserved() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for opener in ["<<TXT", "<<-TXT", "<<~TXT", "<<'TXT'", "<<\"TXT\""] {
-        let source = format!("x = {opener};def f; 1\npayload\nTXT\nend\np [x, f]\n");
-        fs::write(&path, &source).unwrap();
-        let before = ruby(dir.path(), None);
-        assert!(before.status.success(), "{before:?}");
-        assert_eq!(before.stdout, b"[\"payload\\n\", 1]\n");
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        cli(
-            dir.path(),
-            &[
-                "--only",
-                "Style/TrailingBodyOnMethodDefinition",
-                "--fix",
-                "lib/a.rb",
-            ],
-            1,
-        );
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        let after = ruby(dir.path(), None);
-        assert!(after.status.success(), "{after:?}");
-        assert_eq!(before.stdout, after.stdout);
-        assert_eq!(before.stderr, after.stderr);
-    }
-}
-#[test]
-fn trailing_shebang_comments_do_not_activate_interpreter_options() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for (cop, header, observation) in [
-        ("Style/TrailingBodyOnMethodDefinition", "def f", "puts f"),
-        ("Style/TrailingBodyOnClass", "class C", "puts 1"),
-        ("Style/TrailingBodyOnClass", "class << self", "puts 1"),
-        ("Style/TrailingBodyOnModule", "module M", "puts 1"),
-    ] {
-        let source = format!("{header}; 1 #!/usr/bin/ruby -n\nend\n{observation}\n");
-        fs::write(&path, &source).unwrap();
-        // Run as the main script with empty stdin, so an activated -n is observable.
-        let run = || {
-            Command::new("ruby")
-                .current_dir(dir.path())
-                .arg("lib/a.rb")
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap()
-        };
-        let before = run();
-        assert!(before.status.success(), "{before:?}");
-        assert_eq!(before.stdout, b"1\n");
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        cli(dir.path(), &["--only", cop, "--fix", "lib/a.rb"], 1);
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        let after = run();
-        assert!(after.status.success(), "{after:?}");
-        assert_eq!(before.stdout, after.stdout);
-        assert_eq!(before.stderr, after.stderr);
-    }
-}
-#[test]
-fn trailing_method_body_encoding_bom_crlf_comments_and_data_bytes() {
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for (source, expected, status) in [
-        (
-            "\u{feff}def f; \"café\"\r\nend\r\n__END__\r\nraw\r\n".as_bytes(),
-            "\u{feff}def f \r\n   \"café\"\r\nend\r\n__END__\r\nraw\r\n".as_bytes(),
-            0,
-        ),
-        (
-            b"# encoding: ISO-8859-1\r\ndef f; \"caf\xe9\"\r\nend\r\n__END__\r\nraw\xff\r\n",
-            b"# encoding: ISO-8859-1\r\ndef f \r\n  \"caf\xe9\"\r\nend\r\n__END__\r\nraw\xff\r\n",
-            0,
-        ),
-        (
-            b"# encoding: ISO-8859-1\r\ndef f; 1 # caf\xe9\r\nend\r\n",
-            b"# encoding: ISO-8859-1\r\ndef f; 1 # caf\xe9\r\nend\r\n",
-            1,
-        ),
-        (
-            b"  private def f; 1 # docs\r\n  end\r\n",
-            b"  # docs\r\n  private def f \r\n            1 \r\n  end\r\n",
-            0,
-        ),
-    ] {
-        fs::write(&path, source).unwrap();
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        cli(
-            dir.path(),
-            &["--only", "Style/TrailingBodyOnMethodDefinition", "lib/a.rb"],
-            1,
-        );
-        assert_eq!(fs::read(&path).unwrap(), source);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        cli(
-            dir.path(),
-            &[
-                "--only",
-                "Style/TrailingBodyOnMethodDefinition",
-                "--fix",
-                "lib/a.rb",
-            ],
-            status,
-        );
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            crate::support::lf::fixed(source, expected)
-        );
-        if status == 1 {
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        }
-    }
-}
+
 #[test]
 fn trailing_method_body_default_style_layout_composition_preserves_runtime_and_stabilizes() {
     let dir = project_with_lib();

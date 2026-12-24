@@ -1,6 +1,5 @@
 //! `Style/CaseLikeIf` — `min_branches_count` (3) or more branches comparing
 //! the same subject.
-//! Detection only: changing comparison dispatch/evaluation count is unsafe.
 use crate::{
     cops::{Cop, NodeContext, ast},
     corrections::Edit,

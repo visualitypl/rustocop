@@ -1,7 +1,10 @@
 //! `Lint/RedundantCopDisableDirective` — post-investigation suppression diagnostics.
 //! Algorithm ported from RuboCop (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
 use crate::{
-    cops::{Cop, PostInvestigation, name_similarity},
+    cops::{
+        Cop, PostInvestigation, name_similarity,
+        style::correction::{blank_end, blank_start, spaces_end},
+    },
     directives::{
         comments::{DirectiveComment, department as department_of, hits},
         syntax,
@@ -326,33 +329,6 @@ impl Cop for RedundantCopDisableDirective {
     }
 }
 
-/// The spaces and tabs before `pos`, and with `newlines` the line ends before
-/// those: where RuboCop's `range_with_surrounding_space` begins.
-fn space_before(bytes: &[u8], mut pos: usize, newlines: bool) -> usize {
-    while pos > 0 && matches!(bytes[pos - 1], b' ' | b'\t') {
-        pos -= 1;
-    }
-    while newlines && bytes[..pos].ends_with(b"\n") {
-        pos -= if bytes[..pos].ends_with(b"\r\n") {
-            2
-        } else {
-            1
-        };
-    }
-    pos
-}
-
-/// The end of [`space_before`]'s counterpart after `pos`.
-fn space_after(bytes: &[u8], mut pos: usize, newlines: bool) -> usize {
-    while matches!(bytes.get(pos), Some(b' ' | b'\t')) {
-        pos += 1;
-    }
-    while newlines && matches!(&bytes[pos..], [b'\r', b'\n', ..] | [b'\n', ..]) {
-        pos += if bytes[pos] == b'\r' { 2 } else { 1 };
-    }
-    pos
-}
-
 /// RuboCop's `remove_entire_comment`: the directive with its `--` reason and
 /// the space before it, or after it below a blank line. Other text stays, as
 /// a comment.
@@ -374,10 +350,15 @@ fn comment_removal(file: &SourceFile, d: &DirectiveComment, m: &syntax::Match<'_
         &bytes[file.line_start(d.line - 1)..file.line_start(d.line)]
     };
     let range = if previous.trim_ascii().is_empty() && d.standalone && m.start == 0 {
-        start..space_after(bytes, end, true)
+        start..blank_end(bytes, end)
     } else {
         let first = matches!(&bytes[..start], b"" | b"\xef\xbb\xbf");
-        space_before(bytes, start, true)..space_after(bytes, end, first)
+        let end = if first {
+            blank_end(bytes, end)
+        } else {
+            spaces_end(bytes, end)
+        };
+        blank_start(bytes, start)..end
     };
     let mut free = text;
     while let Some(rest) = free.strip_prefix(directive) {
@@ -406,7 +387,7 @@ fn list_removal(file: &SourceFile, ranges: &[Range<usize>], index: usize) -> Ran
             .windows(2)
             .all(|pair| bytes[pair[0].end..pair[1].start].trim_ascii() == b",")
     {
-        start = space_before(bytes, start, true);
+        start = blank_start(bytes, start);
         while bytes[..start].ends_with(b",") {
             start -= 1;
         }
@@ -414,7 +395,7 @@ fn list_removal(file: &SourceFile, ranges: &[Range<usize>], index: usize) -> Ran
     while bytes.get(end) == Some(&b',') {
         end += 1;
     }
-    start..space_after(bytes, end, false)
+    start..spaces_end(bytes, end)
 }
 
 #[cfg(test)]

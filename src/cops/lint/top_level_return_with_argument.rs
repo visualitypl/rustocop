@@ -1,7 +1,4 @@
 //! `Lint/TopLevelReturnWithArgument` — arguments discarded by a top-level return.
-//!
-//! Detection only: the 2026-11-04 no-source-edit exception preserves
-//! the observable default/-W1/-w compiler warning, even for primitive arguments.
 
 use crate::{
     cops::{Cop, NodeContext, ast},

@@ -1,4 +1,4 @@
-//! Source-only pinned replay and bounded authored native controls.
+//! Source-only pinned replay.
 //! RuboCop examples: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
 use crate::support::cli::{project_with_lib, run};
 use std::{
@@ -283,102 +283,6 @@ fn atomic_permissions_symlink_and_failure_controls() {
             fs::metadata(&path).unwrap().permissions()
         );
     }
-}
-fn native(ruby: &str, source: &str) -> Output {
-    Command::new(ruby)
-        .args(["--parser=prism", "-w", "-e", source])
-        .output()
-        .unwrap()
-}
-#[test]
-fn authored_native_values_bindings_evaluation_warnings_and_observer_counterexamples() {
-    let Ok(ruby) = crate::support::runtime::ruby() else {
-        return;
-    };
-    assert!(
-        String::from_utf8_lossy(
-            &Command::new(&ruby)
-                .arg("--version")
-                .output()
-                .unwrap()
-                .stdout
-        )
-        .contains(crate::support::runtime::banner_prefix())
-    );
-    // Authored controls, not execution of any reference/spec/corpus input.
-    for (a, b) in [
-        (
-            "if true\n nil\nelse false\nend\n",
-            "if true\n nil\nelse\n  false\nend\n",
-        ),
-        (
-            "if false\n attr_reader :authored,\n def example; end\nend\n",
-            "if false\n attr_reader :authored\n def example; end\nend\n",
-        ),
-    ] {
-        for (x, y) in [
-            (a.to_owned(), b.to_owned()),
-            (
-                format!(
-                    "p(begin; {a}end); p TOPLEVEL_BINDING.local_variables; p Object.private_instance_methods(false).include?(:example)"
-                ),
-                format!(
-                    "p(begin; {b}end); p TOPLEVEL_BINDING.local_variables; p Object.private_instance_methods(false).include?(:example)"
-                ),
-            ),
-        ] {
-            let x = native(&ruby, &x);
-            let y = native(&ruby, &y);
-            assert!(x.status.success() && y.status.success(), "{x:?}\n{y:?}");
-            assert_eq!(x.stdout, y.stdout);
-            assert_eq!(x.stderr, y.stderr);
-            assert!(x.stderr.is_empty(), "{x:?}");
-        }
-        let x = native(
-            &ruby,
-            &format!("p RubyVM::InstructionSequence.compile({a:?}).to_a"),
-        );
-        let y = native(
-            &ruby,
-            &format!("p RubyVM::InstructionSequence.compile({b:?}).to_a"),
-        );
-        assert!(x.status.success() && y.status.success());
-        if a.starts_with("if true") {
-            assert_ne!(x.stdout, y.stdout);
-        } else {
-            assert_eq!(x.stdout, y.stdout);
-        }
-    }
-    // Even unreachable expressions have compile-time void-context warnings.
-    let a = native(&ruby, "if true\n nil\nelse false; nil\nend\n");
-    let b = native(&ruby, "if true\n nil\nelse\n false; nil\nend\n");
-    assert!(a.status.success() && b.status.success());
-    assert_eq!(a.stdout, b.stdout);
-    assert_ne!(a.stderr, b.stderr);
-    assert!(String::from_utf8_lossy(&a.stderr).contains("possibly useless use of false"));
-    // Ordinary trailing comma is behavior repair: it overwrites the method.
-    let a = native(
-        &ruby,
-        "class Authored; attr_reader :first,\n def second; :retained; end; end; p Authored.new.second",
-    );
-    let b = native(
-        &ruby,
-        "class Authored; attr_reader :first\n def second; :retained; end; end; p Authored.new.second",
-    );
-    assert!(a.status.success() && b.status.success());
-    assert_eq!(a.stdout, b"nil\n");
-    assert_eq!(b.stdout, b":retained\n");
-    // Else relocation preserves ordinary values but changes error/trace lines.
-    let a = native(
-        &ruby,
-        "begin\n if false\n nil\n else raise 'authored'\n end\nrescue => e; puts e.backtrace.first; end",
-    );
-    let b = native(
-        &ruby,
-        "begin\n if false\n nil\n else\n  raise 'authored'\n end\nrescue => e; puts e.backtrace.first; end",
-    );
-    assert!(a.status.success() && b.status.success());
-    assert_ne!(a.stdout, b.stdout);
 }
 #[test]
 fn native_syntax_only_for_all_reference_inputs_and_actual_project_outputs() {

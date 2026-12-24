@@ -161,7 +161,7 @@ pub trait Cop: Send + Sync {
     /// Inspect immutable ordinary findings (including suppressed ones) and the
     /// effective per-file cop universe. Peers' post findings are not inputs.
     /// No AST, reparsing or configuration engine is exposed. Emitted findings
-    /// obey the same self-suppression and correction guards as ordinary ones.
+    /// are suppressed and corrected as ordinary ones.
     fn check_post_investigation(
         &self,
         _cx: &PostInvestigation<'_>,
@@ -370,7 +370,7 @@ pub struct InvestigatedCop {
 
 /// Pipeline-only post-investigation inputs, borrowed for one callback. Raw
 /// findings are the immutable ordinary batch, before suppression or sorting;
-/// corrections may already have been withheld by shared safety guards.
+/// corrections are those the cops made.
 pub struct PostInvestigation<'a> {
     /// All ordinary findings, including enabled and suppressed highlights.
     pub raw_offenses: &'a [Offense],

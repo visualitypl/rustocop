@@ -187,7 +187,7 @@ mod tests {
         }
     }
     #[test]
-    fn captures_arity_control_flow_and_lazy_receivers_stay_detection_only() {
+    fn block_contents_and_lazy_receivers_do_not_matter() {
         for block in [
             " { |x,y; seen| seen = x; x > y }",
             " { |x| next x }",
@@ -199,7 +199,6 @@ mod tests {
             let s = format!("side_effect().lazy.select{block}.any?");
             let found = offenses(&s);
             assert_eq!(found.len(), 1, "{s}");
-            assert!(found[0].correction.is_none());
         }
         let found = offenses("arr\n  .select { it }\n  .none?");
         assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 4, 3));

@@ -1,4 +1,4 @@
-//! `Style/ModuleFunction` — fixed `module_function`, detection only.
+//! `Style/ModuleFunction` — fixed `module_function`.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,

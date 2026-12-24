@@ -34,7 +34,7 @@ impl Cop for LambdaCall {
         let end = ast::source_end(node);
         let range = start..end;
         // Match upstream's deliberate comment/heredoc detection exemptions.
-        if super::correction::contains_comment(file, range.clone()) {
+        if file.has_comment_in_lines(file.line_of(start)..file.line_of(end.saturating_sub(1))) {
             return;
         }
         let Some(root) = cx.ancestors().next_back() else {
@@ -59,18 +59,15 @@ impl Cop for LambdaCall {
         }
         let replacement = String::from_utf8_lossy(&bytes).into_owned();
         let (line, col) = file.line_col(start);
-        let edit = Correction { range, replacement };
         let end_line = file.line_of(end.saturating_sub(1));
-        let mut ignored = IGNORED.get(file, Default::default).lock().unwrap();
-        let nested = ignored.start <= start && end <= ignored.end;
         let correction = (cx.corrections_requested()
             && std::str::from_utf8(&bytes).is_ok()
-            && !nested
+            && !IGNORED.contains(file, &range)
             && file.cop_enabled_for_lines(self.name(), line, end_line))
-        .then_some(edit);
-        if correction.is_some() {
-            *ignored = start..end;
-        }
+        .then(|| {
+            IGNORED.set(file, range.clone());
+            Correction { range, replacement }
+        });
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
@@ -96,8 +93,7 @@ fn implicit_call(node: &Node<'_>) -> bool {
 
 /// The last corrected call, whose nested calls RuboCop leaves to the next
 /// pass (`part_of_ignored_node?`): they follow it in the walk.
-static IGNORED: crate::source::Fact<std::sync::Mutex<std::ops::Range<usize>>> =
-    crate::source::Fact::new();
+static IGNORED: super::correction::IgnoredNode = super::correction::IgnoredNode::new();
 
 #[cfg(test)]
 mod tests {

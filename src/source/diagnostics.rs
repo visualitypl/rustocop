@@ -149,12 +149,6 @@ impl SourceFile {
         })
     }
 
-    /// Record warnings without reparsing. Also retains errors and encoding.
-    /// Kept for existing callers; new main-parse callers use record_diagnostics.
-    pub fn record_warnings(&self, result: &ParseResult<'_>) {
-        self.record_diagnostics(result);
-    }
-
     /// Every warning the parser reported, in stable source order.
     pub fn warnings(&self) -> &[ParseWarning] {
         &self.diagnostics().warnings

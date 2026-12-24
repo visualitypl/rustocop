@@ -1,4 +1,4 @@
-//! authored closed-source/native proofs, never corpus execution.
+//! The correction of `Lint/DeprecatedOpenSSLConstant` through the CLI.
 use crate::support::cli::project;
 use std::{fs, path::Path, process::Output};
 const COP: &str = "Lint/DeprecatedOpenSSLConstant";

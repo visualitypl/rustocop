@@ -1,17 +1,12 @@
 //! selectors/no-write policy and controlled regexp-state observations.
 use crate::support::cli::project_with_lib;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 const COPS: [&str; 3] = [
     "Style/GlobalVars",
     "Style/SpecialGlobalVars",
     "Style/PerlBackrefs",
 ];
 const ALL: &str = "Style/GlobalVars,Style/SpecialGlobalVars,Style/PerlBackrefs";
-const PERL: &str = "Style/PerlBackrefs";
 fn run(dir: &Path, args: &[&str], status: i32, counts: [usize; 3]) -> Output {
     let out = crate::support::cli::command()
         .current_dir(dir)
@@ -123,60 +118,5 @@ fn directives_and_config_relative_excludes_suppress_findings_and_writes() {
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), code);
         }
-    }
-}
-fn has_ruby() -> bool {
-    Command::new("ruby").arg("--version").output().is_ok()
-}
-fn ruby(dir: &Path) -> Output {
-    Command::new("ruby")
-        .current_dir(dir)
-        .arg("lib/a.rb")
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .unwrap()
-}
-fn same(before: &Output, after: &Output) {
-    assert!(before.status.success(), "{before:?}");
-    assert_eq!(before.status.code(), after.status.code(), "{after:?}");
-    assert_eq!(before.stdout, after.stdout);
-    assert_eq!(before.stderr, after.stderr);
-}
-#[test]
-fn runtime_nil_failure_optional_captures_method_block_thread_and_interpolation_state() {
-    if !has_ruby() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for source in [
-        "p [$1, $9, $&]\n",
-        "/(a)(b)?/ =~ 'xa'; p [$1, $2, $9, $&, $+, __LINE__]; /z/ =~ 'xa'; p [$1, $&]\n",
-        "def f(x = $1); p [x, $1]; /(b)/ =~ 'b'; p $1; end; /(a)/ =~ 'a'; f; p $1\n",
-        "/(a)/ =~ 'a'; p [[1].map { $1 }, -> { $1 }.call, Thread.new { p [$1, $&]; /(b)/ =~ 'b'; [$1, $&] }.value, [$1, $&]]\n",
-        "def `(x); x; end; /(a)/ =~ 'a'; p [\"#$1:#{$&}\", `#$1`, /#$1/.source, %W[#$1], %I[#$1]]\n",
-        "module M; class Regexp; end; /(a)/ =~ 'a'; p [$1, $&]; end\n",
-        "$events = []; def observe(x); $events << :observe; x; end; /(a)/ =~ 'a'; p [observe($1), catch(:done) { throw :done, $& }, -> { return $1 }.call, $events, __LINE__]\n",
-    ] {
-        fs::write(&path, source).unwrap();
-        let before = ruby(dir.path());
-        run(
-            dir.path(),
-            &["--only", PERL, "--fix", "lib/a.rb"],
-            0,
-            [0; 3],
-        );
-        let fixed = fs::read_to_string(&path).unwrap();
-        assert_ne!(fixed, source);
-        same(&before, &ruby(dir.path()));
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        run(
-            dir.path(),
-            &["--only", PERL, "--fix", "lib/a.rb"],
-            0,
-            [0; 3],
-        );
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
 }

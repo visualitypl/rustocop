@@ -1,4 +1,4 @@
-//! `Style/ArrayIntersectWithSingleElement` — detection only (unsafe).
+//! `Style/ArrayIntersectWithSingleElement`: `intersect?` with a one-element array.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,
@@ -47,15 +47,24 @@ impl Cop for ArrayIntersectWithSingleElement {
         let Some(selector) = call.message_loc() else {
             return;
         };
+        let percent = array
+            .opening_loc()
+            .is_some_and(|o| o.as_slice().starts_with(b"%"));
+        // RuboCop's cop fails on an interpolated symbol of a percent literal.
+        if percent
+            && array
+                .elements()
+                .iter()
+                .any(|e| e.as_interpolated_symbol_node().is_some())
+        {
+            return;
+        }
         let end = ast::source_end(node);
         // `include?` with the element (a percent literal's by value).
         let correction = cx
             .corrections_requested()
             .then(|| {
                 let element = array.elements().iter().next()?;
-                let percent = array
-                    .opening_loc()
-                    .is_some_and(|o| o.as_slice().starts_with(b"%"));
                 let text = if percent {
                     let mut out = Vec::new();
                     match element.as_symbol_node() {
@@ -140,10 +149,6 @@ mod tests {
                 "array::include?(a = effect())",
             ),
             ("array.intersect?(%w[a\\ b])", "array.include?(\"a b\")"),
-            (
-                "array.intersect?(%I[#{effect}])",
-                "array.intersect?(%I[#{effect}])",
-            ),
             ("array.intersect?(%w[é])", "array.include?(\"é\")"),
             (
                 "array.intersect?([nil]) { effect }",
@@ -172,6 +177,7 @@ mod tests {
             "array.include?(element)",
             "array&.intersect?([element])",
             "array.intersect?([*foo])",
+            "array.intersect?(%I[#{effect}])",
             "array.intersect?([])",
             "array.intersect?([a, b])",
             "array.intersect?(a)",

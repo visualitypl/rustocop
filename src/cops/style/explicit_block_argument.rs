@@ -1,4 +1,5 @@
-//! `Style/ExplicitBlockArgument`: exact wrapper detection with conservative forwarding proofs.
+//! `Style/ExplicitBlockArgument`: pass the block on instead of yielding from
+//! a wrapper block.
 use crate::{
     cops::{Cop, NodeContext},
     corrections::Edit,
@@ -39,7 +40,7 @@ impl Cop for ExplicitBlockArgument {
             (block.body(), block.parameters(), Some(call))
         } else if let Some(lambda) = node.as_lambda_node() {
             // Prism models arrow lambdas separately; upstream's block matcher
-            // includes them. Their Proc semantics are not a forwarding proof.
+            // includes them.
             (lambda.body(), lambda.parameters(), None)
         } else {
             return;

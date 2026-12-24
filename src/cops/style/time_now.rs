@@ -1,7 +1,7 @@
 //! `Style/TimeNow` — explicit retrieval of the current system time.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -36,30 +36,14 @@ impl Cop for TimeNow {
             return;
         }
         let start = node.location().start_offset();
-        let correction = cx
-            .corrections_requested()
-            .then(|| {
-                let selector = call.message_loc()?;
-                let prefix =
-                    std::str::from_utf8(&file.bytes[start..selector.start_offset()]).ok()?;
-                // Keep the call operator (including &. / ::) verbatim. Literal
-                // blocks, comments and line-sensitive edits are withheld by the
-                // shared guard; block arguments do not match detection at all.
-                // An infix operator or spaced index can become an argument
-                // when empty parentheses disappear (e.g. `Time.now +1`).
-                // Explicit dot calls do not have that ambiguity.
-                let keep_parens = call.opening_loc().is_some()
-                    && cx.parent().and_then(|p| p.as_call_node()).is_some_and(|p| {
-                        p.call_operator_loc().is_none()
-                            && p.receiver().is_some_and(|r| {
-                                r.location().start_offset() == start
-                                    && r.location().end_offset() == node.location().end_offset()
-                            })
-                    });
-                let parens = if keep_parens { "()" } else { "" };
-                super::file_api::replacement(node, cx, file, format!("{prefix}now{parens}"), "Time")
-            })
-            .flatten();
+        let end = ast::source_end(node);
+        let correction = call
+            .message_loc()
+            .filter(|_| cx.corrections_requested())
+            .map(|selector| Correction {
+                range: selector.start_offset()..end,
+                replacement: "now".into(),
+            });
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),
@@ -67,7 +51,7 @@ impl Cop for TimeNow {
             message: "Prefer `Time.now` over `Time.new` to retrieve the current time.".into(),
             line,
             col,
-            end_line: file.line_of(ast::source_end(node).saturating_sub(1).max(start)),
+            end_line: file.line_of(end - 1),
             correction,
         });
     }
@@ -106,17 +90,14 @@ mod tests {
         }
     }
     #[test]
-    fn empty_parentheses_preserve_operator_and_index_binding() {
-        for receiver in ["Time", "::Time"] {
-            for operator in [".", "&.", "::"] {
-                for suffix in [" +1", " -1", " + 1", " - 1", " [0]", " /2", " **2"] {
-                    let before = format!("{receiver}{operator}new(){suffix}");
-                    let after = format!("{receiver}{operator}now(){suffix}");
-                    assert_correction(&TimeNow, &before, &after);
-                }
-            }
+    fn corrects_whatever_follows_or_is_rebound() {
+        for (before, after) in [
+            ("Time.new() +1", "Time.now +1"),
+            ("Time.new { x }", "Time.now { x }"),
+            ("Time = Custom\nTime.new\n", "Time = Custom\nTime.now\n"),
+        ] {
+            assert_correction(&TimeNow, before, after);
         }
-        assert_correction(&TimeNow, "Time.new().year", "Time.now.year");
     }
     #[test]
     fn pinned_negatives_and_receiver_argument_lookalikes() {
@@ -148,30 +129,6 @@ mod tests {
                 "{source}"
             );
             assert!(correction_offenses(&TimeNow, source).is_empty(), "{source}");
-        }
-    }
-    #[test]
-    fn visible_rebindings_remain_reported_without_edits() {
-        for binding in [
-            "Time = Custom",
-            "module M; Time = Custom; end",
-            "class Time; end",
-            "def Time.now; :changed; end",
-            "Time.define_singleton_method(:new) { :old }",
-            "Time.define_method(:initialize) { @marker = :custom; super() }",
-            "Time.class_eval { alias_method :initialize, :other }",
-            "Time.define_method(:allocate) { :changed }",
-            "Class.class_eval('def new; :changed; end')",
-            "module M; refine Class do; def new; :changed; end; end; end",
-            "Time.singleton_class.class_eval { alias now object_id }",
-            "Time.instance_eval('def now; :changed; end')",
-            "module M; refine Time.singleton_class do; def now; :changed; end; end; end",
-            "Object.const_set(:Time, Custom)",
-        ] {
-            let source = format!("{binding}\nTime.new\n");
-            let found = correction_offenses(&TimeNow, &source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
         }
     }
 }

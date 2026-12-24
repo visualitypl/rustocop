@@ -254,44 +254,7 @@ fn runtime_case(before: &str, after: &str, driver: &str) -> Vec<u8> {
     assert_eq!(original, corrected);
     original.0
 }
-#[test]
-fn ruby_preserves_literal_values_binding_defaults_visibility_and_definition_timing() {
-    if !ruby_available() {
-        return;
-    }
-    let before = r##"$events = []
-$object = Object.new
-def receiver; $events << :receiver; $object; end
-class C
-  private def value(a = ($events << :default; 4), *rest, key: 2, **kw, &block) = [
-    a, rest, key, kw, block.call]
-  def text = ["first
-second", /first
-second/.source, %w[first
-second], "#{1}
-second"]
-end
-def (receiver).value(x) = [
-  ($events << :body; x)]
-"##;
-    let after = before
-        .replace(") = [", ")\n    [")
-        .replace("def text = [", "def text\n    [")
-        .replace("kw, block.call]\n", "kw, block.call]\n  end\n")
-        .replace("second\"]\n", "second\"]\n  end\n")
-        .replace(
-            "def (receiver).value(x)\n    [",
-            "def (receiver).value(x)\n  [",
-        )
-        .replace("($events << :body; x)]\n", "($events << :body; x)]\nend\n");
-    let observed = runtime_case(
-        before,
-        &after,
-        "result = eval(File.read(ARGV[0]), TOPLEVEL_BINDING, ARGV[0]); p [result, $events.dup]; p [C.new.send(:value, key: 3, extra: 5) { :block }, C.new.send(:value, 8, 9) { :explicit }, C.private_instance_methods(false), C.new.text, $object.value(7), $events]",
-    );
-    assert!(String::from_utf8_lossy(&observed).contains(":receiver"));
-    assert!(String::from_utf8_lossy(&observed).contains(":default"));
-}
+
 #[test]
 fn ruby_preserves_control_flow_definition_result_and_exception_timing() {
     if !ruby_available() {

@@ -456,19 +456,8 @@ impl ResolvedConfig {
         Ok(config)
     }
 
-    /// The config of the `.rubocop.yml` at `path`, as RuboCop reads one that
-    /// it finds (`discovered`) or one that `--config` names.
-    pub fn from_rubocop(
-        path: &Path,
-        cwd: &Path,
-        registry: &Registry,
-        discovered: bool,
-    ) -> Result<ResolvedConfig> {
-        let loaded = rubocop::load(path, cwd, registry, discovered)?;
-        ResolvedConfig::from_loaded(loaded, registry, discovered)
-    }
-
-    /// [`ResolvedConfig::from_rubocop`] of a loaded `.rubocop.yml`.
+    /// The config of a loaded `.rubocop.yml`, as RuboCop reads one that it
+    /// finds (`discovered`) or one that `--config` names.
     fn from_loaded(
         loaded: rubocop::Loaded,
         registry: &Registry,
@@ -1106,15 +1095,9 @@ pub(crate) struct Parts {
     pub(crate) gemspec_target: String,
 }
 
-/// Find `rustocop.toml` walking up from the cwd to the git root, first hit wins.
+/// Find `rustocop.toml` walking up from `start` to the git root, first hit wins.
 ///
 /// Returns the config path and its parsed contents.
-pub fn find_config() -> Result<Option<(PathBuf, RawConfig)>> {
-    let cwd = std::env::current_dir().context("could not determine the current directory")?;
-    find_config_from(&cwd)
-}
-
-/// Like [`find_config`] but starting from an explicit directory (testable).
 pub fn find_config_from(start: &Path) -> Result<Option<(PathBuf, RawConfig)>> {
     let git_root = find_git_root(start);
     for dir in start.ancestors() {

@@ -201,7 +201,7 @@ fn check(
     };
     let args = ast::call_arguments(&call);
     let [argument] = args.as_slice() else { return };
-    let zero = |n: &Node<'_>| super::even_odd::integer(n, Some(file)) == Some(0);
+    let zero = |n: &Node<'_>| super::even_odd::integer(n, file) == Some(0);
     let (numeric, method) = if zero(argument) && receiver.as_global_variable_read_node().is_none() {
         (
             &receiver,
@@ -252,7 +252,7 @@ fn check(
     let correction = fix.then(|| {
         let source = String::from_utf8_lossy(numeric.location().as_slice());
         crate::offense::Correction {
-            range: start..node.location().end_offset(),
+            range: start..ast::source_end(node),
             replacement: if parentheses {
                 format!("({source}).{method}")
             } else {

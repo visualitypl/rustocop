@@ -1,4 +1,4 @@
-//! Shared accessor sibling matching and lazy, closed-source correction proof.
+//! Accessor sibling matching shared by the accessor cops.
 use crate::{
     cops::{
         ast,

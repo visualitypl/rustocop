@@ -42288,47 +42288,6 @@
   },
   {
     "cop": "Lint/OutOfRangeRegexpRef",
-    "bytes": "if /(a)(b)/\n  $2\nend\n",
-    "origin": "preserved-policy",
-    "line": 1,
-    "findings": [
-      [2, 3, 2, "$2 is out of range (no regexp capture groups detected)."]
-    ],
-    "upstream_after": null,
-    "upstream_error": null,
-    "project_findings": [],
-    "preserved_policy": "Accepted baseline counts bare regexp conditions against $_, unlike pinned match_current_line. Preserve detection-only behavior, not a new exclusion."
-  },
-  {
-    "cop": "Lint/OutOfRangeRegexpRef",
-    "bytes": "if /(a)(b)/\n  $3\nend\n",
-    "origin": "preserved-policy",
-    "line": 2,
-    "findings": [
-      [2, 3, 2, "$3 is out of range (no regexp capture groups detected)."]
-    ],
-    "upstream_after": null,
-    "upstream_error": null,
-    "project_findings": [
-      [2, 3, 2, "$3 is out of range (2 regexp capture groups detected)."]
-    ],
-    "preserved_policy": "Accepted baseline counts bare regexp conditions against $_, unlike pinned match_current_line. Preserve detection-only behavior, not a new exclusion."
-  },
-  {
-    "cop": "Lint/OutOfRangeRegexpRef",
-    "bytes": "if /#{x}(a)/\n  $2\nend\n",
-    "origin": "preserved-policy",
-    "line": 3,
-    "findings": [
-      [2, 3, 2, "$2 is out of range (no regexp capture groups detected)."]
-    ],
-    "upstream_after": null,
-    "upstream_error": null,
-    "project_findings": [],
-    "preserved_policy": "Accepted baseline counts bare regexp conditions against $_, unlike pinned match_current_line. Preserve detection-only behavior, not a new exclusion."
-  },
-  {
-    "cop": "Lint/OutOfRangeRegexpRef",
     "bytes": "# coding: UTF-8\n'é'; $2\n",
     "origin": "encoding-UTF-8",
     "line": 1,

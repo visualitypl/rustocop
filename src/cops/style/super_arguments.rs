@@ -2,14 +2,13 @@
 use crate::{
     cops::{
         Cop, NodeContext,
-        variables::ScopeAnalysis,
+        variables::{binds_pattern, is_local_assignment, local_use},
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
     source::SourceFile,
 };
-use ruby_prism::{Node, SuperNode};
-use std::collections::HashSet;
+use ruby_prism::{DefNode, Node, SuperNode};
 pub struct SuperArguments;
 impl Cop for SuperArguments {
     fn name(&self) -> &'static str {
@@ -96,20 +95,13 @@ impl Cop for SuperArguments {
         if expected != args.len() {
             return;
         }
-        for (param, arg) in params.iter().take(expected).zip(&args) {
-            if !identical(param, arg) {
-                return;
-            }
-            if param.as_block_parameter_node().is_some() {
-                let root = cx.ancestors().next_back().unwrap_or(node);
-                if file
-                    .super_facts(root)
-                    .rebound_blocks
-                    .contains(&def.location().start_offset())
-                {
-                    return;
-                }
-            }
+        if !params
+            .iter()
+            .take(expected)
+            .zip(&args)
+            .all(|(param, arg)| identical(param, arg, &def))
+        {
+            return;
         }
         let start = call.keyword_loc().start_offset();
         let end = source_end(&call);
@@ -135,7 +127,7 @@ impl Cop for SuperArguments {
     }
 }
 
-fn identical(param: &Node<'_>, arg: &Node<'_>) -> bool {
+fn identical(param: &Node<'_>, arg: &Node<'_>, def: &DefNode<'_>) -> bool {
     let same = |name: &[u8], value: &Node<'_>| {
         value
             .as_local_variable_read_node()
@@ -169,8 +161,14 @@ fn identical(param: &Node<'_>, arg: &Node<'_>) -> bool {
         return arg
             .as_block_argument_node()
             .is_some_and(|a| match (p.name(), a.expression()) {
-                (None, None) => true,
-                (Some(n), Some(v)) => same(n.as_slice(), &v),
+                (None, value) => value.is_none_or(|v| has_no_first_child(&v)),
+                // RuboCop compares the first child, a symbol's value too.
+                (Some(n), Some(v)) => {
+                    let name = n.as_slice();
+                    (same(name, &v)
+                        || (v.as_symbol_node()).is_some_and(|symbol| symbol.unescaped() == name))
+                        && !reassigned(def, name)
+                }
                 _ => false,
             });
     }
@@ -194,121 +192,49 @@ fn identical(param: &Node<'_>, arg: &Node<'_>) -> bool {
     param.as_forwarding_parameter_node().is_some() && arg.as_forwarding_arguments_node().is_some()
 }
 
-/// Built at most once from the main parse. ScopeAnalysis distinguishes captured
-/// writes from shadowed block/lambda locals, pattern bindings and nested defs.
-#[derive(Default)]
-pub(crate) struct Facts {
-    rebound_blocks: HashSet<usize>,
-    observes_block_mutation: bool,
-    pub(super) observes_parameters: bool,
-    pub(super) implicit_super_scopes: HashSet<usize>,
-    owners: Vec<Option<usize>>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Facts {
-    pub(crate) fn of(root: &Node<'_>) -> Self {
-        let mut facts = Self::default();
-        if let Some(program) = root.as_program_node() {
-            let analysis = ScopeAnalysis::of(&program);
-            for id in analysis.scopes_in_exit_order() {
-                let scope = analysis.scope(id);
-                let Some(def) = scope.node.as_def_node() else {
-                    continue;
-                };
-                let Some(block) = def
-                    .parameters()
-                    .and_then(|p| p.block())
-                    .and_then(|p| p.name())
-                else {
-                    continue;
-                };
-                if scope.variables().map(|id| analysis.variable(id)).any(|v| {
-                    v.name == block.as_slice()
-                        && (!v.assignments.is_empty() || v.has_pattern_bindings)
-                }) {
-                    facts.rebound_blocks.insert(def.location().start_offset());
-                }
-            }
-        }
-        walk(&mut facts, root);
-        facts
-    }
-}
-impl<'pr> NodeVisitor<'pr> for Facts {
-    fn enter(&mut self, node: Node<'pr>) {
-        #[cfg(test)]
-        {
-            self.visits += 1;
-        }
-        let owner = match node {
-            Node::DefNode { .. } | Node::BlockNode { .. } | Node::LambdaNode { .. } => {
-                Some(node.location().start_offset())
-            }
-            _ => None,
-        };
-        self.owners.push(owner);
-        if node.as_forwarding_super_node().is_some() {
-            self.implicit_super_scopes
-                .extend(self.owners.iter().flatten());
-        }
-        // Reordering changes parameter/local reflection. Recognize indirect
-        // observation too, including symbol-to-proc and dynamic dispatch.
-        self.observes_parameters |= observes(&node, parameter_observer);
-        self.observes_block_mutation |= observes(&node, block_mutator);
-    }
-    fn leave(&mut self) {
-        self.owners.pop();
-    }
-}
-// Whole-file and cached: a Binding may escape its defining scope, or mutation
-// may be dispatched indirectly. Keep diagnostics while withholding uncertain
-// block forwarding edits; syntactic reassignment is still handled by scopes.
-fn block_mutator(name: &[u8]) -> bool {
+/// RuboCop takes a block argument whose AST node has `nil` for its first child
+/// (a receiverless call, `nil`) for the anonymous `&`.
+fn has_no_first_child(node: &Node<'_>) -> bool {
     matches!(
+        node,
+        Node::NilNode { .. }
+            | Node::SelfNode { .. }
+            | Node::TrueNode { .. }
+            | Node::FalseNode { .. }
+            | Node::ForwardingSuperNode { .. }
+    ) || node.as_call_node().is_some_and(|call| {
+        call.receiver().is_none() && call.block().is_none_or(|b| b.as_block_node().is_none())
+    })
+}
+
+/// `block_reassigned?`: any `lvasgn` of the name in the definition, whatever
+/// its scope.
+fn reassigned(def: &DefNode<'_>, name: &[u8]) -> bool {
+    struct Assignments<'a> {
+        name: &'a [u8],
+        patterns: Vec<bool>,
+        found: bool,
+    }
+    impl<'pr> NodeVisitor<'pr> for Assignments<'_> {
+        fn enter(&mut self, node: Node<'pr>) {
+            let pattern = binds_pattern(&node, self.patterns.last().is_some_and(|p| *p));
+            self.patterns.push(pattern);
+            self.found |= is_local_assignment(&node)
+                && local_use(&node, pattern).is_some_and(|(name, _)| name == self.name);
+        }
+        fn leave(&mut self) {
+            self.patterns.pop();
+        }
+    }
+    let mut assignments = Assignments {
         name,
-        b"binding"
-            | b"eval"
-            | b"class_eval"
-            | b"module_eval"
-            | b"instance_eval"
-            | b"local_variable_set"
-            | b"send"
-            | b"__send__"
-            | b"public_send"
-            | b"set_trace_func"
-    )
+        patterns: Vec::new(),
+        found: false,
+    };
+    walk(&mut assignments, &def.as_node());
+    assignments.found
 }
-fn observes(node: &Node<'_>, observer: fn(&[u8]) -> bool) -> bool {
-    node.as_call_node()
-        .is_some_and(|c| observer(c.name().as_slice()))
-        || node
-            .as_symbol_node()
-            .is_some_and(|s| observer(s.unescaped()))
-        || node
-            .as_def_node()
-            .is_some_and(|d| observer(d.name().as_slice()))
-        || node
-            .as_call_or_write_node()
-            .is_some_and(|c| observer(c.read_name().as_slice()))
-        || node
-            .as_call_and_write_node()
-            .is_some_and(|c| observer(c.read_name().as_slice()))
-        || node
-            .as_call_operator_write_node()
-            .is_some_and(|c| observer(c.read_name().as_slice()))
-        || matches!(node, Node::SourceFileNode { .. })
-        || node
-            .as_constant_read_node()
-            .is_some_and(|n| matches!(n.name().as_slice(), b"TracePoint" | b"RubyVM"))
-        || node.as_constant_path_node().is_some_and(|n| {
-            n.name()
-                .is_some_and(|n| matches!(n.as_slice(), b"TracePoint" | b"RubyVM"))
-        })
-}
-fn parameter_observer(name: &[u8]) -> bool {
-    super::arguments_forwarding::observer(name) || name == b"call"
-}
+
 /// Prism includes literal blocks; only the invocation is replaced/highlighted.
 pub(super) fn source_end(call: &SuperNode<'_>) -> usize {
     let mut end = call
@@ -324,14 +250,6 @@ pub(super) fn source_end(call: &SuperNode<'_>) -> usize {
         end = end.max(block.location().end_offset());
     }
     end
-}
-
-pub(crate) static SUPER_FACTS: crate::source::Fact<Facts> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn super_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        SUPER_FACTS.get(self, || Facts::of(root))
-    }
 }
 
 #[cfg(test)]
@@ -430,17 +348,11 @@ mod tests {
                 "def f(options, &blk); options[:key] ||= default; super; end",
             ),
             (
-                "def f(&blk); tap { |blk| blk = nil }; super(&blk); end",
-                "def f(&blk); tap { |blk| blk = nil }; super; end",
+                "def f(&blk); case value; in [blk]; end; super(&blk); end",
+                "def f(&blk); case value; in [blk]; end; super; end",
             ),
-            (
-                "def f(&blk); ->(blk) { blk = nil }; super(&blk); end",
-                "def f(&blk); ->(blk) { blk = nil }; super; end",
-            ),
-            (
-                "def f(&blk); def g; blk = nil; end; super(&blk); end",
-                "def f(&blk); def g; blk = nil; end; super; end",
-            ),
+            ("def f(&blk); super(&:blk); end", "def f(&blk); super; end"),
+            ("def f(&); super(&foo); end", "def f(&); super; end"),
         ] {
             assert_correction(&SuperArguments, before, after);
         }
@@ -457,7 +369,8 @@ mod tests {
             "blk, x = values",
             "[1].each { blk = nil }",
             "-> { blk = nil }",
-            "case value; in [blk]; end",
+            "tap { |blk| blk = nil }",
+            "def g; blk = nil; end",
             "if foo; blk = nil if bar; end",
         ] {
             let source = format!("def f(&blk); {assignment}; super(&blk); end");

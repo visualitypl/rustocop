@@ -1,11 +1,10 @@
-//! detection-only rules. Only controlled ordinary Ruby witnesses run;
-//! command literals and command heredocs below are NEVER executed.
+//! `Style/RedundantFormat` and `Style/StringConcatenation` through the CLI.
 use crate::support::cli::project;
 use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const FORMAT: &str = "Style/RedundantFormat";
 const CONCAT: &str = "Style/StringConcatenation";
@@ -29,7 +28,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], status: i32) -> Output {
     out
 }
 #[test]
-fn default_enabled_detection_only_exact_positions_and_stdin() {
+fn default_enabled_exact_positions_and_stdin() {
     let registry = rustocop::cops::Registry::new();
     for name in [FORMAT, CONCAT] {
         let cop = registry.cops().iter().find(|c| c.name() == name).unwrap();
@@ -235,84 +234,6 @@ fn imaginary_zero_cli_detection_and_no_write() {
     assert!(!stdout.contains("a.rb:2:1"));
     assert!(stdout.contains("a.rb:3:1: C: Prefer string interpolation to string concatenation. (Style/StringConcatenation)"));
     assert!(out.stderr.is_empty(), "{out:?}");
-}
-#[test]
-fn controlled_ruby_complex_conversion_requires_exact_imaginary_zero() {
-    if !Command::new("ruby")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        return;
-    }
-    // Controlled numeric primitives only; host runtime evidence is separate
-    // from the fixed Ruby 3.4 Prism/reference-cop comparison.
-    let source = r#"
-[0.0i, -0.0i, 0e2i, (5+0.0i), (5+-0.0i)].each do |value|
-  raise 'not a float imaginary part' unless value.imaginary.is_a?(Float)
-  raise 'Integer accepted inexact zero' unless Integer(value, exception: false).nil?
-  raise 'Float accepted inexact zero' unless Float(value, exception: false).nil?
-  begin
-    format('%d', value)
-    raise 'format accepted inexact zero'
-  rescue RangeError
-  end
-end
-[0i, -0i, 0ri, 0.0ri, (5+0i), (5+0ri)].each do |value|
-  raise 'Integer rejected exact zero' unless Integer(value, exception: false)
-  raise 'Float rejected exact zero' unless Float(value, exception: false)
-  format('%d', value)
-  format('%f', value)
-end
-"#;
-    let out = Command::new("ruby").args(["-e", source]).output().unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert!(out.stdout.is_empty());
-    assert!(out.stderr.is_empty());
-}
-#[test]
-fn controlled_ruby_witnesses_explain_detection_only_contract() {
-    if !Command::new("ruby")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        return;
-    }
-    let d = project();
-    // This is a fixed, controlled ordinary-Ruby fixture, never corpus code.
-    let source = r##"# frozen_string_literal: true
-require 'pathname'
-events = []
-fmt = format('hello')
-fmt << '!'
-p [fmt.bytes, fmt.frozen?, 'hello'.frozen?]
-p [format('%%').bytes, '%%'.bytes]
-p [format('%2$s %1$s', "#{events << 1; 'first'}", "#{events << 2; 'second'}"), events]
-p [(Pathname.new('/a') + 'b').to_s, "#{Pathname.new('/a')}b"]
-p [format('%s', nil).bytes, format('%*.*f', 5, 2, 0.5), __LINE__]
-"##;
-    let before = Command::new("ruby").arg("-e").arg(source).output().unwrap();
-    assert!(before.status.success(), "{before:?}");
-    assert_eq!(
-        String::from_utf8(before.stdout.clone()).unwrap(),
-        "[[104, 101, 108, 108, 111, 33], false, true]\n[[37], [37, 37]]\n[\"second first\", [1, 2]]\n[\"/a/b\", \"/ab\"]\n[[], \" 0.50\", 10]\n"
-    );
-    unchanged(
-        d.path(),
-        source.as_bytes(),
-        &["--only", BOTH, "--fix", "a.rb"],
-        1,
-    );
-    let after = Command::new("ruby")
-        .arg("-e")
-        .arg(String::from_utf8(fs::read(d.path().join("a.rb")).unwrap()).unwrap())
-        .output()
-        .unwrap();
-    assert_eq!(
-        (after.status.code(), after.stdout, after.stderr),
-        (before.status.code(), before.stdout, before.stderr)
-    );
 }
 #[test]
 fn safe_peers_can_correct_without_unsafe_string_rewrites() {

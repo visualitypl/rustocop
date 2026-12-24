@@ -95,8 +95,7 @@ pub(crate) fn parts(raw: &[u8], value: &[u8], single: bool, file: &SourceFile) -
 /// into an unknown escaped non-ASCII glyph, whose backslash Prism removes.
 /// Project only those source chunks; keep paired backslashes and escape
 /// spellings (including hex/Unicode/control escapes) otherwise unchanged.
-/// Detection-only source alignment for Require and Gemspec keys; never a
-/// regexp decoder or correction proof. Other fingerprint profiles do not opt in.
+/// Source alignment for Require and Gemspec keys only.
 pub(crate) fn regexp_source(value: &[u8], file: &SourceFile) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;

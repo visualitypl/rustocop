@@ -1,5 +1,5 @@
-//! `Style/BlockDelimiters`: fixed `line_count_based`, with atomic token fixes.
-//! Uncertain binding/loop/rescue edits remain reported without corrections.
+//! `Style/BlockDelimiters`, the `line_count_based` style: braces for blocks on
+//! one line, `do`...`end` for longer ones.
 //! The blocks of `allowed_methods` (`lambda`, `proc` and `it` by default; a
 //! `->` literal is `lambda`, a `super` call is `super`) and of methods that
 //! `allowed_patterns` match are left alone.
@@ -48,11 +48,6 @@ struct Delimited<'pr> {
     closing: Range<usize>,
     braces: bool,
     body: Option<Node<'pr>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static COPIED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Cop for BlockDelimiters {

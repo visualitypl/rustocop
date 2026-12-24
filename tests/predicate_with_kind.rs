@@ -1,4 +1,4 @@
-//! real CLI policy and detection-only semantic/no-write contracts.
+//! real CLI policy.
 use crate::support::cli::project_with_lib;
 use std::{
     fs,

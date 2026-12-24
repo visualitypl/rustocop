@@ -7,8 +7,6 @@ use crate::{
 use ruby_prism::Node;
 
 pub struct OrAssignment;
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 impl Cop for OrAssignment {
     fn name(&self) -> &'static str {
         "Style/OrAssignment"
@@ -114,10 +112,12 @@ fn only<'pr>(body: Option<ruby_prism::StatementsNode<'pr>>) -> Option<Node<'pr>>
 }
 fn candidate<'pr>(node: &Node<'pr>) -> Option<(Variable<'pr>, Node<'pr>, bool)> {
     if let Some((variable, value)) = write(node) {
-        let (predicate, truthy, default) = if let Some(condition) = value.as_if_node() {
+        // RuboCop takes the last branch for the default, an `unless` included.
+        let (predicate, truthy, default, last) = if let Some(condition) = value.as_if_node() {
             (
                 condition.predicate(),
                 only(condition.statements())?,
+                only(condition.subsequent()?.as_else_node()?.statements())?,
                 only(condition.subsequent()?.as_else_node()?.statements())?,
             )
         } else {
@@ -126,13 +126,14 @@ fn candidate<'pr>(node: &Node<'pr>) -> Option<(Variable<'pr>, Node<'pr>, bool)> 
                 condition.predicate(),
                 only(condition.else_clause()?.statements())?,
                 only(condition.statements())?,
+                only(condition.else_clause()?.statements())?,
             )
         };
         if default.as_if_node().is_some() || default.as_unless_node().is_some() {
             return None;
         }
         return (read(&predicate)? == variable && read(&truthy)? == variable)
-            .then_some((variable, default, false));
+            .then_some((variable, last, false));
     }
     let (predicate, assignment) = if let Some(n) = node.as_unless_node() {
         if n.else_clause().is_some_and(|e| e.statements().is_some()) {
@@ -158,7 +159,7 @@ mod tests {
     //! Ported from RuboCop style/or_assignment_spec.rb (MIT,
     //! Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
-    use crate::{cops::testing::assert_correction, pipeline::lint_str};
+    use crate::pipeline::lint_str;
     #[test]
     fn every_pinned_example_has_exact_diagnostics() {
         let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
@@ -185,11 +186,15 @@ mod tests {
         }
     }
     #[test]
-    fn reversed_unless_expression_is_normalized_like_upstream() {
-        assert_correction(
-            &OrAssignment,
+    fn the_last_branch_of_an_unless_is_the_default() {
+        let (before, after) = (
             "foo = unless foo\n 'default'\nelse\n foo\nend",
-            "foo ||= 'default'",
+            "foo ||= foo",
+        );
+        assert_eq!(
+            crate::cops::testing::fix_until_stable(&OrAssignment, before),
+            after,
+            "{before}"
         );
     }
     #[test]

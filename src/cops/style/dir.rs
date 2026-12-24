@@ -1,8 +1,8 @@
 //! `Style/Dir` — canonical current-file directory idioms (Ruby >= 2.0).
-use super::file_api::{argument, replacement, send};
+use super::file_api::{argument, send};
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -46,7 +46,7 @@ impl Cop for Dir {
         {
             return;
         }
-        let start = node.location().start_offset();
+        let (start, end) = (node.location().start_offset(), ast::source_end(node));
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),
@@ -55,21 +55,11 @@ impl Cop for Dir {
                 .into(),
             line,
             col,
-            end_line: file.line_of(ast::source_end(node).saturating_sub(1).max(start)),
-            correction: (cx.corrections_requested()
-                && (call.name().as_slice() != b"expand_path" || !file.noncanonical_load_path()))
-            .then(|| {
-                // A bare method name can absorb a spaced index (or unary
-                // operator) as an argument instead of remaining its receiver.
-                let receiver = cx
-                    .parent()
-                    .and_then(|p| p.as_call_node())
-                    .and_then(|p| p.receiver())
-                    .is_some_and(|r| r.location().start_offset() == start);
-                let text = if receiver { "(__dir__)" } else { "__dir__" };
-                replacement(node, cx, file, text.into(), "File")
-            })
-            .flatten(),
+            end_line: file.line_of(end - 1),
+            correction: cx.corrections_requested().then(|| Correction {
+                range: start..end,
+                replacement: "__dir__".into(),
+            }),
         });
     }
 }
@@ -78,52 +68,20 @@ impl Cop for Dir {
 mod tests {
     //! Examples ported from RuboCop's style/dir_spec.rb
     //! (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
-    //!
-    //! Every target names `__FILE__`, a listed source observer,
-    //! so every edit is withheld and the finding stays
-    //! (`assert_listed_hold`); the binding guards below still decide the
-    //! cop's own emission.
     use super::*;
-    use crate::cops::testing::correction_offenses;
+    use crate::cops::testing::{assert_correction, correction_offenses};
 
     #[test]
-    fn explicit_method_binding_calls_withhold_edits_without_hiding_diagnostics() {
-        for receiver in [
-            "",
-            "self.",
-            "C.",
-            "::C.",
-            "object.",
-            "object&.",
-            "Object.new.",
-            "[].",
-            "'literal'.",
+    fn corrects_whatever_else_the_file_defines() {
+        for before in [
+            "File.dirname(File.realpath(__FILE__))",
+            "File.expand_path(File.dirname(__FILE__))",
         ] {
-            for name in [":__dir__", "'__dir__'", ":\"__dir__\"", "\"__di\\x72__\""] {
-                for binding in [
-                    format!("{receiver}alias_method({name}, :object_id)"),
-                    format!("{receiver}define_method({name}) {{ 123 }}"),
-                    format!("{receiver}define_method({name}, implementation)"),
-                    format!("{receiver}define_singleton_method({name}) {{ 123 }}"),
-                    format!("{receiver}define_singleton_method({name}, &implementation)"),
-                ] {
-                    for expression in [
-                        "File.dirname(File.realpath(__FILE__))",
-                        "File.expand_path(File.dirname(__FILE__))",
-                    ] {
-                        let source =
-                            format!("class C\n {binding}\n def run\n  {expression}\n end\nend\n");
-                        let found = correction_offenses(&Dir, &source);
-                        assert_eq!(found.len(), 1, "{source}");
-                        assert_eq!((found[0].line, found[0].col), (4, 3), "{source}");
-                        assert_eq!(
-                            found[0].message,
-                            "Use `__dir__` to get an absolute path to the current file's directory."
-                        );
-                        assert!(found[0].correction.is_none(), "{source}");
-                    }
-                }
-            }
+            assert_correction(
+                &Dir,
+                &format!("def __dir__; end\n{before} +1\n"),
+                "def __dir__; end\n__dir__ +1\n",
+            );
         }
     }
 

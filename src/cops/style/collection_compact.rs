@@ -1,5 +1,4 @@
 //! `Style/CollectionCompact` — fixed empty AllowedReceivers, Ruby >=2.4.
-//! Unsafe advice only: receiver dispatch and multi-yield semantics are unknown.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,
@@ -35,18 +34,21 @@ impl Cop for CollectionCompact {
         ) {
             return;
         }
+        // RuboCop's cop fails on a `grep_v(nil)` without a receiver.
+        if call.receiver().is_none() {
+            return;
+        }
         let args = ast::call_arguments(&call);
         let direct = if name == b"grep_v" {
             matches!(args.as_slice(), [arg] if arg.as_nil_node().is_some() || ast::is_global_const(arg, &["NilClass"]))
         } else {
-            call.receiver().is_some()
-                && matches!(name, b"reject" | b"reject!")
+            matches!(name, b"reject" | b"reject!")
                 && matches!(args.as_slice(), [arg] if arg.as_block_argument_node().and_then(|b| b.expression()).and_then(|n| n.as_symbol_node()).is_some_and(|s| s.unescaped() == b"nil?"))
         };
         let end = if direct {
             ast::source_end(node)
         } else {
-            if call.receiver().is_none() || !args.is_empty() || name == b"grep_v" {
+            if !args.is_empty() || name == b"grep_v" {
                 return;
             }
             let Some(block) = call.block().and_then(|b| b.as_block_node()) else {
@@ -209,7 +211,6 @@ mod tests {
             "a.grep_v(nil)",
             "a&.grep_v(NilClass)",
             "a.grep_v(::NilClass)",
-            "grep_v(nil)",
             "a.grep_v(nil) { side_effect }",
         ] {
             assert_eq!(offenses(s).len(), 1, "{s}");

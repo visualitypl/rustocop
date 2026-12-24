@@ -10,16 +10,13 @@
 //!
 //! The correction prefixes the department found in the actual registry
 //! (after RuboCop's badge camel-casing), else the pinned legacy cop name.
-//! rustocop's directives match names literally, so the edit is emitted only
-//! when the qualified name selects exactly the registered cops the original
-//! token selects, for suppression and for source opt-in. Ambiguous,
-//! case-variant and unknown names keep their finding and write nothing.
+//! Ambiguous and unknown names have no correction.
 
 use ruby_prism::Node;
 
 use crate::{
     cops::{Cop, NodeContext},
-    directives::comments::{department, hits},
+    directives::comments::department,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -160,8 +157,9 @@ impl Cop for DepartmentName {
                         col,
                         correction: cx
                             .corrections_requested()
-                            .then(|| qualify(&file.bytes[start..end], file.cop_names()))
+                            .then(|| std::str::from_utf8(&file.bytes[start..end]).ok())
                             .flatten()
+                            .and_then(|name| qualified_cop_name(name, file.cop_names()))
                             .map(|replacement| Correction {
                                 range: start..end,
                                 replacement,
@@ -239,14 +237,6 @@ fn valid_content_token(token: &[u8], file: &SourceFile) -> bool {
         })
 }
 
-/// The upstream replacement for the highlighted source, kept only when it
-/// selects exactly what the original token selects.
-fn qualify(source: &[u8], names: &[&str]) -> Option<String> {
-    let name = std::str::from_utf8(source).ok()?;
-    let qualified = qualified_cop_name(name, names)?;
-    selects_same_cops(name, &qualified, names).then_some(qualified)
-}
-
 /// `Registry#qualified_cop_name(name, nil, warn: false)` for a single,
 /// department-less name, falling back to `qualified_legacy_cop_name`.
 /// `None` where upstream has no department to add (its replacement is
@@ -264,15 +254,6 @@ fn qualified_cop_name(name: &str, names: &[&str]) -> Option<String> {
             .find(|legacy| legacy.split('/').nth(1) == Some(name))
             .map(|legacy| (*legacy).to_owned()),
     }
-}
-
-/// Whether directive name `new` selects the same registered cops as `old`,
-/// both for suppression ranges and for the source opt-in of `enable`.
-fn selects_same_cops(old: &str, new: &str, names: &[&str]) -> bool {
-    let opts_in = |name: &str, cop: &str| name == cop || Some(name) == cop.rsplit('/').next();
-    names
-        .iter()
-        .all(|cop| hits(old, cop) == hits(new, cop) && opts_in(old, cop) == opts_in(new, cop))
 }
 
 #[cfg(test)]

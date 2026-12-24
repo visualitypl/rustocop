@@ -1,4 +1,4 @@
-//! `Style/TallyMethod` — manual counting advice, unsafe and detection-only.
+//! `Style/TallyMethod`: manual counting.
 use super::symbol_proc::{local, parameter_names, single_body};
 use crate::{
     cops::{Cop, NodeContext, ast},

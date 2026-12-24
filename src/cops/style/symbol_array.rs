@@ -89,9 +89,8 @@ impl Cop for SymbolArray {
                 .any(|n| !crate::cops::ast::is_reference_symbol(&n, file))
             || complex(&array, file)
             || super::word_array::ambiguous_context(cx)
-            || super::correction::contains_comment(
-                file,
-                array.location().start_offset()..array.location().end_offset(),
+            || file.has_comment_in_lines(
+                file.line_of(array.location().start_offset())..file.last_line_of(array.location()),
             )
             || self.brackets
         {
@@ -270,40 +269,13 @@ fn words(
             )
         })
     });
-    let kind = if upper { "%I" } else { "%i" };
-    let pair = delimiters.pair(kind.as_bytes());
-    let mut out = format!("{kind}{}", pair.0 as char);
-    let first_line = file.line_of(array.location().start_offset());
-    let last_line = file.last_line_of(array.location());
-    let mut previous = first_line;
-    for (i, n) in array.elements().iter().enumerate() {
-        let line = file.line_of(n.location().start_offset());
-        if line == previous {
-            if i > 0 {
-                out.push(' ');
-            }
-        } else {
-            // `process_lines`: the source between the lines of the symbols,
-            // up to where the symbol's own text first occurs.
-            let start = file.line_start(previous + 1);
-            let end = file.line_start(line + 1).min(array.location().end_offset());
-            let lines = std::str::from_utf8(&file.bytes[start..end]).ok()?;
-            let symbol = std::str::from_utf8(n.location().as_slice()).ok()?;
-            let gap = lines.split(symbol).next().unwrap_or_default();
-            out.push('\n');
-            out.push_str(&gap.replace("\r\n", "\n"));
-        }
-        previous = file.last_line_of(n.location());
-        out.push_str(&escaped(&n, file, upper, pair)?);
-    }
-    // `end_content`
-    let close = array.closing_loc()?.start_offset();
-    if last_line > first_line && super::correction::begins_its_line(file, close) {
-        out.push('\n');
-        out.push_str(std::str::from_utf8(&file.bytes[file.line_start(last_line)..close]).ok()?);
-    }
-    out.push(pair.1 as char);
-    Some(out)
+    super::word_array::percent_literal(
+        array,
+        file,
+        delimiters,
+        ["%i", "%I"][upper as usize],
+        |n, pair| escaped(n, file, upper, pair),
+    )
 }
 fn bare_symbol(bytes: &[u8]) -> bool {
     use std::sync::LazyLock;

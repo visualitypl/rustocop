@@ -1,4 +1,4 @@
-//! real selectors, safe feature corrections and detection-only ordering.
+//! real selectors and corrections.
 use crate::support::cli::project;
 use std::{fs, path::Path, process::Output};
 const EXT: &str = "Style/RedundantFileExtensionInRequire";

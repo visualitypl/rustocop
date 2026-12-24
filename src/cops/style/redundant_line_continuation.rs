@@ -451,9 +451,6 @@ impl Cop for RedundantLineContinuation {
                 line,
                 col,
                 end_line: line,
-                // The physical newline, indentation, literal bytes, __LINE__,
-                // and directive line spans survive. Shared source/code/heap,
-                // DATA-position and heredoc guards still vet this deletion.
                 correction: cx.corrections_requested().then(|| Correction {
                     range: offset..offset + 1,
                     replacement: String::new(),
@@ -503,7 +500,7 @@ mod tests {
         assert_eq!(parsed.errors().count(), 0);
         file.record_continuations(&parsed.continuations);
         file.record_comments(&parsed);
-        file.record_warnings(&parsed);
+        file.record_diagnostics(&parsed);
         file.record_encoding(&parsed);
         let mut found = Vec::new();
         crate::cops::run_cops_with_corrections(
@@ -541,7 +538,7 @@ mod tests {
         assert_eq!(parsed.errors().count(), 0);
         file.record_continuations(&parsed.continuations);
         file.record_comments(&parsed);
-        file.record_warnings(&parsed);
+        file.record_diagnostics(&parsed);
         file.record_encoding(&parsed);
         let mut found = Vec::new();
         crate::cops::run_cops_with_corrections(
@@ -565,7 +562,7 @@ mod tests {
         assert_eq!(parsed.errors().count(), 0);
         file.record_continuations(&parsed.continuations);
         file.record_comments(&parsed);
-        file.record_warnings(&parsed);
+        file.record_diagnostics(&parsed);
         file.record_encoding(&parsed);
         let mut found = Vec::new();
         crate::cops::run_cops_with_corrections(
@@ -594,7 +591,7 @@ mod tests {
         assert_eq!(parsed.errors().count(), 0);
         file.record_continuations(&parsed.continuations);
         file.record_comments(&parsed);
-        file.record_warnings(&parsed);
+        file.record_diagnostics(&parsed);
         let mut found = Vec::new();
         crate::cops::run_cops_with_corrections(
             &[&RedundantLineContinuation],

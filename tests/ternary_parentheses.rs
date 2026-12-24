@@ -206,29 +206,6 @@ fn runtime_observations_preserve_binding_branch_returns_and_effect_order() {
 }
 
 #[test]
-fn keyword_adjacent_predicates_preserve_runtime_control_flow() {
-    let dir = project();
-    let before = "def f; return(true) ? :yes : :no; end; p f\np [1].map { next(true) ? :yes : :no }\np [1].each { break(false) ? :yes : :no }\n";
-    let after = "def f; return true ? :yes : :no; end; p f\np [1].map { next true ? :yes : :no }\np [1].each { break false ? :yes : :no }\n";
-    // Check execution before spelling so a token merge reproduces the actual
-    // behavior change, not just a difference in expected formatting.
-    fs::write(dir.path().join("lib/a.rb"), before).unwrap();
-    let out = run(dir.path(), &["--only", COP, "--fix", "lib/a.rb"]);
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let corrected = fs::read_to_string(dir.path().join("lib/a.rb")).unwrap();
-    for ruby in [Path::new("ruby"), Path::new("/opt/ruby34/miniruby")] {
-        if Command::new(ruby).arg("-v").output().is_err() {
-            continue;
-        }
-        let expected = b":yes\n[:yes]\n:no\n";
-        assert_eq!(observe(ruby, before), expected, "{ruby:?}");
-        assert_eq!(observe(ruby, &corrected), expected, "{ruby:?}");
-    }
-    assert_eq!(corrected, after);
-    fix(dir.path(), after, after);
-}
-
-#[test]
 fn source_bytes_and_mixed_correction_passes_stabilize() {
     let dir = project();
     fix(

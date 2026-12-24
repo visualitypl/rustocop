@@ -143,8 +143,7 @@ fn collect<'pr>(
             skipped.push(n);
             continue;
         }
-        // Detection matches RuboCop's value-based numeric AST equality;
-        // correction proofs below still require a closed Integer local.
+        // RuboCop's value-based numeric AST equality.
         let key = ast::fingerprint_with_integer_source_lines(&var, file);
         if first.is_none() {
             first = Some(var);

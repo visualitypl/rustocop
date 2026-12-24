@@ -1,4 +1,4 @@
-//! `Style/DataInheritance` — Ruby >= 3.2, detection only (unsafe rewrite).
+//! `Style/DataInheritance`: classes that inherit from `Data.define` (Ruby >= 3.2).
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,

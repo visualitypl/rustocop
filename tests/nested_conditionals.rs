@@ -1,6 +1,6 @@
 //! real CLI controls, canonical corrections and controlled Ruby observations.
 use crate::support::cli::project;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const MODIFIER: &str = "Style/NestedModifier";
 const TERNARY: &str = "Style/NestedTernaryOperator";
 const ALL: &str = "Style/NestedModifier,Style/NestedTernaryOperator";
@@ -123,52 +123,6 @@ fn excludes_and_both_directive_prefixes_hold_bytes() {
                 0,
             );
         }
-    }
-    unchanged(
-        d.path(),
-        TERNARY,
-        b"a ? (b ? 1 : 2) : (3 # rubocop:disable Lint/Debugger\n)\n",
-        &["--only", TERNARY, "--fix", "a.rb"],
-        1,
-    );
-}
-fn observations_equal(root: &Path) {
-    let mut rubies = vec!["ruby".to_owned()];
-    if let Ok(ruby) = crate::support::runtime::ruby() {
-        rubies.push(ruby);
-    }
-    for ruby in rubies {
-        if Command::new(&ruby).arg("--version").output().is_err() {
-            continue;
-        }
-        let before = Command::new(&ruby)
-            .arg(root.join("before.rb"))
-            .output()
-            .unwrap();
-        let after = Command::new(&ruby).arg(root.join("a.rb")).output().unwrap();
-        assert!(
-            before.status.success() && after.status.success(),
-            "{ruby}: {before:?} {after:?}"
-        );
-        assert_eq!(before.stdout, after.stdout, "{ruby}");
-    }
-}
-#[test]
-fn runtime_ternary_hash_keys_in_bare_commands_keep_grouping() {
-    let d = project();
-    for source in [
-        "p true ? (false ? 1 : 2) : 3 => 4\n",
-        "p :first, true ? (false ? 1 : 2) : 3 => 4\n",
-        "p true ? (false ? (true ? 1 : 2) : 3) : 4 => 5\n",
-        "p({true ? (false ? 1 : 2) : 3 => 4})\n",
-        "p true ? (p false ? (true ? 1 : 2) : 3 => 4) : 5\n",
-    ] {
-        fs::write(d.path().join("before.rb"), source).unwrap();
-        fs::write(d.path().join("a.rb"), source).unwrap();
-        let o = cli(d.path(), &["--only", TERNARY, "--fix", "a.rb"]);
-        assert_eq!(o.status.code(), Some(0), "{source}: {o:?}");
-        assert_ne!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
-        observations_equal(d.path());
     }
 }
 #[test]

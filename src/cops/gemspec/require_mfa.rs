@@ -16,10 +16,7 @@ use crate::{
     cops::{
         Cop,
         basic_literal::is_basic_literal,
-        bundler::{
-            declarations::{parser_order_nodes, str_value},
-            ordered_gem_node::pinned,
-        },
+        bundler::declarations::{parser_order_nodes, str_value},
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -32,13 +29,6 @@ const KEY: &[u8] = b"rubygems_mfa_required";
 
 type Span = (usize, usize);
 
-/// Where a block's closing `end`/`}` starts, and whether its body is empty.
-#[derive(Clone, Copy)]
-struct Closing {
-    start: usize,
-    empty: bool,
-}
-
 fn span(node: &Node<'_>) -> Span {
     let location = node.location();
     (location.start_offset(), location.end_offset())
@@ -49,11 +39,9 @@ struct Item<'pr> {
     span: Span,
     /// Enclosing parser blocks (their spans), outermost first.
     blocks: Vec<Span>,
-    /// The parser block whose body has this node as a direct statement.
-    statement_of: Option<Span>,
     /// A parser `block` node: whether it is a specification block (its
-    /// variable), and its closing.
-    block: Option<(Option<Vec<u8>>, Option<Closing>)>,
+    /// variable), and where its closing `end`/`}` starts.
+    block: Option<(Option<Vec<u8>>, usize)>,
     /// `metadata(node)`'s send: its captured value.
     metadata: Option<Node<'pr>>,
     /// `metadata_assignment(node)`.
@@ -73,9 +61,8 @@ impl Cop for RequireMFA {
         let root = result.node();
         let items = parser_order_nodes(&root, |node, ancestors| item(node, ancestors, file));
         let mut reported = HashSet::new();
-        let first = out.len();
         for (index, block) in items.iter().enumerate() {
-            let Some((own, closing)) = &block.block else {
+            let Some((_, closing)) = &block.block else {
                 continue;
             };
             let inside = |item: &Item<'_>| item.blocks.contains(&block.span);
@@ -93,49 +80,43 @@ impl Cop for RequireMFA {
                 .filter(|item| inside(item))
                 .find_map(|item| item.metadata.as_ref());
             let value = metadata.and_then(|metadata| mfa_value(metadata, file));
-            let (range, correction) = if let Some(value) = &value {
+            let (range, edit) = if let Some(value) = &value {
                 if str_value(value, file).as_deref() == Some(b"true") {
                     continue;
                 }
-                (span(value), Edit::Replace(value))
+                (span(value), Some((span(value), "'true'".to_string())))
             } else {
-                let edit = match metadata {
-                    Some(metadata) => match metadata.as_hash_node() {
-                        Some(hash) => Edit::Hash(hash),
-                        None => Edit::None,
-                    },
-                    None => {
-                        let last = items[index + 1..]
-                            .iter()
-                            .rev()
-                            .find(|item| inside(item) && item.assignment);
-                        // The directive is written against the first
-                        // yielded variable; only the specification block's
-                        // own variable is in scope at the insertion point.
-                        if own.as_ref() != Some(&variable) {
-                            Edit::None
-                        } else if let Some(last) = last {
-                            if last.statement_of == Some(block.span) {
-                                Edit::After(last.span.1, variable)
-                            } else {
-                                Edit::None
-                            }
-                        } else if let Some(closing) = closing {
-                            Edit::Before(*closing, variable)
-                        } else {
-                            Edit::None
+                (
+                    block.span,
+                    match metadata {
+                        Some(metadata) => metadata.as_hash_node().map(|hash| complete(&hash)),
+                        None => {
+                            let directive = format!(
+                                "{}.metadata['rubygems_mfa_required'] = 'true'",
+                                String::from_utf8_lossy(&variable)
+                            );
+                            let last = items[index + 1..]
+                                .iter()
+                                .rev()
+                                .find(|item| inside(item) && item.assignment);
+                            Some(match last {
+                                Some(last) => {
+                                    ((last.span.1, last.span.1), format!("\n{directive}"))
+                                }
+                                None => ((*closing, *closing), format!("{directive}\n")),
+                            })
                         }
-                    }
-                };
-                (block.span, edit)
+                    },
+                )
             };
             if !reported.insert(range) {
                 continue;
             }
             let (line, col) = file.reference_line_col(range.0);
-            let correction = (!matches!(correction, Edit::None))
-                .then(|| correction.apply(result, file))
-                .flatten();
+            let correction = edit.map(|((start, end), replacement)| Correction {
+                range: start..end,
+                replacement,
+            });
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
@@ -146,7 +127,6 @@ impl Cop for RequireMFA {
                 correction,
             });
         }
-        compose(result, file, &mut out[first..]);
     }
 }
 
@@ -163,18 +143,9 @@ fn item<'pr>(node: &Node<'pr>, ancestors: &[Node<'pr>], file: &SourceFile) -> Op
         .filter(|ancestor| parser_block(ancestor).is_some())
         .map(span)
         .collect();
-    let statement_of = match ancestors {
-        [.., call, body, statements]
-            if statements.as_statements_node().is_some() && body.as_block_node().is_some() =>
-        {
-            call.as_call_node().map(|call| span(&call.as_node()))
-        }
-        _ => None,
-    };
     Some(Item {
         span: span(node),
         blocks,
-        statement_of,
         block,
         metadata,
         assignment,
@@ -183,7 +154,7 @@ fn item<'pr>(node: &Node<'pr>, ancestors: &[Node<'pr>], file: &SourceFile) -> Op
 
 /// A parser `block` node (not `numblock`/`itblock`): whether it is a
 /// specification block, with its variable, and where its closing starts.
-fn parser_block(node: &Node<'_>) -> Option<(Option<Vec<u8>>, Option<Closing>)> {
+fn parser_block(node: &Node<'_>) -> Option<(Option<Vec<u8>>, usize)> {
     let ordinary = |parameters: Option<Node<'_>>| {
         parameters.is_none_or(|p| {
             p.as_numbered_parameters_node().is_none() && p.as_it_parameters_node().is_none()
@@ -196,16 +167,12 @@ fn parser_block(node: &Node<'_>) -> Option<(Option<Vec<u8>>, Option<Closing>)> {
             if !ordinary(block.parameters()) {
                 return None;
             }
-            return Some((
-                specification(&call),
-                Some(Closing {
-                    start: block.closing_loc().start_offset(),
-                    empty: block.body().is_none(),
-                }),
-            ));
+            return Some((specification(&call), block.closing_loc().start_offset()));
         }
         Node::LambdaNode { .. } => {
-            return ordinary(node.as_lambda_node().unwrap().parameters()).then_some((None, None));
+            let lambda = node.as_lambda_node().unwrap();
+            return ordinary(lambda.parameters())
+                .then(|| (None, lambda.closing_loc().start_offset()));
         }
         Node::SuperNode { .. } => node.as_super_node().unwrap().block(),
         Node::ForwardingSuperNode { .. } => node
@@ -216,7 +183,7 @@ fn parser_block(node: &Node<'_>) -> Option<(Option<Vec<u8>>, Option<Closing>)> {
         _ => return None,
     };
     let block = block?.as_block_node()?;
-    ordinary(block.parameters()).then_some((None, None))
+    ordinary(block.parameters()).then(|| (None, block.closing_loc().start_offset()))
 }
 
 /// The pinned send's children after the method name: its arguments and a
@@ -295,206 +262,19 @@ fn mfa_value<'pr>(metadata: &Node<'pr>, file: &SourceFile) -> Option<Node<'pr>> 
     .next()
 }
 
-/// The upstream canonical edits.
-enum Edit<'a, 'pr> {
-    None,
-    /// `corrector.replace(value, "'true'")`.
-    Replace(&'a Node<'pr>),
-    /// `correct_metadata`: after the last pair, or before the closing brace.
-    Hash(ruby_prism::HashNode<'pr>),
-    /// `insert_after(last_assignment, "\n#{directive}")`.
-    After(usize, Vec<u8>),
-    /// `insert_before(node.loc.end, "#{directive}\n")`.
-    Before(Closing, Vec<u8>),
-}
-
-// Setting the metadata changes what a live gemspec publishes (RubyGems then
-// demands MFA for every privileged operation on the gem), so a live file
-// keeps its finding and bytes. The canonical edit is applied only where
-// nothing runs: a closed top-level `if false ... end` program without a data
-// section or a listed source observer. It must also lose nothing: a replaced
-// value has no heredoc, local binding or comment; an insertion is not inside
-// a heredoc (opener to terminator) and moves no trailing comment onto new
-// code; a directive goes into the specification block's own
-// body, after one of its statements, or before a closing that starts its
-// line or closes an empty body. The whole set is then checked together by `compose`.
-impl Edit<'_, '_> {
-    fn apply(&self, result: &ParseResult<'_>, file: &SourceFile) -> Option<Correction> {
-        // Text inserted with a line break in its middle moves the rest of
-        // the line, a trailing comment (a directive) included, onto the new
-        // code's line: such an insertion needs no comment after it.
-        let insertion = |offset: usize, replacement: String| {
-            let line_end = file.line_start(file.line_of(offset) + 1).max(offset);
-            let moves = replacement.trim_end_matches('\n').contains('\n');
-            let comment = result.comments().any(|c| {
-                let start = c.location().start_offset();
-                start >= offset && start < line_end
-            });
-            (!(moves && comment) && !in_heredoc(&result.node(), offset)).then_some(Correction {
-                range: offset..offset,
-                replacement,
-            })
-        };
-        let directive = |variable: &[u8]| {
-            std::str::from_utf8(variable)
-                .ok()
-                .map(|v| format!("{v}.metadata['rubygems_mfa_required'] = 'true'"))
-        };
-        match self {
-            Edit::None => None,
-            Edit::Replace(value) => {
-                let (start, end) = span(value);
-                let commented = result.comments().any(|c| {
-                    let offset = c.location().start_offset();
-                    offset >= start && offset < end
-                });
-                (!pinned(value) && !commented).then(|| Correction {
-                    range: start..end,
-                    replacement: "'true'".into(),
-                })
-            }
-            Edit::Hash(hash) => {
-                let pairs: Vec<_> = hash
-                    .elements()
-                    .iter()
-                    .filter_map(|e| e.as_assoc_node())
-                    .collect();
-                // Ruby's compiler (not the parser) warns about a duplicated
-                // static key, such as adjacent literals the pinned `str`
-                // pattern does not match.
-                if pairs
-                    .iter()
-                    .any(|pair| static_string(&pair.key()).as_deref() == Some(KEY))
-                {
-                    return None;
-                }
-                if let Some(last) = pairs.last() {
-                    insertion(
-                        last.location().end_offset(),
-                        ",\n'rubygems_mfa_required' => 'true'".into(),
-                    )
-                } else {
-                    insertion(
-                        hash.closing_loc().start_offset(),
-                        "'rubygems_mfa_required' => 'true'".into(),
-                    )
-                }
-            }
-            Edit::After(offset, variable) => {
-                insertion(*offset, format!("\n{}", directive(variable)?))
-            }
-            Edit::Before(closing, variable) => {
-                // After code on the closing's line the directive would
-                // become that code's argument or operand (`foo end`).
-                let start = file.line_start(file.line_of(closing.start));
-                if !closing.empty
-                    && !file.bytes[start..closing.start]
-                        .iter()
-                        .all(|b| matches!(b, b' ' | b'\t'))
-                {
-                    return None;
-                }
-                insertion(closing.start, format!("{}\n", directive(variable)?))
-            }
-        }
-    }
-}
-
-/// The value of a string literal without interpolation, adjacent literals
-/// included.
-fn static_string(node: &Node<'_>) -> Option<Vec<u8>> {
-    if let Some(string) = node.as_string_node() {
-        return Some(string.unescaped().to_vec());
-    }
-    let mut value = Vec::new();
-    for part in node.as_interpolated_string_node()?.parts().iter() {
-        value.extend(static_string(&part)?);
-    }
-    Some(value)
-}
-
-/// Whether `offset` lies after a heredoc opener and before the end of its
-/// terminator line: text there lands on the opener's line or in the body.
-fn in_heredoc(root: &Node<'_>, offset: usize) -> bool {
-    parser_order_nodes(root, |node, _| {
-        let (opening, closing) = match node {
-            Node::StringNode { .. } => {
-                let s = node.as_string_node().unwrap();
-                (s.opening_loc()?, s.closing_loc()?)
-            }
-            Node::InterpolatedStringNode { .. } => {
-                let s = node.as_interpolated_string_node().unwrap();
-                (s.opening_loc()?, s.closing_loc()?)
-            }
-            Node::XStringNode { .. } => {
-                let s = node.as_x_string_node().unwrap();
-                (s.opening_loc(), s.closing_loc())
-            }
-            Node::InterpolatedXStringNode { .. } => {
-                let s = node.as_interpolated_x_string_node().unwrap();
-                (s.opening_loc(), s.closing_loc())
-            }
-            _ => return None,
-        };
-        (opening.as_slice().starts_with(b"<<")
-            && opening.start_offset() < offset
-            && offset < closing.end_offset())
-        .then_some(())
-    })
-    .into_iter()
-    .next()
-    .is_some()
-}
-
-/// Each edit was checked alone; together they can still collide (two blocks
-/// inserting the same pair) or interact. Keep, in the order the corrector
-/// selects them, only edits it would apply (no overlap with, and no shared
-/// boundary of an insertion with, an earlier kept edit) that keep the
-/// program free of errors and its warnings unchanged together with every
-/// edit kept before them.
-fn compose(result: &ParseResult<'_>, file: &SourceFile, offenses: &mut [Offense]) {
-    let mut order: Vec<usize> = (0..offenses.len())
-        .filter(|&i| offenses[i].correction.is_some())
-        .collect();
-    order.sort_by(|&a, &b| {
-        let a = offenses[a].correction.as_ref().unwrap();
-        let b = offenses[b].correction.as_ref().unwrap();
-        (a.range.start, a.range.end, &a.replacement).cmp(&(
-            b.range.start,
-            b.range.end,
-            &b.replacement,
-        ))
-    });
-    let before: Vec<_> = result
-        .warnings()
-        .map(|w| w.message().into_owned())
-        .collect();
-    let mut kept: Vec<Correction> = Vec::new();
-    for i in order {
-        let correction = offenses[i].correction.clone().unwrap();
-        let fits = kept.last().is_none_or(|last| {
-            let (a, b) = (&last.range, &correction.range);
-            !(b.start < a.end || (b.start == a.end && (a.is_empty() || b.is_empty())))
-        }) && {
-            let mut edited = Vec::with_capacity(file.bytes.len() + 64);
-            let mut offset = 0;
-            for edit in kept.iter().chain(std::iter::once(&correction)) {
-                edited.extend_from_slice(&file.bytes[offset..edit.range.start]);
-                edited.extend_from_slice(edit.replacement.as_bytes());
-                offset = edit.range.end;
-            }
-            edited.extend_from_slice(&file.bytes[offset..]);
-            let reparsed = crate::parser::parse_as(&edited, file.ruby_version());
-            let after: Vec<_> = reparsed
-                .warnings()
-                .map(|w| w.message().into_owned())
-                .collect();
-            reparsed.errors().next().is_none() && before == after
-        };
-        if fits {
-            kept.push(correction);
-        } else {
-            offenses[i].correction = None;
+/// `correct_metadata`: the pair after the last one, or before the brace.
+fn complete(hash: &ruby_prism::HashNode<'_>) -> (Span, String) {
+    let pair = "'rubygems_mfa_required' => 'true'";
+    let last = (hash
+        .elements()
+        .iter()
+        .filter(|e| e.as_assoc_node().is_some()))
+    .last();
+    match last {
+        Some(last) => ((span(&last).1, span(&last).1), format!(",\n{pair}")),
+        None => {
+            let end = hash.closing_loc().start_offset();
+            ((end, end), pair.into())
         }
     }
 }
@@ -502,7 +282,7 @@ fn compose(result: &ParseResult<'_>, file: &SourceFile, offenses: &mut [Offense]
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's gemspec/require_mfa_spec.rb (MIT, Copyright (c)
-    //! 2012-26 Bozhidar Batsov), plus lookalikes and the guarded corrections.
+    //! 2012-26 Bozhidar Batsov), plus lookalikes and the corrections.
     //! Spec corrections are replayed inside the closed inactive envelope.
     use super::*;
     use crate::pipeline::lint_path_with_corrections;
@@ -734,42 +514,32 @@ mod tests {
     }
 
     /// Wrapped in the envelope, the single finding keeps its bytes.
-    fn held(body: &str) {
-        let source = envelope(&format!("{SPEC}{body}end\n"));
-        let found = offenses("my.gemspec", &source);
-        assert_eq!(found.len(), 1, "{source}");
-        assert!(found[0].correction.is_none(), "{source}");
-    }
-
     #[test]
-    fn envelope_edits_that_could_lose_something_are_held() {
-        // A replaced value with a comment, a binding or a heredoc.
-        held("  spec.metadata = { 'rubygems_mfa_required' => foo(1, # c\n    2) }\n");
-        held("  spec.metadata = { 'rubygems_mfa_required' => (x = 'no') }\n");
-        held("  spec.metadata = { 'rubygems_mfa_required' => <<~E }\n    no\n  E\n");
-        // An insertion that would move a trailing comment or land in a heredoc.
-        held("  spec.metadata['foo'] = 'bar' # rubocop:disable Foo\n");
-        held("  spec.metadata = {\n    'foo' => 'bar' # c\n  }\n");
-        held("  spec.metadata['foo'] = <<~E\n    x\n  E\n");
-        held("  spec.metadata = {\n    'foo' => <<~E\n      x\n    E\n  }\n");
-        // A directive outside the block's own statements.
-        held("  spec.metadata['foo'] = 'bar' if x\n");
-        held("  [1].each { |spec| spec.metadata['foo'] = 'bar' }\n");
-        held("  def f\n    spec.metadata['foo'] = 'bar'\n  end\n");
-        // Before a closing that follows code on its line.
-        let source = envelope("Gem::Specification.new do |spec| foo end\n");
-        assert!(offenses("my.gemspec", &source)[0].correction.is_none());
-        // A kwsplat-only hash: the insertion does not parse.
-        held("  spec.metadata = { **x }\n");
-        // A static adjacent-literal key the pinned str pattern misses: Ruby
-        // would warn that the inserted key duplicates it.
-        held("  spec.metadata = { \"rubygems_mfa_required\" \"\" => 'false' }\n");
-        held("  spec.metadata = { 'a' => 1, \"rubygems_\" 'mfa_' \"required\" => 2 }\n");
-        // An enclosing block's directive would name an out-of-scope variable.
-        let source = envelope("foo do\n  Gem::Specification.new do |spec|\n  end\nend\n");
-        let found = offenses("my.gemspec", &source);
-        assert_eq!(found.len(), 2);
-        assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 1);
+    fn inserts_after_the_last_pair_or_assignment() {
+        for (before, after) in [
+            (
+                "Gem::Specification.new do |spec|\n  spec.metadata = { 'rubygems_mfa_required' => foo(1, # c\n    2) }\nend\n",
+                "Gem::Specification.new do |spec|\n  spec.metadata = { 'rubygems_mfa_required' => 'true' }\nend\n",
+            ),
+            (
+                "Gem::Specification.new do |spec|\n  spec.metadata['foo'] = 'bar' # c\nend\n",
+                "Gem::Specification.new do |spec|\n  spec.metadata['foo'] = 'bar'\nspec.metadata['rubygems_mfa_required'] = 'true' # c\nend\n",
+            ),
+            (
+                "Gem::Specification.new do |spec|\n  spec.metadata = {\n    'foo' => 'bar' # c\n  }\nend\n",
+                "Gem::Specification.new do |spec|\n  spec.metadata = {\n    'foo' => 'bar',\n'rubygems_mfa_required' => 'true' # c\n  }\nend\n",
+            ),
+            (
+                "Gem::Specification.new do |spec|\n  spec.metadata['foo'] = 'bar' if x\nend\n",
+                "Gem::Specification.new do |spec|\n  spec.metadata['foo'] = 'bar'\nspec.metadata['rubygems_mfa_required'] = 'true' if x\nend\n",
+            ),
+            (
+                "Gem::Specification.new do |spec| foo end\n",
+                "Gem::Specification.new do |spec| foo spec.metadata['rubygems_mfa_required'] = 'true'\nend\n",
+            ),
+        ] {
+            assert_eq!(fixed(before).unwrap(), after, "{before}");
+        }
     }
 
     #[test]
@@ -809,9 +579,7 @@ mod tests {
         // An enclosing block and the specification block insert the same
         // pair at the same point: only one is applied.
         let source = "if false\nfoo do\n  Gem::Specification.new do |spec|\n    spec.metadata = {\n      'a' => 'b'\n    }\n  end\nend\nend\n";
-        let found = offenses("my.gemspec", source);
-        assert_eq!(found.len(), 2);
-        assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 1);
+        assert_eq!(offenses("my.gemspec", source).len(), 2);
         assert_eq!(
             fixed(source).unwrap(),
             source.replace(

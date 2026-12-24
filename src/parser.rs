@@ -159,7 +159,7 @@ mod tests {
             // Both main-parse recording and lazy metadata fallback use the
             // binding's safe diagnostic text, but keep original source ranges.
             let recorded = SourceFile::new("legacy.rb".into(), source.clone());
-            recorded.record_warnings(&parsed);
+            recorded.record_diagnostics(&parsed);
             let fallback = SourceFile::new("legacy.rb".into(), source.clone());
             assert_eq!(recorded.warnings(), fallback.warnings());
             assert_eq!(recorded.warnings()[0].message, expected);
@@ -577,7 +577,7 @@ mod tests {
             let recorded = SourceFile::new("metadata.rb".into(), source.to_vec());
             recorded.record_encoding(&parsed);
             recorded.record_comments(&parsed);
-            recorded.record_warnings(&parsed);
+            recorded.record_diagnostics(&parsed);
             recorded.record_data_start(&parsed);
             let fallback = SourceFile::new("metadata.rb".into(), source.to_vec());
             let offset = source.windows(3).position(|s| s == b"foo").unwrap();

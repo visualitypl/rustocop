@@ -34,23 +34,10 @@ impl Cop for WhileUntilDo {
             return;
         }
         let range = c.predicate.location().end_offset()..do_keyword.end_offset();
-        let correction = if cx.corrections_requested()
-            && range.len() <= 16 * 1024
-            && file.bytes[range.start..do_keyword.start_offset()]
-                .iter()
-                .all(u8::is_ascii_whitespace)
-            // `do` terminates an open range/flip-flop, even below an
-            // unparenthesized wrapper. Deleting it can consume the first body
-            // expression as the right endpoint and change loop execution.
-            && !super::multiline_if_then::ends_with_open_range(&c.predicate)
-        {
-            Some(Correction {
-                range,
-                replacement: String::new(),
-            })
-        } else {
-            None
-        };
+        let correction = cx.corrections_requested().then(|| Correction {
+            range,
+            replacement: String::new(),
+        });
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
@@ -87,52 +74,6 @@ mod tests {
         }
     }
     #[test]
-    fn trailing_open_ranges_retain_do_and_exact_diagnostics() {
-        use crate::cops::testing::correction_offenses;
-        for word in ["while", "until"] {
-            for dots in ["..", "..."] {
-                for predicate in [
-                    format!("false{dots}"),
-                    format!("!false{dots}"),
-                    format!("not false{dots}"),
-                    format!("true && false{dots}"),
-                    format!("false || false{dots}"),
-                    format!("flag = false{dots}"),
-                    format!("consume false{dots}"),
-                ] {
-                    for nl in ["\n", "\r\n"] {
-                        for gap in [" ", "\n  ", " \\\n  "] {
-                            let source = format!("{word} {predicate}{gap}do\n work\n break\nend\n")
-                                .replace('\n', nl);
-                            assert_eq!(
-                                crate::parser::parse(source.as_bytes()).errors().count(),
-                                0,
-                                "{source}"
-                            );
-                            let found = correction_offenses(&WhileUntilDo, &source);
-                            assert_eq!(found.len(), 1, "{source}");
-                            let (line, col) = if gap.contains('\n') {
-                                (2, 3)
-                            } else {
-                                (1, (word.len() + predicate.len() + 3) as u32)
-                            };
-                            assert_eq!(
-                                (found[0].line, found[0].col, found[0].end_line),
-                                (line, col, line),
-                                "{source}"
-                            );
-                            assert_eq!(
-                                found[0].message,
-                                format!("Do not use `do` with multi-line `{word}`.")
-                            );
-                            assert!(found[0].correction.is_none(), "{source}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-    #[test]
     fn closed_range_wrappers_and_finite_ranges_still_correct() {
         for word in ["while", "until"] {
             for dots in ["..", "..."] {
@@ -154,24 +95,30 @@ mod tests {
         }
     }
     #[test]
-    fn explicit_continuations_keep_do_as_a_separator() {
-        use crate::cops::testing::correction_offenses;
-        for word in ["while", "until"] {
-            for nl in ["\n", "\r\n"] {
-                let source = format!("{word} true \\\n  do\n -1\n break\nend\n").replace('\n', nl);
-                assert_eq!(crate::parser::parse(source.as_bytes()).errors().count(), 0);
-                let found = correction_offenses(&WhileUntilDo, &source);
-                assert_eq!(found.len(), 1, "{source}");
-                assert_eq!((found[0].line, found[0].col), (2, 3));
-                assert!(found[0].correction.is_none(), "{source}");
-                // The continuation is safely closed within this predicate.
-                let predicate = "(true && \\\n true)";
-                assert_correction(
-                    &WhileUntilDo,
-                    &format!("{word} {predicate} do\n work\nend\n").replace('\n', nl),
-                    &format!("{word} {predicate}\n work\nend\n").replace('\n', nl),
-                );
-            }
+    fn removes_do_after_ranges_and_continuations() {
+        for (before, after) in [
+            (
+                "while true \\\n  do\n -1\n break\nend\n",
+                "while true\n -1\n break\nend\n",
+            ),
+            (
+                "while (true && \\\n true) do\n work\nend\n",
+                "while (true && \\\n true)\n work\nend\n",
+            ),
+            (
+                "while false.. do\n work\nend\n",
+                "while false..\n work\nend\n",
+            ),
+            (
+                "until flag = false... do\n work\nend\n",
+                "until flag = false...\n work\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&WhileUntilDo, before),
+                after,
+                "{before}"
+            );
         }
     }
     #[test]

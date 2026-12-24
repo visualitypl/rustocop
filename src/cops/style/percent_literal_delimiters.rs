@@ -158,24 +158,15 @@ impl Cop for PercentLiteralDelimiters {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                // Ruby permits physical-newline delimiters. Replacing those
-                // would remove code lines and can expose deferred heredoc text.
-                if source.len() != prefix_len + 1 || matches!(used, b'\n' | b'\r') {
-                    return None;
-                }
-                let replacement =
-                    format!("{}{}", std::str::from_utf8(kind).ok()?, char::from(left));
-                super::correction::combine(
+                let close = closing.start_offset();
+                Correction::from_edits(
                     file,
                     vec![
-                        Correction {
-                            range: opening.start_offset()..opening.end_offset(),
-                            replacement,
-                        },
-                        Correction {
-                            range: closing.start_offset()..closing.start_offset() + 1,
-                            replacement: char::from(right).to_string(),
-                        },
+                        (
+                            opening.start_offset()..opening.end_offset(),
+                            format!("{}{}", String::from_utf8_lossy(kind), char::from(left)),
+                        ),
+                        (close..close + 1, char::from(right).to_string()),
                     ],
                 )
             })
@@ -258,9 +249,7 @@ fn delimiters<'pr>(node: &Node<'pr>) -> Option<(Location<'pr>, Location<'pr>)> {
 }
 
 // RuboCop compares decoded scalar strings/symbols, but raw static fragments
-// inside interpolating literals/arrays. Never descend into interpolation code:
-// its delimiters cannot close the surrounding literal. Work is bounded by this
-// literal's own static fragments, not its recursive subtree or the full source.
+// inside interpolating literals/arrays.
 fn contains_literal(node: &Node<'_>, raw: bool, left: u8, right: u8) -> bool {
     let contains = |bytes: &[u8]| bytes.contains(&left) || bytes.contains(&right);
     match node {
@@ -332,17 +321,21 @@ mod tests {
     use crate::{cops::testing::assert_correction, pipeline::lint_str};
 
     #[test]
-    fn newline_delimiters_remain_reported_without_changing_physical_lines() {
-        for source in ["%Q\nhello\n", "%q\r\nhello\r\n", "%\nhello\n"] {
-            let found = crate::cops::testing::correction_offenses(
-                &PercentLiteralDelimiters::default(),
-                source,
+    fn corrects_whitespace_delimiters() {
+        for (before, after) in [
+            ("%Q\nhello\n", "%Q(hello)"),
+            ("%\nhello\n", "%(hello)"),
+            ("%Q hello ", "%Q(hello)"),
+            ("%Q\thello\t", "%Q(hello)"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &PercentLiteralDelimiters::default(),
+                    before
+                ),
+                after,
+                "{before}"
             );
-            assert_eq!(found.len(), 1, "{source:?}");
-            assert!(found[0].correction.is_none(), "{source:?}");
-        }
-        for (before, after) in [("%Q hello ", "%Q(hello)"), ("%Q\thello\t", "%Q(hello)")] {
-            assert_correction(&PercentLiteralDelimiters::default(), before, after);
         }
     }
 

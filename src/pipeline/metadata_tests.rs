@@ -40,12 +40,6 @@ fn memory_and_virtual_filenames_never_grant_metadata_io() {
         let file =
             SourceFile::new(path.clone(), b"#!/usr/bin/ruby\n".to_vec()).with_source_path(path);
         assert!(file.supplied_input_metadata().is_none());
-        // Loading provenance alone is not metadata authority either.
-        assert!(
-            file.with_read_path(path)
-                .supplied_input_metadata()
-                .is_none()
-        );
     }
     assert_eq!(probe.0.lock().unwrap().len(), 2);
     assert!(probe.0.lock().unwrap().iter().all(|(_, m)| m.is_none()));

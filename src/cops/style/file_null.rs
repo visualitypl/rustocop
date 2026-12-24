@@ -1,4 +1,4 @@
-//! `Style/FileNull` — portable null device literals (detection only).
+//! `Style/FileNull` — portable null device literals.
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -91,16 +91,14 @@ fn literal<'pr, T>(node: &Node<'pr>, f: impl FnOnce(&[u8], Location<'pr>) -> T) 
     }
 }
 
-/// File-wide evidence includes strings in otherwise ignored containers and
-/// static interpolation parts. Reuse the main AST and cache exactly one walk.
+/// Whether the file has a `/dev/null` string anywhere, in ignored containers
+/// and interpolated strings too.
 #[derive(Default)]
 pub(crate) struct NullDevices {
-    pub(crate) contains_dev_null: bool,
-    #[cfg(test)]
-    pub(crate) visited: usize,
+    contains_dev_null: bool,
 }
 impl NullDevices {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
+    fn build(root: &Node<'_>) -> Self {
         let mut index = Self::default();
         walk(&mut index, root);
         index
@@ -108,18 +106,13 @@ impl NullDevices {
 }
 impl<'pr> NodeVisitor<'pr> for NullDevices {
     fn enter(&mut self, node: Node<'pr>) {
-        #[cfg(test)]
-        {
-            self.visited += 1;
-        }
         self.contains_dev_null |=
             literal(&node, |value, _| value.eq_ignore_ascii_case(b"/dev/null")).unwrap_or(false);
     }
     fn leave(&mut self) {}
 }
 
-/// FileNull's detection evidence, distinct from correction-only bindings.
-pub(crate) static CONTAINS_DEV_NULL: crate::source::Fact<NullDevices> = crate::source::Fact::new();
+static CONTAINS_DEV_NULL: crate::source::Fact<NullDevices> = crate::source::Fact::new();
 
 impl crate::source::SourceFile {
     pub(crate) fn contains_dev_null(&self, root: &ruby_prism::Node<'_>) -> bool {

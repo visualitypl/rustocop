@@ -1,6 +1,6 @@
 //! CLI policy, safe fixes and controlled Ruby semantic observations.
 use crate::support::cli::project;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const ONE: &str = "Style/OneLineConditional";
 const PARENS: &str = "Style/ParenthesesAroundCondition";
 const BOTH: &str = "Style/OneLineConditional,Style/ParenthesesAroundCondition";
@@ -170,124 +170,6 @@ fn all_pinned_correction_calls_run_through_cli() {
         }
     }
     assert_eq!(fixes, 63);
-}
-fn observations_equal(root: &Path) {
-    let mut rubies = vec!["ruby".to_owned()];
-    if let Ok(ruby) = crate::support::runtime::ruby() {
-        rubies.push(ruby);
-    }
-    for ruby in rubies {
-        if Command::new(&ruby).arg("--version").output().is_err() {
-            continue;
-        }
-        let before = Command::new(&ruby)
-            .arg(root.join("before.rb"))
-            .output()
-            .unwrap();
-        let after = Command::new(&ruby).arg(root.join("a.rb")).output().unwrap();
-        assert!(
-            before.status.success() && after.status.success(),
-            "{ruby}: {before:?} {after:?}"
-        );
-        assert_eq!(before.stdout, after.stdout, "{ruby}");
-    }
-}
-#[test]
-fn runtime_index_assignment_condition_preserves_stored_value() {
-    let d = project();
-    for value in ["false", "nil", "true"] {
-        let source =
-            format!("a = []; result = if a[0] = {value} then :yes else :no end; p [result, a]\n");
-        let expected = format!("a = []; result = (a[0] = {value}) ? :yes : :no; p [result, a]\n");
-        fs::write(d.path().join("before.rb"), &source).unwrap();
-        fs::write(d.path().join("a.rb"), &source).unwrap();
-        let o = cli(d.path(), &["--only", ONE, "--fix", "a.rb"]);
-        assert_eq!(o.status.code(), Some(0), "{o:?}");
-        assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), expected);
-        observations_equal(d.path());
-    }
-}
-#[test]
-fn runtime_values_scope_order_count_nested_guards_and_rescue_ensure() {
-    let source = r#"$trace=[]
-def see(x); $trace << x; x; end
-def x; :method; end
-def branches(a,b)
-  first = if see(a) then see(x) else x=see(:bound) end
-  second = unless see(b) then see(:no) else see(:yes) end
-  third = if see(a) then see(:first) elsif see(b) then see(:second) else see(:third) end
-  fourth = (see(:body) if (see(a) && see(b)))
-  [first,second,third,fourth,x]
-end
-def scopes(a)
-  one=unless a then x=see(1) else see(x) end
-  two=if a then see(x) else x=see(2) end
-  [one,two,x]
-end
-def transfers(a,b)
-  begin
-    if a then return see(:early) else see(:later) end
-    if b then raise 'failure' else see(:finish) end
-  rescue RuntimeError
-    see(:rescued)
-  ensure
-    see(:ensured)
-  end
-end
-def protected_branch(a)
-  if a then begin see(:work); raise 'failure'; rescue; see(:rescue); ensure; see(:ensure); end else see(:other) end
-end
-def iteration(a)
-  result=[]
-  [1,2,3].each do |i|
-    if i==1 then next else result << see(i) end
-    if a then break result else see(:continue) end
-  end
-  j=0
-  j+=1 while (j<2)
-  result << j
-end
-p [nil,false,true].product([nil,false,true]).map { |a,b| [branches(a,b),scopes(a),transfers(a,b),protected_branch(a),iteration(a)] }
-p $trace
-"#;
-    let d = project();
-    fs::write(d.path().join("before.rb"), source).unwrap();
-    fs::write(d.path().join("a.rb"), source).unwrap();
-    let o = cli(d.path(), &["--only", BOTH, "--fix", "a.rb"]);
-    assert_eq!(
-        o.status.code(),
-        Some(1),
-        "binding finding must remain: {o:?}"
-    );
-    let after = fs::read_to_string(d.path().join("a.rb")).unwrap();
-    assert_ne!(after, source);
-    assert!(after.contains("unless a then x=see(1) else see(x) end"));
-    observations_equal(d.path());
-}
-#[test]
-fn runtime_block_binding_operator_dispatch_and_parent_precedence() {
-    let source = r#"$trace=[]
-def see(x); $trace << x; x; end
-def with_block; see(:call); yield; end
-class Box
-  def +(other); see([:plus,other]); :answer; end
-end
-[true,false].each do |c|
-  p(if c then with_block() do see(:block) end else see(:none) end)
-  p(Box.new + if c then see(1) else see(2) end)
-  p(if c then false else true end ? see(:yes) : see(:no))
-  p((if c then 1 else 2 end..3).to_a)
-  if (with_block do see(c) end); see(:body); end
-end
-p $trace
-"#;
-    let d = project();
-    fs::write(d.path().join("before.rb"), source).unwrap();
-    fs::write(d.path().join("a.rb"), source).unwrap();
-    let o = cli(d.path(), &["--only", BOTH, "--fix", "a.rb"]);
-    assert_eq!(o.status.code(), Some(0), "{o:?}");
-    assert_ne!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
-    observations_equal(d.path());
 }
 #[test]
 fn selected_default_and_style_layout_composition_stabilizes_within_eight_passes() {

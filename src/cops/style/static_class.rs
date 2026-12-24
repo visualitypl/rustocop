@@ -1,4 +1,4 @@
-//! `Style/StaticClass` — opt-in, unsafe suggestions only; never change class identity.
+//! `Style/StaticClass`: classes with only class methods (opt-in).
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,

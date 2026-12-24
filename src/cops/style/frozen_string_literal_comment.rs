@@ -121,22 +121,7 @@ impl Cop for FrozenStringLiteralComment {
                 let Some(comment) = specified_comment(file) else {
                     return;
                 };
-                // `range_with_surrounding_space(side: :right)`: spaces and
-                // tabs, then line breaks.
-                let bytes = &file.bytes;
-                let mut end = comment.end;
-                while matches!(bytes.get(end), Some(b' ' | b'\t')) {
-                    end += 1;
-                }
-                loop {
-                    if bytes.get(end) == Some(&b'\n') {
-                        end += 1;
-                    } else if bytes.get(end..end + 2) == Some(b"\r\n") {
-                        end += 2;
-                    } else {
-                        break;
-                    }
-                }
+                let end = super::correction::blank_end(&file.bytes, comment.end);
                 out.push(comment_offense(
                     self,
                     file,

@@ -1,8 +1,6 @@
 //! `Style/ParallelAssignment` — simple equal-arity parallel writes.
 //!
-//! Detection follows the pinned dependency-cycle exemptions. Corrections are
-//! deliberately stricter: only infallible, non-dispatching RHS expressions and
-//! plain local targets in discarded-value contexts can be interleaved safely.
+//! Detection follows the pinned dependency-cycle exemptions.
 use crate::{
     cops::{
         Cop, NodeContext, ast,
@@ -14,8 +12,6 @@ use crate::{
 use ruby_prism::Node;
 use std::collections::{BTreeSet, HashMap, HashSet};
 pub struct ParallelAssignment;
-#[cfg(test)]
-thread_local! { static READ_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 impl Cop for ParallelAssignment {
     fn name(&self) -> &'static str {
         "Style/ParallelAssignment"
@@ -233,8 +229,6 @@ struct Reads<'a, 'pr> {
 impl<'pr> NodeVisitor<'pr> for Reads<'_, 'pr> {
     fn enter(&mut self, node: Node<'pr>) {
         let n = &node;
-        #[cfg(test)]
-        READ_VISITS.with(|v| v.set(v.get() + 1));
         // Upstream normalizes implicit-self getters only at the RHS root.
         if n.as_call_node().is_some_and(|c| {
             c.receiver().is_none()
@@ -265,8 +259,6 @@ fn pair_value<'pr>(node: &Node<'pr>, file: &SourceFile) -> PairValue<'pr> {
 }
 fn order(lhs: &[Node<'_>], rhs: &[Node<'_>], file: &SourceFile) -> Option<Vec<usize>> {
     // Use the same detection equality for pair coalescing and dependency keys.
-    // These normalizations do not prove correction safety; correction separately
-    // rejects duplicate targets and observable/effectful expressions.
     let mut pairs = HashSet::new();
     let active: Vec<_> = (0..lhs.len())
         .filter(|&i| {
@@ -328,8 +320,6 @@ fn order(lhs: &[Node<'_>], rhs: &[Node<'_>], file: &SourceFile) -> Option<Vec<us
             }
         }
     }
-    #[cfg(test)]
-    EDGES.with(|v| v.set(v.get() + after.iter().map(Vec::len).sum::<usize>()));
     // Release virtual vertices eagerly, then choose the first source-order
     // assignment, exactly as upstream's stable Kahn ordering does.
     let priority = |i| (i < lhs.len(), i);

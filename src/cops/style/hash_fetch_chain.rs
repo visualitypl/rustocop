@@ -1,4 +1,4 @@
-//! `Style/HashFetchChain`: Ruby >=2.3; unsafe suggestions, never corrections.
+//! `Style/HashFetchChain`: Ruby >=2.3.
 use crate::{
     cops::{
         Cop, NodeContext, ast,

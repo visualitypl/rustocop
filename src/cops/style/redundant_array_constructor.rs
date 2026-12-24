@@ -1,4 +1,4 @@
-//! `Style/RedundantArrayConstructor` — literal constructors with conservative core-only fixes.
+//! `Style/RedundantArrayConstructor` — `Array.new`, `Array[]` and `Array()` for a literal.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},

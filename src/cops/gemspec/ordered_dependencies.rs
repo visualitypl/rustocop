@@ -101,7 +101,7 @@ impl Cop for OrderedDependencies {
 mod tests {
     //! Ported from RuboCop's gemspec/ordered_dependencies_spec.rb (MIT,
     //! Copyright (c) 2012-26 Bozhidar Batsov) at the fixed defaults, plus
-    //! lookalikes and the guarded correction.
+    //! lookalikes and the correction.
     use super::*;
     use crate::cops::bundler::tests::assert_offenses;
 

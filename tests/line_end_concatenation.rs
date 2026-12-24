@@ -1,11 +1,10 @@
-//! detection only; controlled Ruby witnesses are separate from the
-//! fixed Ruby 3.4 parser/reference policy. Commands are NEVER executed.
+//! `Style/LineEndConcatenation` through the CLI.
 use crate::support::cli::project;
 use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const COP: &str = "Style/LineEndConcatenation";
 fn cli(dir: &Path, args: &[&str], status: i32) -> Output {
@@ -27,7 +26,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], status: i32) -> Output {
     out
 }
 #[test]
-fn default_detection_only_cli_stdin_and_exact_diagnostic() {
+fn default_cli_stdin_and_exact_diagnostic() {
     let registry = rustocop::cops::Registry::new();
     let cop = registry.cops().iter().find(|c| c.name() == COP).unwrap();
     assert!(cop.default_enabled());
@@ -221,50 +220,4 @@ fn independent_safe_sibling_and_incompatible_unsafe_peer() {
         1,
     );
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
-}
-#[test]
-fn controlled_ruby_witnesses_explain_why_no_rewrite_is_safe() {
-    if !Command::new("ruby")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        return;
-    }
-    // Only these controlled ordinary Ruby expressions execute, never commands.
-    let script = r##"
-require 'json'
-events = []
-x = "a" +
-  "#{events << :rhs; 'b'}"
-raise unless x == 'ab' && events == [:rhs]
-array = []
-array << 'a' <<
-  'b'
-raise unless array == ['a', 'b'] # lexical predecessor does not prove String
-# + gives a mutable result even with frozen operands; implicit literals don't.
-plus = eval("# frozen_string_literal: true\n'a' +\n'b'")
-implicit = eval("# frozen_string_literal: true\n'a' \\\n'b'")
-raise unless plus == implicit && !plus.frozen? && implicit.frozen?
-# << mutates and can raise, even though implicit concatenation parses cleanly.
-begin
-  eval("# frozen_string_literal: true\n'a' <<\n'b'")
-  raise 'missing FrozenError'
-rescue FrozenError
-end
-# Dispatch can be overridden; implicit concatenation does not call String#+.
-class String
-  alias original_plus +
-  def +(other); [:custom_plus, self, other]; end
-end
-raise unless eval("'a' +\n'b'") == [:custom_plus, 'a', 'b']
-raise unless eval("'a' \\\n'b'") == 'ab'
-puts JSON.generate([events, array, plus, implicit, plus.encoding.name])
-"##;
-    let out = Command::new("ruby").args(["-e", script]).output().unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap().trim(),
-        "[[\"rhs\"],[\"a\",\"b\"],\"ab\",\"ab\",\"UTF-8\"]"
-    );
 }

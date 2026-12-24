@@ -202,9 +202,6 @@ impl<'pr> Regexp<'pr> {
         })
     }
 }
-// Corrections touch only direct static text, never interpolation expressions.
-// The atomic envelope costs at most the literal's size; nesting is bounded by
-// the pipeline's fixed 64-node AST-depth limit. No per-node parse or file scan.
 /// RuboCop's corrector: delimiters, inner slashes and escaped delimiters.
 fn correction(
     regexp: &Regexp<'_>,

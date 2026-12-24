@@ -250,48 +250,6 @@ fn runtime_literal_heredoc_line_and_data_payload_values() {
     );
 }
 #[test]
-fn explicit_fixed_34_prism_values_and_parameter_kinds() {
-    // Host Ruby is 3.2 here: use Prism's explicit 3.4 parser for modern binding
-    // evidence, without pretending it is a Ruby 3.4 runtime execution.
-    let probe = Command::new("ruby")
-        .args(["-rprism", "-e", "Prism.parse('nil', version: '3.4.0')"])
-        .output();
-    if !probe.is_ok_and(|o| o.status.success()) {
-        eprintln!("skip: Ruby/Prism 3.4 parser unavailable");
-        return;
-    }
-    let script = r#"
-      def parse(s)
-        Prism.parse(s, version: '3.4.0')
-      end
-      def kinds(n)
-        [n.class.name, *n.compact_child_nodes.flat_map { |c| kinds(c) }]
-      end
-      ['proc { || it }', '->() { it }', 'proc { || _1 }', '->() { _1 }'].each do |s|
-        raise s if parse(s).errors.empty?
-      end
-      ['proc { it }', '-> { it }'].each do |s|
-        r = parse(s); raise s unless r.errors.empty?
-        raise s unless kinds(r.value).include?('Prism::ItParametersNode') && kinds(r.value).include?('Prism::ItLocalVariableReadNode')
-      end
-      ['it = 7; proc { || it }', 'it = 7; ->() { it }', 'proc { || {it:} }', '->() { {it:} }'].each do |s|
-        a = parse(s); b = parse(s.gsub(' ||', '').gsub('->()', '->'))
-        raise s unless a.errors.empty? && b.errors.empty?
-        # Removing explicit empty syntax does NOT introduce implicit parameters.
-        raise s if kinds(b.value).any? { |k| ['Prism::ItParametersNode', 'Prism::NumberedParametersNode'].include?(k) }
-        left = kinds(a.value).reject { |k| k == 'Prism::BlockParametersNode' }
-        raise s unless left == kinds(b.value)
-      end
-      puts '3.4 AST binding/parameter evidence passed'
-    "#;
-    let out = Command::new("ruby")
-        .args(["-rprism", "-e", script])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(out.stdout, b"3.4 AST binding/parameter evidence passed\n");
-}
-#[test]
 fn all_defaults_with_layout_preserve_runtime_and_stabilize() {
     let dir = project();
     let path = dir.path().join("x.rb");

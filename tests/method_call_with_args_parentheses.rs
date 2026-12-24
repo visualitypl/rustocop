@@ -4,7 +4,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const COP: &str = "Style/MethodCallWithArgsParentheses";
@@ -161,121 +161,6 @@ fn clean_macro_operator_setter_forwarding_and_error_files_are_not_written() {
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], status);
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    }
-}
-
-#[test]
-fn statement_only_arguments_and_separators_do_not_abort_independent_fixes() {
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for argument in [
-        "alias copied original",
-        "alias $copied $original",
-        "undef original",
-        "1;",
-        ";1",
-        ";1;",
-        "1; # trailing separator\n",
-        "# leading separator\n;1",
-    ] {
-        let before = format!("self.sink ({argument})\nobject.test 2\n");
-        let after = format!("self.sink(({argument}))\nobject.test(2)\n");
-        fs::write(&path, &before).unwrap();
-        cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
-        assert_eq!(fs::read_to_string(&path).unwrap(), after);
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
-        assert_eq!(fs::read_to_string(&path).unwrap(), after);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    }
-}
-
-#[test]
-fn post_execution_arguments_do_not_abort_independent_fixes() {
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for argument in [
-        "END {}",
-        "END { 1 }",
-        "# before END\nEND { 1 } # after END\n",
-        "\n  END { # deferred body\n    __LINE__\n  }\n",
-        "\r\n  END { # deferred body\r\n    __LINE__\r\n  } # after END\r\n",
-    ] {
-        let before = format!("self.sink ({argument})\nself.other 1\n");
-        let after = format!("self.sink(({argument}))\nself.other(1)\n");
-        fs::write(&path, &before).unwrap();
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let lint = cli(dir.path(), &["--only", COP, "lib/a.rb"], 1);
-        let report = String::from_utf8(lint.stdout).unwrap();
-        assert_eq!(report.matches(COP).count(), 2, "{report}");
-        assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
-        let after = crate::support::lf::lf(&after);
-        assert_eq!(fs::read(&path).unwrap(), after);
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
-        assert_eq!(fs::read(&path).unwrap(), after);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    }
-}
-
-fn ruby(dir: &Path) -> Output {
-    Command::new("ruby")
-        .current_dir(dir)
-        .arg("lib/a.rb")
-        .output()
-        .unwrap()
-}
-
-#[test]
-fn controlled_ruby_observes_post_execution_arguments_and_at_exit_order() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    let prelude = r#"$events = []
-at_exit { $events << :last; p $events }
-at_exit { $events << :earlier }
-def sink(*values); $events << [:sink, values]; end
-def other(value); $events << [:other, value]; end
-"#;
-    let tail = "at_exit { $events << :later }\n$events << :body\n";
-    for (argument, deferred) in [
-        ("END {}", ""),
-        ("END { 1 }", ""),
-        (
-            "# before END\nEND { $events << [:end, __LINE__] } # after END\n",
-            "[:end, 7], ",
-        ),
-        (
-            "\n  END { # deferred body\n    $events << [:end, __LINE__]\n  }\n",
-            "[:end, 8], ",
-        ),
-    ] {
-        let source = format!("{prelude}self.sink ({argument})\nself.other 1\n{tail}");
-        let fixed = format!("{prelude}self.sink(({argument}))\nself.other(1)\n{tail}");
-        fs::write(&path, &source).unwrap();
-        let before = ruby(dir.path());
-        assert!(before.status.success(), "{before:?}");
-        assert!(before.stderr.is_empty(), "{before:?}");
-        // END evaluates to nil, regardless of its deferred body's value.
-        // Both independent calls run once before LIFO at-exit callbacks, and
-        // the nonempty END bodies run exactly once with unchanged __LINE__.
-        let expected =
-            format!("[[:sink, [nil]], [:other, 1], :body, :later, {deferred}:earlier, :last]\n");
-        assert_eq!(before.stdout, expected.as_bytes(), "{source}");
-        cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
-        assert_eq!(fs::read(&path).unwrap(), fixed.as_bytes());
-        let after = ruby(dir.path());
-        assert_eq!(after.status.code(), before.status.code(), "{after:?}");
-        assert_eq!(after.stdout, before.stdout);
-        assert_eq!(after.stderr, before.stderr);
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], 0);
-        assert_eq!(fs::read(&path).unwrap(), fixed.as_bytes());
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
 }

@@ -88,7 +88,7 @@ impl Cop for NumericOperationWithConstantResult {
             };
             let result = if operator == b"*" { "0" } else { "1" };
             crate::offense::Correction {
-                range: node.location().start_offset()..node.location().end_offset(),
+                range: node.location().start_offset()..ast::source_end(node),
                 replacement: match name {
                     Some(name) => format!("{name} = {result}"),
                     None => result.to_owned(),

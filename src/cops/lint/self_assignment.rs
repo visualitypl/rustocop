@@ -55,7 +55,6 @@ fn reads_variable(kind: VariableKind, name: &[u8], value: &Node<'_>, file: &Sour
     same_name(read.as_slice(), name, file)
 }
 
-// Detection-only projection: never change shared AST equality/correction proofs.
 fn same_name(a: &[u8], b: &[u8], file: &SourceFile) -> bool {
     a == b || file.match_pattern_source(a) == file.match_pattern_source(b)
 }
@@ -627,8 +626,6 @@ mod tests {
         assert_eq!(positions("var = 1\nfoo[var] = foo[var]\n"), vec![(2, 1)]);
     }
 
-    // Node#== is
-    // detection identity, not a proof that rewriting either side is safe.
     fn assert_detection_pair(a: &str, b: &str, equal: bool) {
         for encoding in ["UTF8-MAC", "UTF-8"] {
             for op in ["=", "||=", "&&="] {

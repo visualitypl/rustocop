@@ -12,7 +12,6 @@
 //! three fixed ambiguous-suggestion terms (no edits). Memoization and predicate
 //! results remain detection-only. FileName checks the supplied basename with
 //! fixed shebang/standard-filename exemptions, never renaming or probing files.
-//! The rename and block-forwarding cops reuse lazy binding proofs; the heredoc delimiter cops share physical heredoc boundaries.
 
 mod accessor_method_name;
 mod ascii_identifiers;

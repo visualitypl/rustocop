@@ -1,5 +1,4 @@
 //! `Lint/DuplicateRequire` — duplicate requires under the same immediate AST parent.
-//! Unsafe upstream whole-line deletions are deliberately not exposed.
 
 use std::collections::HashMap;
 

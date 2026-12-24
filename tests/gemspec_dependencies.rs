@@ -1,6 +1,6 @@
 //! Gemspec-dependencies family through the actual
 //! CLI: supplied paths, selectors, opt-in, directives, encodings, fatal
-//! inputs, and the guarded corrections' no-write and atomic guarantees.
+//! inputs, and the corrections' no-write and atomic guarantees.
 //! Gemspecs and Gemfiles are linted, never evaluated.
 use crate::support::cli::project;
 use crate::support::stdin;

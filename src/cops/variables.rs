@@ -38,11 +38,8 @@
 //! Retains RuboCop's flow model and quirks: e.g. loop marking compares
 //! assignment nodes structurally, as Ruby's `Array#include?` does on its nodes.
 //! Unlike upstream's VariableForce, RHS closures share the lexical identities
-//! of parallel targets even without an earlier assignment. Binding
-//! acquisitions accept valid ignored blocks and optimized reflective sends;
-//! positional arity and ownership matter. Complete parameter headers are
-//! declared before defaults. Separate mutation uncertainty protects correction
-//! consumers without inventing liveness reads.
+//! of parallel targets even without an earlier assignment. Complete parameter
+//! headers are declared before defaults.
 
 use std::{
     borrow::Cow,
@@ -676,9 +673,6 @@ pub struct Variable<'pr> {
     pub references: Vec<ReferenceId>,
     /// Whether a block in an inner scope assigns or reads it.
     pub captured_by_block: bool,
-    /// Correction-only uncertainty, never a read or an assignment. Reflective
-    /// dispatch may mutate an escaped Binding without naming this local.
-    uncertain_binding_mutation: bool,
 }
 
 impl Variable<'_> {
@@ -823,9 +817,6 @@ pub struct ScopeAnalysis<'pr> {
     assignments: Vec<Assignment<'pr>>,
     references: Vec<Reference>,
     branches: Vec<Branch>,
-    /// Aliases/acquired mutation methods can cross closed lexical scopes.
-    /// Conservatively invalidate correction proofs, not ordinary liveness.
-    uncertain_binding_alias: bool,
     /// Before-declaration visible identity pairs, only for the opt-in shadowing cop.
     shadowing: Vec<(VariableId, VariableId)>,
 }
@@ -873,8 +864,7 @@ impl<'pr> ScopeAnalysis<'pr> {
     }
 
     /// UselessAssignment's detection-only UTF8-MAC name projection. Preserve
-    /// the accepted liveness/binding model and raw identities for all other
-    /// consumers, especially source correction proofs.
+    /// the liveness model and raw identities for all other consumers.
     pub(crate) fn for_useless_assignments(
         program: &ProgramNode<'pr>,
         file: &crate::source::SourceFile,
@@ -912,7 +902,6 @@ impl<'pr> ScopeAnalysis<'pr> {
                 assignments: Vec::new(),
                 references: Vec::new(),
                 branches: Vec::new(),
-                uncertain_binding_alias: false,
                 shadowing: Vec::new(),
             },
             scope_stack: Vec::new(),
@@ -957,21 +946,6 @@ impl<'pr> ScopeAnalysis<'pr> {
     /// A reference.
     pub fn reference(&self, id: ReferenceId) -> &Reference {
         &self.references[id.0]
-    }
-
-    /// Conservative evidence that this lexical identity might be reflectively
-    /// written. This is deliberately stronger than liveness: unknown dispatch,
-    /// saved method getters and aliases are uncertainty, not implicit reads.
-    /// Definite Binding exposure is identity-local; aliases/getters may escape
-    /// across closed scopes and conservatively invalidate the whole file.
-    pub fn may_be_dynamically_mutated(&self, id: VariableId) -> bool {
-        let variable = self.variable(id);
-        self.uncertain_binding_alias
-            || variable.uncertain_binding_mutation
-            || variable
-                .references
-                .iter()
-                .any(|r| self.reference(*r).kind == ReferenceKind::Binding)
     }
 
     /// RuboCop's `Assignment#used?`: the assigned value is read, or it is not
@@ -1212,7 +1186,6 @@ impl<'pr> Analyzer<'_, 'pr> {
             has_pattern_bindings: false,
             references: Vec::new(),
             captured_by_block: false,
-            uncertain_binding_mutation: false,
         });
         let key = self.key(name);
         let Scope {
@@ -1938,26 +1911,6 @@ impl<'pr> Analyzer<'_, 'pr> {
         }
     }
 
-    fn mark_binding_mutation_uncertain(&mut self) {
-        // No liveness references, writes, capture flags or assignment-flow
-        // changes: this evidence is exclusively for correction proofs.
-        for id in self.accessible_variables() {
-            self.out.variables[id.0].uncertain_binding_mutation = true;
-        }
-    }
-
-    fn reference_binding(&mut self, at: Range<usize>) {
-        let mut names = std::collections::HashSet::new();
-        for variable in self.accessible_variables() {
-            // A Binding cannot access an outer namesake hidden by a block
-            // parameter/local, unlike zero-arity super.
-            if names.insert(self.out.variables[variable.0].name) {
-                self.mark_captured_if_in_block(variable);
-                self.reference(variable, at.clone(), ReferenceKind::Binding);
-            }
-        }
-    }
-
     /// RuboCop's `process_zero_arity_super` and `binding` handling: an
     /// implicit reference to these variables.
     fn reference_all(&mut self, variables: Vec<VariableId>, at: Range<usize>, kind: ReferenceKind) {
@@ -2324,92 +2277,46 @@ impl<'pr> Visit<'pr> for Analyzer<'_, 'pr> {
             self.named_captures(node, || node.as_node(), &[]);
             return;
         }
-        if self.source_file.is_some() {
-            // Pinned VariableForce does not treat send(:binding) as reflection,
-            // but any ordinary receiver.binding is a reference. csend is not
-            // a send; its receiver and arguments still get visited.
-            if node.is_variable_call()
-                && node.receiver().is_none()
-                && node.arguments().is_none()
-                && node.block().is_none()
-                && self
-                    .find_variable(node.name().as_slice())
-                    .is_some_and(|id| {
-                        !self.underscore_variables
-                            || self.out.variables[id.0].name != node.name().as_slice()
-                    })
-            {
-                self.read(
-                    node.name().as_slice(),
-                    range(&node.location()),
-                    ReferenceKind::Read,
-                );
-                return;
-            }
-            if node.name().as_slice() == b"binding"
-                && !node.is_safe_navigation()
-                && node.arguments().is_none()
-                && !node
-                    .block()
-                    .is_some_and(|b| b.as_block_argument_node().is_some())
-            {
-                self.reference_all(
-                    self.accessible_variables(),
-                    range(&node.location()),
-                    ReferenceKind::Binding,
-                );
-            }
-            ruby_prism::visit_call_node(self, node);
+        if self.source_file.is_some()
+            && node.is_variable_call()
+            && node.receiver().is_none()
+            && node.arguments().is_none()
+            && node.block().is_none()
+            && self
+                .find_variable(node.name().as_slice())
+                .is_some_and(|id| {
+                    !self.underscore_variables
+                        || self.out.variables[id.0].name != node.name().as_slice()
+                })
+        {
+            self.read(
+                node.name().as_slice(),
+                range(&node.location()),
+                ReferenceKind::Read,
+            );
             return;
         }
-        // Receiver/argument evaluation precedes acquisition. In particular an
-        // assignment in &expression is visible to the resulting Binding.
-        ruby_prism::visit_call_node(self, node);
-        if binding_mutation_call(node) {
-            self.mark_binding_mutation_uncertain();
-        }
-        if matches!(
-            node.name().as_slice(),
-            b"method"
-                | b"public_method"
-                | b"singleton_method"
-                | b"instance_method"
-                | b"public_instance_method"
-                | b"alias_method"
-        ) {
-            let index = usize::from(node.name().as_slice() == b"alias_method");
-            self.out.uncertain_binding_alias |= node
-                .arguments()
-                .and_then(|a| a.arguments().iter().nth(index))
-                .is_none_or(|n| static_selector_matches(n, binding_mutator).unwrap_or(true));
-        } else if matches!(
-            node.name().as_slice(),
-            b"send" | b"__send__" | b"public_send"
-        ) {
-            // Unknown dispatch can install/acquire an alias for use in a
-            // different method, not only mutate currently accessible locals.
-            self.out.uncertain_binding_alias |= node
-                .arguments()
-                .and_then(|a| a.arguments().iter().next())
-                .is_none_or(|n| static_selector_matches(n, binding_alias_dispatch).unwrap_or(true));
-        }
-        if binding_acquisition_call(node) {
-            if node.name().as_slice() != b"binding"
-                || binding_receiver_may_be_kernel(node.receiver())
-            {
-                self.reference_binding(range(&node.location()));
-            } else {
-                // A non-Kernel core receiver does not create a liveness read,
-                // but unknown/custom dispatch is not a correction-safety proof.
-                self.mark_binding_mutation_uncertain();
+        // `process_send`: any `receiver.binding` whose first argument, if it
+        // has one, is a node without children, but not `send(:binding)`. A
+        // `&.` call is not a send.
+        if node.name().as_slice() == b"binding"
+            && !node.is_safe_navigation()
+            && match node.arguments() {
+                Some(arguments) => arguments
+                    .arguments()
+                    .iter()
+                    .next()
+                    .is_some_and(|n| childless(&n)),
+                None => node.block().is_none_or(|b| b.as_block_node().is_some()),
             }
+        {
+            self.reference_all(
+                self.accessible_variables(),
+                range(&node.location()),
+                ReferenceKind::Binding,
+            );
         }
-    }
-
-    fn visit_alias_method_node(&mut self, node: &ruby_prism::AliasMethodNode<'pr>) {
-        self.out.uncertain_binding_alias |=
-            static_selector_matches(node.old_name(), binding_mutator).unwrap_or(true);
-        ruby_prism::visit_alias_method_node(self, node);
+        ruby_prism::visit_call_node(self, node);
     }
 
     // --- loops ------------------------------------------------------------
@@ -2811,37 +2718,23 @@ impl<'pr> Analyzer<'_, 'pr> {
         receiver: Option<Node<'pr>>,
         name: &[u8],
     ) {
-        if self.source_file.is_some() {
-            let safe = node
-                .as_call_operator_write_node()
+        let safe = node
+            .as_call_operator_write_node()
+            .is_some_and(|n| n.is_safe_navigation())
+            || node
+                .as_call_or_write_node()
                 .is_some_and(|n| n.is_safe_navigation())
-                || node
-                    .as_call_or_write_node()
-                    .is_some_and(|n| n.is_safe_navigation())
-                || node
-                    .as_call_and_write_node()
-                    .is_some_and(|n| n.is_safe_navigation());
-            if name == b"binding" && !safe {
-                self.reference_all(
-                    self.accessible_variables(),
-                    range(&node.location()),
-                    ReferenceKind::Binding,
-                );
-            }
-            self.visit_optional(receiver);
-            return;
+            || node
+                .as_call_and_write_node()
+                .is_some_and(|n| n.is_safe_navigation());
+        if name == b"binding" && !safe {
+            self.reference_all(
+                self.accessible_variables(),
+                range(&node.location()),
+                ReferenceKind::Binding,
+            );
         }
-        if let Some(receiver) = &receiver {
-            self.visit(receiver);
-        }
-        if binding_mutator(name) {
-            self.mark_binding_mutation_uncertain();
-        }
-        // The zero-argument getter runs before the conditional/operator RHS
-        // (and before any setter). Receiver effects already happened.
-        if name == b"binding" && binding_receiver_may_be_kernel(receiver) {
-            self.reference_binding(range(&node.location()));
-        }
+        self.visit_optional(receiver);
     }
 
     /// The right-hand side of an operator assignment, as a branch.
@@ -2852,211 +2745,41 @@ impl<'pr> Analyzer<'_, 'pr> {
     }
 }
 
-/// A possible core Binding acquisition, not merely a call with that spelling.
-/// Kernel.binding accepts any valid block (which it ignores), but no positional
-/// arguments. Unknown splats/forwarding may be empty. Unlike optimized send /
-/// __send__, public_send and Method#call are NOT captures: CRuby rejects their
-/// non-Ruby caller. Its acquisition is handled as
-/// correction uncertainty separately, never as a liveness reference. Receiver
-/// ownership is classified separately: rejected ownership must retain correction
-/// uncertainty, not silently prove locals unchanged.
-fn binding_acquisition_call(call: &CallNode<'_>) -> bool {
-    if !matches!(call.name().as_slice(), b"binding" | b"send" | b"__send__") {
-        return false;
-    }
-    let args: Vec<_> = call
-        .arguments()
-        .map(|a| a.arguments().iter().collect())
-        .unwrap_or_default();
-    let args = match call.name().as_slice() {
-        b"binding" => args,
-        b"send" | b"__send__" => {
-            let mut args = args.into_iter();
-            let Some(first) = args.next() else {
-                return false;
-            };
-            if static_selector_matches(first, |s| s == b"binding") != Some(true) {
-                return false;
-            }
-            args.collect()
-        }
-        _ => return false,
-    };
-    if !args.into_iter().all(binding_argument_may_be_empty) {
-        return false;
-    }
-    call.block()
-        .and_then(|b| b.as_block_argument_node())
-        .and_then(|b| b.expression())
-        .is_none_or(|n| {
-            !matches!(
-                binding_expression(n),
-                Node::IntegerNode { .. }
-                    | Node::FloatNode { .. }
-                    | Node::RationalNode { .. }
-                    | Node::ImaginaryNode { .. }
-                    | Node::TrueNode { .. }
-                    | Node::FalseNode { .. }
-                    | Node::StringNode { .. }
-                    | Node::ArrayNode { .. }
-                    | Node::HashNode { .. }
-            )
-        })
-}
-
-/// Unknown receivers can be Kernel aliases (constants, locals or getter
-/// results). Syntactic non-ownership is not proof of non-exposure. Only exclude
-/// definite non-Kernel values under the same core-Ruby assumptions as bare
-/// binding itself; no alias/value-flow graph or subtree scan is needed.
-fn binding_receiver_may_be_kernel(receiver: Option<Node<'_>>) -> bool {
-    receiver.is_none_or(|node| {
-        let node = binding_expression(node);
-        if matches!(
-            node,
-            Node::NilNode { .. }
-                | Node::TrueNode { .. }
-                | Node::FalseNode { .. }
-                | Node::IntegerNode { .. }
-                | Node::FloatNode { .. }
-                | Node::RationalNode { .. }
-                | Node::ImaginaryNode { .. }
-                | Node::StringNode { .. }
-                | Node::SymbolNode { .. }
-                | Node::ArrayNode { .. }
-                | Node::HashNode { .. }
-        ) {
-            return false;
-        }
-        !node.as_call_node().is_some_and(|call| {
-            call.name().as_slice() == b"new"
-                && call.receiver().is_some_and(|receiver| {
-                    let receiver = binding_expression(receiver);
-                    super::ast::is_global_const(&receiver, &["Object"])
-                        || super::ast::is_global_const(&receiver, &["BasicObject"])
-                })
-        })
-    })
-}
-
-fn binding_argument_may_be_empty(node: Node<'_>) -> bool {
-    if node.as_forwarding_arguments_node().is_some() {
-        return true;
-    }
-    if let Some(splat) = node.as_splat_node() {
-        return splat.expression().is_none_or(|n| {
-            let n = binding_expression(n);
-            n.as_array_node()
-                .is_none_or(|a| a.elements().iter().all(|e| e.as_splat_node().is_some()))
-        });
-    }
-    if let Some(keywords) = node.as_keyword_hash_node() {
-        return keywords.elements().iter().all(|e| {
-            e.as_assoc_splat_node().is_some_and(|s| {
-                s.value().is_none_or(|n| {
-                    let n = binding_expression(n);
-                    n.as_hash_node().is_none_or(|h| {
-                        h.elements()
-                            .iter()
-                            .all(|e| e.as_assoc_splat_node().is_some())
-                    })
-                })
-            })
-        });
-    }
-    false
-}
-
-// Wrapper chains belong to disjoint arguments; no repeated subtree scan.
-fn binding_expression(mut node: Node<'_>) -> Node<'_> {
-    loop {
-        if let Some(body) = node.as_parentheses_node().and_then(|n| n.body()) {
-            node = body;
-        } else if let Some(statements) = node.as_statements_node()
-            && statements.body().len() == 1
-        {
-            node = statements.body().first().unwrap();
-        } else {
-            return node;
-        }
-    }
-}
-
-fn binding_mutator(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"binding"
-            | b"local_variable_set"
-            | b"eval"
-            | b"instance_eval"
-            | b"class_eval"
-            | b"module_eval"
-            | b"send"
-            | b"__send__"
-            | b"public_send"
-            | b"method"
-            | b"public_method"
-            | b"singleton_method"
-            | b"instance_method"
-            | b"public_instance_method"
-            | b"alias_method"
-    )
-}
-
-fn binding_alias_dispatch(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"alias_method"
-            | b"method"
-            | b"public_method"
-            | b"singleton_method"
-            | b"instance_method"
-            | b"public_instance_method"
-            | b"send"
-            | b"__send__"
-            | b"public_send"
-            | b"eval"
-            | b"instance_eval"
-            | b"class_eval"
-            | b"module_eval"
-    )
-}
-
-fn binding_mutation_call(call: &CallNode<'_>) -> bool {
-    match call.name().as_slice() {
-        b"local_variable_set" | b"eval" | b"instance_eval" | b"class_eval" | b"module_eval" => true,
-        b"send" | b"__send__" | b"public_send" => call
-            .arguments()
-            .and_then(|a| a.arguments().iter().next())
-            .is_none_or(|n| static_selector_matches(n, binding_mutator).unwrap_or(true)),
-        _ => false,
-    }
-}
-
-fn static_selector_matches(node: Node<'_>, predicate: fn(&[u8]) -> bool) -> Option<bool> {
-    let node = binding_expression(node);
-    node.as_symbol_node()
-        .map(|s| predicate(s.unescaped()))
-        .or_else(|| node.as_string_node().map(|s| predicate(s.unescaped())))
-        .or_else(|| {
-            matches!(
-                node,
-                Node::NilNode { .. }
-                    | Node::TrueNode { .. }
-                    | Node::FalseNode { .. }
-                    | Node::IntegerNode { .. }
-                    | Node::FloatNode { .. }
-                    | Node::RationalNode { .. }
-                    | Node::ImaginaryNode { .. }
-            )
-            .then_some(false)
-        })
-}
-
 pub(crate) static VISIBLE_LOCALS: crate::source::Fact<VisibleLocals> = crate::source::Fact::new();
 
 impl crate::source::SourceFile {
     pub(crate) fn visible_locals(&self, root: &ruby_prism::Node<'_>) -> &VisibleLocals {
         VISIBLE_LOCALS.get(self, || VisibleLocals::of(root))
+    }
+}
+
+/// Whether RuboCop's node has no children.
+fn childless(node: &Node<'_>) -> bool {
+    match node {
+        Node::NilNode { .. }
+        | Node::SelfNode { .. }
+        | Node::TrueNode { .. }
+        | Node::FalseNode { .. }
+        | Node::ForwardingArgumentsNode { .. } => true,
+        Node::ForwardingSuperNode { .. } => {
+            node.as_forwarding_super_node().unwrap().block().is_none()
+        }
+        Node::ArrayNode { .. } => node.as_array_node().unwrap().elements().is_empty(),
+        Node::HashNode { .. } => node.as_hash_node().unwrap().elements().is_empty(),
+        Node::SplatNode { .. } => node.as_splat_node().unwrap().expression().is_none(),
+        Node::ParenthesesNode { .. } => node.as_parentheses_node().unwrap().body().is_none(),
+        Node::BeginNode { .. } => {
+            let begin = node.as_begin_node().unwrap();
+            begin.statements().is_none()
+                && begin.rescue_clause().is_none()
+                && begin.ensure_clause().is_none()
+        }
+        Node::YieldNode { .. } => node.as_yield_node().unwrap().arguments().is_none(),
+        Node::SuperNode { .. } => {
+            let call = node.as_super_node().unwrap();
+            call.arguments().is_none() && call.block().is_none()
+        }
+        _ => false,
     }
 }
 
@@ -3339,26 +3062,7 @@ mod tests {
     }
 
     #[test]
-    fn shadowed_argument_projection_does_not_change_existing_consumers() {
-        for (body, raw, projected) in [
-            ("foo=42; 1.binding", false, true),
-            ("foo=42; send(:binding)", true, false),
-            ("foo=42; object&.binding", true, false),
-        ] {
-            let source = format!("def f(foo); {body}; end");
-            let parsed = ruby_prism::parse(source.as_bytes());
-            let program = parsed.node().as_program_node().unwrap();
-            let file =
-                crate::source::SourceFile::new("example.rb".into(), source.as_bytes().to_vec());
-            let baseline = ScopeAnalysis::of(&program);
-            let pinned = ScopeAnalysis::for_shadowed_arguments(&program, &file);
-            assert_eq!(baseline.variables[0].is_referenced(), raw, "{body}");
-            assert_eq!(pinned.variables[0].is_referenced(), projected, "{body}");
-            assert_eq!(
-                ScopeAnalysis::of(&program).variables[0].is_referenced(),
-                raw
-            );
-        }
+    fn shadowed_argument_projection_joins_names_by_their_characters() {
         let source = "# coding: UTF8-MAC\ndef f(e\u{301}); é=42; puts é; end\n";
         let parsed = ruby_prism::parse(source.as_bytes());
         let program = parsed.node().as_program_node().unwrap();
@@ -3928,318 +3632,37 @@ mod tests {
     }
 
     #[test]
-    fn binding_block_arguments_and_reflective_sends_capture_live_values() {
-        for acquisition in [
-            "binding",
-            "binding()",
-            "binding(&nil)",
-            "binding(&-> {})",
-            "binding { raise 'not yielded' }",
-            "self.binding(&nil)",
-            "Kernel.binding(&nil)",
-            "::Kernel.binding(&nil)",
-            "send(:binding)",
-            "__send__('binding', &nil)",
-            "object.send(:binding)",
-            "((Kernel)).binding(&nil)",
-            "(self).binding(&nil)",
-            "binding(*[])",
-            "binding(**{})",
-            "send(:binding, **{})",
+    fn binding_without_arguments_references_every_visible_variable() {
+        for (call, used_by_it) in [
+            ("binding", true),
+            ("binding {}", true),
+            ("self.binding ||= nil", true),
+            ("Object.new.binding", true),
+            ("42.binding", true),
+            ("x&.binding", false),
+            ("binding(*[])", false),
+            ("binding(&nil)", false),
+            ("binding(nil)", true),
+            ("binding([], 1)", true),
+            ("binding(1)", false),
+            ("send(:binding)", false),
         ] {
-            let source = format!("def f; a = 2; {acquisition}.local_variable_get(:a); end");
-            assert_eq!(assignments(&source), used(&[("a", true)]), "{source}");
+            let source = format!("def f; a = 2; {call}; end");
+            assert_eq!(assignments(&source), used(&[("a", used_by_it)]), "{source}");
         }
-        for source in [
-            "def f(&callback); a = 2; binding(&callback).local_variable_get(:a); end",
-            "def f(&); a = 2; binding(&).local_variable_get(:a); end",
-            "def f(...); a = 2; binding(...).local_variable_get(:a); end",
-        ] {
-            // Forwarded positional arguments may be empty; a successful
-            // acquisition exposes a even though nonempty calls would raise.
-            assert_eq!(assignments(source), used(&[("a", true)]), "{source}");
-        }
-    }
-
-    #[test]
-    fn unresolved_binding_receivers_cannot_prove_locals_unexposed() {
-        for acquisition in [
-            "K.binding",
-            "((::K)).binding(&nil)",
-            "Other::Kernel.binding(&-> {})",
-            "receiver.binding",
-            "receiver.binding(&nil)",
-        ] {
-            let source = format!("K = Kernel; def f(&block); a = 2; {acquisition}; end");
-            let parsed = crate::parser::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0, "{source}");
-            let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            for (i, variable) in analysis.variables.iter().enumerate() {
-                assert!(
-                    analysis.may_be_dynamically_mutated(VariableId(i)),
-                    "{source}"
-                );
-                assert!(
-                    variable
-                        .references
-                        .iter()
-                        .any(|r| { analysis.reference(*r).kind == ReferenceKind::Binding }),
-                    "{source}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn compound_binding_getters_expose_values_after_receiver_before_rhs() {
-        for getter in [
-            "self.binding",
-            "Kernel.binding",
-            "K.binding",
-            "receiver.binding",
-        ] {
-            for operator in ["||=", "&&=", "+="] {
-                let source = format!("a = 1; ({getter} {operator} (a = 2))");
-                assert_eq!(
-                    assignments(&source),
-                    used(&[("a", true), ("a", false)]),
-                    "{source}"
-                );
-            }
-        }
-        let source = "a = 1; ((a = 2; self).binding ||= (a = 3))";
+        // It does not capture, and it sees a variable that a parameter hides.
         assert_eq!(
-            assignments(source),
-            used(&[("a", false), ("a", true), ("a", false)])
-        );
-        let source = "a = 1; later { self.binding ||= nil }; a = 2";
-        let parsed = crate::parser::parse(source.as_bytes());
-        let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-        assert!(analysis.variables[0].captured_by_block);
-        assert!((0..analysis.assignments.len()).all(|i| analysis.is_used(AssignmentId(i))));
-    }
-
-    #[test]
-    fn binding_references_respect_ownership_shadowing_and_argument_evaluation() {
-        for acquisition in [
-            "binding(nil)",
-            "binding(1)",
-            "binding(&1)",
-            "binding(*[1])",
-            "binding(key: 1)",
-            "Object.new.binding",
-            "42.binding",
-            "nil.binding",
-            "public_send(:binding)",
-            "Kernel.public_send(:binding)",
-        ] {
-            let source = format!("def f; a = 2; {acquisition}; end");
-            assert_eq!(assignments(&source), used(&[("a", false)]), "{source}");
-        }
-        assert_eq!(
-            assignments("a = 1; binding(&(a = nil))"),
-            used(&[("a", false), ("a", true)])
+            assignments("def f; a = 1; later { binding }; a = 2; end"),
+            used(&[("a", true), ("a", false)])
         );
         assert_eq!(
-            assignments("binding = nil; a = 2; p binding"),
-            used(&[("binding", true), ("a", false)])
+            assignments("a = 1; items.each { |a| binding }"),
+            used(&[("a", true)])
         );
-        for getter in ["Object.new.binding", "42.binding", "nil.binding"] {
-            let source = format!("a = 1; ({getter} ||= nil)");
-            assert_eq!(assignments(&source), used(&[("a", false)]), "{source}");
-        }
-        let source = "a = 1; items.each { |a| binding(&nil) }";
-        let parsed = ruby_prism::parse(source.as_bytes());
-        let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-        assert!(analysis.variables[0].references.is_empty());
-        assert!(analysis.variables[1].is_referenced());
-        let source = "a = 1; later { binding(&nil) }; a = 2";
-        let parsed = ruby_prism::parse(source.as_bytes());
-        let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-        assert!(analysis.variables[0].captured_by_block);
-        assert!((0..analysis.assignments.len()).all(|i| analysis.is_used(AssignmentId(i))));
-    }
-
-    #[test]
-    fn fixed_34_main_prism_binding_evidence_distinguishes_capture_from_acquisition() {
-        for (parameters, expression, capture, uncertain) in [
-            ("", "binding", true, true),
-            ("", "binding(&nil)", true, true),
-            ("", "binding(&-> {})", true, true),
-            ("&cb", "binding(&cb)", true, true),
-            ("&", "binding(&)", true, true),
-            ("...", "binding(...)", true, true),
-            ("", "send(:binding)", true, true),
-            ("", "method(:binding).call", false, true),
-            ("", "Kernel.public_send(:binding)", false, true),
-            ("", "binding(nil)", false, false),
-            ("", "other.binding", true, true),
-            ("", "K.binding(&nil)", true, true),
-            ("", "self.binding ||= nil", true, true),
-            ("", "Object.new.binding", false, true),
-        ] {
-            let source = format!("def f({parameters}); a = 2; {expression}; end");
-            let parsed = crate::parser::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0, "{source}");
-            let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            let scope = analysis
-                .scopes_in_exit_order()
-                .find(|s| analysis.scope(*s).kind == ScopeKind::Def)
-                .unwrap();
-            let a = analysis
-                .scope(scope)
-                .variables()
-                .find(|id| analysis.variable(*id).name == b"a")
-                .unwrap();
-            let refs: Vec<_> = analysis
-                .variable(a)
-                .references
-                .iter()
-                .map(|r| analysis.reference(*r))
-                .filter(|r| r.kind == ReferenceKind::Binding)
-                .collect();
-            assert_eq!(refs.len(), usize::from(capture), "{source}");
-            if capture {
-                assert_eq!(&source[refs[0].range.clone()], expression);
-                assert_eq!(refs[0].variable, a);
-            }
-            assert_eq!(
-                analysis.may_be_dynamically_mutated(a),
-                uncertain,
-                "{source}"
-            );
-        }
-        // The fixed main-Prism grammar owns implicit-it's lexical identity;
-        // this is AST evidence, not a claim about the host Ruby version.
-        let parsed = crate::parser::parse(b"items.map { it; binding(&nil) }");
-        assert_eq!(parsed.errors().count(), 0);
-        let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-        assert!(analysis.variables.iter().any(|v| {
-            v.name == b"it"
-                && v.references
-                    .iter()
-                    .any(|r| analysis.reference(*r).kind == ReferenceKind::Binding)
-        }));
-    }
-
-    #[test]
-    fn shared_mutation_uncertainty_does_not_manufacture_reads_or_writes() {
-        for body in [
-            "send(selector)",
-            "saved.local_variable_set(:block, replacement)",
-            "saved.local_variable_set ||= value",
-            "saved.local_variable_set &&= value",
-            "saved.local_variable_set += value",
-            "saved.eval(code)",
-            "Object.new.binding",
-            "method(:binding)",
-            "Kernel.instance_method(:binding)",
-            "Kernel.alias_method(:capture, :binding)",
-        ] {
-            let source = format!("def f(&block); a = 2; {body}; end");
-            let parsed = ruby_prism::parse(source.as_bytes());
-            let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            for (i, variable) in analysis.variables.iter().enumerate() {
-                assert!(
-                    analysis.may_be_dynamically_mutated(VariableId(i)),
-                    "{source}"
-                );
-                assert!(
-                    variable.references.is_empty(),
-                    "uncertainty is not a read: {source}"
-                );
-                assert!(!variable.captured_by_block);
-            }
-            assert_eq!(analysis.assignments.len(), 1);
-            assert!(!analysis.is_used(AssignmentId(0)), "{source}");
-        }
-        for body in [
-            "send(:to_s)",
-            "method(:to_s)",
-            "send(nil)",
-            "method(nil)",
-            "binding(nil)",
-            "other.to_s",
-        ] {
-            let source = format!("def f(&block); {body}; end");
-            let parsed = ruby_prism::parse(source.as_bytes());
-            let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            assert!(
-                !analysis.may_be_dynamically_mutated(VariableId(0)),
-                "{source}"
-            );
-        }
-    }
-
-    #[test]
-    fn parameter_default_exposure_uses_complete_header_identities_without_early_writes() {
-        for source in [
-            "def f(value = binding(&nil), &block); g(&block); end",
-            "def f(value = -> { binding(&nil) }, &block); g(&block); end",
-            "items.each { |value = binding(&nil), &block| g(&block) }",
-            "items.each { |value = binding(&nil); block| g(&block) }",
-        ] {
-            let parsed = crate::parser::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0, "{source}");
-            let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            let block = analysis
-                .variables
-                .iter()
-                .find(|v| v.name == b"block")
-                .unwrap();
-            assert!(
-                block
-                    .references
-                    .iter()
-                    .any(|r| analysis.reference(*r).kind == ReferenceKind::Binding),
-                "{source}"
-            );
-            assert!(block.assignments.is_empty());
-        }
         assert_eq!(
             assignments("def f(a = (x = 1), b = (x = 2)); p x; end"),
             used(&[("x", false), ("x", true)])
         );
-        let source = "def f(&block); items.each { |x = binding(&nil); block| }; g(&block); end";
-        let parsed = crate::parser::parse(source.as_bytes());
-        let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-        let blocks: Vec<_> = analysis
-            .variables
-            .iter()
-            .filter(|v| v.name == b"block")
-            .collect();
-        assert_eq!(blocks.len(), 2);
-        assert!(
-            blocks[0]
-                .references
-                .iter()
-                .all(|r| analysis.reference(*r).kind != ReferenceKind::Binding)
-        );
-        assert!(
-            blocks[1]
-                .references
-                .iter()
-                .any(|r| analysis.reference(*r).kind == ReferenceKind::Binding)
-        );
-    }
-
-    #[test]
-    fn reflective_alias_uncertainty_can_cross_closed_scopes_without_liveness_effects() {
-        for setup in [
-            "Kernel.send(:alias_method, :capture, selector)",
-            "Kernel.send(selector)",
-            "Kernel.method(selector)",
-        ] {
-            let source = format!("{setup}; def f(&block); a = 2; end");
-            let parsed = crate::parser::parse(source.as_bytes());
-            let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            for scope in analysis.scopes_in_exit_order() {
-                for id in analysis.scope(scope).variables() {
-                    assert!(analysis.may_be_dynamically_mutated(id), "{source}");
-                    assert!(analysis.variable(id).references.is_empty());
-                }
-            }
-        }
     }
 
     #[test]

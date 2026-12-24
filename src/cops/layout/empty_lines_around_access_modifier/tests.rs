@@ -550,12 +550,9 @@ fn scope_comments_and_lines() {
         ),
         // The next statement on the modifier's line skips it.
         ("class A\n  x\n  private; def y; end\nend\n", &[], None),
-        // The line before `__END__` is the last code line.
-        (
-            "x\nprivate\n__END__\ny\n",
-            &[(2, 1, false)],
-            Some("x\n\nprivate\n__END__\ny\n"),
-        ),
+        // RuboCop's cop fails on a modifier without a line after it.
+        ("x\nprivate\n__END__\ny\n", &[], None),
+        ("x\nprivate", &[], None),
     ] {
         check(source, expected, after);
     }

@@ -112,7 +112,7 @@ impl Cop for CollectionQuerying {
                     ));
                     let from = call.call_operator_loc().or_else(|| call.message_loc())?;
                     edits.push((
-                        space_left(&file.bytes, from.start_offset())..node.location().end_offset(),
+                        space_left(&file.bytes, from.start_offset())..ast::source_end(node),
                         String::new(),
                     ));
                     Correction::from_edits(file, edits)

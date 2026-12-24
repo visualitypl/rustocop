@@ -140,12 +140,6 @@ impl Cop for EmptyElse {
                     if commented {
                         return None;
                     }
-                    // A heredoc begun in the preceding branch can have its body inside
-                    // this lexical interval even though the else AST only contains nil.
-                    let root = cx.ancestors().next_back()?;
-                    if file.heredoc_pending_at(root, start) {
-                        return None;
-                    }
                     Some(Correction {
                         range: start..end.start_offset(),
                         replacement: String::new(),
@@ -292,11 +286,15 @@ mod tests {
     }
 
     #[test]
-    fn pending_heredoc_is_not_deleted_with_the_else_clause() {
+    fn the_whole_else_clause_goes_with_a_heredoc_in_it() {
         let source = "if a; consume <<~TEXT; else\n  payload\nTEXT\n  nil\nend\n";
         let found = crate::cops::testing::correction_offenses(&super::EmptyElse::default(), source);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
+        assert_eq!(
+            crate::corrections::apply(source.as_bytes(), &found)
+                .unwrap()
+                .bytes,
+            b"if a; consume <<~TEXT; end\n"
+        );
     }
 
     #[test]
@@ -306,7 +304,6 @@ mod tests {
             "# unrelated\n".repeat(2000),
             format!("if a\nelse\n{}end\n", "\n".repeat(2000)).repeat(100)
         );
-        // Plain linting never requests the correction-only heredoc/source proofs.
         let plain = offenses(&source);
         assert_eq!(plain.len(), 100);
         assert!(plain.iter().all(|o| o.correction.is_none()));
@@ -318,8 +315,6 @@ mod tests {
                 .as_ref()
                 .is_some_and(|c| c.replacement.is_empty())
         }));
-        // Detection only inspects the direct ElseNode body; removal makes no
-        // copies or scans of the large blank intervals, just offset edits.
     }
 
     #[test]

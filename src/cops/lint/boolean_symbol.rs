@@ -62,7 +62,9 @@ impl Cop for BooleanSymbol {
         // The symbol's colons go; a `true:` key becomes `true =>`.
         let loc = node.location();
         let source = String::from_utf8_lossy(loc.as_slice());
-        let key = symbol.closing_loc().is_some_and(|c| c.as_slice() == b":")
+        let key = symbol
+            .closing_loc()
+            .is_some_and(|c| c.as_slice().ends_with(b":"))
             && cx
                 .parent()
                 .and_then(|p| p.as_assoc_node())

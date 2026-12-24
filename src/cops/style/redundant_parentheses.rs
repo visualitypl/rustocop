@@ -29,9 +29,7 @@
 //! `Style/ParenthesesAroundCondition` is enabled with
 //! `allow_in_multiline_conditions`.
 //!
-//! Deviation: RuboCop skips verification for code over 64 KiB outside any
-//! method or class (reporting its candidates unverified); rustocop always
-//! verifies. Offenses are reported at the opening parenthesis.
+//! Offenses are reported at the opening parenthesis.
 
 use std::{collections::BTreeMap, ops::Range};
 

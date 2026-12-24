@@ -243,6 +243,8 @@ fn lookalikes_are_accepted() {
         "x = 'a' \\\n  + ' b'\n",
         "x = ['a',\n  ' b']\n",
         "x = 'a' \\\n  %q( b)\n",
+        // RuboCop's cop fails without a quote at the end of the line.
+        "x = %q(a) \\\n  ' b'\n",
         "x = 'a\\\n  b'\n",
         "x = \"a\\\n  b\"\n",
         "x = \"a #{b}\\\n  c\"\n",

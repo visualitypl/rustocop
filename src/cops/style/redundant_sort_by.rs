@@ -1,4 +1,4 @@
-//! `Style/RedundantSortBy` — identity key blocks, conservative safe fixes.
+//! `Style/RedundantSortBy` — `sort_by` with an identity block.
 use super::symbol_proc::{local, parameter_names, single_body};
 use crate::{
     cops::{Cop, NodeContext},

@@ -1,6 +1,4 @@
 //! `Lint/MultipleComparison` — comparison on another comparison's result.
-//! Detection only: the upstream conjunction rewrite changes evaluation/value
-//! and exception semantics (an explicit no-source-edit exception).
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

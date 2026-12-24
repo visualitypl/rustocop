@@ -47,9 +47,14 @@ impl Cop for PerlBackrefs {
             expression
         };
         let correction = cx.corrections_requested().then(|| {
+            // `derived_from_braceless_interpolation?`, which has no symbols.
             let replacement = if cx
                 .parent()
                 .is_some_and(|n| n.as_embedded_variable_node().is_some())
+                && !cx
+                    .ancestors()
+                    .nth(1)
+                    .is_some_and(|n| n.as_interpolated_symbol_node().is_some())
             {
                 format!("{{{expression}}}")
             } else {
@@ -101,7 +106,7 @@ mod tests {
             ("/#$1/", "/#{Regexp.last_match(1)}/"),
             ("\"#{$1}\"", "\"#{Regexp.last_match(1)}\""),
             ("%W[#$1]", "%W[#{Regexp.last_match(1)}]"),
-            ("%I[#$1]", "%I[#{Regexp.last_match(1)}]"),
+            ("%I[#$1]", "%I[#Regexp.last_match(1)]"),
             (
                 "module Foo\n  class Regexp\n  end\n  puts $1\nend\n",
                 "module Foo\n  class Regexp\n  end\n  puts ::Regexp.last_match(1)\nend\n",

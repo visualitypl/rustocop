@@ -1,7 +1,8 @@
 //! `Style/MultilineWhenThen` — fixed-default multiline conditional style.
+use super::correction::spaces_start;
 use crate::{
     cops::{Cop, NodeContext},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -56,21 +57,10 @@ impl Cop for MultilineWhenThen {
             col,
             end_line: line,
             message: "Do not use `then` for multiline `when` statement.".into(),
-            correction: cx
-                .corrections_requested()
-                .then(|| {
-                    // An escaped physical newline is not a statement boundary.
-                    // Deleting `then` can bind a unary body to the condition
-                    // (e.g. `true -1`), even when the result still parses.
-                    let gap = &file.bytes[last.location().end_offset()..then.start_offset()];
-                    if gap.windows(2).any(|w| w == b"\\\n")
-                        || gap.windows(3).any(|w| w == b"\\\r\n")
-                    {
-                        return None;
-                    }
-                    super::multiline_if_then::remove_then(then, false, cx, file)
-                })
-                .flatten(),
+            correction: cx.corrections_requested().then(|| Correction {
+                range: spaces_start(&file.bytes, then.start_offset())..then.end_offset(),
+                replacement: String::new(),
+            }),
         });
     }
 }
@@ -102,24 +92,26 @@ mod tests {
         );
     }
     #[test]
-    fn escaped_newlines_keep_condition_and_body_delimited() {
-        for nl in ["\n", "\r\n"] {
-            for body in ["-1", "+1", "work", "\n -1", ""] {
-                let source =
-                    format!("case true\nwhen true \\\n  then {body}\nend\n").replace('\n', nl);
-                for found in [
-                    crate::pipeline::lint_str_with(&[&MultilineWhenThen], &source),
-                    crate::cops::testing::correction_offenses(&MultilineWhenThen, &source),
-                ] {
-                    assert_eq!(found.len(), 1, "{source}");
-                    assert_eq!((found[0].line, found[0].col, found[0].end_line), (3, 3, 3));
-                    assert_eq!(
-                        found[0].message,
-                        "Do not use `then` for multiline `when` statement."
-                    );
-                    assert!(found[0].correction.is_none(), "{source}");
-                }
-            }
+    fn removes_then_after_continuations() {
+        for (before, after) in [
+            (
+                "case true\nwhen true \\\n  then -1\nend\n",
+                "case true\nwhen true \\\n -1\nend\n",
+            ),
+            (
+                "case true\nwhen true \\\n  then \n -1\nend\n",
+                "case true\nwhen true \\\n \n -1\nend\n",
+            ),
+            (
+                "case true\nwhen true \\\n  then \nend\n",
+                "case true\nwhen true \\\n \nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&MultilineWhenThen, before),
+                after,
+                "{before}"
+            );
         }
     }
     #[test]
@@ -147,13 +139,6 @@ mod tests {
                 );
             }
         }
-    }
-    #[test]
-    fn empty_inline_branch_retains_its_only_separator() {
-        let source = "case value\nwhen one then end\n";
-        let found = crate::cops::testing::correction_offenses(&MultilineWhenThen, source);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
     }
     #[test]
     fn comments_line_values_and_crlf_preserve_physical_lines() {

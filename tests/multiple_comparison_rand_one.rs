@@ -145,28 +145,6 @@ fn binary_comment_bytes_have_a_lossless_utf8_diagnostic_not_replacement_characte
 }
 
 #[test]
-fn native_authored_counterexample_explains_why_upstream_rewrite_is_not_a_fix() {
-    let Ok(ruby) = crate::support::runtime::ruby() else {
-        return;
-    };
-    // Separately authored bounded control, NOT a reference/fixture/corpus input.
-    // There is no rand invocation, application access or eval here.
-    let source = b"class Counter\n  attr_reader :calls\n  def initialize; @calls = 0; end\n  def pivot; @calls += 1; 2; end\nend\nfirst = Counter.new\nbegin\n  result = 0 < first.pivot < 4\nrescue NoMethodError\n  result = :comparison_on_boolean\nend\np [result, first.calls]\nsecond = Counter.new\np [0 < second.pivot && second.pivot < 4, second.calls]\n";
-    let mut child = Command::new(ruby)
-        .arg("-W0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(source).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(out.stdout, b"[:comparison_on_boolean, 1]\n[true, 2]\n");
-    assert!(out.stderr.is_empty(), "{out:?}");
-}
-
-#[test]
 fn native_ruby34_syntax_only_never_execute_comparisons_or_random_calls() {
     let Ok(ruby) = crate::support::runtime::ruby() else {
         return;

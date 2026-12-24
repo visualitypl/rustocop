@@ -134,7 +134,7 @@ mod tests {
         }
     }
     #[test]
-    fn enumerators_side_effects_and_control_flow_stay_detection_only() {
+    fn block_contents_and_enumerators_do_not_matter() {
         for source in [
             "produce.lazy.reverse_each.detect",
             "reverse.find { break :found }",
@@ -143,7 +143,6 @@ mod tests {
         ] {
             let found = offenses(source, RubyVersion(4, 0));
             assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none());
         }
     }
 }

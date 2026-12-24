@@ -1,9 +1,8 @@
 //! `Lint/RedundantCopEnableDirective`: unnecessary enable and orphan pop comments.
 //! Pairing diagnostics port CommentConfig (MIT, Copyright (c) 2012-26
-//! Bozhidar Batsov). Effective suppression is a separate correction proof:
-//! upstream's counters are not evidence that removing an enable is harmless.
+//! Bozhidar Batsov).
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Cop, NodeContext, style::correction::blank_end},
     directives::{
         self,
         comments::{department, hits, suppression_records},
@@ -277,14 +276,8 @@ fn whole_removal(
     {
         end = comment_end;
     }
-    while matches!(file.bytes.get(end), Some(b' ' | b'\t')) {
-        end += 1;
-    }
-    while file.bytes.get(end) == Some(&b'\n') {
-        end += 1;
-    }
     Correction {
-        range: start..end,
+        range: start..blank_end(&file.bytes, end),
         replacement: String::new(),
     }
 }

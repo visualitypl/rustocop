@@ -203,8 +203,6 @@ fn low_precedence(n: &Node<'_>) -> bool {
     }
 }
 #[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-#[cfg(test)]
 mod tests {
     //! Ported from RuboCop nested_modifier_spec.rb (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;

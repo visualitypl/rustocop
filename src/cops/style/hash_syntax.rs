@@ -28,11 +28,13 @@
 
 use ruby_prism::Node;
 
+use super::correction::{blank_end, spaces_end};
 use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -261,52 +263,15 @@ impl Cop for HashSyntax {
                         Node::ReturnNode { .. } | Node::NextNode { .. } | Node::BreakNode { .. }
                     )
                 });
-        // Upstream wraps the hash in braces in the first pair's correction
-        // only, and each enabled pair converts itself. One correction per
-        // offense: the first pair's carries the braces and every enabled
-        // pair's edit, so a single pass gives upstream's result.
-        let enabled = |pair: &ruby_prism::AssocNode<'_>| {
-            file.cop_enabled_for_lines(
-                self.name(),
-                file.line_of(pair.key().location().start_offset()),
-                file.last_line_of(pair.operator_loc().unwrap()),
-            )
-        };
-        let braced = needs_braces && rocket(first) && enabled(first);
-        let braced_correction = if braced {
-            let mut edits: Vec<_> = pairs
-                .iter()
-                .filter(|pair| pair.operator_loc().is_some())
-                .zip(&corrections)
-                .filter(|(pair, _)| enabled(pair))
-                .filter_map(|(_, correction)| correction.clone())
-                .collect();
-            let loc = node.location();
-            edits.push(Correction {
-                range: loc.start_offset()..loc.start_offset(),
-                replacement: "{".into(),
-            });
-            edits.push(Correction {
-                range: loc.end_offset()..loc.end_offset(),
-                replacement: "}".into(),
-            });
-            super::correction::combine(file, edits)
-        } else {
-            None
-        };
-        for (index, (pair, correction)) in pairs
+        let first_offense = out.len();
+        for (pair, correction) in pairs
             .iter()
             .filter(|pair| pair.operator_loc().is_some())
             .zip(corrections)
-            .enumerate()
         {
             let (line, col) = file.line_col(pair.key().location().start_offset());
             out.push(Offense {
-                correction: match (braced, index) {
-                    (true, 0) => braced_correction.clone(),
-                    (true, _) => None,
-                    (false, _) => correction,
-                },
+                correction,
                 cop: self.name(),
                 severity: self.severity(),
                 message: message.to_string(),
@@ -314,6 +279,22 @@ impl Cop for HashSyntax {
                 end_line: file.last_line_of(pair.operator_loc().unwrap()),
                 col,
             });
+        }
+        // The first pair's correction wraps the hash in braces.
+        if needs_braces && rocket(first) {
+            let loc = node.location();
+            let hash = loc.start_offset()..loc.end_offset();
+            let offenses = &mut out[first_offense..];
+            let mut edits: Vec<Vec<_>> = (offenses.iter_mut())
+                .map(|o| {
+                    (o.correction.take().into_iter())
+                        .map(|c| Edit::Replace(c.range, c.replacement))
+                        .collect()
+                })
+                .collect();
+            edits[0].push(Edit::Before(hash.clone(), "{".into()));
+            edits[0].push(Edit::After(hash, "}".into()));
+            super::correction::attach_edits(file, offenses, edits);
         }
     }
 }
@@ -865,17 +846,12 @@ fn pair_correction(
 /// `end`: RuboCop's `range_with_surrounding_space`, the spaces and tabs and
 /// then, with `newlines`, the line breaks. A value on the next line so
 /// joins the line of its key.
-fn value_start(file: &SourceFile, mut end: usize, newlines: bool) -> usize {
-    let mut skip = |bytes: &[u8]| {
-        while file.bytes.get(end).is_some_and(|b| bytes.contains(b)) {
-            end += 1;
-        }
-    };
-    skip(b" \t");
+fn value_start(file: &SourceFile, end: usize, newlines: bool) -> usize {
     if newlines {
-        skip(b"\n");
+        blank_end(&file.bytes, end)
+    } else {
+        spaces_end(&file.bytes, end)
     }
-    end
 }
 
 /// `key: value` as `:key => value`, and `key:` as `:key => key`, which keeps

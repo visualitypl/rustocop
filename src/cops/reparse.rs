@@ -24,6 +24,9 @@ use super::{
 };
 use crate::source::SourceFile;
 
+/// RuboCop's `MAX_VERIFICATION_FRAGMENT_SIZE`.
+const MAX_FRAGMENT_SIZE: usize = 64 * 1024;
+
 /// How a consumer compares trees: the fingerprint of a parsed fragment
 /// (given the parsed bytes) and a rewrite applied to both sides first.
 pub(crate) struct Equivalence {
@@ -37,7 +40,8 @@ pub(crate) struct Equivalence {
 pub(crate) type Apply<'a> = dyn Fn(&[u8], usize, &[usize]) -> Option<Vec<u8>> + 'a;
 
 /// The indices of the candidates whose corrections leave the parse
-/// unchanged under `equivalence`. `spans[i]` is the byte range candidate
+/// unchanged under `equivalence`, or whose scope is too large to parse again
+/// (RuboCop reports those unverified). `spans[i]` is the byte range candidate
 /// `i`'s edits touch.
 pub(crate) fn verified(
     file: &SourceFile,
@@ -49,7 +53,11 @@ pub(crate) fn verified(
     if spans.is_empty() {
         return Vec::new();
     }
-    Verifier::new(program, equivalence).verified(file, program, spans, apply)
+    Verifier {
+        report_oversized: true,
+        ..Verifier::new(program, equivalence)
+    }
+    .verified(file, program, spans, apply)
 }
 
 /// Verification prepared once per file for a consumer that verifies its
@@ -57,6 +65,9 @@ pub(crate) fn verified(
 /// scope's original fingerprint is computed once, not on every call. Every
 /// call still parses its corrected fragment.
 pub(crate) struct Verifier<'e> {
+    /// Accept the candidates of a scope over `MAX_FRAGMENT_SIZE` characters
+    /// without parsing it (`oversized: :report`).
+    report_oversized: bool,
     equivalence: &'e Equivalence,
     scopes: Vec<Range<usize>>,
     /// The original fingerprint by scope (`None`: the whole file); `None`
@@ -67,6 +78,7 @@ pub(crate) struct Verifier<'e> {
 impl<'e> Verifier<'e> {
     pub(crate) fn new(program: &Node<'_>, equivalence: &'e Equivalence) -> Self {
         Self {
+            report_oversized: false,
             equivalence,
             scopes: reparse_scopes(program),
             expected: BTreeMap::new(),
@@ -92,11 +104,18 @@ impl<'e> Verifier<'e> {
         // its buffer drops, so it never verifies.
         let crlf = groups.keys().any(Option::is_some) && file.contains(b"\r\n");
         for (scope, group) in groups {
+            let (start, end) = scope.unwrap_or((0, file.bytes.len()));
+            let fragment = &file.bytes[start..end];
+            if self.report_oversized
+                && fragment.len() > MAX_FRAGMENT_SIZE
+                && file.char_count(fragment) > MAX_FRAGMENT_SIZE
+            {
+                accepted.extend(group);
+                continue;
+            }
             if crlf && scope.is_some() {
                 continue;
             }
-            let (start, end) = scope.unwrap_or((0, file.bytes.len()));
-            let fragment = &file.bytes[start..end];
             let expected = self.expected.entry(scope).or_insert_with(|| {
                 let original = (equivalence.preprocess)(fragment);
                 if scope.is_none() && matches!(original, Cow::Borrowed(_)) {

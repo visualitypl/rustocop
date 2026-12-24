@@ -66,13 +66,6 @@ impl Cop for SymbolLiteral {
             correction: cx
                 .corrections_requested()
                 .then(|| {
-                    // Quoted endings are lexical boundaries even without space.
-                    // A plain symbol can absorb suffixes/keywords or identifier bytes.
-                    if file.bytes.get(loc.end_offset()).is_some_and(|b| {
-                        b.is_ascii_alphanumeric() || !b.is_ascii() || b"_?!=".contains(b)
-                    }) {
-                        return None;
-                    }
                     Some(Correction {
                         range: loc.start_offset()..loc.end_offset(),
                         replacement: format!(":{}", std::str::from_utf8(bytes).ok()?),
@@ -108,16 +101,13 @@ mod tests {
         assert_correction(&SymbolLiteral, source, "x = { :test => 0, :other => 1 }\n");
     }
     #[test]
-    fn token_boundary_hazards_keep_offenses_without_edits() {
-        for source in [
-            r#"p :"a"?1:2"#,
-            r#"p :"a"!=:b"#,
-            r#"p :"a"and true"#,
-            r#"p :"a"or false"#,
-        ] {
-            let found = crate::cops::testing::correction_offenses(&SymbolLiteral, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
+    fn only_the_quotes_go() {
+        for (before, after) in [(r#"p :"a"!=:b"#, "p :a!=:b"), (r#"p :"a""#, "p :a")] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&SymbolLiteral, before),
+                after,
+                "{before}"
+            );
         }
     }
     #[test]

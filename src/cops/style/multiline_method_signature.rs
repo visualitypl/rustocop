@@ -1,6 +1,7 @@
 //! `Style/MultilineMethodSignature` — opt-in signature collapsing.
 use crate::{
     cops::{Companions, Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -41,7 +42,7 @@ impl Cop for MultilineMethodSignature {
         let Some(def) = node.as_def_node() else {
             return;
         };
-        let (Some(left), Some(right), Some(parameters)) =
+        let (Some(_), Some(right), Some(parameters)) =
             (def.lparen_loc(), def.rparen_loc(), def.parameters())
         else {
             return;
@@ -91,64 +92,7 @@ impl Cop for MultilineMethodSignature {
         }
         let correction = cx
             .corrections_requested()
-            .then(|| {
-                let range = def.def_keyword_loc().end_offset()..right.end_offset();
-                if !super::correction::method_newline_safe(
-                    node,
-                    cx,
-                    file,
-                    start..right.end_offset(),
-                ) {
-                    return None;
-                }
-                let comments = file.comments();
-                let first = comments.partition_point(|c| c.end <= start);
-                if comments
-                    .get(first)
-                    .is_some_and(|c| c.start < right.end_offset())
-                {
-                    return None;
-                }
-                // Only whitespace may separate `def` from its name/receiver, and
-                // parameters from their comma delimiters. Never regex-join tokens.
-                let name_start = def.receiver().map_or(def.name_loc().start_offset(), |r| {
-                    r.location().start_offset()
-                });
-                if !file.bytes[range.start..name_start]
-                    .iter()
-                    .all(u8::is_ascii_whitespace)
-                {
-                    return None;
-                }
-                let header =
-                    std::str::from_utf8(&file.bytes[name_start..left.end_offset()]).ok()?;
-                if header.contains(['\n', '\r']) {
-                    return None;
-                }
-                let mut cursor = left.end_offset();
-                let mut joined = Vec::new();
-                for arg in &args {
-                    let location = arg.location();
-                    if !file.bytes[cursor..location.start_offset()]
-                        .iter()
-                        .all(|b| b.is_ascii_whitespace() || *b == b',')
-                    {
-                        return None;
-                    }
-                    joined.push(std::str::from_utf8(location.as_slice()).ok()?);
-                    cursor = location.end_offset();
-                }
-                if !file.bytes[cursor..right.start_offset()]
-                    .iter()
-                    .all(|b| b.is_ascii_whitespace() || *b == b',')
-                {
-                    return None;
-                }
-                Some(Correction {
-                    range,
-                    replacement: format!(" {header}{})", joined.join(", ")),
-                })
-            })
+            .then(|| rewrite(&def, &args, file))
             .flatten();
         out.push(Offense {
             cop: self.name(),
@@ -161,6 +105,39 @@ impl Cop for MultilineMethodSignature {
         });
     }
 }
+/// The parameters joined on the opening line. The rest of the closing
+/// parenthesis' line moves with it when the parenthesis begins that line.
+fn rewrite(
+    def: &ruby_prism::DefNode<'_>,
+    args: &[Node<'_>],
+    file: &SourceFile,
+) -> Option<Correction> {
+    let (left, right) = (def.lparen_loc()?, def.rparen_loc()?);
+    let text = |range: std::ops::Range<usize>| std::str::from_utf8(&file.bytes[range]).ok();
+    let mut joined = args
+        .iter()
+        .map(|arg| std::str::from_utf8(arg.location().as_slice()).ok())
+        .collect::<Option<Vec<_>>>()?
+        .join(", ");
+    let mut edits: Vec<Edit> = Vec::new();
+    let line = file.line_of(right.start_offset());
+    let last = file.line_start(line)..file.line_start(line + 1);
+    let last_text = text(last.clone())?.trim();
+    if last_text.starts_with(')') {
+        joined.push_str(last_text);
+        edits.push((last, String::new()).into());
+    }
+    let start =
+        super::correction::blank_start(&file.bytes, args.first()?.location().start_offset());
+    if file.line_of(start) != file.line_of(def.location().start_offset()) {
+        let prefix = def.def_keyword_loc().end_offset()..left.start_offset();
+        edits.push((prefix.clone(), format!(" {}", text(prefix)?.trim())).into());
+    }
+    edits.push(Edit::After(left.start_offset()..left.end_offset(), joined));
+    edits.push((start..args.last()?.location().end_offset(), String::new()).into());
+    Correction::from_edits(file, edits)
+}
+
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's style/multiline_method_signature_spec.rb

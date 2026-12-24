@@ -1,4 +1,4 @@
-//! `Style/EvenOdd` — parity comparisons, with conservative Integer-only fixes.
+//! `Style/EvenOdd` — parity comparisons.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},
@@ -20,7 +20,7 @@ impl Cop for EvenOdd {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some((base, method)) = candidate(node, Some(file)) else {
+        let Some((base, method)) = candidate(node, file) else {
             return;
         };
         let loc = node.location();
@@ -53,24 +53,17 @@ pub(super) fn single_group(node: Node<'_>) -> Option<Node<'_>> {
         Some(node)
     }
 }
-pub(super) fn integer(node: &Node<'_>, file: Option<&SourceFile>) -> Option<i32> {
-    // Match the adapter's literal folding only for detection. A separated
-    // minus is real Ruby dispatch and must not broaden the correction proof.
-    if file.is_some()
-        && let Some(literal) = ast::negated_numeric_literal(node)
-    {
+pub(super) fn integer(node: &Node<'_>, file: &SourceFile) -> Option<i32> {
+    if let Some(literal) = ast::negated_numeric_literal(node) {
         let value: i32 = literal.as_integer_node()?.value().try_into().ok()?;
         return value.checked_neg();
     }
     if node.as_source_line_node().is_some() {
-        return file?
-            .line_of(node.location().start_offset())
-            .try_into()
-            .ok();
+        return file.line_of(node.location().start_offset()).try_into().ok();
     }
     node.as_integer_node()?.value().try_into().ok()
 }
-fn remainder<'pr>(node: Node<'pr>, file: Option<&SourceFile>) -> Option<Node<'pr>> {
+fn remainder<'pr>(node: Node<'pr>, file: &SourceFile) -> Option<Node<'pr>> {
     let call = single_group(node)?.as_call_node()?;
     if call.name().as_slice() != b"%" || call.is_safe_navigation() || call.block().is_some() {
         return None;
@@ -80,10 +73,7 @@ fn remainder<'pr>(node: Node<'pr>, file: Option<&SourceFile>) -> Option<Node<'pr
         .then(|| call.receiver())
         .flatten()
 }
-fn candidate<'pr>(
-    node: &Node<'pr>,
-    file: Option<&SourceFile>,
-) -> Option<(Node<'pr>, &'static str)> {
+fn candidate<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<(Node<'pr>, &'static str)> {
     let call = node.as_call_node()?;
     if call.is_safe_navigation() {
         return None;

@@ -170,13 +170,6 @@ mod tests {
         }
     }
     #[test]
-    fn a_parameter_after_a_continuation_is_reported() {
-        let source = "def f \\\n  arg\n  [arg, __LINE__]\nend\n";
-        let found = crate::cops::testing::correction_offenses(&MethodDefParentheses, source);
-        assert_eq!(found.len(), 1);
-        assert_eq!((found[0].line, found[0].col), (2, 3));
-    }
-    #[test]
     fn many_sibling_parameter_edits_are_local_atomic_and_lazy() {
         let source = "def f arg; arg; end\n".repeat(2000);
         let found = offenses(&source);

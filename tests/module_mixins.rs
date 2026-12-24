@@ -1,4 +1,4 @@
-//! fixed policies, conservative fixes and controlled Ruby semantics.
+//! fixed policies, fixes and controlled Ruby semantics.
 use crate::support::cli::project_with_lib;
 use rustocop::{
     config::{RawConfig, ResolvedConfig},

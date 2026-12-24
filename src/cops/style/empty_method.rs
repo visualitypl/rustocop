@@ -129,7 +129,7 @@ impl Cop for EmptyMethod {
 fn corrected(def: &DefNode<'_>, joint: &str) -> Option<String> {
     let text = |bytes| std::str::from_utf8(bytes).ok();
     let mut signature = String::from("def ");
-    if let Some(receiver) = def.receiver() {
+    if let Some(receiver) = crate::cops::ast::def_receiver(def) {
         signature.push_str(text(receiver.location().as_slice())?);
         signature.push('.');
     }

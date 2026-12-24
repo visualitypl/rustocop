@@ -96,17 +96,13 @@ pub struct SourceFile {
     /// See [`SourceFile::with_config_paths`].
     config_excluded: bool,
     camel_case_allowed: bool,
-    /// Actual disk input, distinct from its display/config path. Absent for stdin
-    /// and in-memory fixtures; consulted lazily only by load-path-sensitive fixes.
-    read_path: Option<PathBuf>,
     /// Captured from the opened disk input, never looked up through a filename.
     supplied_input_metadata: Option<SuppliedInputMetadata>,
     /// The path the output shows, for messages that name the file.
     shown_path: Option<PathBuf>,
     /// Supplied parser filename, including stdin's virtual name. Unlike `path`,
-    /// this is not rebased for display; unlike `read_path`, it grants no I/O.
+    /// this is not rebased for display, and it grants no I/O.
     source_path: Option<PathBuf>,
-    noncanonical_load_path: OnceLock<bool>,
     /// Byte offsets at which each line starts (line 1 starts at 0).
     line_starts: std::sync::Arc<Vec<usize>>,
     /// Byte ranges of the file's comments, in source order. Recorded by the
@@ -164,11 +160,9 @@ impl SourceFile {
             string_literals_frozen_by_default: None,
             config_excluded: false,
             camel_case_allowed: false,
-            read_path: None,
             supplied_input_metadata: None,
             shown_path: None,
             source_path: None,
-            noncanonical_load_path: OnceLock::new(),
             line_starts: std::sync::Arc::new(line_starts),
             comments: OnceLock::new(),
             parser_tokens: OnceLock::new(),
@@ -294,11 +288,6 @@ impl SourceFile {
         self.source_path.as_deref().unwrap_or(&self.path)
     }
 
-    pub(crate) fn with_read_path(mut self, path: &std::path::Path) -> Self {
-        self.read_path = Some(path.to_path_buf());
-        self
-    }
-
     /// Read-only metadata captured with the disk bytes. Virtual/stdin filenames
     /// (even existing paths) grant no I/O. Alias and correction-validation byte
     /// snapshots retain the original facts; this never re-stats a mutable path.
@@ -312,28 +301,6 @@ impl SourceFile {
     ) -> Self {
         self.supplied_input_metadata = metadata;
         self
-    }
-
-    /// `expand_path(dirname(__FILE__))` retains a symlink's directory, whereas
-    /// `__dir__` canonicalizes it. Protect known aliased disk inputs. Unknown
-    /// future invocation paths and external monkey patches cannot be inferred.
-    pub(crate) fn noncanonical_load_path(&self) -> bool {
-        *self.noncanonical_load_path.get_or_init(|| {
-            let Some(path) = &self.read_path else {
-                return false;
-            };
-            Self::path_is_noncanonical(path)
-        })
-    }
-
-    pub(crate) fn path_is_noncanonical(path: &std::path::Path) -> bool {
-        let Ok(absolute) = std::path::absolute(path) else {
-            return true;
-        };
-        let Ok(canonical) = std::fs::canonicalize(path) else {
-            return true;
-        };
-        absolute != canonical
     }
 
     /// Parse once before cop dispatch; filtering and dependent cops share it.
@@ -627,16 +594,6 @@ impl SourceFile {
         self.token_ranges(root)
             .heredoc_subtrees
             .contains(&(location.start_offset(), location.end_offset()))
-    }
-
-    /// An earlier real heredoc opener on this physical line makes a new line
-    /// unsafe even when the heredoc belongs to a sibling, not the edited node.
-    /// Share the lazy token collection and binary-search it per correction.
-    pub(crate) fn heredoc_pending_at(&self, root: &Node<'_>, offset: usize) -> bool {
-        let openings = &self.token_ranges(root).heredoc_openings;
-        let line_start = self.line_start(self.line_of(offset));
-        let first = openings.partition_point(|&start| start < line_start);
-        openings.get(first).is_some_and(|&start| start < offset)
     }
 
     /// Whether a real heredoc opener starts inside `range`, from the same
@@ -1685,7 +1642,7 @@ mod tests {
         let result = ruby_prism::parse(&f.bytes);
         assert_eq!(result.errors().count(), 0);
         f.record_comments(&result);
-        f.record_warnings(&result);
+        f.record_diagnostics(&result);
         f.record_data_start(&result);
         f.record_encoding(&result);
         let cops: &[&dyn Cop] = &[
@@ -1811,38 +1768,6 @@ mod tests {
             4000
         );
         assert_eq!(f.token_ranges.get().unwrap().protected.as_ptr(), pointer);
-    }
-
-    #[test]
-    fn null_devices_index_is_lazy_reused_and_visits_each_node_once() {
-        use crate::cops::{style::FileNull, testing::correction_offenses};
-        let source = format!("devices = ['/dev/null']\n{}", "path = 'NUL'\n".repeat(2000));
-        let file = SourceFile::new("x.rb".into(), source.as_bytes().to_vec());
-        let parsed = ruby_prism::parse(&file.bytes);
-        assert!(
-            crate::cops::style::file_null::CONTAINS_DEV_NULL
-                .peek(&file)
-                .is_none()
-        );
-        for _ in 0..2000 {
-            assert!(file.contains_dev_null(&parsed.node()));
-        }
-        let index = crate::cops::style::file_null::CONTAINS_DEV_NULL
-            .peek(&file)
-            .unwrap();
-        assert_eq!(
-            index.visited,
-            crate::cops::testing::preorder_kinds(&source).len()
-        );
-        assert!(index.visited < 10_000);
-        assert!(
-            crate::cops::style::file_api::FILE_API_BINDINGS
-                .peek(&file)
-                .is_none()
-        );
-        let found = correction_offenses(&FileNull, &source);
-        assert_eq!(found.len(), 2000);
-        assert!(found.iter().all(|o| o.correction.is_some()));
     }
 
     #[test]
@@ -2093,35 +2018,6 @@ mod tests {
     }
 
     #[test]
-    fn pending_sibling_heredoc_queries_reuse_the_lazy_sorted_token_index() {
-        use crate::cops::{run_cops_with_corrections, style::TrailingBodyOnMethodDefinition};
-        let source = "x = <<TXT;def f; 1\npayload\nTXT\nend\n".repeat(2000);
-        let f = file(source.as_bytes());
-        let result = ruby_prism::parse(&f.bytes);
-        assert_eq!(result.errors().count(), 0);
-        f.record_comments(&result);
-        let mut found = Vec::new();
-        let cops: &[&dyn crate::cops::Cop] = &[&TrailingBodyOnMethodDefinition];
-        assert!(run_cops_with_corrections(cops, &result, &f, &mut found, false).is_empty());
-        assert_eq!(found.len(), 2000);
-        assert!(f.token_ranges.get().is_none());
-        found.clear();
-        assert!(run_cops_with_corrections(cops, &result, &f, &mut found, true).is_empty());
-        assert_eq!(found.len(), 2000);
-        assert!(found.iter().all(|o| o.correction.is_none()));
-        let cache = f.token_ranges.get().unwrap();
-        assert_eq!(cache.heredoc_openings.len(), 2000);
-        assert!(cache.heredoc_openings.windows(2).all(|w| w[0] < w[1]));
-        for _ in 0..5 {
-            for &opening in &cache.heredoc_openings {
-                assert!(!f.heredoc_pending_at(&result.node(), opening));
-                assert!(f.heredoc_pending_at(&result.node(), opening + 6));
-                assert!(std::ptr::eq(cache, f.token_ranges(&result.node())));
-            }
-        }
-    }
-
-    #[test]
     fn option_hash_super_index_is_lazy_linear_and_uses_only_the_main_parse() {
         use crate::cops::{
             run_cops_with_corrections,
@@ -2176,11 +2072,6 @@ mod tests {
                     assert!(std::ptr::eq(index, f.option_hash_supers(&result.node())));
                 }
             }
-            assert!(
-                crate::cops::style::super_arguments::SUPER_FACTS
-                    .peek(&f)
-                    .is_none()
-            );
             assert!(f.token_ranges.get().is_none());
             assert!(f.literal_ranges.get().is_none());
         }
@@ -2269,62 +2160,6 @@ mod tests {
                 f.block_chain_facts(&parsed.node())
             ));
         }
-    }
-
-    #[test]
-    fn deferred_header_parameter_index_visits_every_main_ast_node_once() {
-        use crate::cops::{
-            run_cops_with_corrections,
-            style::SingleLineBlockParams,
-            walk::{NodeVisitor, walk},
-        };
-        struct Count(usize);
-        impl<'pr> NodeVisitor<'pr> for Count {
-            fn enter(&mut self, _: Node<'pr>) {
-                self.0 += 1;
-            }
-        }
-        let fragment = "xs.reduce { |memo,item| def (build(<<~HEADER)).tag; end; memo+item }\n#{[0].map { acc }.first}\nHEADER\nxs.inject { |total,value| <<~SAFE }\n#{-> { total+value }.call}\nSAFE\n";
-        let mut counts = Vec::new();
-        for n in [100, 1000] {
-            let f = file(fragment.repeat(n).as_bytes());
-            let parsed = ruby_prism::parse(&f.bytes);
-            assert_eq!(parsed.errors().count(), 0);
-            for collect in [false, true] {
-                let mut out = Vec::new();
-                assert!(
-                    run_cops_with_corrections(
-                        &[&SingleLineBlockParams],
-                        &parsed,
-                        &f,
-                        &mut out,
-                        collect
-                    )
-                    .is_empty()
-                );
-                assert_eq!(out.len(), 2 * n);
-                for pair in out.as_chunks::<2>().0 {
-                    assert!(pair[0].correction.is_none());
-                    assert_eq!(pair[1].correction.is_some(), collect);
-                }
-                if !collect {
-                    assert!(
-                        crate::cops::style::single_line_block_params::BLOCK_PARAM_FACTS
-                            .peek(&f)
-                            .is_none()
-                    );
-                }
-            }
-            let mut count = Count(0);
-            walk(&mut count, &parsed.node());
-            let facts = crate::cops::style::single_line_block_params::BLOCK_PARAM_FACTS
-                .peek(&f)
-                .unwrap();
-            assert_eq!(facts.visits, count.0);
-            assert!(std::ptr::eq(facts, f.block_param_facts(&parsed.node())));
-            counts.push(count.0);
-        }
-        assert_eq!(counts[1] - 2, 10 * (counts[0] - 2));
     }
 
     #[test]
@@ -2769,7 +2604,7 @@ mod tests {
     fn records_warnings_from_an_existing_parse() {
         let f = file(b"puts *a\nputs(a * b)\n");
         let result = ruby_prism::parse(&f.bytes);
-        f.record_warnings(&result);
+        f.record_diagnostics(&result);
         assert_eq!(f.warnings().len(), 1);
         assert_eq!(f.warnings()[0].range, 5..6);
         assert!(file(b"puts(*a)\n").warnings().is_empty());

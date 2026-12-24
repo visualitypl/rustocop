@@ -203,8 +203,7 @@ impl RedundantReturn {
     }
 }
 
-/// Keep coordinated keyword removal and value wrapping atomic. In particular,
-/// bare returns must become nil (not the preceding statement's value).
+/// The value without the keyword, or `nil` for a bare `return`.
 fn return_correction(node: &ruby_prism::ReturnNode<'_>, file: &SourceFile) -> Option<Correction> {
     let loc = node.location();
     let arguments: Vec<_> = node
@@ -216,19 +215,10 @@ fn return_correction(node: &ruby_prism::ReturnNode<'_>, file: &SourceFile) -> Op
             .as_parentheses_node()
             .is_some_and(|paren| paren.body().is_none());
     if arguments.is_empty() || empty_parentheses {
-        // Unusual commented `return( ... )`: leave it alone rather than drop comments.
-        if file
-            .comments()
-            .iter()
-            .any(|comment| comment.start < loc.end_offset() && comment.end > loc.start_offset())
-        {
-            return None;
-        }
-        let correction = Correction {
+        return Some(Correction {
             range: loc.start_offset()..loc.end_offset(),
             replacement: "nil".into(),
-        };
-        return Some(correction);
+        });
     }
     let mut end = node.keyword_loc().end_offset();
     while file
@@ -319,32 +309,6 @@ mod tests {
         ] {
             crate::cops::testing::assert_correction(&RedundantReturn::default(), before, after);
         }
-    }
-
-    #[test]
-    fn leaves_multiline_empty_returns_when_later_magic_line_values_would_change() {
-        for source in [
-            "def foo\n  return(\n  )\nend\np __LINE__\n",
-            "def foo\r\n  return(\r\n  )\r\nend\np __LINE__\r\n",
-            "def foo\n  return(\n  )\nend\ndef bar\n  __LINE__\nend\n",
-        ] {
-            let found = offenses(source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-        crate::cops::testing::assert_correction(
-            &RedundantReturn::default(),
-            "def foo\n  return()\nend\np __LINE__\n",
-            "def foo\n  nil\nend\np __LINE__\n",
-        );
-    }
-
-    #[test]
-    fn leaves_commented_empty_returns_uncorrected() {
-        let source = "def func\n  return( # comment\n  )\nend\n";
-        let found = offenses(source);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
     }
 
     #[test]

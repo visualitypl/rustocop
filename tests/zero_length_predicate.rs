@@ -1,4 +1,4 @@
-//! fixed zero-length policy and unsafe detection-only CLI contracts.
+//! fixed zero-length policy and CLI contracts.
 use crate::support::cli::project;
 use crate::support::stdin;
 use std::{

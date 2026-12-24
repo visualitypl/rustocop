@@ -68,7 +68,7 @@ impl Cop for ClassEqualityComparison {
         let argument = name.as_ref().map(|a| format!("({a})")).unwrap_or_default();
         // Without a class name there is nothing to suggest.
         let correction = (cx.corrections_requested() && name.is_some()).then(|| Correction {
-            range: selector.start_offset()..node.location().end_offset(),
+            range: selector.start_offset()..ast::source_end(node),
             replacement: format!("instance_of?{argument}"),
         });
         let (line, col) = file.line_col(selector.start_offset());

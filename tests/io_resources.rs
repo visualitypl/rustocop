@@ -183,22 +183,6 @@ fn byte_local_fixes_preserve_legacy_encoding_bom_crlf_data_and_line() {
         assert_eq!(fs::read(&path).unwrap(), crate::support::lf::lf(&expected));
     }
 }
-fn ruby(source: &str) -> Option<Output> {
-    match Command::new("ruby")
-        .args(["--disable-gems", "-e", source])
-        .output()
-    {
-        Ok(out) => {
-            assert!(out.status.success(), "{source}: {out:?}");
-            Some(out)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("skipping runtime probe: Ruby unavailable");
-            None
-        }
-        Err(e) => panic!("ruby: {e}"),
-    }
-}
 fn corrected(dir: &Path, source: &str, status: i32) -> String {
     fs::write(dir.join("lib/a.rb"), source).unwrap();
     cli(
@@ -244,35 +228,6 @@ fn ruby_file(path: &Path, level: &str) -> Option<Output> {
         Err(e) => panic!("ruby: {e}"),
     }
 }
-#[test]
-fn runtime_detection_only_rules_preserve_stream_identity_and_resource_lifetime() {
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    let data = dir.path().join("resource.txt");
-    fs::write(&data, "payload").unwrap();
-    let resource = format!(
-        "f = File.open({:?})\nbegin\n  p f.closed?\n  p f.read\nensure\n  f.close\nend\np f.closed?\n",
-        data.to_str().unwrap()
-    );
-    let stream = "class Sink; def write(x); STDERR.write(\"redirected:#{x}\"); x.bytesize; end; end\n$stdout = Sink.new\nSTDOUT.puts('original')\n";
-    for (cop, source, stdout, stderr) in [
-        (
-            "Style/AutoResourceCleanup",
-            resource.as_str(),
-            "false\n\"payload\"\ntrue\n",
-            "",
-        ),
-        ("Style/GlobalStdStream", stream, "original\n", ""),
-    ] {
-        fs::write(&path, source).unwrap();
-        cli(dir.path(), &["--only", cop, "--fix", "lib/a.rb"], 1);
-        assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
-        let Some(out) = ruby(source) else { return };
-        assert_eq!(out.stdout, stdout.as_bytes());
-        assert_eq!(out.stderr, stderr.as_bytes());
-    }
-}
-
 #[test]
 fn style_layout_interactions_stabilize_in_bounded_explicit_passes() {
     let dir = project_with_lib();

@@ -1,6 +1,7 @@
 //! `Style/TrailingBodyOnClass` — start multiline class bodies below the header.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -20,21 +21,14 @@ impl Cop for TrailingBodyOnClass {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let (body, header_end) = if let Some(class) = node.as_class_node() {
-            (
-                class.body(),
-                class
-                    .superclass()
-                    .unwrap_or_else(|| class.constant_path())
-                    .location()
-                    .end_offset(),
-            )
+        let body = if let Some(class) = node.as_class_node() {
+            class.body()
         } else if let Some(class) = node.as_singleton_class_node() {
-            (class.body(), class.expression().location().end_offset())
+            class.body()
         } else {
             return;
         };
-        check_body(self, node, body, header_end, cx, file, out);
+        check_body(self, node, body, cx, file, out);
     }
 }
 
@@ -43,7 +37,6 @@ pub(super) fn check_body<'pr>(
     cop: &dyn Cop,
     node: &Node<'pr>,
     body: Option<Node<'pr>>,
-    header_end: usize,
     cx: &NodeContext<'_, 'pr>,
     file: &SourceFile,
     out: &mut Vec<Offense>,
@@ -122,99 +115,52 @@ pub(super) fn check_body<'pr>(
         ),
         correction: cx
             .corrections_requested()
-            .then(|| rewrite(node, offset, header_end, cx, file))
+            .then(|| rewrite(node, offset, highlight, file))
             .flatten(),
     });
 }
 
-pub(super) fn newline(file: &SourceFile, line: u32) -> &'static str {
-    if file.bytes[file.line_start(line)..file.line_start(line + 1)].ends_with(b"\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    }
-}
-
+/// `LineBreakCorrector.correct_trailing_body`: `offset` is where the body
+/// starts and `highlight` its first statement.
 fn rewrite(
     node: &Node<'_>,
     offset: usize,
-    header_end: usize,
-    cx: &NodeContext<'_, '_>,
+    highlight: &Node<'_>,
     file: &SourceFile,
 ) -> Option<Correction> {
     let start = node.location().start_offset();
-    if header_end > offset
-        || !super::correction::method_newline_safe(node, cx, file, start..offset + 1)
-    {
-        return None;
-    }
     let (line, col) = file.line_col(start);
-    let prefix = &file.bytes[file.line_start(line)..start];
-    let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix);
-    let is_method = node.as_def_node().is_some();
-    let indent_prefix = if is_method {
-        [b"private ".as_slice(), b"protected ", b"public "]
-            .iter()
-            .find_map(|v| prefix.strip_suffix(*v))
-            .unwrap_or(prefix)
-    } else {
-        prefix
-    };
-    let standalone = indent_prefix.iter().all(|b| matches!(b, b' ' | b'\t'));
-    // A semicolon-delimited preceding expression may stay in place for methods.
-    // Other inline prefixes need a separate binding proof. Comments may only
-    // move above a standalone declaration, including its visibility wrapper.
-    if !standalone && !(is_method && prefix.trim_ascii_end().ends_with(b";")) {
-        return None;
-    }
-    let declaration_start = start - (prefix.len() - indent_prefix.len());
-    let gap = &file.bytes[header_end..offset];
-    if !gap.iter().all(|b| matches!(b, b' ' | b'\t' | b';')) {
-        return None;
-    }
-    let nl = newline(file, line);
-    let mut edits = vec![Correction {
-        range: offset..offset,
-        replacement: format!("{nl}{}", " ".repeat(col as usize + 1)),
-    }];
-    // Remove only separator tokens, never semicolons inside header expressions.
-    for (index, byte) in gap.iter().enumerate() {
-        if *byte == b';' {
-            edits.push(Correction {
-                range: header_end + index..header_end + index + 1,
-                replacement: String::new(),
-            });
-        }
-    }
+    let indent = col as usize - 1;
+    let first = highlight.location().start_offset()
+        ..super::trailing_method_end_statement::body_end_offset(highlight, file);
+    let mut edits = vec![Edit::Before(first, format!("\n{}", " ".repeat(indent + 2)))];
     let comments = file.comments();
-    let index = comments.partition_point(|c| c.start < offset);
+    let comment = comments.partition_point(|c| c.start < file.line_start(line));
     if let Some(comment) = comments
-        .get(index)
+        .get(comment)
         .filter(|c| file.line_of(c.start) == line)
     {
-        if !standalone {
-            return None;
-        }
-        let comment =
-            comment.start..comment.end - usize::from(file.bytes[comment.clone()].ends_with(b"\r"));
         let text = std::str::from_utf8(&file.bytes[comment.clone()]).ok()?;
-        if !super::correction::comment_relocation_safe(text.as_bytes()) {
-            return None;
-        }
-        edits.push(Correction {
-            range: declaration_start..declaration_start,
-            replacement: format!(
-                "{text}{nl}{}",
-                " ".repeat(file.line_col(declaration_start).1 as usize - 1)
-            ),
-        });
-        edits.push(Correction {
-            range: comment,
-            replacement: String::new(),
-        });
+        edits.push(Edit::Before(
+            start..node.location().end_offset(),
+            format!("{}\n{}", text.trim_end_matches('\r'), " ".repeat(indent)),
+        ));
+        edits.push(Edit::Replace(comment.clone(), String::new()));
     }
-    super::correction::combine(file, edits)
+    // Only the first semicolon of the definition goes, even inside its
+    // parameters or superclass.
+    if let Some(semicolon) = file
+        .parser_tokens()
+        .iter()
+        .filter(|t| t.kind == "tSEMI" && (start..offset).contains(&t.start))
+        .map(|t| t.start..t.end)
+        .min_by_key(|t| t.start)
+    {
+        edits.push(Edit::Replace(semicolon, String::new()));
+    }
+    Correction::from_edits(file, edits)
 }
+
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's style/trailing_body_on_class_spec.rb
@@ -323,14 +269,8 @@ mod tests {
         assert!(offenses("class C\n foo\nrescue\n bar\nend").is_empty());
     }
     #[test]
-    fn qualified_superclass_receiver_headers_and_comments_are_token_bounded() {
-        for header in [
-            "class A::B",
-            "class ::C",
-            "class C < Base",
-            "class C < (side_effect; Base)",
-            "class << (side_effect; self)",
-        ] {
+    fn the_first_semicolon_goes() {
+        for header in ["class A::B", "class ::C", "class C < Base"] {
             let before = format!("{header}; body\nend\n");
             let found = offenses(&before);
             assert_eq!(found.len(), 1);
@@ -343,6 +283,11 @@ mod tests {
         }
         assert_correction(
             &TrailingBodyOnClass,
+            "class C < (side_effect; Base); body\nend\n",
+            "class C < (side_effect Base); \n  body\nend\n",
+        );
+        assert_correction(
+            &TrailingBodyOnClass,
             "class C; \"a\nb\"\nend\n",
             "class C \n  \"a\nb\"\nend\n",
         );
@@ -353,25 +298,7 @@ mod tests {
         );
     }
     #[test]
-    fn shebang_comments_are_not_relocated() {
-        let module = crate::cops::style::TrailingBodyOnModule;
-        let method = crate::cops::style::TrailingBodyOnMethodDefinition;
-        for (cop, header) in [
-            (&TrailingBodyOnClass as &dyn Cop, "class C"),
-            (&TrailingBodyOnClass as &dyn Cop, "class << self"),
-            (&module as &dyn Cop, "module M"),
-            (&method as &dyn Cop, "def f"),
-        ] {
-            for prefix in ["", "\u{feff}", "  ", "# docs\n"] {
-                let source = format!("{prefix}{header}; 1 #!/usr/bin/ruby -n\nend\n");
-                let found = crate::cops::testing::correction_offenses(cop, &source);
-                assert_eq!(found.len(), 1, "{source}");
-                assert!(found[0].correction.is_none(), "{source}");
-            }
-        }
-    }
-    #[test]
-    fn parenthesized_namespace_ranges_and_safe_corrections() {
+    fn a_parenthesized_body_is_reported_at_its_first_expression() {
         let module = crate::cops::style::TrailingBodyOnModule;
         for (cop, header) in [
             (&TrailingBodyOnClass as &dyn Cop, "class C"),
@@ -400,11 +327,6 @@ mod tests {
                     (line, col, last),
                     "{source}"
                 );
-                // Move the whole group, not the inner highlight. Removing the
-                // separator and inserting inside it can create `class C(`.
-                let corrected = format!("{header}\n  {body}\nend\n");
-                assert_correction(cop, &source, &corrected);
-                assert!(lint_str(&corrected).iter().all(|o| o.cop != cop.name()));
             }
             for source in [
                 format!("{header}\n(1)\nend\n"),

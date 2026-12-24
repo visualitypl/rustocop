@@ -154,9 +154,8 @@ impl Cop for WordArray {
             }) {
                 return;
             }
-            if super::correction::contains_comment(
-                file,
-                array.location().start_offset()..array.location().end_offset(),
+            if file.has_comment_in_lines(
+                file.line_of(array.location().start_offset())..file.last_line_of(array.location()),
             ) || ambiguous_context(cx)
                 || self.brackets
             {
@@ -555,23 +554,48 @@ thread_local! {
     static CLASSIFIED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static WORD_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-// Ruby code separators are not percent-word contents: in particular a code
-// continuation must become separator LF, NOT an escaped LF inside a word.
-pub(super) fn word_separator(raw: &[u8]) -> Option<String> {
-    let mut out = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        match raw[i] {
-            b',' => {}
-            b'\\'
-                if raw.get(i + 1) == Some(&b'\n')
-                    || (raw.get(i + 1) == Some(&b'\r') && raw.get(i + 2) == Some(&b'\n')) => {}
-            b if super::is_ruby_whitespace(b) => out.push(b),
-            _ => return None,
+/// `PercentLiteralCorrector#correct`: `escaped` gives the text of an element
+/// between a pair of delimiters.
+pub(super) fn percent_literal(
+    array: &ArrayNode<'_>,
+    file: &SourceFile,
+    delimiters: &super::PercentDelimiters,
+    kind: &str,
+    escaped: impl Fn(&Node<'_>, (u8, u8)) -> Option<String>,
+) -> Option<String> {
+    let pair = delimiters.pair(kind.as_bytes());
+    let mut out = format!("{kind}{}", pair.0 as char);
+    let first_line = file.line_of(array.location().start_offset());
+    let last_line = file.last_line_of(array.location());
+    let mut previous = first_line;
+    for (i, n) in array.elements().iter().enumerate() {
+        let line = file.line_of(n.location().start_offset());
+        if line == previous {
+            if i > 0 {
+                out.push(' ');
+            }
+        } else {
+            // `process_lines`: the source between the lines of the elements,
+            // up to where the element's own text first occurs.
+            let start = file.line_start(previous + 1);
+            let end = file.line_start(line + 1).min(array.location().end_offset());
+            let lines = std::str::from_utf8(&file.bytes[start..end]).ok()?;
+            let element = std::str::from_utf8(n.location().as_slice()).ok()?;
+            let gap = lines.split(element).next().unwrap_or_default();
+            out.push('\n');
+            out.push_str(&gap.replace("\r\n", "\n"));
         }
-        i += 1;
+        previous = file.last_line_of(n.location());
+        out.push_str(&escaped(&n, pair)?);
     }
-    String::from_utf8(out).ok()
+    // `end_content`
+    let close = array.closing_loc()?.start_offset();
+    if last_line > first_line && super::correction::begins_its_line(file, close) {
+        out.push('\n');
+        out.push_str(std::str::from_utf8(&file.bytes[file.line_start(last_line)..close]).ok()?);
+    }
+    out.push(pair.1 as char);
+    Some(out)
 }
 fn words(
     array: &ArrayNode<'_>,
@@ -580,49 +604,18 @@ fn words(
 ) -> Option<String> {
     #[cfg(test)]
     WORD_BUILDS.set(WORD_BUILDS.get() + 1);
-    let elements: Vec<_> = array
-        .elements()
-        .iter()
-        .map(|n| n.as_string_node())
-        .collect::<Option<_>>()?;
     // `escape_words?`.
-    let upper = elements
-        .iter()
-        .any(|s| super::correction::needs_escaping(s.unescaped(), file));
-    let open = array.opening_loc()?;
-    let close = array.closing_loc()?;
-    let kind = if upper { "%W" } else { "%w" };
-    let pair = delimiters.pair(kind.as_bytes());
-    let mut out = format!("{kind}{}", pair.0 as char);
-    let source = array.location().as_slice();
-    let base = array.location().start_offset();
-    let mut cursor = open.end_offset();
-    for s in elements {
-        let gap = word_separator(&source[cursor - base..s.location().start_offset() - base])?;
-        if cursor != open.end_offset() && gap.is_empty() {
-            out.push(' ');
-        } else {
-            out.push_str(&gap);
-        }
-        out.push_str(&escaped(&s, upper, file, pair)?);
-        // Preserve physical line counts even for newline-containing/continued
-        // element tokens. Separator newlines cannot change a word's value.
-        for line in s.location().as_slice().split_inclusive(|&b| b == b'\n') {
-            if line.ends_with(b"\n") {
-                out.push_str(if line.ends_with(b"\r\n") {
-                    "\r\n"
-                } else {
-                    "\n"
-                });
-            }
-        }
-        cursor = s.location().end_offset();
-    }
-    out.push_str(&word_separator(
-        &source[cursor - base..close.start_offset() - base],
-    )?);
-    out.push(pair.1 as char);
-    Some(out)
+    let upper = array.elements().iter().any(|n| {
+        n.as_string_node()
+            .is_some_and(|s| super::correction::needs_escaping(s.unescaped(), file))
+    });
+    percent_literal(
+        array,
+        file,
+        delimiters,
+        ["%w", "%W"][upper as usize],
+        |n, pair| escaped(&n.as_string_node()?, upper, file, pair),
+    )
 }
 /// RuboCop's `build_bracketed_array`: each word as `to_string_literal`
 /// spells it.
@@ -901,12 +894,12 @@ mod tests {
         assert_eq!(offenses("[['one','One'], 2, 3]").len(), 1);
     }
     #[test]
-    fn array_separator_continuations_never_become_percent_word_data() {
-        for nl in ["\n", "\r\n"] {
-            let before = format!("[ 'one', \\{nl} 'two', \\{nl} 'three' ]");
-            let after = format!("%w[ one {nl} two {nl} three ]");
-            assert_correction(&WordArray::default(), &before, &after);
-        }
+    fn a_continuation_after_a_separator_goes() {
+        assert_correction(
+            &WordArray::default(),
+            "[ 'one', \\\n 'two', \\\n 'three' ]",
+            "%w[one\n two\n three]",
+        );
     }
 
     #[test]

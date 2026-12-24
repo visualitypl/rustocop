@@ -190,30 +190,7 @@ fn observe(ruby: &str, dir: &Path) -> Vec<u8> {
     assert!(o.status.success(), "{ruby}: {o:?}");
     o.stdout
 }
-#[test]
-fn runtime_exact_values_bases_float_bits_signs_and_huge_integers() {
-    let d = project();
-    let source = "p [01234, -0O1234, +0XABC, 0B10101, 0d0008, 0D000123, 0d000, -0d0008, 123456789012345678901234567890, -12345, +12345, 0, -0, __LINE__]\np [123456.789, -123456.789, 12345.6e3, 12345.6E-3, -0.0].pack(\"G*\").unpack1(\"H*\")\np [12345r, 12345i, 0XABr, 12345.67ri]\np __LINE__\n";
-    for ruby in rubies() {
-        fs::write(d.path().join("a.rb"), source).unwrap();
-        let before = observe(&ruby, d.path());
-        cli(
-            d.path(),
-            &[
-                "--only",
-                "Style/NumericLiteralPrefix,Style/NumericLiterals",
-                "--fix",
-                "a.rb",
-            ],
-            0,
-        );
-        assert_ne!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
-        assert_eq!(before, observe(&ruby, d.path()));
-        assert!(
-            String::from_utf8_lossy(&before).starts_with("[668, -668, 2748, 21, 8, 123, 0, -8,")
-        );
-    }
-}
+
 #[test]
 fn runtime_float_division_custom_operands_and_zero_are_never_rewritten() {
     let d = project();

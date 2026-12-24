@@ -1,4 +1,4 @@
-//! `Style/EndlessMethod`, with conservative expansion. `enforced_style` is
+//! `Style/EndlessMethod`. `enforced_style` is
 //! `allow_single_line` (the default: a multi-line endless definition is
 //! reported), `allow_always` (none is) or `disallow` (every one is).
 //! RuboCop's `require_single_line` and `require_always`, which turn ordinary
@@ -11,7 +11,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 
@@ -92,101 +92,17 @@ impl Cop for EndlessMethod {
             line,
             col,
             end_line,
-            correction: cx
-                .corrections_requested()
-                .then(|| rewrite(file, node, cx))
-                .flatten(),
+            // Not inside another endless method, which is corrected first.
+            correction: (cx.corrections_requested()
+                && !cx
+                    .ancestors()
+                    .find(|n| n.as_statements_node().is_none())
+                    .and_then(Node::as_def_node)
+                    .is_some_and(|d| d.equal_loc().is_some()))
+            .then(|| super::correction::endless_to_multiline(&def, file))
+            .flatten(),
         });
     }
-}
-
-fn rewrite(file: &SourceFile, node: &Node<'_>, cx: &NodeContext<'_, '_>) -> Option<Correction> {
-    let def = node.as_def_node()?;
-    let equal = def.equal_loc()?;
-    let body = def.body()?.location();
-    let start = def.location().start_offset();
-    let end = def.location().end_offset();
-    let root = cx.ancestors().next_back()?;
-    // One outer expansion per pass. An inner expansion could overlap its
-    // enclosing definition, or escape a heredoc/inline context the outer rule
-    // cannot safely rewrite. Keep both diagnostics, never a partial edit.
-    if cx
-        .ancestors()
-        .any(|n| n.as_def_node().is_some_and(|d| d.equal_loc().is_some()))
-        || file.contains_heredoc(root, node)
-    {
-        return None;
-    }
-    let comments = file.comments();
-    let first = comments.partition_point(|comment| comment.end <= start);
-    if comments[first..]
-        .iter()
-        .take_while(|comment| comment.start < end)
-        .any(|comment| super::correction::contains_magic_comment_key(&file.bytes[comment.clone()]))
-    {
-        return None;
-    }
-    let signature_end = def
-        .rparen_loc()
-        .unwrap_or_else(|| def.name_loc())
-        .end_offset();
-    if !file.bytes[signature_end..equal.start_offset()]
-        .iter()
-        .all(|b| matches!(b, b' ' | b'\t'))
-    {
-        return None;
-    }
-    let line = file.line_of(start);
-    let prefix = &file.bytes[file.line_start(line)..start];
-    let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix);
-    // Known visibility wrappers stay outside the replacement. Other inline
-    // expression/definition prefixes need a separate binding proof.
-    let prefix = [b"private ".as_slice(), b"protected ", b"public "]
-        .iter()
-        .find_map(|visibility| prefix.strip_suffix(*visibility))
-        .unwrap_or(prefix);
-    if !prefix.iter().rev().all(|b| matches!(b, b' ' | b'\t')) {
-        return None;
-    }
-    let indent = std::str::from_utf8(prefix).ok()?;
-    // Do not discard comments, continuations or deferred literal payloads in
-    // the signature/body gap. All remaining body bytes are copied verbatim:
-    // no reindentation of multiline strings, regexps, commands or blocks.
-    if !file.bytes[equal.end_offset()..body.start_offset()]
-        .iter()
-        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-    {
-        return None;
-    }
-    let header_end = if def.parameters().is_none() {
-        if let (Some(left), Some(right)) = (def.lparen_loc(), def.rparen_loc()) {
-            if !file.bytes[left.end_offset()..right.start_offset()]
-                .iter()
-                .all(|b| matches!(b, b' ' | b'\t'))
-            {
-                return None;
-            }
-            left.start_offset()
-        } else {
-            equal.start_offset()
-        }
-    } else {
-        equal.start_offset()
-    };
-    let header = std::str::from_utf8(&file.bytes[start..header_end])
-        .ok()?
-        .trim_end_matches([' ', '\t']);
-    let body = std::str::from_utf8(body.as_slice()).ok()?;
-    let newline = if file.bytes[file.line_start(line)..file.line_start(line + 1)].ends_with(b"\r\n")
-    {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    Some(Correction {
-        range: start..end,
-        replacement: format!("{header}{newline}{indent}  {body}{newline}{indent}end"),
-    })
 }
 
 #[cfg(test)]
@@ -238,32 +154,6 @@ mod tests {
     }
 
     #[test]
-    fn signatures_visibility_operators_and_crlf_expand_without_reindentation() {
-        use crate::cops::testing::assert_correction;
-        for signature in [
-            "self.f(a = 1, *rest, key:, **kw)",
-            "self::f(a)",
-            "+(other)",
-            "==(other)",
-            "[](index)",
-            "f(\n    a,\n    b: 1\n  )",
-        ] {
-            for visibility in ["", "private ", "protected ", "public "] {
-                for newline in ["\n", "\r\n"] {
-                    let before =
-                        format!("class C\n  {visibility}def {signature} = [\n    1]\nend\n")
-                            .replace('\n', newline);
-                    let after = format!(
-                        "class C\n  {visibility}def {signature}\n    [\n    1]\n  end\nend\n"
-                    )
-                    .replace('\n', newline);
-                    assert_correction(&super::EndlessMethod::default(), &before, &after);
-                }
-            }
-        }
-    }
-
-    #[test]
     fn literal_payloads_comments_bom_and_data_are_unchanged() {
         use crate::cops::testing::assert_correction;
         for body in [
@@ -287,79 +177,43 @@ mod tests {
         }
     }
 
-    fn assert_withheld(source: &str, count: usize) {
-        let found =
-            crate::cops::testing::correction_offenses(&super::EndlessMethod::default(), source);
-        assert_eq!(
-            ruby_prism::parse(source.as_bytes()).errors().count(),
-            0,
-            "{source}"
-        );
-        assert_eq!(found.len(), count, "{source}");
-        assert!(found.iter().all(|o| o.correction.is_none()), "{source}");
-        assert_eq!(
-            crate::corrections::apply(source.as_bytes(), &found)
-                .unwrap()
-                .bytes,
-            source.as_bytes()
-        );
-    }
-
     #[test]
-    fn signature_heredocs_and_comments_withhold_only_edits() {
-        for source in [
-            "def f(a = <<~TEXT) = [\nhello\nTEXT\n  a]\n",
-            "def f(a = <<~OUT) = [\n#{<<~INNER}\nhi\nINNER\nOUT\n a]\n",
-            "def f() = # keep me\n  [1]\n",
-            "def f( # keep me\n) = [\n  1]\n",
-            "def f() \\\n = [\n  1]\n",
-        ] {
-            assert_withheld(source, 1);
-        }
-        crate::cops::testing::assert_correction(
-            &super::EndlessMethod::default(),
-            "def f = [\n  1]\np __LINE__\n",
-            "def f\n  [\n  1]\nend\np __LINE__\n",
-        );
+    fn rewrites_multiline_definitions() {
         for (before, after) in [
             (
-                "def f = [ # rustocop:disable Layout\n  1]\n",
-                "def f\n  [ # rustocop:disable Layout\n  1]\nend\n",
+                "value = def f = [\n  1]\n",
+                "value = def f\n          [\n  1]\n        end\n",
             ),
             (
-                "def f = [\n  1] # rubocop:disable Layout\n",
-                "def f\n  [\n  1]\nend # rubocop:disable Layout\n",
+                "consume(def f = [\n  1])\n",
+                "consume(def f\n          [\n  1]\n        end)\n",
+            ),
+            (
+                "def outer = def inner = [\n  1]\n",
+                "def outer\n  def inner\n    [\n  1]\n  end\nend\n",
+            ),
+            (
+                "def f = [ # frozen_string_literal: true\n  'value']\n",
+                "def f\n  [ # frozen_string_literal: true\n  'value']\nend\n",
+            ),
+            ("def f() = # keep me\n  [1]\n", "def f\n  [1]\nend\n"),
+            ("def f( # keep me\n) = [\n  1]\n", "def f\n  [\n  1]\nend\n"),
+            ("def f() \\\n = [\n  1]\n", "def f\n  [\n  1]\nend\n"),
+            (
+                "class C\n  private def f(\n    a,\n    b: 1\n  ) = [\n    1]\nend\n",
+                "class C\n  private def f(\n    a,\n    b: 1\n  )\n            [\n    1]\n          end\nend\n",
+            ),
+            (
+                "class C\n  private def self::f(a) = [\n    1]\nend\n",
+                "class C\n  private def self::f(a)\n            [\n    1]\n          end\nend\n",
             ),
         ] {
-            crate::cops::testing::assert_correction(
-                &super::EndlessMethod::default(),
-                before,
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::EndlessMethod::default(), before),
                 after,
+                "{before}"
             );
         }
-    }
-
-    #[test]
-    fn inline_contexts_and_nested_definitions_defer_uncertain_edits() {
-        assert_withheld("value = def f = [\n  1]\n", 1);
-        assert_withheld("consume(def f = [\n  1])\n", 1);
-        let source = "def outer = def inner = [\n  1]\n";
-        let found =
-            crate::cops::testing::correction_offenses(&super::EndlessMethod::default(), source);
-        assert_eq!(found.len(), 2);
-        assert!(found[0].correction.is_some());
-        assert!(found[1].correction.is_none());
-        crate::cops::testing::assert_correction(
-            &super::EndlessMethod::default(),
-            source,
-            "def outer\n  def inner = [\n  1]\nend\n",
-        );
-    }
-
-    #[test]
-    fn magic_comments_are_not_moved_out_of_header_positions() {
-        assert_withheld("def f = [ # frozen_string_literal: true\n  'value']\n", 1);
-        assert_withheld("def f = [ # coding: UTF-8\n  'value']\n", 1);
     }
 
     #[test]

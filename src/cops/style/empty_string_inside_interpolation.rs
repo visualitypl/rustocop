@@ -31,11 +31,11 @@ impl Cop for EmptyStringInsideInterpolation {
         {
             return;
         }
-        let (condition, yes, other, inverted) = if let Some(n) = node.as_if_node() {
+        let (condition, yes, other) = if let Some(n) = node.as_if_node() {
             if n.end_keyword_loc().is_none() && n.then_keyword_loc().is_none() {
                 return;
             }
-            (n.predicate(), n.statements(), n.subsequent(), false)
+            (n.predicate(), n.statements(), n.subsequent())
         } else if let Some(n) = node.as_unless_node() {
             if n.end_keyword_loc().is_none() {
                 return;
@@ -44,7 +44,6 @@ impl Cop for EmptyStringInsideInterpolation {
                 n.predicate(),
                 n.statements(),
                 n.else_clause().map(|e| e.as_node()),
-                true,
             )
         } else {
             return;
@@ -61,8 +60,9 @@ impl Cop for EmptyStringInsideInterpolation {
             return;
         };
         for (empty, outcome, keyword) in [
-            (&yes, &no, if inverted { "if" } else { "unless" }),
-            (&no, &yes, if inverted { "unless" } else { "if" }),
+            // RuboCop's keywords, which swap the outcomes of an `unless`.
+            (&yes, &no, "unless"),
+            (&no, &yes, "if"),
         ] {
             if !is_empty(empty) {
                 continue;
@@ -224,7 +224,7 @@ mod tests {
         }
     }
     #[test]
-    fn interpolation_kinds_siblings_and_unless_keep_condition_semantics() {
+    fn corrects_every_interpolation_and_unless() {
         for (open, close) in [
             ("\"", "\""),
             (":\"", "\""),
@@ -242,12 +242,12 @@ mod tests {
         assert_correction(
             &EmptyStringInsideInterpolation,
             r##""#{unless condition; nil else 'x' end}""##,
-            r##""#{'x' if condition}""##,
+            r##""#{'x' unless condition}""##,
         );
         assert_correction(
             &EmptyStringInsideInterpolation,
             r##""#{unless condition; 'x' else nil end}""##,
-            r##""#{'x' unless condition}""##,
+            r##""#{'x' if condition}""##,
         );
         assert_eq!(
             offenses(r##""#{true ? '' : nil; false ? nil : ''}""##).len(),

@@ -45,9 +45,7 @@ impl Cop for BitwisePredicate {
         let args = ast::call_arguments(&bit);
         let [rhs] = args.as_slice() else { return };
         let args = ast::call_arguments(&call);
-        let number = args
-            .first()
-            .and_then(|n| super::even_odd::integer(n, Some(file)));
+        let number = args.first().and_then(|n| super::even_odd::integer(n, file));
         let method = match (call.name().as_slice(), args.len(), number) {
             (b"positive?", 0, _)
             | (b">", 1, Some(0))

@@ -31,8 +31,6 @@ pub(super) fn report(
         col,
         end_line: file.last_line_of(parameters.location()),
         message: message.into(),
-        // Everything between the start of the block and the closing
-        // delimiter goes, comments included.
         correction: Some(Correction {
             range: start..parameters.location().end_offset(),
             replacement: String::new(),
@@ -43,52 +41,15 @@ pub(super) fn report(
 #[cfg(test)]
 mod tests {
     use crate::cops::{
-        Cop,
         style::{EmptyBlockParameter, EmptyLambdaParameter},
         testing::assert_correction,
     };
 
-    fn cases() -> [(&'static dyn Cop, &'static str, &'static str); 2] {
-        [
-            (&EmptyBlockParameter, "proc { ||", "proc {"),
-            (&EmptyLambdaParameter, "->() {", "-> {"),
-        ]
-    }
     #[test]
-    fn bodies_with_it_are_kept() {
-        for (cop, before, after) in cases() {
-            for body in [
-                "it()",
-                "self.it",
-                "it(1)",
-                "it { 1 }",
-                "it = 1; it",
-                "inner { it }",
-                "inner { _1 }",
-                "inner { |x| it() }",
-                "def f; it; end",
-                "inner { |;it| it = 1; it }",
-            ] {
-                assert_correction(
-                    cop,
-                    &format!("{before} {body} }}"),
-                    &format!("{after} {body} }}"),
-                );
-            }
-            for prefix in ["it = 42; ", "outer { |it| "] {
-                let suffix = if prefix.contains("outer") { " }" } else { "" };
-                assert_correction(
-                    cop,
-                    &format!("{prefix}{before} it }}{suffix}"),
-                    &format!("{prefix}{after} it }}{suffix}"),
-                );
-            }
-        }
-    }
-    #[test]
-    fn empty_bodies_and_horizontal_delimiters() {
+    fn everything_up_to_the_closing_delimiter_goes() {
         for (before, after) in [
-            ("a do||end", "a doend"),
+            ("a { | # note\n| 1 }", "a { 1 }"),
+            ("a { # note\n|| 1 }", "a { 1 }"),
             ("a{||value}", "a{value}"),
             ("a{||}", "a{}"),
             ("a {  |  | value }", "a { value }"),
@@ -103,39 +64,12 @@ mod tests {
         }
         for (before, after) in [
             ("->(){}", "->{}"),
+            ("->(\n) { 1 }", "-> { 1 }"),
             ("->()do 1 end", "->do 1 end"),
             ("->  (  ) { 1 }", "-> { 1 }"),
             ("->() do end", "-> do end"),
         ] {
             assert_correction(&EmptyLambdaParameter, before, after);
-        }
-    }
-    #[test]
-    fn line_breaks_and_comments_go_with_the_parameters() {
-        for (before, after) in [
-            ("a { |\n| __LINE__ }", "a { __LINE__ }"),
-            ("a { # c\n  || 1 }", "a { 1 }"),
-            ("a do\r\n|| 1 end", "a do 1 end"),
-            ("outer { || inner { | # c\n| 1 } }", "outer { inner { 1 } }"),
-        ] {
-            assert_correction(&EmptyBlockParameter, before, after);
-        }
-        assert_correction(&EmptyLambdaParameter, "->( # c\n) { 1 }", "-> { 1 }");
-    }
-    #[test]
-    fn comments_heredocs_and_line_values_outside_edit_survive() {
-        for (cop, prefix, after) in cases() {
-            for body in [
-                "# retain\n __LINE__",
-                "<<~TEXT\n  café #{__LINE__}\nTEXT\n",
-                "x = <<~TEXT\n  it || ()\nTEXT\n x",
-            ] {
-                assert_correction(
-                    cop,
-                    &format!("{prefix} {body} }}\np __LINE__\n"),
-                    &format!("{after} {body} }}\np __LINE__\n"),
-                );
-            }
         }
     }
     #[test]

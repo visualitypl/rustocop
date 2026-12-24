@@ -14,7 +14,7 @@
 //! skipped. The offense is reported at the method name (or `%` operator).
 //!
 //! A string mixing `%N$` references with `%%` (`format('%1$s %%', a)`)
-//! makes RuboCop crash; here `%%` is ignored as usual. Percent-array splats
+//! makes RuboCop's cop fail, so nothing is reported. Percent-array splats
 //! count as one syntactic child, just like the pinned detector.
 
 use ruby_prism::{CallNode, Node};
@@ -164,6 +164,13 @@ fn check_call(call: &CallNode<'_>, file: &SourceFile) -> Option<String> {
             array.elements().len()
         }
     };
+    // RuboCop's cop fails on a `%%` next to numbered fields.
+    if format.sequences.iter().any(|s| s.percent)
+        && format.sequences.iter().any(|s| s.max_reference.is_some())
+        && !format.sequences.iter().any(|s| s.named)
+    {
+        return None;
+    }
     let expected = expected_fields(&format);
     let dynamic_string = first.as_interpolated_string_node().is_some()
         || (first.as_string_node().is_some()
@@ -867,13 +874,9 @@ mod tests {
     }
 
     #[test]
-    fn numbered_references_ignore_literal_percents() {
-        // RuboCop crashes on these.
+    fn numbered_references_with_a_literal_percent_are_accepted() {
         assert!(found("format('%1$s %%', a)").is_empty());
-        assert_eq!(
-            found("format('%2$s %%', a)"),
-            vec![(1, 1, msg(1, "format", 2))]
-        );
+        assert!(found("format('%2$s %%', a)").is_empty());
     }
 
     #[test]

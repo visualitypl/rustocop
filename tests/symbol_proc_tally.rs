@@ -1,5 +1,5 @@
 //! Pinned RuboCop examples (MIT, (c) 2012-26 Bozhidar Batsov),
-//! selectors and detection-only guarantees through the real pipeline and CLI.
+//! selectors through the real pipeline and CLI.
 use crate::support::cli::project;
 use crate::support::stdin;
 use serde::Deserialize;

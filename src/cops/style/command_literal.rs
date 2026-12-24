@@ -115,68 +115,22 @@ impl Cop for CommandLiteral {
             line,
             col,
             end_line: file.last_line_of(node.location()),
-            correction: cx
-                .corrections_requested()
+            // Inner backticks are reported, never rewritten.
+            correction: (cx.corrections_requested() && !inner)
                 .then(|| {
-                    // Inner backticks are reported, never rewritten (upstream too).
-                    if inner {
-                        return None;
-                    }
-                    // `%x` with the preferred delimiters, unescaped, as upstream.
-                    if backticks {
+                    let (open, close) = if backticks {
                         let (open, close) = self.delimiters.pair(b"%x");
-                        return Correction::from_edits(
-                            file,
-                            vec![
-                                (
-                                    opening.start_offset()..opening.end_offset(),
-                                    format!("%x{}", open as char),
-                                ),
-                                (
-                                    closing.start_offset()..closing.end_offset(),
-                                    (close as char).to_string(),
-                                ),
-                            ],
-                        );
-                    }
-                    // Ordinary %x and backticks share interpolation/escape rules,
-                    // including %x'...'. Preserve every interior byte. Newline and
-                    // backslash delimiters need distinct lexical proofs; withhold.
-                    if open.len() != 3
-                        || !open.starts_with(b"%x")
-                        || !open[2].is_ascii_punctuation()
-                        || open[2] == b'\\'
-                    {
-                        return None;
-                    }
-                    // Only the outermost eligible percent command assembles an
-                    // envelope this pass. Nested bodies otherwise cause quadratic
-                    // copying; their nonoverlapping edits can follow next pass.
-                    if cx.ancestors().any(|a| {
-                        let locs = a
-                            .as_interpolated_x_string_node()
-                            .map(|n| (n.opening_loc(), n.closing_loc()));
-                        locs.is_some_and(|(o, c)| {
-                            o.as_slice().starts_with(b"%x")
-                                && !file.command_body_has_backtick(o.end_offset()..c.start_offset())
-                        })
-                    }) {
-                        return None;
-                    }
-                    let edit = super::correction::combine(
+                        (format!("%x{}", open as char), (close as char).to_string())
+                    } else {
+                        ("`".to_string(), "`".to_string())
+                    };
+                    Correction::from_edits(
                         file,
                         vec![
-                            Correction {
-                                range: opening.start_offset()..opening.end_offset(),
-                                replacement: "`".into(),
-                            },
-                            Correction {
-                                range: closing.start_offset()..closing.end_offset(),
-                                replacement: "`".into(),
-                            },
+                            (opening.start_offset()..opening.end_offset(), open),
+                            (closing.start_offset()..closing.end_offset(), close),
                         ],
-                    )?;
-                    Some(edit)
+                    )
                 })
                 .flatten(),
         });
@@ -271,10 +225,17 @@ mod tests {
         assert_correction(&CommandLiteral::default(), "%x(café)", "`café`");
     }
     #[test]
-    fn unusual_delimiters_remain_reported_but_unmodified() {
-        for source in ["%x hello ", "%x\thello\t", "%x\nhello\n", "%x\\hello\\"] {
-            assert_eq!(offenses(source).len(), 1, "{source}");
-            assert_correction(&CommandLiteral::default(), source, source);
+    fn corrects_unusual_delimiters() {
+        for (before, after) in [
+            ("%x hello ", "`hello`"),
+            ("%x\nhello\n", "`hello`"),
+            (r#"%x\hello\"#, "`hello`"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&CommandLiteral::default(), before),
+                after,
+                "{before}"
+            );
         }
     }
     #[test]

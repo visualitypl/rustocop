@@ -1,4 +1,4 @@
-//! `Style/LineEndConcatenation` — source-token adjacency, detection only.
+//! `Style/LineEndConcatenation` — source-token adjacency.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,

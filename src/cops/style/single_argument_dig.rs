@@ -17,6 +17,9 @@ impl Default for SingleArgumentDig {
         }
     }
 }
+/// The last reported call, whose nested calls RuboCop leaves to the next pass.
+static IGNORED: super::correction::IgnoredNode = super::correction::IgnoredNode::new();
+
 impl Cop for SingleArgumentDig {
     fn name(&self) -> &'static str {
         "Style/SingleArgumentDig"
@@ -78,10 +81,11 @@ impl Cop for SingleArgumentDig {
         let start = node.location().start_offset();
         let end = ast::source_end(node);
         let text = |n: &Node<'_>| String::from_utf8_lossy(n.location().as_slice()).into_owned();
-        let correction = cx
-            .corrections_requested()
-            .then(|| crate::offense::Correction {
-                range: start..node.location().end_offset(),
+        let nested = IGNORED.contains(file, &(start..end));
+        IGNORED.set(file, start..end);
+        let correction =
+            (cx.corrections_requested() && !nested).then(|| crate::offense::Correction {
+                range: start..end,
                 replacement: format!("{}[{}]", text(&receiver), text(argument)),
             });
         let original = file.reference_source(&file.bytes[start..end]);

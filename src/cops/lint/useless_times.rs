@@ -245,16 +245,29 @@ fn replace_word(source: &str, name: &str, replacement: &str) -> String {
 }
 
 /// `block_reassigns_arg?`: upstream's `(lvasgn %)` has one child, so it
-/// matches only childless targets (multiple assignment, `for`, `rescue =>`),
-/// not a plain `i = value`.
+/// matches only childless targets (multiple assignment, `for`, `rescue =>`,
+/// `i += 1`), not a plain `i = value`.
 fn reassigns(body: &Node<'_>, name: &[u8]) -> bool {
     use crate::cops::walk::{NodeVisitor, walk};
     struct Finder<'a>(&'a [u8], bool);
     impl<'pr> NodeVisitor<'pr> for Finder<'_> {
         fn enter(&mut self, node: Node<'pr>) {
-            if let Some(t) = node.as_local_variable_target_node() {
-                self.1 |= t.name().as_slice() == self.0;
-            }
+            let name = match node {
+                Node::LocalVariableTargetNode { .. } => {
+                    node.as_local_variable_target_node().unwrap().name()
+                }
+                Node::LocalVariableOperatorWriteNode { .. } => {
+                    node.as_local_variable_operator_write_node().unwrap().name()
+                }
+                Node::LocalVariableOrWriteNode { .. } => {
+                    node.as_local_variable_or_write_node().unwrap().name()
+                }
+                Node::LocalVariableAndWriteNode { .. } => {
+                    node.as_local_variable_and_write_node().unwrap().name()
+                }
+                _ => return,
+            };
+            self.1 |= name.as_slice() == self.0;
         }
     }
     let mut finder = Finder(name, false);

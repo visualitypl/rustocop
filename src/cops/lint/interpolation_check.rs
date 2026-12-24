@@ -1,7 +1,4 @@
 //! `Lint/InterpolationCheck` — interpolation-looking string literals.
-//!
-//! Detection only: changing quotes can execute previously inert Ruby. The fixed
-//! policy permits ONLY the pinned literal's syntax-validation parse.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,

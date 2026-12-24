@@ -19,7 +19,7 @@
 //!
 //! The correction moves the blanks before the closing quote of the earlier
 //! part. RuboCop raises an error when that part ends with another delimiter
-//! (`%q(a) \`); here the offense has no correction then.
+//! (`%q(a) \`): then nothing is reported.
 use std::ops::Range;
 
 use ruby_prism::Node;
@@ -127,10 +127,14 @@ impl Cop for LineContinuationLeadingSpace {
                 continue;
             };
             let blanks = two + blanks.start..two + blanks.end;
+            // RuboCop's cop fails there, on the lines after it too.
+            let Some(closing) = closing_quote(file, one, two) else {
+                return;
+            };
             let (line_no, col) = file.line_col(blanks.start);
             let correction = cx
                 .corrections_requested()
-                .then(|| correction(file, one, two, &blanks))
+                .then(|| correction(file, closing, &blanks))
                 .flatten();
             out.push(Offense {
                 correction,
@@ -145,15 +149,8 @@ impl Cop for LineContinuationLeadingSpace {
     }
 }
 
-/// Remove the blanks and insert them before the closing quote of the line
-/// from `one` to `two`.
-fn correction(
-    file: &SourceFile,
-    one: usize,
-    two: usize,
-    blanks: &Range<usize>,
-) -> Option<Correction> {
-    let closing = closing_quote(file, one, two)?;
+/// Remove the blanks and insert them at the closing quote of the line before.
+fn correction(file: &SourceFile, closing: usize, blanks: &Range<usize>) -> Option<Correction> {
     let spaces = std::str::from_utf8(&file.bytes[blanks.clone()]).ok()?;
     Correction::from_edits(
         file,

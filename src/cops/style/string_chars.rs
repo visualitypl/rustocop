@@ -1,4 +1,4 @@
-//! `Style/StringChars` — exact empty-argument spellings, detection only.
+//! `Style/StringChars`: exact empty-argument spellings.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,

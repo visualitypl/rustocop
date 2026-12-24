@@ -1,4 +1,4 @@
-//! `Lint/Loop` — posttest begin/end loops, without unsafe rewrites.
+//! `Lint/Loop` — posttest begin/end loops.
 use crate::{
     cops::{Cop, NodeContext},
     corrections::Edit,

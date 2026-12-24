@@ -1,4 +1,4 @@
-//! detection-only dig policies through the real CLI.
+//! the dig policies through the real CLI.
 //! Pinned fixtures port RuboCop specs (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
 use crate::support::cli::project;
 use std::{

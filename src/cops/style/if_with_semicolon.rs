@@ -384,8 +384,6 @@ fn elsif_replacement(node: &Node<'_>) -> Option<String> {
     Some(result)
 }
 #[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-#[cfg(test)]
 mod tests {
     //! RuboCop spec examples (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;

@@ -234,7 +234,7 @@ mod tests {
         }
     }
     #[test]
-    fn eight_min_max_orders_are_detection_only() {
+    fn eight_min_max_orders_have_no_correction() {
         for s in [
             "[[x, low].max, high].min",
             "[[low, x].max, high].min",

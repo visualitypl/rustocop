@@ -23,6 +23,7 @@ use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
+        style::correction::wrap,
     },
     offense::Offense,
     source::SourceFile,
@@ -89,12 +90,12 @@ impl Cop for AssignmentInCondition {
             _ => None,
         };
         if let Some(condition) = condition {
-            Reporter {
+            let mut reporter = Reporter {
                 cop: self,
                 file,
                 out,
-            }
-            .check_condition(&condition);
+            };
+            reporter.check_condition(&condition);
         }
     }
 }
@@ -115,7 +116,7 @@ impl Reporter<'_> {
         self.out.push(Offense {
             correction: safe
                 .then(|| {
-                    crate::cops::style::correction::wrap(
+                    wrap(
                         self.file,
                         assignment.start_offset()..assignment.end_offset(),
                         "(",
@@ -487,6 +488,15 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (1, 9));
         assert_eq!(found[0].message, MESSAGE);
+    }
+
+    #[test]
+    fn parenthesizes_nested_assignments_together() {
+        crate::cops::testing::assert_correction(
+            &AssignmentInCondition::default(),
+            "while x = a.b = 2\nend\n",
+            "while (x = (a.b = 2))\nend\n",
+        );
     }
 
     #[test]

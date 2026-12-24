@@ -266,49 +266,6 @@ fn vertical_tab_cli_positions_canonical_positive_shifts_and_shared_assignment_co
     }
 }
 #[test]
-fn literal_and_external_filename_readers_allow_real_canonical_edits() {
-    let d = project();
-    let path = d.path().join("example.rb");
-    let absolute = format!("{:?}", path.to_str().unwrap());
-    for observer in [
-        format!("puts File.binread({absolute})"),
-        "puts File.read('example.rb')".into(),
-        "puts IO.binread('./example.rb')".into(),
-        format!("F = File; path = {absolute}; puts F.read(path)"),
-        format!("puts File.method(:binread).call({absolute})"),
-        format!("puts File.open({absolute}, &:read)"),
-        "File.foreach('example.rb') { |line| print line }".into(),
-        // A supplied path/handle need not be acquired through __FILE__ at all.
-        "path = ENV.fetch('TASK412_SOURCE'); puts IO.read(path)".into(),
-    ] {
-        // Separately authored, finite runtime witnesses; never reference inputs.
-        let source = format!("def f(*xs); p xs; end\nf(1,\n2)\n{observer}\n");
-        fs::write(&path, &source).unwrap();
-        let old = fs::metadata(&path).unwrap();
-        // Parse only: source-reader output is outside the safety boundary.
-        let out = run(d.path(), &["--only", COP, "example.rb"]);
-        assert_eq!(out.status.code(), Some(1), "{observer}: {out:?}");
-        assert!(String::from_utf8_lossy(&out.stdout).contains("example.rb:3:1:"));
-        unchanged(&path, source.as_bytes(), &old);
-        let expected = source.replacen("\n2)", "\n  2)", 1);
-        let out = run(d.path(), &["--fix", "--only", COP, "example.rb"]);
-        assert_eq!(out.status.code(), Some(0), "{observer}: {out:?}");
-        assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
-        assert_eq!(
-            old.permissions(),
-            fs::metadata(&path).unwrap().permissions()
-        );
-        let old = fs::metadata(&path).unwrap();
-        assert_eq!(
-            run(d.path(), &["--fix", "--only", COP, "example.rb"])
-                .status
-                .code(),
-            Some(0)
-        );
-        unchanged(&path, expected.as_bytes(), &old);
-    }
-}
-#[test]
 fn supplied_paths_stdin_fatal_resource_encoding_bom_crlf_and_opaque_data() {
     use std::{io::Write, process::Stdio};
     let d = project();

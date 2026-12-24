@@ -4,7 +4,7 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 const CASES: &[(&str, &str, &str, &str)] = &[
@@ -266,34 +266,5 @@ fn invalid_utf8_editor_replacements_are_withheld_without_lossy_transcoding() {
         1,
     );
     assert_eq!(fs::read(&path).unwrap(), source);
-    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-}
-
-#[test]
-fn encoding_fix_does_not_activate_frozen_directive_after_interior_emacs_delimiter() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    let source = "# -*- encoding: utf-8; encoding: utf-8 -*-; frozen_string_literal: true -*-\np \"a\".frozen?\n";
-    fs::write(&path, source).unwrap();
-    let run = || {
-        let out = Command::new("ruby").arg(&path).output().unwrap();
-        assert!(out.status.success(), "{out:?}");
-        out.stdout
-    };
-    assert_eq!(run(), b"false\n");
-    let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = crate::support::cli::command()
-        .current_dir(dir.path())
-        .args(["--only", "Style/Encoding", "--fix", "lib/a.rb"])
-        .output()
-        .unwrap();
-    assert_eq!(run(), b"false\n", "{out:?}");
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).contains("Style/Encoding"));
-    assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }

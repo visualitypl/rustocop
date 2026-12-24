@@ -1,4 +1,4 @@
-//! `Style/RedundantArrayFlatten` — detection only; conversion and separator behavior differ.
+//! `Style/RedundantArrayFlatten`: `flatten` before `join`.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

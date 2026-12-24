@@ -46,25 +46,11 @@ impl Cop for TrailingMethodEndStatement {
             line,
             col,
             end_line: line,
-            correction: cx
-                .corrections_requested()
+            correction: (cx.corrections_requested())
                 .then(|| {
-                    let offset = end.start_offset();
-                    if !super::correction::method_newline_safe(
-                        node,
-                        cx,
-                        file,
-                        offset..end.end_offset(),
-                    ) {
-                        return None;
-                    }
-                    let indent = file.line_col(def.def_keyword_loc().start_offset()).1 - 1;
-                    let text = format!(
-                        "{}{}",
-                        super::trailing_body_on_class::newline(file, line),
-                        " ".repeat(indent as usize)
-                    );
-                    Correction::insert_before(file, offset..end.end_offset(), text)
+                    let indent = file.line_col(def.def_keyword_loc().start_offset()).1 as usize - 1;
+                    let text = format!("\n{}", " ".repeat(indent));
+                    Correction::insert_before(file, end.start_offset()..end.end_offset(), text)
                 })
                 .flatten(),
         });
@@ -104,26 +90,15 @@ pub(super) fn body_end_offset(body: &Node<'_>, file: &SourceFile) -> usize {
     let Some(close) = begin.end_keyword_loc() else {
         return end;
     };
-    // RuboCop includes separators after empty rescue (not else/ensure) bodies. Only
-    // inspect this local trailing gap; comments are indexed by the main parse.
-    let mut last = end;
-    let comments = file.comments();
-    let mut index = comments.partition_point(|c| c.end <= end);
-    let mut cursor = end;
-    while cursor < close.start_offset() {
-        if let Some(comment) = comments.get(index).filter(|c| c.start == cursor) {
-            cursor = comment.end;
-            index += 1;
-        } else {
-            match file.bytes[cursor] {
-                b';' => last = cursor + 1,
-                b' ' | b'\t' | b'\r' | b'\n' => {}
-                _ => return end,
-            }
-            cursor += 1;
-        }
-    }
-    last
+    // RuboCop includes separators after empty rescue (not else/ensure) bodies,
+    // up to a comment.
+    let gap = &file.bytes[end..close.start_offset()];
+    gap.iter()
+        .take_while(|b| **b == b';' || super::is_ruby_whitespace(**b))
+        .enumerate()
+        .filter(|(_, b)| **b == b';')
+        .last()
+        .map_or(end, |(i, _)| end + i + 1)
 }
 
 #[cfg(test)]

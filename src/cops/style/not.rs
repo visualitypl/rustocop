@@ -1,4 +1,4 @@
-//! `Style/Not` — keyword negation, with binding-preserving safe fixes.
+//! `Style/Not`: keyword negation.
 use crate::{
     cops::{Cop, NodeContext, ast},
     corrections::Edit,
@@ -66,13 +66,7 @@ fn correct(call: &ruby_prism::CallNode<'_>, file: &SourceFile) -> Option<Correct
     let loc = call.message_loc()?;
     let receiver = call.receiver()?;
     // `range_with_surrounding_space(selector, side: :right)`
-    let mut end = loc.end_offset();
-    while matches!(file.bytes.get(end), Some(b' ' | b'\t')) {
-        end += 1;
-    }
-    while file.bytes.get(end) == Some(&b'\n') {
-        end += 1;
-    }
+    let end = super::correction::blank_end(&file.bytes, loc.end_offset());
     let range = loc.start_offset()..end;
     let edit = |range: std::ops::Range<usize>, replacement: &str| Correction {
         range,

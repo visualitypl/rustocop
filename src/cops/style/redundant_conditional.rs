@@ -145,9 +145,6 @@ fn indented_else(expression: &str, col: u32) -> String {
 }
 
 #[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-
-#[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop style/redundant_conditional_spec.rb
     //! (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).

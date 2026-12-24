@@ -147,6 +147,7 @@ fn all_original_bytes_match_rebuilt_cli_and_fix_never_writes() {
             assert_eq!(count(&out, cop), expected.len(), "{row}: {out:?}");
             let mut stdout = String::new();
             for (line, col, _, message) in &expected {
+                let message = message.replace('\n', " ");
                 stdout.push_str(&format!("lib/a.rb:{line}:{col}: W: {message} ({cop})\n"));
             }
             let n = expected.len();

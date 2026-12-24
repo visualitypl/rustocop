@@ -211,7 +211,7 @@ fn multiline(list: &List<'_>, file: &SourceFile) -> bool {
     }
     // `allowed_multiline_argument?`
     let one = elements(list, file).len() == 1;
-    !(one && !begins_its_line(file, list.end))
+    !(one && !super::correction::begins_its_line(file, list.end))
 }
 
 /// `elements`: a call's multi-line braceless hash argument counts as its
@@ -322,14 +322,6 @@ fn heredoc(node: &Node<'_>) -> bool {
             .is_some_and(|last| heredoc(&last)),
         _ => false,
     }
-}
-
-/// `Util.begins_its_line?`
-fn begins_its_line(file: &SourceFile, offset: usize) -> bool {
-    let start = file.line_start(file.line_of(offset));
-    file.bytes[start..offset]
-        .iter()
-        .all(|&b| super::is_ruby_whitespace(b))
 }
 
 fn span(node: &Node<'_>) -> Range<usize> {

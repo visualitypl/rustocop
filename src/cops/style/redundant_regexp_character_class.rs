@@ -24,11 +24,13 @@ impl Cop for RedundantRegexpCharacterClass {
         let Some(regexp) = super::regexp_literal::Regexp::new(node) else {
             return;
         };
+        let extended = regexp.closing.as_slice().contains(&b'x');
         let mut scanner = Scanner {
             file,
             classes: vec![],
             modes: vec![],
-            extended: regexp.closing.as_slice().contains(&b'x'),
+            extended,
+            regexp_extended: extended,
             comment: false,
             group_comment: false,
             ranges: vec![],
@@ -44,7 +46,7 @@ impl Cop for RedundantRegexpCharacterClass {
             scanner.scan(fragment.start_offset()..fragment.end_offset());
             previous = fragment.end_offset();
         }
-        for (range, _) in scanner.ranges {
+        for range in scanner.ranges {
             let raw = &file.bytes[range.clone()];
             let element = if raw == b"[#]" {
                 b"\\#".as_slice()
@@ -85,16 +87,18 @@ struct Class {
     // Nested/negative sets, ranges and intersections are never single elements.
     excluded: bool,
     element: Range<usize>,
-    safe_context: bool,
 }
 struct Scanner<'a> {
     file: &'a SourceFile,
     classes: Vec<Class>,
     modes: Vec<bool>,
+    /// Extended mode at this point, inline options included.
     extended: bool,
+    /// The regexp's own `x` option, the only one RuboCop asks about.
+    regexp_extended: bool,
     comment: bool,
     group_comment: bool,
-    ranges: Vec<(Range<usize>, bool)>,
+    ranges: Vec<Range<usize>>,
     epoch: usize,
 }
 impl Scanner<'_> {
@@ -103,7 +107,6 @@ impl Scanner<'_> {
     fn scan(&mut self, range: Range<usize>) {
         let bytes = &self.file.bytes;
         let mut i = range.start;
-        let mut short_hex_end = None;
         while i < range.end {
             let b = bytes[i];
             if self.group_comment {
@@ -130,10 +133,6 @@ impl Scanner<'_> {
             }
             if b == b'\\' {
                 let end = escape_end(self.file, i, range.end);
-                // A short hexadecimal escape can absorb a following a-f once
-                // brackets disappear. Keep this token boundary, not a raw-byte
-                // lookbehind (which would mistake escaped backslashes for it).
-                short_hex_end = (bytes.get(i + 1) == Some(&b'x') && end == i + 3).then_some(end);
                 if let Some(class) = self.classes.last_mut() {
                     class.count += 1;
                     class.element = i..end;
@@ -142,10 +141,6 @@ impl Scanner<'_> {
                 continue;
             }
             if b == b'[' {
-                // Nested bracket removal can expose '-'/'&&' operators, even
-                // when the element itself is a letter. Keep reporting these
-                // singletons, but retain their set grouping conservatively.
-                let safe_context = self.classes.is_empty() && short_hex_end != Some(i);
                 if let Some(parent) = self.classes.last_mut() {
                     parent.count += 1;
                     parent.excluded = true;
@@ -156,7 +151,6 @@ impl Scanner<'_> {
                     count: 0,
                     excluded: false,
                     element: i..i,
-                    safe_context,
                 });
                 i += 1;
                 if bytes.get(i) == Some(&b'^') {
@@ -180,9 +174,9 @@ impl Scanner<'_> {
                     if class.epoch == self.epoch
                         && class.count == 1
                         && !class.excluded
-                        && redundant(elem, self.extended)
+                        && redundant(elem, self.regexp_extended)
                     {
-                        self.ranges.push((class.start..i + 1, class.safe_context));
+                        self.ranges.push(class.start..i + 1);
                     }
                     i += 1;
                     continue;
@@ -360,7 +354,6 @@ mod tests {
             r"/[ ]/x",
             r"/[ ]/ix",
             r"/[ ]/iux",
-            r"/(?x:[ ])/",
             r"/(?# [a])b/",
         ] {
             assert!(offenses(s).is_empty(), "{s}");
@@ -408,6 +401,7 @@ mod tests {
             classes: vec![],
             modes: vec![],
             extended: false,
+            regexp_extended: false,
             comment: false,
             group_comment: false,
             ranges: vec![],
@@ -427,8 +421,9 @@ mod tests {
     fn inline_extended_modes_and_nested_set_positions() {
         for (s, expected) in [
             ("/(?x:[a] # [b]\n)[c]/", 2),
-            ("/(?x:[ ])(?-x:[ ])/", 1),
+            ("/(?x:[ ])(?-x:[ ])/", 2),
             ("/(?x)(?-x:[ ])[a]/", 2),
+            ("/(?-x:[ ])[a]/x", 1),
             ("/[[a]b]/", 1),
             ("/[x&&[a]]/", 1),
         ] {

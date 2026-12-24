@@ -45,47 +45,10 @@ impl Cop for RedundantCapitalW {
         }) {
             return;
         }
-        let correction = cx
-            .corrections_requested()
-            .then(|| {
-                // Detection follows the pin's syntactic policy; correction separately
-                // proves each %w element's bytes against the MAIN parse payload.
-                // Only paired backslashes can survive the detector. An allowed \"
-                // escape would retain a backslash in %w, so keep its offense unedited.
-                for element in array.elements().iter() {
-                    let string = element.as_string_node()?;
-                    let content = string.content_loc();
-                    let range = content.start_offset()..content.end_offset();
-                    let mut decoded = Vec::with_capacity(content.as_slice().len());
-                    let mut characters = file.character_offsets(range.clone()).peekable();
-                    while let Some(start) = characters.next() {
-                        let byte = file.bytes[start];
-                        // Consume only real ASCII escapes/CRLF, never a trailing
-                        // byte of a multibyte source character.
-                        if let Some(&next) = characters.peek()
-                            && ((byte == b'\\' && file.bytes[next] == b'\\')
-                                || (byte == b'\r' && file.bytes[next] == b'\n'))
-                        {
-                            characters.next();
-                            decoded.push(file.bytes[next]);
-                        } else {
-                            let end = characters.peek().copied().unwrap_or(range.end);
-                            decoded.extend_from_slice(&file.bytes[start..end]);
-                        }
-                    }
-                    if decoded != string.unescaped()
-                        || string.is_forced_utf8_encoding()
-                        || string.is_forced_binary_encoding()
-                    {
-                        return None;
-                    }
-                }
-                Some(Correction {
-                    range: opening.start_offset() + 1..opening.start_offset() + 2,
-                    replacement: "w".into(),
-                })
-            })
-            .flatten();
+        let correction = cx.corrections_requested().then(|| Correction {
+            range: opening.start_offset() + 1..opening.start_offset() + 2,
+            replacement: "w".into(),
+        });
         let (line, col) = file.line_col(opening.start_offset());
         out.push(Offense {
             cop: self.name(),
@@ -175,9 +138,12 @@ mod tests {
         }
     }
     #[test]
-    fn escaped_double_quote_is_reported_but_not_lowered_lossily() {
-        let found = correction_offenses(&RedundantCapitalW, r#"%W(\"hi\")"#);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
+    fn an_escaped_quote_is_kept() {
+        let (before, after) = (r#"%W(\"hi\")"#, r#"%w(\"hi\")"#);
+        assert_eq!(
+            crate::cops::testing::fix_until_stable(&RedundantCapitalW, before),
+            after,
+            "{before}"
+        );
     }
 }

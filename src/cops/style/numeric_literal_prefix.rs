@@ -113,13 +113,7 @@ fn correction(node: &Node<'_>, kind: usize) -> Option<crate::offense::Correction
         _ => 2,
     };
     let prefix = ["0", "0o", "0x", "0b", ""][kind];
-    let mut digits = &raw[old_prefix..];
-    if kind == 4 {
-        // Simply dropping 0d would reinterpret leading zeroes as octal.
-        while digits.len() > 1 && digits[0] == b'0' {
-            digits = &digits[1..];
-        }
-    }
+    let digits = &raw[old_prefix..];
     let edit = crate::offense::Correction {
         range: token.start_offset() + sign..token.end_offset(),
         replacement: format!("{prefix}{}", String::from_utf8_lossy(digits)),
@@ -211,12 +205,13 @@ mod tests {
         }
     }
     #[test]
-    fn decimal_leading_zeroes_never_become_octal() {
-        for (s, expected) in [("0d0008", "8"), ("0D000123", "123"), ("0d000", "0")] {
-            let found =
-                crate::cops::testing::correction_offenses(&NumericLiteralPrefix::default(), s);
-            assert_eq!(found.len(), 1);
-            assert_eq!(found[0].correction.as_ref().unwrap().replacement, expected);
+    fn only_the_prefix_of_a_decimal_goes() {
+        for (before, after) in [("0D000123", "0o00123"), ("0d000", "0o00"), ("0d18", "18")] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&NumericLiteralPrefix::default(), before),
+                after,
+                "{before}"
+            );
         }
     }
 

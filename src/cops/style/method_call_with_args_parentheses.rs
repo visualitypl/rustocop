@@ -25,11 +25,6 @@ pub struct MethodCallWithArgsParentheses {
     included_macro_patterns: Vec<Regex>,
 }
 
-#[cfg(test)]
-thread_local! {
-    static CORRECTION_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 impl Cop for MethodCallWithArgsParentheses {
     fn name(&self) -> &'static str {
         "Style/MethodCallWithArgsParentheses"
@@ -128,7 +123,7 @@ impl Cop for MethodCallWithArgsParentheses {
             end_line: file.line_of(end.saturating_sub(1).max(start)),
             correction: cx
                 .corrections_requested()
-                .then(|| correction(node, end, file))
+                .then(|| correction(node, file))
                 .flatten(),
         });
     }
@@ -153,59 +148,31 @@ impl MethodCallWithArgsParentheses {
     }
 }
 
-/// A single replacement is essential: the engine must never select just one
-/// delimiter, or combine an outer rewrite with a stale inner-argument edit.
-/// Nested commands and other overlapping fixes defer to a later explicit pass.
-/// Work is local to this argument span (AST depth is bounded by the pipeline).
-/// Callers must also apply `preserves_data_positions` with the main-AST context.
-pub(super) fn correction(node: &Node<'_>, end: usize, file: &SourceFile) -> Option<Correction> {
-    let (selector, arguments, block) = if let Some(call) = node.as_call_node() {
-        (call.message_loc()?, call.arguments(), call.block())
-    } else if let Some(call) = node.as_super_node() {
-        (call.keyword_loc(), call.arguments(), call.block())
+/// `(` in place of the character after the selector and `)` at the end, or, for
+/// a mergeable group, in place of the space and the group's own parenthesis.
+fn correction(node: &Node<'_>, file: &SourceFile) -> Option<Correction> {
+    let (selector, arguments) = if let Some(call) = node.as_call_node() {
+        (call.message_loc()?, ast::call_arguments(&call))
     } else {
         let yielded = node.as_yield_node()?;
-        (yielded.keyword_loc(), yielded.arguments(), None)
+        let arguments = yielded.arguments()?.arguments().iter().collect();
+        (yielded.keyword_loc(), arguments)
     };
-    let first = arguments
-        .as_ref()
-        .and_then(|args| args.arguments().first())
-        .or(block)?;
-    let start = selector.end_offset();
-    #[cfg(test)]
-    CORRECTION_BYTES.with(|bytes| bytes.set(bytes.get() + end - start));
-    let gap = file.bytes.get(start..first.location().start_offset())?;
-    // Remove only horizontal whitespace. Backslash continuations, comments,
-    // CRLF and all physical newlines stay in place, preserving __LINE__.
-    let trim = gap.iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
-    let mut body_start = start + trim;
-    let merge = arguments
-        .as_ref()
-        .is_some_and(|args| args.arguments().len() == 1)
-        && gap.iter().all(|b| matches!(b, b' ' | b'\t'))
-        && first.location().end_offset() == end
-        && mergeable_group(&first, file);
-    if merge {
-        body_start = first.as_parentheses_node()?.opening_loc().end_offset();
+    if let [argument] = arguments.as_slice()
+        && mergeable_group(argument)
+    {
+        let start = selector.end_offset();
+        return Some(Correction {
+            range: start..start + 2,
+            replacement: "(".into(),
+        });
     }
-    // Corrections own UTF-8 text. Never lossy-decode legacy argument bytes;
-    // ASCII spans in legacy files and arbitrary bytes outside the span work.
-    let body = std::str::from_utf8(file.bytes.get(body_start..end)?).ok()?;
-    Some(Correction {
-        range: start..end,
-        replacement: if merge {
-            format!("({body}")
-        } else {
-            format!("({body})")
-        },
-    })
+    super::correction::add_parentheses(node, file)
 }
 
-/// A grouped argument can supply the invocation delimiters only when Ruby
-/// permits its expression directly in an argument list. Keep semantic keyword
-/// operators, modifiers, pattern matching and statement/assignment sequences
-/// grouped, matching the pinned correction examples.
-fn mergeable_group(node: &Node<'_>, file: &SourceFile) -> bool {
+/// `mergeable_parentheses?`: whether the group of a single argument becomes the
+/// parentheses of the call.
+fn mergeable_group(node: &Node<'_>) -> bool {
     let Some(group) = node.as_parentheses_node() else {
         return false;
     };
@@ -216,19 +183,6 @@ fn mergeable_group(node: &Node<'_>, file: &SourceFile) -> bool {
         return false;
     }
     let expression = body.body().first().unwrap();
-    // Prism omits empty statements: even a one-expression group can contain
-    // leading/trailing semicolons, which are invalid invocation delimiters.
-    // Inspect only the margins, not semicolons inside the expression (strings,
-    // begin/end, etc.). Conservatively retain grouping for comment semicolons.
-    if [
-        group.opening_loc().end_offset()..expression.location().start_offset(),
-        expression.location().end_offset()..group.closing_loc().start_offset(),
-    ]
-    .iter()
-    .any(|range| file.bytes[range.clone()].contains(&b';'))
-    {
-        return false;
-    }
     match expression {
         Node::AndNode { .. } => {
             expression.as_and_node().unwrap().operator_loc().as_slice() == b"&&"
@@ -268,13 +222,7 @@ fn mergeable_group(node: &Node<'_>, file: &SourceFile) -> bool {
             .unwrap()
             .message_loc()
             .is_some_and(|loc| loc.as_slice() == b"not"),
-        // Statement-only forms need the expression group: e.g. END is valid
-        // in sink((END {})), but not directly in sink(END {}).
-        Node::AliasMethodNode { .. }
-        | Node::AliasGlobalVariableNode { .. }
-        | Node::UndefNode { .. }
-        | Node::PostExecutionNode { .. }
-        | Node::RescueModifierNode { .. }
+        Node::RescueModifierNode { .. }
         | Node::MultiWriteNode { .. }
         | Node::MatchPredicateNode { .. }
         | Node::MatchRequiredNode { .. } => false,
@@ -455,51 +403,6 @@ mod tests {
     }
 
     #[test]
-    fn corrections_retain_statement_only_arguments_and_separators() {
-        for argument in [
-            "alias copied original",
-            "alias $copied $original",
-            "undef original",
-            "1;",
-            ";1",
-            ";1;",
-            "1; # trailing separator\n",
-            "# leading separator\n;1",
-        ] {
-            let before = format!("self.sink ({argument})\nobject.test 2\n");
-            let after = format!("self.sink(({argument}))\nobject.test(2)\n");
-            assert_correction(&MethodCallWithArgsParentheses::default(), &before, &after);
-            assert!(offenses(&after).is_empty(), "{after}");
-        }
-        // Semicolons within expressions are not statement separators belonging
-        // to the outer group, and must not prevent delimiter reuse.
-        for expression in ["\"a;b\"", "begin; 1; end"] {
-            assert_correction(
-                &MethodCallWithArgsParentheses::default(),
-                &format!("object.test ({expression})\n"),
-                &format!("object.test({expression})\n"),
-            );
-        }
-    }
-
-    #[test]
-    fn corrections_retain_post_execution_argument_grouping() {
-        for argument in [
-            "END {}",
-            "END { 1 }",
-            "# before END\nEND { 1 } # after END\n",
-            "\n  END { # deferred body\n    __LINE__\n  }\n",
-            "\r\n  END { # deferred body\r\n    __LINE__\r\n  } # after END\r\n",
-        ] {
-            let before = format!("self.sink ({argument})\nself.other 1\n");
-            let after = format!("self.sink(({argument}))\nself.other(1)\n");
-            assert_positions(&before, &[(1, 1), (before.lines().count() as u32, 1)]);
-            assert_correction(&MethodCallWithArgsParentheses::default(), &before, &after);
-            assert!(offenses(&after).is_empty(), "{after}");
-        }
-    }
-
-    #[test]
     fn corrections_preserve_command_precedence_and_block_ownership() {
         for (before, after) in [
             ("object.outer inner 1\n", "object.outer(inner 1)\n"),
@@ -543,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn corrections_retain_heredoc_headers_bodies_comments_and_physical_lines() {
+    fn replaces_one_character_with_the_parenthesis() {
         for (before, after) in [
             (
                 "object.test <<~TEXT\n  value\nTEXT\n",
@@ -554,16 +457,8 @@ mod tests {
                 "object.consume(<<~TEXT, 1) # comment\n  value\nTEXT\n",
             ),
             (
-                "object.test <<~A, <<~B\n  a\nA\n  b\nB\n",
-                "object.test(<<~A, <<~B)\n  a\nA\n  b\nB\n",
-            ),
-            (
                 "object.test <<~TEXT.chomp do; body; end\n  value\nTEXT\n",
                 "object.test(<<~TEXT.chomp) do; body; end\n  value\nTEXT\n",
-            ),
-            (
-                "object.consume <<~TEXT,\n  value\nTEXT\n  __LINE__ # tail\n",
-                "object.consume(<<~TEXT,\n  value\nTEXT\n  __LINE__) # tail\n",
             ),
             (
                 "object.test 1, # keep comment\n  __LINE__\n",
@@ -574,23 +469,23 @@ mod tests {
                 "object.test(\\\n  __LINE__)\n",
             ),
             (
-                "object.test  (\n  __LINE__\n)\n",
-                "object.test(\n  __LINE__\n)\n",
-            ),
-            (
-                "object.test \\\n  (1 + 2)\n",
-                "object.test(\\\n  (1 + 2))\n",
-            ),
-            (
                 "object.test \t 1 # keep tail\n",
-                "object.test(1) # keep tail\n",
+                "object.test(\t 1) # keep tail\n",
             ),
             (
-                "\u{feff}object.test 1,\r\n  __LINE__\r\n__END__\r\nraw data\r\n",
-                "\u{feff}object.test(1,\r\n  __LINE__)\r\n__END__\r\nraw data\r\n",
+                "object.test (begin; 1; end)\n",
+                "object.test(begin; 1; end)\n",
             ),
+            ("object.test (1 and 2)\n", "object.test((1 and 2))\n"),
         ] {
-            assert_correction(&MethodCallWithArgsParentheses::default(), before, after);
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &MethodCallWithArgsParentheses::default(),
+                    before
+                ),
+                after,
+                "{before}"
+            );
         }
     }
 
@@ -833,27 +728,6 @@ mod tests {
             "test value\n".repeat(2000)
         );
         assert_eq!(offenses(&source).len(), 2000);
-    }
-
-    #[test]
-    fn correction_span_work_is_lazy_and_bounded_by_local_arguments() {
-        use crate::cops::testing::correction_offenses;
-        let source = format!(
-            "{}{}",
-            "object.test value\n".repeat(4000),
-            "# unrelated\n".repeat(4000)
-        );
-        CORRECTION_BYTES.with(|bytes| bytes.set(0));
-        assert_eq!(offenses(&source).len(), 4000);
-        assert_eq!(CORRECTION_BYTES.with(|bytes| bytes.get()), 0);
-        let found = correction_offenses(&MethodCallWithArgsParentheses::default(), &source);
-        assert_eq!(found.len(), 4000);
-        assert!(found.iter().all(|o| o.correction.is_some()));
-        assert_eq!(
-            CORRECTION_BYTES.with(|bytes| bytes.get()),
-            4000 * " value".len()
-        );
-        assert!(CORRECTION_BYTES.with(|bytes| bytes.get()) < source.len());
     }
 
     #[test]

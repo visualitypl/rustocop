@@ -222,22 +222,12 @@ fn default_on_metadata_selectors_and_strict_toml() {
 }
 
 #[test]
-fn uncertain_edits_keep_the_finding_and_the_bytes() {
+fn findings_without_a_correction_keep_the_bytes() {
     let dir = project();
-    for (cop, source) in [
-        // Upstream's quote pattern fails after another delimiter.
-        (LEADING, "x = %q(a) \\\n  \" b\"\n"),
-        // A part that does not begin its line.
-        (INDENT, "x = 'a' \\\n    'b'   'c'\n"),
-    ] {
-        let out = unchanged(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", cop, "--fix"],
-            Some(1),
-        );
-        assert_eq!(count(&out, cop), 1, "{source:?} {out:?}");
-    }
+    // A part that does not begin its line.
+    let source = b"x = 'a' \\\n    'b'   'c'\n";
+    let out = unchanged(dir.path(), source, &["--only", INDENT, "--fix"], Some(1));
+    assert_eq!(count(&out, INDENT), 1, "{out:?}");
     // Legacy bytes between two edits of one run are never copied lossily:
     // the run keeps its finding and its bytes.
     let latin = b"# encoding: iso-8859-1\nx = 'a' \\\n'\xe9' \\\n'b'\n";

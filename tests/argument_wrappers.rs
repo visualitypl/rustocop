@@ -179,8 +179,6 @@ fn observed_fix(cop: &str, before: &str, after: &str, status: i32) -> Vec<u8> {
     observed_fix_with_driver(cop, before, after, status, "")
 }
 // Drivers are controlled Ruby observations, not part of the edited source.
-// In particular forwarding an unknown driver Proc intentionally ends the shared
-// whole-file source-observer proof if it is placed in the implementation file.
 fn observed_fix_with_driver(
     cop: &str,
     before: &str,

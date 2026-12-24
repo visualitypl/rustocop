@@ -1,13 +1,8 @@
 //! All-613 standard-core integration through the real CLI.
 //!
-//! The listed-observer rule withholds every correction, in every department,
-//! when the linted file contains a listed source observer (`__FILE__`,
-//! `__dir__`, `DATA` with `__END__`, `$0`, `$PROGRAM_NAME`, `caller`,
-//! `caller_locations`, `source_location`, `SCRIPT_LINES__`): the finding stays,
-//! the file keeps its bytes, mtime, permissions and inode. Lookalikes keep the
-//! canonical edit. The other tests check one cop per department through
-//! default/opt-in selection, strict TOML, both directive prefixes, stdin and
-//! the parse-error no-write lifecycle with valid peers.
+//! One cop per department through default/opt-in selection, strict TOML, both
+//! directive prefixes, stdin and the parse-error no-write lifecycle with valid
+//! peers.
 //! Canonical one-cop examples are ported from the pinned RuboCop specs at
 //! 97f30c4 (MIT License, Copyright (c) 2012-26 Bozhidar Batsov).
 

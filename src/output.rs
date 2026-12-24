@@ -79,14 +79,6 @@ impl Format {
         )
     }
 
-    /// Whether the format shows the source lines of offenses.
-    pub fn shows_source(self) -> bool {
-        matches!(
-            self,
-            Format::Progress | Format::Clang | Format::Tap | Format::Markdown
-        )
-    }
-
     /// Whether the format is one of RuboCop's that show no file errors.
     pub fn hides_file_errors(self) -> bool {
         !matches!(

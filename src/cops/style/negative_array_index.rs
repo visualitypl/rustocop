@@ -111,7 +111,8 @@ impl Cop for NegativeArrayIndex {
             severity: self.severity(),
             message: format!(
                 "Use `{receiver_source}[{prefer}]` instead of `{receiver_source}[{current}]`."
-            ),
+            )
+            .replace("\r\n", "\n"),
             line,
             col,
             end_line: file.last_line_of(offense),

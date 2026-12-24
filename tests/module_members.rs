@@ -32,8 +32,7 @@ fn defaults_opt_in_selectors_config_and_no_fix_never_write() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     let source = "Array.instance_methods.include?(:size)\nmodule M\n  X = 1\nend\n";
-    // The module declaration prevents a closed-file correction proof, but does
-    // not disable detection. Neither cop has a path or Ruby-version gate.
+    // Neither cop has a path or Ruby-version gate.
     for (config, args, counts) in [
         (String::new(), vec!["lib/a.rb"], [1, 0]),
         (String::new(), vec!["--only", MEMBER, "lib/a.rb"], [1, 0]),

@@ -1,4 +1,4 @@
-//! `Style/GuardClause` — conservative, atomic guard rewrites. A method's
+//! `Style/GuardClause` — conditionals that a guard clause can replace. A method's
 //! final conditional is reported when it spans more than `min_body_length`
 //! lines (1), unless `allow_consecutive_conditionals` is set and the
 //! statement before it is a conditional too.

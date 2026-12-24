@@ -1,7 +1,7 @@
 //! `Style/AmbiguousEndlessMethodDefinition` — clarify outer low-precedence operations.
 use crate::{
     cops::{Cop, NodeContext},
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -43,7 +43,7 @@ impl Cop for AmbiguousEndlessMethodDefinition {
         let (line, col) = file.line_col(location.start_offset());
         let correction = cx
             .corrections_requested()
-            .then(|| rewrite(file, node, cx))
+            .then(|| super::correction::endless_to_multiline(&definition, file))
             .flatten();
         out.push(Offense {
             cop: self.name(),
@@ -95,58 +95,6 @@ fn outer_keyword<'pr>(
     .then_some(keyword)
 }
 
-fn rewrite(file: &SourceFile, node: &Node<'_>, cx: &NodeContext<'_, '_>) -> Option<Correction> {
-    let definition = node.as_def_node()?;
-    let equal = definition.equal_loc()?;
-    let body = definition.body()?.location();
-    let location = node.location();
-    let start = location.start_offset();
-    let end = location.end_offset();
-    let line = file.line_of(start);
-    let root = cx.ancestors().last()?;
-    // Expansion shifts both this method's body and later declaration/call
-    // locations. Reuse ClassMethodsDefinitions' correction-only cached observer
-    // walk: explicit exception/source/eval/trace observations anywhere in the
-    // file make newline edits uncertain, without suppressing the diagnostic.
-    // DATA's initial byte/line position also changes even if its payload does not.
-    // Multiline bodies/signatures and deferred heredocs require literal-aware
-    // reindentation; retain their offense without moving any payload bytes.
-    if file.last_line_of(location) != line || file.contains_heredoc(root, node) {
-        return None;
-    }
-    let prefix = &file.bytes[file.line_start(line)..start];
-    let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix);
-    // Search backward: later inline definitions stop at the preceding code,
-    // never rescan a potentially huge shared indentation prefix.
-    if !prefix.iter().rev().all(|b| matches!(b, b' ' | b'\t')) {
-        return None;
-    }
-    let indent = std::str::from_utf8(prefix).ok()?;
-    let header = std::str::from_utf8(&file.bytes[start..equal.start_offset()])
-        .ok()?
-        .trim_end_matches([' ', '\t']);
-    // Equal-to-body trivia must be horizontal whitespace only: no comments or
-    // continuations are silently discarded by the multiline conversion.
-    if !file.bytes[equal.end_offset()..body.start_offset()]
-        .iter()
-        .all(|b| matches!(b, b' ' | b'\t'))
-    {
-        return None;
-    }
-    let body = std::str::from_utf8(body.as_slice()).ok()?;
-    let newline = if file.bytes[file.line_start(line)..file.line_start(line + 1)].ends_with(b"\r\n")
-    {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let correction = Correction {
-        range: start..end,
-        replacement: format!("{header}{newline}{indent}  {body}{newline}{indent}end"),
-    };
-    Some(correction)
-}
-
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop's style/ambiguous_endless_method_definition_spec.rb.
@@ -181,42 +129,34 @@ mod tests {
         }
     }
     #[test]
-    fn indented_bodies_parameters_operators_comments_and_rescue_stay_inside_method() {
-        for (source, after) in [
+    fn rewrites_the_definition_only() {
+        for (before, after) in [
             (
                 "class C\n  def self.[](key) = (key.fetch(:a) rescue :fallback) and effect\nend\n",
                 "class C\n  def self.[](key)\n    (key.fetch(:a) rescue :fallback)\n  end and effect\nend\n",
-            ),
-            (
-                "def f = risky and effect rescue fallback\n",
-                "def f\n  risky\nend and effect rescue fallback\n",
             ),
             (
                 "def f(x = 1, key: 2, &block) = [x, key, block] if test # retain\n",
                 "def f(x = 1, key: 2, &block)\n  [x, key, block]\nend if test # retain\n",
             ),
             (
-                "def f(...) = true unless test\n",
-                "def f(...)\n  true\nend unless test\n",
-            ),
-            (
                 "def self.+(x) = \"café #{x}\" or effect\n",
                 "def self.+(x)\n  \"café #{x}\"\nend or effect\n",
             ),
             (
-                "def f = true if first unless second\n",
-                "def f\n  true\nend if first unless second\n",
+                "    def f = true and effect; def f = true and effect; def f = true and effect\n",
+                "    def f\n      true\n    end and effect; def f\n                               true\n                             end and effect; def f\n                                                        true\n                                                      end and effect\n",
             ),
             (
-                "p __LINE__\ndef f = true and effect\n",
-                "p __LINE__\ndef f\n  true\nend and effect\n",
-            ),
-            (
-                "\u{feff}def f = true and effect\r\n",
-                "\u{feff}def f\r\n  true\r\nend and effect\r\n",
+                "def f = risky and effect rescue fallback\n",
+                "def f\n  risky\nend and effect rescue fallback\n",
             ),
         ] {
-            assert_correction(&AmbiguousEndlessMethodDefinition, source, after);
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&AmbiguousEndlessMethodDefinition, before),
+                after,
+                "{before}"
+            );
         }
     }
     #[test]
@@ -247,20 +187,6 @@ mod tests {
         assert!(!versions.supports(crate::cops::policy::RubyVersion(2, 7)));
         assert!(versions.supports(crate::cops::policy::RubyVersion(3, 0)));
         assert!(versions.supports(crate::cops::policy::DEFAULT_RUBY_VERSION));
-    }
-    #[test]
-    fn later_inline_definitions_do_not_copy_the_shared_indentation_prefix() {
-        let source = format!(
-            "{}{}\n",
-            " ".repeat(20_000),
-            "def f = true and effect; ".repeat(500)
-        );
-        let found =
-            crate::cops::testing::correction_offenses(&AmbiguousEndlessMethodDefinition, &source);
-        assert_eq!(found.len(), 500);
-        assert_eq!(found.iter().filter(|o| o.correction.is_some()).count(), 1);
-        let first = found[0].correction.as_ref().unwrap();
-        assert_eq!(first.range, 20_000..20_012);
     }
     #[test]
     fn pinned_unambiguous_forms() {

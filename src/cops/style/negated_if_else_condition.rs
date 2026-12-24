@@ -25,10 +25,11 @@ impl Cop for NegatedIfElseCondition {
             return;
         };
         let kind = if c.ternary { "ternary" } else { "if-else" };
-        let correction = cx
-            .corrections_requested()
-            .then(|| correct(&c, file))
-            .flatten();
+        // Not inside a conditional that is corrected (`corrected_ancestor?`).
+        let correction = (cx.corrections_requested()
+            && !cx.ancestors().any(|n| candidate(n, file).is_some()))
+        .then(|| correct(&c, file))
+        .flatten();
         negated_if::report(
             self,
             node,

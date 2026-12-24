@@ -2,7 +2,7 @@
 //! Copyright (c) 2012-26 Bozhidar Batsov), fixed-policy and no-write contracts.
 use crate::support::cli::project;
 use serde::Deserialize;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 const COP: &str = "Style/CaseLikeIf";
 const BAD: &str =
     "if x == 1\n  :one\nelsif x == 2\n  :two\nelsif x == 3\n  :three\nelse\n  :other\nend\n";
@@ -364,75 +364,5 @@ fn threshold_and_version_are_not_public_options() {
             &["--only", COP, "--fix", "a.rb"],
             2,
         );
-    }
-}
-#[test]
-fn controlled_runtime_values_binding_and_effects_survive_detection_only_fix() {
-    let source = r#"$trace = []
-def f(x)
-  begin
-    if x == 1
-      $trace << :one
-      return :early
-    elsif x == 2
-      $trace << :two
-      :bound if (bound = x)
-      bound
-    elsif x == 3
-      raise "three"
-    else
-      if x == 4
-        :four
-      else
-        :other
-      end
-    end
-  rescue RuntimeError
-    :rescued
-  ensure
-    $trace << :ensure
-  end
-end
-p [1,2,3,4,5].map { |x| f(x) }
-p $trace
-$count = 0
-def status
-  $count += 1
-  $count == 1 ? 0 : 2
-end
-value = if status == 1
-  :one
-elsif status == 2
-  :two
-elsif status == 3
-  :three
-else
-  :other
-end
-p [value, $count]
-"#;
-    let expected = b"[:early, 2, :rescued, :four, :other]\n[:one, :ensure, :two, :ensure, :ensure, :ensure, :ensure]\n[:two, 2]\n";
-    let dir = project();
-    assert_eq!(lint(source.as_bytes()).len(), 2);
-    unchanged(
-        dir.path(),
-        source.as_bytes(),
-        &["--only", COP, "--fix", "a.rb"],
-        1,
-    );
-    let mut rubies = vec!["ruby".to_owned()];
-    if let Ok(ruby) = crate::support::runtime::ruby() {
-        rubies.push(ruby);
-    }
-    for ruby in rubies {
-        if Command::new(&ruby).arg("--version").output().is_err() {
-            continue;
-        }
-        let output = Command::new(&ruby)
-            .arg(dir.path().join("a.rb"))
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{ruby}: {output:?}");
-        assert_eq!(output.stdout, expected, "{ruby}: {output:?}");
     }
 }

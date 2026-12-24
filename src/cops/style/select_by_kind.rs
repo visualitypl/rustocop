@@ -230,7 +230,6 @@ mod tests {
     }
     #[test]
     fn dynamic_classes_namespaced_env_and_trailing_comma_follow_pinned_shapes() {
-        // Neither runtime constant identity nor === equivalence is proven.
         for s in [
             "Other::ENV.select { |x| x.is_a?(Foo) }",
             "Hash = Custom; array.select { |x| x.is_a?(Hash) }",

@@ -1,4 +1,4 @@
-//! Explicit operator sends, with precedence-preserving atomic safe edits.
+//! `Style/OperatorMethodCall`: explicit operator sends (`foo.+ bar`).
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},

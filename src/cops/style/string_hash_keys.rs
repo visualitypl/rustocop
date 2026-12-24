@@ -1,4 +1,4 @@
-//! `Style/StringHashKeys` — opt-in, unsafe suggestions; never changes key identity.
+//! `Style/StringHashKeys`: string keys of hash literals (opt-in).
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,
@@ -31,6 +31,10 @@ impl Cop for StringHashKeys {
         let Some(string) = key.as_string_node() else {
             return;
         };
+        // A literal of several lines is a `dstr`.
+        if string.content_loc().as_slice().contains(&b'\n') && string.unescaped().contains(&b'\n') {
+            return;
+        }
         if string
             .opening_loc()
             .is_some_and(|l| l.as_slice().starts_with(b"<<"))
@@ -162,12 +166,11 @@ mod tests {
             r#"{ "\u0061" => 1 }"#,
             "{ %q(a b) => 1 }",
             "{ ?a => 1 }",
-            "{ \"a\nb\" => 1 }",
         ] {
             let found = offenses(s);
             assert_eq!(found.len(), 1, "{s}");
             assert_eq!((found[0].line, found[0].col), (1, 3));
-            assert_eq!(found[0].end_line, if s.contains('\n') { 2 } else { 1 });
+            assert_eq!(found[0].end_line, 1);
             assert!(found[0].correction.is_none());
         }
         for s in [
@@ -175,6 +178,7 @@ mod tests {
             "{ 'a': 1 }",
             "{ :'a' => 1 }",
             "{ 'a' 'b' => 1 }",
+            "{ \"a\nb\" => 1 }",
             "{ name => 1 }",
             "{ **strings }",
             "IO = Object.new; IO.popen({'a'=>1})",

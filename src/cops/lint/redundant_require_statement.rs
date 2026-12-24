@@ -82,7 +82,8 @@ impl Cop for RedundantRequireStatement {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                let loc = call.location();
+                // A block stays, as in RuboCop.
+                let require = call.location().start_offset()..crate::cops::ast::source_end(node);
                 let parent = cx
                     .ancestors()
                     .find(|n| !n.as_statements_node().is_some_and(|s| s.body().len() == 1));
@@ -112,11 +113,8 @@ impl Cop for RedundantRequireStatement {
                             file,
                             vec![
                                 (
-                                    loc.start_offset()
-                                        ..crate::offense::space_right(
-                                            &file.bytes,
-                                            loc.end_offset(),
-                                        ),
+                                    require.start
+                                        ..crate::offense::space_right(&file.bytes, require.end),
                                     String::new(),
                                 ),
                                 (at..at, "\nend".into()),
@@ -124,10 +122,7 @@ impl Cop for RedundantRequireStatement {
                         )
                     }
                     None => Some(crate::offense::Correction {
-                        range: crate::cops::style::correction::whole_lines(
-                            file,
-                            loc.start_offset()..loc.end_offset(),
-                        ),
+                        range: crate::cops::style::correction::whole_lines(file, require),
                         replacement: String::new(),
                     }),
                 }

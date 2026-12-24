@@ -1,4 +1,4 @@
-//! `Style/RedundantCondition` — fixed-policy detection and conservative safe corrections.
+//! `Style/RedundantCondition` — conditionals that `||` or their condition alone can replace.
 
 use ruby_prism::{Node, StatementsNode};
 

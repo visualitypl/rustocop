@@ -7,59 +7,28 @@ use crate::{
 use ruby_prism::Node;
 use std::collections::HashSet;
 pub struct CombinableDefined;
-fn correct(
-    node: &Node<'_>,
-    terms: &[Node<'_>],
-    subjects: &[Node<'_>],
-    cx: &NodeContext<'_, '_>,
+/// `remove_term`: the first redundant term, with its operator.
+fn removal(
+    and: &ruby_prism::AndNode<'_>,
+    term: usize,
     file: &SourceFile,
-) -> Option<Correction> {
-    // Only the maximal connected chain owns the correction, which removes
-    // every redundant term as RuboCop's offenses on the chain do.
-    if cx.parent().is_some_and(|p| p.as_and_node().is_some()) || subjects.len() != terms.len() {
-        return None;
-    }
-    let range = node.location().start_offset()..node.location().end_offset();
-    let namespaces: HashSet<_> = subjects
-        .iter()
-        .filter_map(namespace)
-        .map(|n| ast::fingerprint(&n))
-        .collect();
-    let removed: Vec<_> = terms
-        .iter()
-        .zip(subjects)
-        .filter(|(_, subject)| namespaces.contains(&ast::fingerprint(subject)))
-        .map(|(term, _)| term.location().start_offset())
-        .collect();
-    let replacement = prune(node, &removed, file)??;
-    Some(Correction { range, replacement })
-}
-// Prune the syntax tree, not a textual operator list: mixed `and`/`&&` binding
-// determines which operator survives when a middle term disappears.
-fn prune(node: &Node<'_>, removed: &[usize], file: &SourceFile) -> Option<Option<String>> {
-    if let Some(n) = node.as_and_node() {
-        let left = n.left();
-        let right = n.right();
-        let lhs = prune(&left, removed, file)?;
-        let rhs = prune(&right, removed, file)?;
-        Some(match (lhs, rhs) {
-            (Some(lhs), Some(rhs)) => Some(format!(
-                "{lhs}{}{rhs}",
-                std::str::from_utf8(
-                    &file.bytes[left.location().end_offset()..right.location().start_offset()]
-                )
-                .ok()?
-            )),
-            (lhs, None) => lhs,
-            (None, rhs) => rhs,
-        })
-    } else if removed.contains(&node.location().start_offset()) {
-        Some(None)
+) -> Option<std::ops::Range<usize>> {
+    let (left, right) = (and.left(), and.right());
+    let operator = and.operator_loc();
+    let start = |n: &Node<'_>| n.location().start_offset();
+    let (from, to) = if right.as_defined_node().is_some() && start(&right) == term {
+        (operator.start_offset() - 1, right.location().end_offset())
+    } else if left.as_defined_node().is_some() && start(&left) == term {
+        (term, operator.end_offset())
     } else {
-        Some(Some(
-            std::str::from_utf8(node.location().as_slice()).ok()?.into(),
-        ))
-    }
+        let inside = if term < operator.start_offset() {
+            left
+        } else {
+            right
+        };
+        return removal(&inside.as_and_node()?, term, file);
+    };
+    Some(from..super::correction::spaces_end(&file.bytes, to))
 }
 impl Cop for CombinableDefined {
     fn name(&self) -> &'static str {
@@ -79,30 +48,28 @@ impl Cop for CombinableDefined {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        if node.as_and_node().is_none() {
+        let Some(and) = node.as_and_node() else {
             return;
-        }
+        };
         let mut terms = Vec::new();
         if !and_terms(node, &mut terms) {
             return;
         }
         let subjects: Vec<_> = terms
             .iter()
-            .map(|n| n.as_defined_node().unwrap().value())
-            .filter(|n| ast::is_const(n) || n.as_call_node().is_some())
+            .map(|n| (n, n.as_defined_node().unwrap().value()))
+            .filter(|(_, n)| ast::is_const(n) || n.as_call_node().is_some())
             .collect();
-        // Detection follows RuboCop's value-based AST equality. Keep the
-        // correction proof's stricter fingerprints above unchanged.
         let namespaces: HashSet<_> = subjects
             .iter()
-            .filter_map(namespace)
+            .filter_map(|(_, subject)| namespace(subject))
             .map(|n| ast::fingerprint_with_integer_source_lines(&n, file))
             .collect();
-        if !subjects.iter().any(|subject| {
+        let Some((term, _)) = subjects.iter().find(|(_, subject)| {
             namespaces.contains(&ast::fingerprint_with_integer_source_lines(subject, file))
-        }) {
+        }) else {
             return;
-        }
+        };
         let loc = node.location();
         let (line, col) = file.line_col(loc.start_offset());
         out.push(Offense {
@@ -112,11 +79,17 @@ impl Cop for CombinableDefined {
             col,
             end_line: file.line_of(loc.end_offset() - 1),
             message: "Combine nested `defined?` calls.".into(),
-            correction: if cx.corrections_requested() {
-                correct(node, &terms, &subjects, cx, file)
-            } else {
-                None
-            },
+            // The other redundant terms wait for the next pass: RuboCop adds one
+            // offense at a node.
+            correction: cx
+                .corrections_requested()
+                .then(|| {
+                    Some(Correction {
+                        range: removal(&and, term.location().start_offset(), file)?,
+                        replacement: String::new(),
+                    })
+                })
+                .flatten(),
         });
     }
 }
@@ -162,11 +135,10 @@ fn namespace<'pr>(node: &Node<'pr>) -> Option<Node<'pr>> {
 mod tests {
     //! Ported/adapted RuboCop style/combinable_defined_spec.rb (MIT, (c) 2012-26 Bozhidar Batsov).
     use super::*;
-    use crate::cops::testing::{assert_correction, correction_offenses};
+    use crate::cops::testing::correction_offenses;
     #[test]
-    fn closed_constant_chains_correct_in_one_pass() {
-        let prefix = "module Foo; module Bar; Baz=1; end; Quux=2; end; ";
-        for (s, after) in [
+    fn removes_every_redundant_term() {
+        for (before, after) in [
             ("defined?(Foo) && defined?(Foo::Bar)", "defined?(Foo::Bar)"),
             ("defined?(Foo::Bar) and defined?(Foo)", "defined?(Foo::Bar)"),
             (
@@ -182,10 +154,10 @@ mod tests {
                 "defined?(Foo::Bar) and defined?(Foo::Quux)",
             ),
         ] {
-            assert_correction(
-                &CombinableDefined,
-                &format!("{prefix}{s}"),
-                &format!("{prefix}{after}"),
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&CombinableDefined, before),
+                after,
+                "{before}"
             );
         }
     }

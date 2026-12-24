@@ -62,8 +62,6 @@ impl Cop for RedundantSelfAssignmentBranch {
         );
     }
 }
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 /// RuboCop's corrector: the conditional becomes `opposite keyword
 /// condition` (`nil` without an opposite branch), keeping a heredoc body.
 fn correction(

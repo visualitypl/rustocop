@@ -313,7 +313,7 @@ mod tests {
             .collect()
     }
     #[test]
-    fn pinned_multiline_it_is_detection_only() {
+    fn pinned_multiline_it_has_no_correction() {
         let f = offenses("block do\n  do_something(it)\nend\n");
         assert_eq!(f.len(), 1);
         assert_eq!((f[0].line, f[0].col, f[0].end_line), (1, 1, 3));

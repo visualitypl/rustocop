@@ -200,7 +200,8 @@ fn formatter(call: &CallNode<'_>) -> Option<Style> {
         (b"sprintf", None) if args.len() >= 2 => Some(Style::Sprintf),
         (b"format", None) if args.len() >= 2 => Some(Style::Format),
         (b"%", Some(receiver))
-            if string(&receiver)
+            // RuboCop's cop fails on a `%` without an argument.
+            if string(&receiver) && !args.is_empty()
                 || matches!(args.as_slice(), [n] if n.as_array_node().is_some() || n.as_hash_node().is_some() || n.as_keyword_hash_node().is_some()) =>
         {
             Some(Style::Percent)
@@ -378,7 +379,6 @@ mod tests {
     #[test]
     fn percent_argument_and_receiver_shapes() {
         for s in [
-            "\"%s\".%()",
             "\"%s\".%(1, 2)",
             "\"%s\".%(1, &block)",
             "sprintf('%s', &block)",
@@ -390,6 +390,7 @@ mod tests {
             assert_eq!(offenses(s).len(), 1, "{s}");
         }
         for s in [
+            "\"%s\".%()",
             "x.%([1], 2)",
             "x.%([1], &block)",
             "x&.%([1])",

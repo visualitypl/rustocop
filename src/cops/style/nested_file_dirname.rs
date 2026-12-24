@@ -1,8 +1,7 @@
 //! `Style/NestedFileDirname` — use Ruby 3.1's dirname level argument.
-use super::file_api::{argument, replacement, send};
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
@@ -21,7 +20,10 @@ impl Cop for NestedFileDirname {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(call) = node.as_call_node().filter(dirname) else {
+        let Some(call) = node
+            .as_call_node()
+            .filter(|c| !c.is_safe_navigation() && c.name().as_slice() == b"dirname")
+        else {
             return;
         };
         // Prism's ArgumentsNode is transparent in RuboCop's send ancestry.
@@ -37,53 +39,40 @@ impl Cop for NestedFileDirname {
             return;
         };
         let mut level = 1;
-        let mut canonical = argument(&call).is_some() && call.block().is_none();
-        while let Some(inner) = send(&path).filter(dirname) {
+        while let Some(inner) = path.as_call_node().filter(dirname) {
             let Some(next) = ast::call_arguments(&inner).into_iter().next() else {
                 return;
             };
-            canonical &= argument(&inner).is_some();
             level += 1;
             path = next;
         }
         if level < 2 {
             return;
         }
-        canonical &= !matches!(
-            path,
-            Node::SplatNode { .. }
-                | Node::KeywordHashNode { .. }
-                | Node::BlockArgumentNode { .. }
-                | Node::ForwardingArgumentsNode { .. }
+        let path = path.location();
+        let text = format!(
+            "dirname({}, {level})",
+            String::from_utf8_lossy(path.as_slice())
         );
-        canonical &= std::str::from_utf8(path.location().as_slice()).is_ok();
-        let path_text = String::from_utf8_lossy(path.location().as_slice());
-        let text = format!("dirname({path_text}, {level})");
-        let needs_group = path.as_call_node().is_some_and(|c| {
-            c.block().is_some()
-                || (c.opening_loc().is_none() && !ast::call_arguments(&c).is_empty())
-        });
-        let correction_text = if needs_group {
-            format!("dirname(({path_text}), {level})")
-        } else {
-            text.clone()
-        };
         let start = call.message_loc().unwrap().start_offset();
         let (line, col) = file.line_col(start);
-        // Retain the outer receiver's exact spelling, including ::File.
-        let prefix = &file.bytes[node.location().start_offset()..start];
-        let full = std::str::from_utf8(prefix)
-            .ok()
-            .map(|p| format!("{p}{correction_text}"));
+        let end = ast::source_end(node);
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             message: format!("Use `{text}` instead."),
             line,
             col,
-            end_line: file.line_of(ast::source_end(node).saturating_sub(1).max(start)),
-            correction: (cx.corrections_requested() && canonical)
-                .then(|| replacement(node, cx, file, full?, "FilePath"))
+            end_line: file.line_of(end - 1),
+            correction: cx
+                .corrections_requested()
+                .then(|| {
+                    let path = std::str::from_utf8(path.as_slice()).ok()?;
+                    Some(Correction {
+                        range: start..end,
+                        replacement: format!("dirname({path}, {level})"),
+                    })
+                })
                 .flatten(),
         });
     }
@@ -130,7 +119,6 @@ mod tests {
             "File.dirname(path)",
             "File.dirname(path, 2)",
             "Other.dirname(Other.dirname(path))",
-            "Other::File.dirname(File.dirname(path))",
             "File&.dirname(File.dirname(path))",
         ] {
             assert!(

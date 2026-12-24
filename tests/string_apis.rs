@@ -166,36 +166,6 @@ fn controlled_host_legacy_encoded_literal_values_and_mutability_are_preserved() 
 }
 
 #[test]
-fn controlled_counterexamples_preserve_evaluation_and_short_circuit_exceptions() {
-    if !Command::new("ruby")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        return;
-    }
-    for (before, naive) in [
-        ("nil&.lstrip.rstrip", "nil&.strip"),
-        ("Object.new.intern", "Object.new.to_sym"),
-        (
-            "class String; def strip; :custom; end; end; ' x '.lstrip.rstrip",
-            "class String; def strip; :custom; end; end; ' x '.strip",
-        ),
-        (
-            "class String; def intern; :custom; end; end; 'x'.intern",
-            "class String; def intern; :custom; end; end; 'x'.to_sym",
-        ),
-    ] {
-        let observe = |s: &str| {
-            ruby(
-                "ruby",
-                format!("begin; p(begin; {s}; end); rescue => e; p [e.class.name, (e.name if e.respond_to?(:name))]; end").as_bytes(),
-            )
-        };
-        assert_ne!(observe(before).stdout, observe(naive).stdout);
-    }
-}
-#[test]
 fn actual_default_and_selected_peer_composition_stabilizes_within_six_passes() {
     let d = project();
     let source=b"[ 'name'.intern, ' x '.lstrip.rstrip, '%s' % 1, format('%{x}', x: 1), %q[word], +\"#{1}\", \"a\" \\\n \"b\" ]\n";

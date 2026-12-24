@@ -54,17 +54,6 @@ impl Cop for EmptyHeredoc {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                // One envelope keeps all header tails, comments, queued siblings and
-                // both physical edits atomic. Bound work before copying interior text.
-                if end - start > 4096 {
-                    return None;
-                }
-                let after_line = file.line_of(end);
-                if (after_line..=after_line + 1)
-                    .any(|line| !super::correction::comment_relocation_safe(file.line_text(line)))
-                {
-                    return None;
-                }
                 let edits = vec![
                     (
                         start..opening.end_offset(),

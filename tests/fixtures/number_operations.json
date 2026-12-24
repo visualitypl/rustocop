@@ -256,7 +256,7 @@
       "origin": "spec",
       "line": 246,
       "findings": [
-        [1, 1, 6, "Replace unsafe number conversion with number class parsing, instead of using `case foo.to_f when 0.0   bar else   baz end.to_i`, use stricter `Integer(case foo.to_f when 0.0   bar else   baz end, 10)`."],
+        [1, 1, 6, "Replace unsafe number conversion with number class parsing, instead of using `case foo.to_f\nwhen 0.0\n  bar\nelse\n  baz\nend.to_i`, use stricter `Integer(case foo.to_f\nwhen 0.0\n  bar\nelse\n  baz\nend, 10)`."],
         [1, 6, 1, "Replace unsafe number conversion with number class parsing, instead of using `foo.to_f`, use stricter `Float(foo)`."]
       ],
       "upstream_after": "Integer(case foo.to_f\nwhen 0.0\n  bar\nelse\n  baz\nend, 10)\n"

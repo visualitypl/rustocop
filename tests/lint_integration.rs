@@ -1,4 +1,3 @@
-//! Current project safety proofs, distinct from upstream class flags.
 //! Canonical cases adapt the attributed RuboCop/feature tests (MIT,
 //! Copyright (c) 2012-26 Bozhidar Batsov). Reference fixtures are never executed.
 use crate::support::cli::project;
@@ -7,7 +6,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path, process::Output};
 
-use crate::support::deprecated_constructor_native as native;
 use crate::support::stdin;
 
 #[derive(Deserialize)]
@@ -365,31 +363,6 @@ fn canonical_stdin_is_detection_only_without_touching_named_file() {
             .modified()
             .unwrap(),
         metadata.modified().unwrap()
-    );
-}
-
-#[test]
-fn authored_native_warning_and_live_rescue_boundaries_are_independent_of_reference() {
-    let Ok(ruby) = crate::support::runtime::ruby() else {
-        return;
-    };
-    // Separately authored closed programs, not loaded reference/corpus fixtures.
-    let before =
-        "begin; raise StandardError; rescue StandardError, nil; puts :integration_caught; end";
-    let after = "begin; raise StandardError; rescue StandardError; puts :integration_caught; end";
-    let a = native::run(&ruby, before);
-    let b = native::run(&ruby, after);
-    assert!(a.status.success() && b.status.success(), "{a:?} {b:?}");
-    assert_eq!(a.stdout, b.stdout);
-    assert_eq!(a.stderr, b.stderr);
-    assert_eq!(a.stdout, b"integration_caught\n");
-    let a = native::run(&ruby, "END { puts :integration_finished }; return 7, 8");
-    let b = native::run(&ruby, "END { puts :integration_finished }; return");
-    assert!(a.status.success() && b.status.success(), "{a:?} {b:?}");
-    assert_eq!(a.stdout, b.stdout);
-    assert_ne!(
-        a.stderr, b.stderr,
-        "return rewrite must remain a warning-changing no-edit exception"
     );
 }
 

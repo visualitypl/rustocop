@@ -1,7 +1,6 @@
 //! `Style/For` — prefer `each` over `for` (fixed policy).
 //!
-//! Every `for` is reported, including single-line and empty loops. Changing
-//! one to `each` is unsafe: loop variables and body locals have different scopes.
+//! Every `for` is reported, including single-line and empty loops.
 use crate::{
     cops::{
         Cop, NodeContext, ast,

@@ -2,14 +2,20 @@
 
 use crate::{cops::ast, corrections::Edit, offense::Correction, source::SourceFile};
 
+/// The start of the spaces and tabs before `start`
+/// (`range_with_surrounding_space(side: :left, newlines: false)`).
+pub(crate) fn spaces_start(bytes: &[u8], start: usize) -> usize {
+    bytes[..start]
+        .iter()
+        .rposition(|b| !matches!(b, b' ' | b'\t'))
+        .map_or(0, |i| i + 1)
+}
+
 /// The start of the spaces and tabs, then line breaks, before `start`
 /// (`range_with_surrounding_space(side: :left)`); `\r\n` is one break, as in
 /// RuboCop's normalized buffer.
 pub(crate) fn blank_start(bytes: &[u8], start: usize) -> usize {
-    let mut pos = start;
-    while pos > 0 && matches!(bytes[pos - 1], b' ' | b'\t') {
-        pos -= 1;
-    }
+    let mut pos = spaces_start(bytes, start);
     while pos > 0 && bytes[pos - 1] == b'\n' {
         pos -= 1;
         if pos > 0 && bytes[pos - 1] == b'\r' {
@@ -31,6 +37,29 @@ pub(crate) fn wrap(
         Edit::After(range, after.into()),
     ];
     Correction::from_edits(file, edits)
+}
+
+/// The end of the spaces and tabs after `end`
+/// (`range_with_surrounding_space(side: :right, newlines: false)`).
+pub(crate) fn spaces_end(bytes: &[u8], end: usize) -> usize {
+    end + bytes[end..]
+        .iter()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count()
+}
+
+/// The end of the spaces and tabs, then line breaks, after `end`
+/// (`range_with_surrounding_space(side: :right)`), the reverse of
+/// [`blank_start`].
+pub(crate) fn blank_end(bytes: &[u8], end: usize) -> usize {
+    let mut pos = spaces_end(bytes, end);
+    loop {
+        match &bytes[pos..] {
+            [b'\n', ..] => pos += 1,
+            [b'\r', b'\n', ..] => pos += 2,
+            _ => return pos,
+        }
+    }
 }
 
 /// RuboCop's `Util#add_parentheses` for a call, `super` or `yield`: `()`
@@ -66,49 +95,110 @@ pub(crate) fn add_parentheses(
     Correction::from_edits(file, add_call_parentheses(selector_end, end).into())
 }
 
-/// Comment rewrites must not activate, deactivate or change a magic header.
-/// Conservatively protect these spellings even outside Ruby's header positions.
-pub(crate) fn contains_magic_comment_key(bytes: &[u8]) -> bool {
-    // Prism/Ruby normalize ASCII case and hyphens in magic-comment keys.
-    static MAGIC: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-        regex::bytes::Regex::new(concat!(
-            r"(?i-u:coding|encoding|frozen[_-]string[_-]literal|",
-            r"warn[_-]indent|shareable[_-]constant[_-]value)",
-        ))
-        .expect("fixed magic-comment keys")
-    });
-    MAGIC.is_match(bytes)
+/// The last node a cop passed to `ignore_node`. The walk goes from an outer
+/// node to the ones inside it, so one is enough to answer
+/// `part_of_ignored_node?`.
+pub(super) struct IgnoredNode(crate::source::Fact<std::sync::Mutex<std::ops::Range<usize>>>);
+
+impl IgnoredNode {
+    pub(super) const fn new() -> Self {
+        Self(crate::source::Fact::new())
+    }
+    pub(super) fn contains(&self, file: &SourceFile, range: &std::ops::Range<usize>) -> bool {
+        let ignored = self.0.get(file, Default::default).lock().unwrap();
+        ignored.start <= range.start && range.end <= ignored.end
+    }
+    pub(super) fn set(&self, file: &SourceFile, range: std::ops::Range<usize>) {
+        *self.0.get(file, Default::default).lock().unwrap() = range;
+    }
 }
 
-/// Ordered main-parse comment ranges allow bounded local span queries.
-pub(super) fn contains_comment(file: &SourceFile, range: std::ops::Range<usize>) -> bool {
-    let comments = file.comments();
-    let first = comments.partition_point(|c| c.end <= range.start);
-    comments.get(first).is_some_and(|c| c.start < range.end)
-}
-
-/// A trailing comment can become an active Ruby header when moved above a
-/// declaration. Protect shebangs and magic spellings at every destination,
-/// including indented/noninitial lines, rather than guessing header activation.
-/// Call only on a main-parse comment slice, never unrelated source/literal text.
-pub(super) fn comment_relocation_safe(bytes: &[u8]) -> bool {
-    !bytes.starts_with(b"#!") && !contains_magic_comment_key(bytes)
-}
-
-/// Shared correction-only proof for method newline edits. Main-parse facts and
-/// the hardened observer/DATA index are lazy and cached once per source file.
-pub(super) fn method_newline_safe(
-    node: &ruby_prism::Node<'_>,
-    cx: &crate::cops::NodeContext<'_, '_>,
+/// RuboCop's `EndlessMethodRewriter#correct_to_multiline`.
+pub(super) fn endless_to_multiline(
+    def: &ruby_prism::DefNode<'_>,
     file: &SourceFile,
-    range: std::ops::Range<usize>,
-) -> bool {
-    let Some(root) = cx.ancestors().next_back() else {
-        return false;
+) -> Option<Correction> {
+    let text = |start: usize, end: usize| std::str::from_utf8(&file.bytes[start..end]).ok();
+    let loc = def.location();
+    let receiver = match (ast::def_receiver(def), def.operator_loc()) {
+        (Some(receiver), Some(operator)) => format!(
+            "{}{}",
+            text(
+                receiver.location().start_offset(),
+                receiver.location().end_offset()
+            )?,
+            text(operator.start_offset(), operator.end_offset())?
+        ),
+        _ => String::new(),
     };
-    !(file.heredoc_pending_at(root, range.start)
-        || cx.ancestors().any(|n| n.as_def_node().is_some())
-        || file.contains_heredoc(root, node))
+    let arguments = match (def.parameters(), def.lparen_loc(), def.rparen_loc()) {
+        (Some(_), Some(left), Some(right)) => text(left.start_offset(), right.end_offset())?,
+        (Some(parameters), ..) => {
+            let loc = parameters.location();
+            text(loc.start_offset(), loc.end_offset())?
+        }
+        (None, ..) => "",
+    };
+    let body = def.body()?.location();
+    let indent = " ".repeat(file.line_col(loc.start_offset()).1 as usize - 1);
+    Some(Correction {
+        range: loc.start_offset()..loc.end_offset(),
+        replacement: format!(
+            "def {receiver}{}{arguments}\n{indent}  {}\n{indent}end",
+            std::str::from_utf8(def.name_loc().as_slice()).ok()?,
+            text(body.start_offset(), body.end_offset())?,
+        ),
+    })
+}
+
+/// RuboCop's `IfThenCorrector`: an `if` or `unless` over several lines, its
+/// branches indented by `width` more than its keyword.
+pub(super) fn if_then(
+    node: &ruby_prism::Node<'_>,
+    width: usize,
+    file: &SourceFile,
+) -> Option<String> {
+    let source = |loc: ruby_prism::Location<'_>| {
+        std::str::from_utf8(&file.bytes[loc.start_offset()..loc.end_offset()]).ok()
+    };
+    let indent = " ".repeat(file.line_col(node.location().start_offset()).1 as usize - 1);
+    let body = |statements: Option<ruby_prism::StatementsNode<'_>>| {
+        statements.map_or(Some("nil"), |s| source(s.location()))
+    };
+    let mut out = String::new();
+    let mut other = if let Some(unless) = node.as_unless_node() {
+        out.push_str(&format!(
+            "unless {}\n{indent}{:width$}{}\n",
+            source(unless.predicate().location())?,
+            "",
+            body(unless.statements())?,
+        ));
+        unless.else_clause().map(|e| e.as_node())
+    } else {
+        Some(node.as_if_node()?.as_node())
+    };
+    while let Some(branch) = other.as_ref().and_then(|n| n.as_if_node()) {
+        if !out.is_empty() {
+            out.push_str(&indent);
+        }
+        out.push_str(&format!(
+            "{} {}\n{indent}{:width$}{}\n",
+            source(branch.if_keyword_loc()?)?,
+            source(branch.predicate().location())?,
+            "",
+            body(branch.statements())?,
+        ));
+        other = branch.subsequent();
+    }
+    match other.and_then(|n| n.as_else_node()?.statements()) {
+        Some(statements) => out.push_str(&format!(
+            "{indent}else\n{indent}{:width$}{}\n{indent}end",
+            "",
+            source(statements.location())?
+        )),
+        None => out.push_str("end"),
+    }
+    Some(out)
 }
 
 /// One correction from several edits: a cop makes all of them or none.
@@ -160,7 +250,7 @@ pub(crate) fn add_parameter_parentheses(
 pub(super) fn begins_its_line(file: &SourceFile, offset: usize) -> bool {
     file.bytes[file.line_start(file.line_of(offset))..offset]
         .iter()
-        .all(u8::is_ascii_whitespace)
+        .all(|&b| super::is_ruby_whitespace(b))
 }
 
 /// RuboCop's `range_by_whole_lines(range, include_final_newline: true)`.
@@ -199,6 +289,14 @@ pub(crate) fn to_string_literal_as(
         text
     };
     String::from_utf8(text).ok()
+}
+
+/// `String#inspect`.
+pub(super) fn inspect(value: &[u8], file: &SourceFile) -> Vec<u8> {
+    let mut inspected = Vec::new();
+    let bytewise = file.match_pattern_binary();
+    crate::cops::lint::duplicate_match_pattern::inspect_as(value, file, bytewise, &mut inspected);
+    inspected
 }
 
 /// RuboCop's `Util#escape_string`: `inspect` without its quotes, with `"`

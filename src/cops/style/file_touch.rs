@@ -1,4 +1,4 @@
-//! `Style/FileTouch` — append-mode opens with empty blocks (detection only).
+//! `Style/FileTouch` — append-mode opens with empty blocks.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

@@ -1,4 +1,4 @@
-//! `Style/FloatDivision` — coerce one operand only (detection-only).
+//! `Style/FloatDivision` — coerce one operand only.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,
@@ -43,12 +43,11 @@ impl Cop for FloatDivision {
         if regexp_capture(&left) || regexp_capture(&right) {
             return;
         }
-        // Upstream deliberately ignores a divisor whose removed coercion would
-        // cross a comment, even though this implementation never removes it.
         let right_call = args[0].as_call_node().unwrap();
-        if super::correction::contains_comment(
-            file,
-            right.location().end_offset()..right_call.message_loc().unwrap().start_offset(),
+        // `contains_comment?` looks at the whole lines of the removed text.
+        if file.has_comment_in_lines(
+            file.line_of(right.location().end_offset())
+                ..file.line_of(right_call.message_loc().unwrap().start_offset()) + 1,
         ) {
             return;
         }

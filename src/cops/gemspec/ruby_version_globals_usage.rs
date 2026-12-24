@@ -1,12 +1,9 @@
 //! `Gemspec/RubyVersionGlobalsUsage`: every `RUBY_VERSION`, `::RUBY_VERSION`,
-//! `Ruby::VERSION` or `::Ruby::VERSION` constant read in a supplied gemspec
-//! whose tree contains a `Gem::Specification.new do |x| ... end` block
-//! anywhere (the pinned `gem_specification(processed_source.ast)` gate is a
-//! whole-root search, so the constant need not be inside the block).
-//! Detection only; nothing is evaluated.
+//! `Ruby::VERSION` or `::Ruby::VERSION` constant read in a gemspec. RuboCop's
+//! `gem_specification(processed_source.ast)` condition is an enumerator, true
+//! without a specification block too.
 use ruby_prism::{Node, ParseResult};
 
-use super::help::specification;
 use crate::{
     cops::{
         Cop,
@@ -24,16 +21,11 @@ impl Cop for RubyVersionGlobalsUsage {
     }
 
     fn check_parse(&self, result: &ParseResult<'_>, file: &SourceFile, out: &mut Vec<Offense>) {
-        // One complete walk: the constants and the whole-root gate together.
         let mut collector = Collector {
             ancestors: Vec::new(),
             constants: Vec::new(),
-            specification: false,
         };
         walk(&mut collector, &result.node());
-        if !collector.specification {
-            return;
-        }
         for (start, source) in collector.constants {
             let (line, col) = file.reference_line_col(start);
             out.push(Offense {
@@ -55,17 +47,10 @@ impl Cop for RubyVersionGlobalsUsage {
 struct Collector<'pr> {
     ancestors: Vec<Node<'pr>>,
     constants: Vec<(usize, &'pr [u8])>,
-    specification: bool,
 }
 
 impl<'pr> NodeVisitor<'pr> for Collector<'pr> {
     fn enter(&mut self, node: Node<'pr>) {
-        if !self.specification
-            && let Some(call) = node.as_call_node()
-            && specification(&call).is_some()
-        {
-            self.specification = true;
-        }
         if ruby_version(&node) && !assignment_target(&node, self.ancestors.last()) {
             let location = node.location();
             self.constants
@@ -185,8 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_root_gate_not_block_scope() {
-        // Anywhere in a file that has a specification block, before or after.
+    fn uses_outside_the_specification_block_count() {
         expect(
             "x = RUBY_VERSION\nGem::Specification.new do |spec|\nend\nif Ruby::VERSION >= '3'\nend\n",
             &[(1, 5, "RUBY_VERSION"), (4, 4, "Ruby::VERSION")],
@@ -204,24 +188,10 @@ mod tests {
     }
 
     #[test]
-    fn no_specification_block_means_no_offense() {
-        for source in [
-            "RUBY_VERSION\n",
-            "Gem::Specification.new\nRUBY_VERSION\n",
-            // Not `(args (arg $_))`.
-            "Gem::Specification.new do\nend\nRUBY_VERSION\n",
-            "Gem::Specification.new do |a, b|\nend\nRUBY_VERSION\n",
-            "Gem::Specification.new { _1 }\nRUBY_VERSION\n",
-            "Gem::Specification.new { it }\nRUBY_VERSION\n",
-            "Gem::Specification.new do |s; t|\nend\nRUBY_VERSION\n",
-            "Gem::Specification.new(1) do |s|\nend\nRUBY_VERSION\n",
-            "Foo::Gem::Specification.new do |s|\nend\nRUBY_VERSION\n",
-            "Gem::Specification&.new do |s|\nend\nRUBY_VERSION\n",
-        ] {
-            expect(source, &[]);
-        }
+    fn a_specification_block_is_not_needed() {
+        expect("RUBY_VERSION\n", &[(1, 1, "RUBY_VERSION")]);
         expect(
-            "::Gem::Specification.new do |s|\nend\nRUBY_VERSION\n",
+            "Gem::Specification.new do\nend\nRUBY_VERSION\n",
             &[(3, 1, "RUBY_VERSION")],
         );
     }

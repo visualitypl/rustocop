@@ -1,4 +1,4 @@
-//! `Lint/NumberConversion` — opt-in, detection-only strict numeric parsing advice.
+//! `Lint/NumberConversion` — opt-in strict numeric parsing advice.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense},
@@ -180,21 +180,7 @@ fn advice(current: &str, corrected: &str) -> String {
     )
 }
 fn source(node: &Node<'_>, file: &SourceFile) -> String {
-    let start = node.location().start_offset();
-    let bytes = file.match_pattern_source(&file.bytes[start..node.location().end_offset()]);
-    // Binary bytes cannot appear literally in the UTF-8 diagnostic protocol.
-    bytes
-        .utf8_chunks()
-        .map(|chunk| {
-            let mut text = chunk.valid().to_owned();
-            for b in chunk.invalid() {
-                text.push_str(&format!("\\x{b:02X}"));
-            }
-            text
-        })
-        .collect::<String>()
-        .replace("\r\n", " ")
-        .replace('\n', " ")
+    file.reference_source(node.location().as_slice())
 }
 fn operator(name: &[u8]) -> bool {
     matches!(
@@ -374,19 +360,18 @@ mod tests {
         }
     }
     #[test]
-    fn blocks_are_receiver_source_and_messages_stay_on_one_protocol_line() {
+    fn blocks_belong_to_the_receiver_source() {
         let found = offenses("foo {}.to_i\n");
         assert_eq!(found.len(), 1);
         assert!(found[0].message.contains("`Integer(foo {}, 10)`"));
         let found = offenses("case foo.to_f\nwhen 0.0\nbar\nelse\nbaz\nend.to_i\n");
         assert_eq!(found.len(), 2);
-        assert!(found.iter().all(|o| !o.message.contains('\n')));
         let outer = found.iter().find(|o| o.col == 1).unwrap();
         assert_eq!((outer.line, outer.end_line), (1, 6));
         assert!(
             outer
                 .message
-                .contains("Integer(case foo.to_f when 0.0 bar else baz end, 10)")
+                .contains("Integer(case foo.to_f\nwhen 0.0\nbar\nelse\nbaz\nend, 10)")
         );
     }
     #[test]

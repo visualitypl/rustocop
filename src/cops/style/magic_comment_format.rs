@@ -2,7 +2,7 @@
 //! (the default) or `kebab_case`, in `directive_capitalization` (lowercase by
 //! default, or uppercase), and their values in `value_capitalization` when
 //! one is set.
-use super::magic_comment::{MagicComment, directives, leading_end, trim_end, values};
+use super::magic_comment::{MagicComment, directives, leading_end, values};
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -150,19 +150,8 @@ impl Cop for MagicCommentFormat {
                 if !source.contains(&wrong) && recased == source {
                     continue;
                 }
-                // Upstream's unanchored range regex can match inside a
-                // value or editor metadata. Detect it, but only normalize
-                // actual directive positions, never arbitrary value bytes.
-                let prefix = trim_end(&text[..range.start]);
-                let key_position =
-                    prefix == b"#" || prefix.ends_with(b"-*-") || prefix.ends_with(b";");
-                let suffix = &text[range.end..];
-                let spaces = suffix
-                    .iter()
-                    .take_while(|b| super::is_ruby_whitespace(**b))
-                    .count();
-                let key_position = key_position && suffix[spaces..].starts_with(b":");
-                let correction = (cx.corrections_requested() && key_position)
+                let correction = cx
+                    .corrections_requested()
                     .then(|| {
                         let replacement: Vec<u8> = recased
                             .iter()
@@ -283,25 +272,26 @@ mod tests {
     }
 
     #[test]
-    fn unanchored_upstream_ranges_in_values_are_reported_but_not_rewritten() {
-        let source = "# typed: FROZEN-STRING-LITERAL\nx\n";
-        let found =
-            crate::cops::testing::correction_offenses(&MagicCommentFormat::default(), source);
-        assert_eq!(found.len(), 1);
-        assert_eq!((found[0].line, found[0].col), (1, 10));
-        assert!(found[0].correction.is_none());
-    }
-
-    #[test]
-    fn editor_metadata_key_lookalikes_are_detected_but_not_corrected() {
-        for source in [
-            "# -*- encoding: UTF-8; FROZEN-STRING-LITERAL -*-\nx\n",
-            "# -*- encoding: UTF-8; FROZEN-STRING-LITERALcustom: true -*-\nx\n",
+    fn corrects_directives_in_any_part_of_the_comment() {
+        for (before, after) in [
+            (
+                "# -*- encoding: UTF-8; FROZEN-STRING-LITERAL -*-\nx\n",
+                "# -*- encoding: UTF-8; frozen_string_literal -*-\nx\n",
+            ),
+            (
+                "# -*- encoding: UTF-8; FROZEN-STRING-LITERALcustom: true -*-\nx\n",
+                "# -*- encoding: UTF-8; frozen_string_literalcustom: true -*-\nx\n",
+            ),
+            (
+                "# typed: FROZEN-STRING-LITERAL\nx\n",
+                "# typed: frozen_string_literal\nx\n",
+            ),
         ] {
-            let found =
-                crate::cops::testing::correction_offenses(&MagicCommentFormat::default(), source);
-            assert_eq!(found.len(), 1);
-            assert!(found[0].correction.is_none());
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&MagicCommentFormat::default(), before),
+                after,
+                "{before}"
+            );
         }
     }
 
@@ -324,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn vertical_tab_keys_and_first_code_line_comments() {
+    fn vertical_tab_keys() {
         for (before, after) in [
             (
                 "#\u{b}FROZEN-STRING-LITERAL: true\nx\n",
@@ -333,10 +323,6 @@ mod tests {
             (
                 "# -*- \u{b}frozen-string-literal: true\u{b} -*-\nx\n",
                 "# -*- \u{b}frozen_string_literal: true\u{b} -*-\nx\n",
-            ),
-            (
-                "x # FROZEN-STRING-LITERAL: true\n",
-                "x # frozen_string_literal: true\n",
             ),
         ] {
             crate::cops::testing::assert_correction(&MagicCommentFormat::default(), before, after);
@@ -352,6 +338,7 @@ mod tests {
             "# -*- FROZEN-STRING-LITERAL: true -*-\nx\n", // editor validity is case-sensitive
             "# rbs_inline: ENABLED\nx\n",
             "# vim: fileencoding=utf-8\nx\n", // Vim requires two tokens
+            "x # FROZEN-STRING-LITERAL: true\n",
         ] {
             assert!(
                 lint_str_with(&[&MagicCommentFormat::default()], source).is_empty(),

@@ -3,9 +3,10 @@
 //! `require_parentheses_when_complex`.
 use crate::{
     cops::{
-        Cop, NodeContext, ast,
+        Cop, NodeContext, ast, reparse,
         settings::{self, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -142,11 +143,7 @@ impl Cop for TernaryParentheses {
                         ],
                     );
                 }
-                let body = body.as_ref()?;
-                if body.body().len() != 1 {
-                    return None;
-                }
-                rewrite(&condition, &first?, cx, file)
+                without_parentheses(&condition, cx, file)
             })
             .flatten();
         let (line, col) = file.line_col(node.location().start_offset());
@@ -209,178 +206,87 @@ fn safe_assignment(n: &Node<'_>) -> bool {
     ) || n.as_call_node().is_some_and(|c| c.equal_loc().is_some())
 }
 
-// A bounded precedence proof on the main parse, not a per-candidate reparse.
-// Delimited arguments/collections/groupings keep their own binding. Only the
-// exposed symbolic operators need recursive checking; English operators,
-// assignments, control flow, range endpoints and command operands do not qualify.
-fn tight(n: &Node<'_>, depth: usize) -> bool {
-    if depth == 64 {
-        return false;
-    }
-    if matches!(n, Node::RangeNode { .. }) {
-        return false;
-    }
-    if ast::is_literal(n)
-        || ast::is_variable(n)
-        || ast::is_const(n)
-        || matches!(n, Node::SelfNode { .. } | Node::ParenthesesNode { .. })
-    {
-        return true;
-    }
-    if let Some(n) = n.as_and_node() {
-        return n.operator_loc().as_slice() == b"&&"
-            && tight(&n.left(), depth + 1)
-            && tight(&n.right(), depth + 1);
-    }
-    if let Some(n) = n.as_or_node() {
-        return n.operator_loc().as_slice() == b"||"
-            && tight(&n.left(), depth + 1)
-            && tight(&n.right(), depth + 1);
-    }
-    if let Some(c) = n.as_call_node() {
-        if c.equal_loc().is_some()
-            || c.block().is_some()
-            || c.message_loc().is_some_and(|l| l.as_slice() == b"not")
-        {
-            return false;
-        }
-        if !c.receiver().is_none_or(|r| tight(&r, depth + 1)) {
-            return false;
-        }
-        if c.opening_loc().is_some() || c.arguments().is_none() {
-            return true;
-        }
-        return c.call_operator_loc().is_none()
-            && ast::is_operator_method(c.name().as_slice())
-            && c.arguments()
-                .is_some_and(|a| a.arguments().iter().all(|n| tight(&n, depth + 1)));
-    }
-    if let Some(n) = n.as_defined_node() {
-        return n.lparen_loc().is_some();
-    }
-    if let Some(n) = n.as_yield_node() {
-        return n.arguments().is_none() || n.lparen_loc().is_some();
-    }
-    false
-}
-
-fn rewrite(
+/// The correction that removes the condition's parentheses, when a new parse
+/// of the source with it differs only in grouping.
+fn without_parentheses(
     condition: &Node<'_>,
-    inner: &Node<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
 ) -> Option<Correction> {
+    let statements = condition
+        .as_parentheses_node()?
+        .body()?
+        .as_statements_node()?
+        .body();
+    // `unsafe_autocorrect?`
+    if statements.iter().any(|n| {
+        n.as_and_node()
+            .is_some_and(|n| n.operator_loc().as_slice() == b"and")
+            || n.as_or_node()
+                .is_some_and(|n| n.operator_loc().as_slice() == b"or")
+            || n.as_call_node()
+                .is_some_and(|c| c.message_loc().is_some_and(|l| l.as_slice() == b"not"))
+    }) {
+        return None;
+    }
     let loc = condition.location();
-    let range = loc.start_offset()..loc.end_offset();
-    // Newlines or semicolons hidden by the removed delimiters can terminate
-    // the predicate, e.g. `(ready\n  ) ? a : b` or `(ready;) ? a : b`.
-    if range.len() > 16 * 1024
-        || super::correction::contains_comment(file, range.clone())
-        || !file.bytes[range.start + 1..inner.location().start_offset()]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'))
-        || !file.bytes[inner.location().end_offset()..range.end - 1]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'))
-    {
-        return None;
-    }
-    let root = cx.ancestors().next_back()?;
-    if file.contains_heredoc(root, condition) || file.heredoc_pending_at(root, range.start) {
-        return None;
-    }
-    // Grouping can immediately follow a keyword (e.g. `return(true) ?`).
-    // Preserve its lexical boundary instead of creating `returntrue`, which
-    // still parses but changes control flow into an unrelated method call.
-    let needs_separator = range
-        .start
-        .checked_sub(1)
-        .and_then(|i| file.bytes.get(i))
-        .is_some_and(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'_' | b'?' | b'!') || *b >= 0x80
-        })
-        && !file.bytes[range.start + 1].is_ascii_whitespace();
+    let span = loc.start_offset()..loc.end_offset();
+    let space_after = file
+        .bytes
+        .get(span.end)
+        .is_some_and(u8::is_ascii_whitespace);
     let mut edits = vec![
-        Correction {
-            range: range.start..range.start + 1,
-            replacement: if needs_separator {
-                " ".into()
-            } else {
-                String::new()
-            },
-        },
-        Correction {
-            range: range.end - 1..range.end,
-            replacement: if file
-                .bytes
-                .get(range.end)
-                .is_some_and(u8::is_ascii_whitespace)
-            {
-                String::new()
-            } else {
-                " ".into()
-            },
-        },
+        Edit::Replace(span.start..span.start + 1, String::new()),
+        Edit::Replace(span.end - 1..span.end, String::new()),
     ];
-    // Command arguments would otherwise absorb the ternary. Make their binding
-    // explicit while preserving argument bytes, evaluation order and count.
-    let command = if let Some(c) = inner.as_call_node() {
-        let name = c.name().as_slice();
-        if c.equal_loc().is_none()
-            && c.block().is_none()
-            && c.opening_loc().is_none()
-            && (c.call_operator_loc().is_some()
-                || name.first().is_some_and(u8::is_ascii_alphabetic))
-            && c.arguments().is_some()
-            && c.receiver().is_none_or(|r| tight(&r, 0))
-        {
-            let args = c.arguments()?;
-            Some((
-                c.message_loc()?.end_offset(),
-                args.arguments().first()?.location().start_offset(),
-                args.arguments().iter().last()?.location().end_offset(),
-            ))
-        } else {
-            None
-        }
-    } else {
-        inner
-            .as_defined_node()
-            .filter(|d| d.lparen_loc().is_none())
-            .map(|d| {
-                (
-                    d.keyword_loc().end_offset(),
-                    d.value().location().start_offset(),
-                    d.value().location().end_offset(),
-                )
-            })
-    };
-    if let Some((selector_end, start, end)) = command {
-        if !file.bytes[selector_end..start]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'))
-        {
-            return None;
-        }
-        edits.push(Correction {
-            range: selector_end..start,
-            replacement: "(".into(),
-        });
-        edits.push(Correction {
-            range: end..end,
-            replacement: ")".into(),
-        });
-    } else if !tight(inner, 0) {
-        return None;
+    if !space_after {
+        edits.push(Edit::After(span.end - 1..span.end, " ".into()));
     }
-    #[cfg(test)]
-    REWRITE_BYTES.with(|n| n.set(n.get() + range.len()));
-    let edit = super::correction::combine(file, edits)?;
-    Some(edit)
+    if let Some((opening, last)) = statements.last().and_then(|n| bare_arguments(&n)) {
+        edits.push(Edit::Replace(opening, "(".into()));
+        edits.push(Edit::After(last, ")".into()));
+    }
+    let correction = Correction::from_edits(file, edits)?;
+    let apply = |fragment: &[u8], start: usize, _: &[usize]| {
+        let mut corrected = fragment.to_vec();
+        corrected.splice(
+            correction.range.start - start..correction.range.end - start,
+            correction.replacement.bytes(),
+        );
+        Some(corrected)
+    };
+    let verified = reparse::verified(
+        file,
+        cx.ancestors().next_back()?,
+        &[span],
+        &apply,
+        &reparse::Equivalence {
+            fingerprint: ast::fingerprint_ignoring_grouping,
+            preprocess: reparse::unchanged,
+        },
+    );
+    (!verified.is_empty()).then_some(correction)
 }
 
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// `node_args_need_parens?`: the range from the selector to the arguments of
+/// a call or `defined?` without parentheses, and the last argument.
+fn bare_arguments(node: &Node<'_>) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    let range = |n: &Node<'_>| n.location().start_offset()..n.location().end_offset();
+    if let Some(defined) = node.as_defined_node() {
+        let value = range(&defined.value());
+        return defined
+            .lparen_loc()
+            .is_none()
+            .then(|| (defined.keyword_loc().end_offset()..value.start, value));
+    }
+    let call = node.as_call_node()?;
+    let arguments = ast::call_arguments(&call);
+    let (first, last) = (range(arguments.first()?), range(arguments.last()?));
+    let bare = call.block().is_none_or(|b| b.as_block_node().is_none())
+        && call.closing_loc().is_none_or(|l| l.as_slice() != b")")
+        && (call.call_operator_loc().is_some() || call.name().as_slice()[0].is_ascii_alphabetic());
+    bare.then_some((call.message_loc()?.end_offset()..first.start, last))
+}
 
 #[cfg(test)]
 mod tests {
@@ -458,18 +364,6 @@ mod tests {
             "(\n  ready\n) ? a : b",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
-        }
-    }
-
-    #[test]
-    fn keyword_adjacent_predicates_keep_token_separation() {
-        for keyword in ["return", "next", "break"] {
-            for predicate in ["true", "false", "nil", "1", "ready?", "(true)"] {
-                let before =
-                    format!("def f; loop {{ {keyword}({predicate}) ? :yes : :no }}; end\n");
-                let after = format!("def f; loop {{ {keyword} {predicate} ? :yes : :no }}; end\n");
-                assert_correction(&TernaryParentheses::default(), &before, &after);
-            }
         }
     }
 
@@ -573,39 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn correction_work_is_lazy_and_bounded() {
-        let source = "result = (ready) ? yes : no\n".repeat(3000);
-        REWRITE_BYTES.with(|n| n.set(0));
-        assert_eq!(offenses(&source).len(), 3000);
-        REWRITE_BYTES.with(|n| assert_eq!(n.get(), 0));
-        assert_eq!(
-            correction_offenses(&TernaryParentheses::default(), &source).len(),
-            3000
-        );
-        REWRITE_BYTES.with(|n| assert_eq!(n.get(), 7 * 3000));
-        // The pipeline rejects depth >64 before dispatch. Exercise this
-        // helper's independent bound directly on Prism's main parse.
-        let deep = vec!["ready"; 100].join(" && ");
-        let parsed = ruby_prism::parse(deep.as_bytes());
-        let expression = parsed
-            .node()
-            .as_program_node()
-            .unwrap()
-            .statements()
-            .body()
-            .first()
-            .unwrap();
-        assert!(!tight(&expression, 0));
-        let huge = format!("(ready{}) ? yes : no", " ".repeat(17000));
-        assert!(
-            correction_offenses(&TernaryParentheses::default(), &huge)[0]
-                .correction
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn branch_boundaries_guards_and_wrappers_are_untouched() {
+    fn only_the_parentheses_of_the_condition_go() {
         for (source, after) in [
             (
                 "if guard\n  (check) ? first : second\nelsif other\n  work\nelse\n  fallback\nend\n",
@@ -623,21 +485,14 @@ mod tests {
                 "(check) ? (nested) ? first : second : fallback\n",
                 "check ? nested ? first : second : fallback\n",
             ),
+            ("(foo { work }) ? a : b", "foo { work } ? a : b"),
+            ("(1..2) ? a : b", "1..2 ? a : b"),
             (
                 "((value = work)) ? value : fallback\n",
                 "(value = work) ? value : fallback\n",
             ),
         ] {
             assert_correction(&TernaryParentheses::default(), source, after);
-        }
-        for source in [
-            "(begin; check; rescue; recover; ensure; cleanup; end) ? a : b",
-            "(foo { work }) ? a : b",
-            "(1..2) ? a : b",
-        ] {
-            let found = correction_offenses(&TernaryParentheses::default(), source);
-            assert_eq!(found.len(), 1);
-            assert!(found[0].correction.is_none(), "{source}");
         }
     }
 
@@ -650,29 +505,29 @@ mod tests {
     }
 
     #[test]
-    fn retains_low_precedence_and_control_flow_without_hiding_offenses() {
-        for source in [
-            "(a and b) ? x : y",
-            "(a or b) ? x : y",
-            "(not a) ? x : y",
-            "(a += 1) ? x : y",
-            "(a ||= b) ? x : y",
-            "(a && b = work) ? x : y",
-            "(a ? b : c) ? x : y",
-            "(one; two) ? x : y",
-            "(a rescue b) ? x : y",
-            "(!foo bar) ? x : y",
-            "(foo # keep\n  ) ? x : y",
-            "() ? x : y",
-            "(foo\n  ) ? x : y",
-            "(\nfoo) ? x : y",
-            "(1..) ? x : y",
-            "(foo;) ? x : y",
-            "answer = (;foo) ? x : y",
+    fn removes_parentheses_that_ruby_does_not_need() {
+        for (before, after) in [
+            (
+                "(check) ? (nested) ? first : second : fallback\n",
+                "check ? nested ? first : second : fallback\n",
+            ),
+            (
+                "((value = work)) ? value : fallback\n",
+                "(value = work) ? value : fallback\n",
+            ),
+            (
+                "(begin; check; rescue; recover; end) ? a : b",
+                "begin; check; rescue; recover; end ? a : b",
+            ),
+            ("(foo { work }) ? a : b", "foo { work } ? a : b"),
+            ("(1..2) ? a : b", "1..2 ? a : b"),
+            ("(\nfoo) ? x : y", "\nfoo ? x : y"),
         ] {
-            let found = correction_offenses(&TernaryParentheses::default(), source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&TernaryParentheses::default(), before),
+                after,
+                "{before}"
+            );
         }
     }
 

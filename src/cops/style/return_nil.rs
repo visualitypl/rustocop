@@ -40,10 +40,10 @@ impl Cop for ReturnNil {
             col,
             end_line: file.last_line_of(loc),
             message: "Use `return` instead of `return nil`.".into(),
-            correction: cx
-                .corrections_requested()
-                .then(|| correction(node, cx, file))
-                .flatten(),
+            correction: cx.corrections_requested().then(|| Correction {
+                range: node.location().start_offset()..node.location().end_offset(),
+                replacement: "return".into(),
+            }),
         });
     }
 }
@@ -114,27 +114,6 @@ fn iterator_exit(cx: &NodeContext<'_, '_>) -> bool {
         }
     }
     false
-}
-
-fn correction(node: &Node<'_>, _cx: &NodeContext<'_, '_>, file: &SourceFile) -> Option<Correction> {
-    let loc = node.location();
-    let range = loc.start_offset()..loc.end_offset();
-    // Removing embedded comments or physical lines changes directives, rescue
-    // backtraces and __LINE__. Keep the finding but withhold those individual edits.
-    if super::correction::contains_comment(file, range.clone())
-        || loc.as_slice().contains(&b'\n')
-        || file
-            .bytes
-            .get(range.end)
-            .is_some_and(|b| !b.is_ascii_whitespace() && !b";,)]}:#".contains(b))
-    {
-        return None;
-    }
-    let correction = Correction {
-        range,
-        replacement: "return".into(),
-    };
-    Some(correction)
 }
 
 #[cfg(test)]
@@ -249,12 +228,13 @@ mod tests {
     }
 
     #[test]
-    fn multiline_returns_stay_reported_but_unedited() {
-        for source in ["return \\\n nil", "return \\\r\n nil"] {
-            let found = correction_offenses(&ReturnNil, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert_eq!((found[0].line, found[0].col), (1, 1));
-            assert!(found[0].correction.is_none(), "{source}");
+    fn corrects_a_value_on_the_next_line() {
+        for (before, after) in [("return \\\n nil", "return"), ("return nil", "return")] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&ReturnNil, before),
+                after,
+                "{before}"
+            );
         }
     }
 

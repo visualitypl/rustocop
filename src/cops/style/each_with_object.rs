@@ -232,58 +232,6 @@ impl<'pr> NodeVisitor<'pr> for Locals<'pr> {
     }
 }
 
-/// Whether the file may redefine the iterators, for EachForSimpleLoop's
-/// corrections.
-#[derive(Default)]
-pub(crate) struct Facts {
-    pub(super) custom_dispatch: bool,
-}
-impl Facts {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
-        let mut facts = Self::default();
-        walk(&mut facts, root);
-        facts
-    }
-}
-impl<'pr> NodeVisitor<'pr> for Facts {
-    fn enter(&mut self, node: Node<'pr>) {
-        let methods: &[&[u8]] = &[b"each", b"times", b"inject", b"reduce", b"each_with_object"];
-        self.custom_dispatch |= node
-            .as_def_node()
-            .is_some_and(|d| methods.contains(&d.name().as_slice()))
-            || node.as_alias_method_node().is_some()
-            || node.as_undef_node().is_some()
-            || node.as_call_node().is_some_and(|call| {
-                super::file_api::binds_method(&call, methods)
-                    || matches!(
-                        call.name().as_slice(),
-                        b"eval"
-                            | b"class_eval"
-                            | b"module_eval"
-                            | b"instance_eval"
-                            | b"using"
-                            | b"refine"
-                            | b"private"
-                            | b"protected"
-                            | b"public"
-                            | b"private_class_method"
-                            | b"public_class_method"
-                            | b"send"
-                            | b"__send__"
-                            | b"public_send"
-                    )
-            });
-    }
-}
-
-pub(crate) static EACH_WITH_OBJECT_FACTS: crate::source::Fact<Facts> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn each_with_object_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        EACH_WITH_OBJECT_FACTS.get(self, || Facts::build(root))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop each_with_object_spec.rb (MIT License,

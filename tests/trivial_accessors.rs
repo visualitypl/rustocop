@@ -1,4 +1,4 @@
-//! real CLI, conservative corrections, and controlled Ruby observations.
+//! real CLI, corrections, and controlled Ruby observations.
 use crate::support::cli::project;
 use std::{
     fs,

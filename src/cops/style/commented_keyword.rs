@@ -1,4 +1,4 @@
-//! `Style/CommentedKeyword` — detection only: moving/deleting comments is unsafe.
+//! `Style/CommentedKeyword`: comments on the line of a keyword.
 use std::sync::LazyLock;
 
 use regex::bytes::Regex;

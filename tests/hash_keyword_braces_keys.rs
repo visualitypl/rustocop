@@ -215,7 +215,7 @@ fn stdin_lints_never_writes_either_cop() {
 #[test]
 fn all_three_unsafe_pinned_string_key_corrections_hold_bytes_and_mtime() {
     // RuboCop string_hash_keys_spec.rb correction lines 10, 21, 32 (MIT,
-    // Copyright (c) 2012-26 Bozhidar Batsov). Intentionally never convert keys.
+    // Copyright (c) 2012-26 Bozhidar Batsov). `--fix` leaves the unsafe cop out.
     let d = project();
     for s in [
         "{ 'one' => 1 }\n",
@@ -334,7 +334,6 @@ class Coerce
 end
 h = {a: 1}.merge(Coerce.new(trace)) { |k,l,r| trace << [k,l,r]; l }
 raise unless h == {a: 1} && trace == [:coerce,[:a,1,2]]
-# Never remove merge dispatch, even from literal Hash receivers.
 class Hash
   alias old_merge merge
   def merge(*args,**kw); :overridden; end

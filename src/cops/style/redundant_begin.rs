@@ -9,11 +9,6 @@ use crate::{
 };
 use ruby_prism::Node;
 
-#[cfg(test)]
-thread_local! {
-    static SEARCH_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 pub struct RedundantBegin {
     max: Option<usize>,
 }
@@ -204,8 +199,6 @@ impl RedundantBegin {
         }
         impl<'pr> NodeVisitor<'pr> for Search<'_, 'pr> {
             fn enter(&mut self, node: Node<'pr>) {
-                #[cfg(test)]
-                SEARCH_NODES.set(SEARCH_NODES.get() + 1);
                 if !self.stack.is_empty()
                     && self
                         .cop

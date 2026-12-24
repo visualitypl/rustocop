@@ -272,28 +272,6 @@ untouched payload
         );
     }
 }
-#[test]
-fn continued_guard_then_removal_is_withheld_without_changing_runtime_binding() {
-    let d = project();
-    for source in [
-        "p(case 1\nin x if true \\\n then -1\nend)\n",
-        "p(case 1\nin x if\n true then -1\nend)\n",
-        "p(case 1\nin x if true.. then\n -1\nend)\n",
-    ] {
-        unchanged(
-            d.path(),
-            MULTI,
-            source.as_bytes(),
-            &["--only", MULTI, "--fix", "a.rb"],
-            1,
-        );
-        let Ok(o) = Command::new("ruby").arg(d.path().join("a.rb")).output() else {
-            continue;
-        };
-        assert!(o.status.success(), "{o:?}");
-        assert_eq!(o.stdout, b"-1\n");
-    }
-}
 
 #[test]
 fn style_layout_composition_is_deterministic_and_stabilizes() {

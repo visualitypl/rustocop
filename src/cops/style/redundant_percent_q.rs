@@ -1,5 +1,5 @@
 //! `Style/RedundantPercentQ` — use ordinary quotes when percent-q is redundant.
-use super::literal_spelling::{character_heads, double_quotes_required, single_quoted_bytes};
+use super::literal_spelling::{character_heads, double_quotes_required};
 use crate::{
     cops::{Cop, NodeContext},
     offense::{Correction, Offense},
@@ -79,47 +79,19 @@ impl Cop for RedundantPercentQ {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                // Never remove physical-newline delimiters. They contribute to LINE,
-                // heredoc scheduling and literal values independently of content.
-                if prefix.len() != 3 || matches!(prefix[2], b'\n' | b'\r' | b'\\' | b'\'' | b'"') {
-                    return None;
-                }
-                if quote == b'\'' {
-                    if single_quoted_bytes(raw).as_deref() != decoded {
-                        return None;
-                    }
-                    // A quoted candidate cannot reproduce escape-forced encodings.
-                    if node.as_string_node().is_some_and(|n| {
-                        n.is_forced_utf8_encoding() || n.is_forced_binary_encoding()
-                    }) {
-                        return None;
-                    }
-                } else if lower {
-                    // q->double is permitted only for literal text: no escape or
-                    // interpolation can be activated (including #@ and #$ forms).
-                    if raw.contains(&b'\\')
-                        || raw.windows(2).any(|w| matches!(w, b"#{" | b"#@" | b"#$"))
-                    {
-                        return None;
-                    }
-                }
-                // Q->double retains the same escape/interpolation grammar. Detection
-                // guarantees no double quote in this branch. Old escaped delimiters
-                // are also ordinary escapes in double quotes; no body rewrite occurs.
-                let edit = super::correction::combine(
+                Correction::from_edits(
                     file,
                     vec![
-                        Correction {
-                            range: opening.start_offset()..opening.end_offset(),
-                            replacement: char::from(quote).to_string(),
-                        },
-                        Correction {
-                            range: closing.start_offset()..closing.end_offset(),
-                            replacement: char::from(quote).to_string(),
-                        },
+                        (
+                            opening.start_offset()..opening.end_offset(),
+                            char::from(quote).to_string(),
+                        ),
+                        (
+                            closing.start_offset()..closing.end_offset(),
+                            char::from(quote).to_string(),
+                        ),
                     ],
-                )?;
-                Some(edit)
+                )
             })
             .flatten();
         let (line, col) = file.line_col(opening.start_offset());
@@ -278,11 +250,10 @@ mod tests {
     }
 
     #[test]
-    fn upstream_multiline_fragment_dispatch_does_not_hide_unsafe_offenses() {
+    fn a_string_on_several_lines_has_no_string_type() {
         for source in ["%Q(\n\"hi\\n\"\n)", "%Q(\"a\nb\\n\")"] {
             let found = correction_offenses(&RedundantPercentQ, source);
             assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none());
         }
         // A single final newline is still a single str in the reference AST.
         for source in [
@@ -299,23 +270,23 @@ mod tests {
     }
 
     #[test]
-    fn dangerous_switches_remain_reported_without_edits() {
-        for source in [
-            r#"%Q(\"hi\")"#,
-            "%q(it's #@name)",
-            "%q(it's #$name)",
-            "%q(it's #{})",
-            "%Q\nhello\n",
-            "%Q\r\nhello\r\n",
-            "%q'hi'",
-            "%Q\"hi\"",
-            r"%Q\hi\",
-            r##"%Q("#@name")"##,
-            r##"%Q("#$name")"##,
+    fn corrects_to_the_quotes_rubocop_takes() {
+        for (before, after) in [
+            (r#"%Q(\"hi\")"#, r#"'\"hi\"'"#),
+            ("%q(it's #@name)", r#""it's #@name""#),
+            ("%Q\nhello\n", r#""hello""#),
+            ("%q'hi'", r#""hi""#),
+            (r#"%Q"hi""#, "'hi'"),
+            (r#"%Q\hi\"#, r#""hi""#),
+            (r##"%Q("#@name")"##, r##"'"#@name"'"##),
+            ("%Q(\n\"hi\\n\"\n)", "'\n\"hi\\n\"\n'"),
+            ("%Q(\"a\nb\\n\")", "'\"a\nb\\n\"'"),
         ] {
-            let found = correction_offenses(&RedundantPercentQ, source);
-            assert_eq!(found.len(), 1, "{source:?}");
-            assert!(found[0].correction.is_none(), "{source:?}");
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&RedundantPercentQ, before),
+                after,
+                "{before}"
+            );
         }
     }
 }

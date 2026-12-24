@@ -146,7 +146,7 @@ fn correction<'pr>(
     if inner.then_keyword_loc().is_some() {
         return Some(Correction {
             range: range(inner.location()),
-            replacement: if_then(inner, file)?,
+            replacement: super::correction::if_then(&inner.as_node(), 0, file)?,
         });
     }
     let source = |range: Range<usize>| std::str::from_utf8(&file.bytes[range]).ok();
@@ -173,40 +173,6 @@ fn correction<'pr>(
     }
     edits.push((whole_lines(range(end)), String::new()));
     Correction::from_edits(file, edits)
-}
-
-/// RuboCop's `IfThenCorrector` without an indentation of the branches.
-fn if_then(node: &IfNode<'_>, file: &SourceFile) -> Option<String> {
-    let source = |loc: Location<'_>| std::str::from_utf8(&file.bytes[range(loc)]).ok();
-    let indentation = " ".repeat(file.line_col(node.location().start_offset()).1 as usize - 1);
-    let mut out = String::new();
-    let mut current = Some(node.as_node());
-    while let Some(branch) = current.as_ref().and_then(|n| n.as_if_node()) {
-        if !out.is_empty() {
-            out.push_str(&indentation);
-        }
-        out.push_str(&format!(
-            "{} {}\n{indentation}{}\n",
-            source(branch.if_keyword_loc()?)?,
-            source(branch.predicate().location())?,
-            match branch.statements() {
-                Some(statements) => source(statements.location())?,
-                None => "nil",
-            },
-        ));
-        current = branch.subsequent();
-    }
-    let other = current
-        .and_then(|n| n.as_else_node())
-        .and_then(|other| other.statements());
-    match other {
-        Some(statements) => out.push_str(&format!(
-            "{indentation}else\n{indentation}{}\n{indentation}end",
-            source(statements.location())?
-        )),
-        None => out.push_str("end"),
-    }
-    Some(out)
 }
 
 #[cfg(test)]

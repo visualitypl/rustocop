@@ -131,7 +131,8 @@ impl Cop for ClassStructure {
         // The offenses that move something, and all the edits that apply: the
         // offenses of a class are corrected in one pass.
         let mut moving = Vec::new();
-        let mut edits = Vec::new();
+        let mut edits: Vec<Edit> = Vec::new();
+        let mut removals = Vec::new();
         for (list, index) in elements {
             let siblings: &[Node<'pr>] = &lists[list];
             let Some(order) = expected_position(siblings, index) else {
@@ -142,18 +143,20 @@ impl Cop for ClassStructure {
                 && previous != Some(order)
             {
                 let offense = self.offense(&siblings[index], order, max, file);
-                if let Some(moved) = moves(siblings, index, order, cx, file)
+                if let Some((insertions, removed)) = moves(siblings, index, order, cx, file)
                     && file.cop_enabled_for_lines(self.name(), offense.line, offense.end_line)
                 {
                     moving.push(out.len());
-                    edits.extend(moved);
+                    edits.extend(insertions);
+                    removals.extend(removed);
                 }
                 out.push(offense);
             }
             max_index = max_index.max(Some(order));
             previous = Some(order);
         }
-        if let Some(correction) = Correction::from_edits(file, join_deletions(edits)) {
+        edits.extend(deletions(removals));
+        if let Some(correction) = Correction::from_edits(file, edits) {
             for index in moving {
                 out[index].correction = Some(correction.clone());
             }
@@ -180,7 +183,7 @@ fn moves(
     order: usize,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
-) -> Option<Vec<Edit>> {
+) -> Option<(Vec<Edit>, Vec<Range<usize>>)> {
     let node = &siblings[index];
     if dynamic_constant(node) {
         return None;
@@ -192,7 +195,8 @@ fn moves(
     let anchor = (barrier.map_or(0, |at| at + 1)..index)
         .find(|&at| expected_position(siblings, at).is_some_and(|position| position > order))?;
     let anchor = range_with_comment(&siblings[anchor], cx, file)?.start;
-    let mut edits = Vec::new();
+    let mut insertions = Vec::new();
+    let mut removals = Vec::new();
     for (at, sibling) in siblings.iter().enumerate().skip(index) {
         if at > index
             && (expected_position(siblings, at) != Some(order) || dynamic_constant(sibling))
@@ -200,26 +204,23 @@ fn moves(
             break;
         }
         let range = range_with_comment(sibling, cx, file)?;
-        edits.push((anchor..anchor, file.text(range.clone())?.to_owned()));
-        edits.push((range, String::new()));
+        insertions.push((anchor..anchor, file.text(range.clone())?.to_owned()));
+        removals.push(range);
     }
-    Some(edits)
+    Some((insertions, removals))
 }
 
-/// The edits with the deletions that share lines joined.
-fn join_deletions(edits: Vec<Edit>) -> Vec<Edit> {
-    let (mut insertions, mut deletions): (Vec<Edit>, Vec<Edit>) =
-        edits.into_iter().partition(|(range, _)| range.is_empty());
-    deletions.sort_by_key(|(range, _)| (range.start, range.end));
-    deletions.dedup_by(|(next, _), (last, _)| {
-        let shared = next.start < last.end;
-        if shared {
-            last.end = last.end.max(next.end);
+/// Deletions, with those that overlap joined as RuboCop's corrector joins them.
+fn deletions(mut ranges: Vec<Range<usize>>) -> impl Iterator<Item = (Range<usize>, String)> {
+    ranges.sort_by_key(|range| range.start);
+    let mut joined: Vec<Range<usize>> = Vec::new();
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => joined.push(range),
         }
-        shared
-    });
-    insertions.append(&mut deletions);
-    insertions
+    }
+    joined.into_iter().map(|range| (range, String::new()))
 }
 
 /// The lines of the element, from the line break before them and with the

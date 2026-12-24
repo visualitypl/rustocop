@@ -9,10 +9,7 @@ use ruby_prism::{BlockNode, Node, ParseResult};
 
 use super::help::specification_block;
 use crate::{
-    cops::{
-        Cop,
-        bundler::{declarations::parser_order_nodes, ordered_gem_node::pinned},
-    },
+    cops::{Cop, bundler::declarations::parser_order_nodes},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -30,14 +27,10 @@ struct Candidate<'pr> {
     start: usize,
     end: usize,
     last_line: u32,
-    /// Whether the subtree has a heredoc or binds a local variable.
-    pinned: bool,
     attribute: &'static str,
     receiver: &'pr [u8],
     /// Enclosing specification blocks: (start offset, first argument source).
     blocks: Vec<(usize, &'pr [u8])>,
-    /// Whether the node is a statement of a statement list.
-    statement: bool,
 }
 
 impl Cop for DeprecatedAttributeAssignment {
@@ -64,20 +57,15 @@ impl Cop for DeprecatedAttributeAssignment {
                 start: node.location().start_offset(),
                 end: node.location().end_offset(),
                 last_line: file.last_line_of(node.location()),
-                pinned: pinned(node),
                 attribute,
                 receiver,
                 blocks,
-                statement: ancestors
-                    .last()
-                    .is_some_and(|parent| parent.as_statements_node().is_some()),
             })
         });
         // `detect` stops at each block's first match; an offense at a range
         // already reported (by an enclosing block) is not added again.
         let mut done = HashSet::new();
         let mut reported = HashSet::new();
-        let first = out.len();
         for candidate in candidates {
             let mut matched = false;
             for &(block, argument) in &candidate.blocks {
@@ -89,9 +77,6 @@ impl Cop for DeprecatedAttributeAssignment {
                 continue;
             }
             let (line, col) = file.reference_line_col(candidate.start);
-            let correction = (candidate.statement)
-                .then(|| removal(result, file, &candidate))
-                .flatten();
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
@@ -99,55 +84,11 @@ impl Cop for DeprecatedAttributeAssignment {
                 col,
                 end_line: candidate.last_line,
                 message: format!("Do not set `{}` in gemspec.", candidate.attribute),
-                correction,
+                correction: Some(Correction {
+                    range: file.line_start(line)..file.line_start(candidate.last_line + 1),
+                    replacement: String::new(),
+                }),
             });
-        }
-        compose(result, file, &mut out[first..]);
-    }
-}
-
-/// Each removal was checked alone; together they can still lose something
-/// (two removed reads of one local leave it unused and warned about). Keep,
-/// in the order the corrector selects them, only removals that do not
-/// overlap an earlier kept one and keep the program free of errors and its
-/// warnings unchanged together with every removal kept before them.
-fn compose(result: &ParseResult<'_>, file: &SourceFile, offenses: &mut [Offense]) {
-    let mut order: Vec<usize> = (0..offenses.len())
-        .filter(|&i| offenses[i].correction.is_some())
-        .collect();
-    if order.len() < 2 {
-        return;
-    }
-    order.sort_by_key(|&i| {
-        let range = &offenses[i].correction.as_ref().unwrap().range;
-        (range.start, range.end)
-    });
-    let before: Vec<_> = result
-        .warnings()
-        .map(|w| w.message().into_owned())
-        .collect();
-    let mut kept: Vec<std::ops::Range<usize>> = Vec::new();
-    for i in order {
-        let range = offenses[i].correction.as_ref().unwrap().range.clone();
-        let fits = kept.last().is_none_or(|last| range.start >= last.end) && {
-            let mut edited = Vec::with_capacity(file.bytes.len());
-            let mut offset = 0;
-            for removed in kept.iter().chain(std::iter::once(&range)) {
-                edited.extend_from_slice(&file.bytes[offset..removed.start]);
-                offset = removed.end;
-            }
-            edited.extend_from_slice(&file.bytes[offset..]);
-            let reparsed = crate::parser::parse_as(&edited, file.ruby_version());
-            let after: Vec<_> = reparsed
-                .warnings()
-                .map(|w| w.message().into_owned())
-                .collect();
-            reparsed.errors().next().is_none() && before == after
-        };
-        if fits {
-            kept.push(range);
-        } else {
-            offenses[i].correction = None;
         }
     }
 }
@@ -210,66 +151,11 @@ fn first_argument<'pr>(block: &BlockNode<'pr>) -> Option<&'pr [u8]> {
         .map(|location| location.as_slice())
 }
 
-// The upstream edit deletes the assignment's whole lines. In a live gemspec
-// that drops a call to an unknown receiver (and its value's effects), so a
-// live finding keeps its bytes. The canonical removal is applied only in a
-// closed top-level `if false ... end` program (no data section, no listed
-// source observer), and only when nothing else is lost: the assignment is a
-// complete statement alone on its lines, with no comment, heredoc or local
-// binding there (removing a binding would turn a later read into a call),
-// and the edited program parses with exactly the same warnings.
-fn removal(
-    result: &ParseResult<'_>,
-    file: &SourceFile,
-    candidate: &Candidate<'_>,
-) -> Option<Correction> {
-    let (start, end) = (candidate.start, candidate.end);
-    let first = file.line_start(file.line_of(start));
-    let last = file.line_start(candidate.last_line + 1);
-    let after = &file.bytes[end..last];
-    let after = after.strip_suffix(b"\n").unwrap_or(after);
-    let after = after.strip_suffix(b"\r").unwrap_or(after);
-    let blank = |bytes: &[u8]| bytes.iter().all(|b| matches!(b, b' ' | b'\t'));
-    if !blank(&file.bytes[first..start])
-        || !blank(after)
-        || !file.bytes[..last].ends_with(b"\n")
-        || candidate.pinned
-    {
-        return None;
-    }
-    let range = first..last;
-    let inside = |offset: usize| range.contains(&offset);
-    if result
-        .comments()
-        .any(|comment| inside(comment.location().start_offset()))
-        || result
-            .warnings()
-            .any(|warning| inside(warning.location().start_offset()))
-    {
-        return None;
-    }
-    let mut edited = file.bytes[..first].to_vec();
-    edited.extend_from_slice(&file.bytes[last..]);
-    let reparsed = crate::parser::parse_as(&edited, file.ruby_version());
-    let before: Vec<_> = result
-        .warnings()
-        .map(|w| w.message().into_owned())
-        .collect();
-    let after: Vec<_> = reparsed
-        .warnings()
-        .map(|w| w.message().into_owned())
-        .collect();
-    (reparsed.errors().next().is_none() && before == after).then(|| Correction {
-        range,
-        replacement: String::new(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's gemspec/deprecated_attribute_assignment_spec.rb
     //! (MIT, Copyright (c) 2012-26 Bozhidar Batsov), plus lookalikes and the
-    //! guarded correction.
+    //! correction.
     use super::*;
     use crate::pipeline::lint_path_with_corrections;
 
@@ -492,18 +378,11 @@ mod tests {
     }
 
     #[test]
-    fn removals_are_checked_together() {
-        // Each removal alone keeps `x` read; both together leave it unused
-        // and warned about, so only the first is applied.
-        let before = "if false\n  x = 1\n  Gem::Specification.new do |s|\n    s.date = x\n  end\n  Gem::Specification.new do |t|\n    t.date = x\n  end\nend\n";
-        let after = "if false\n  x = 1\n  Gem::Specification.new do |s|\n  end\n  Gem::Specification.new do |t|\n    t.date = x\n  end\nend\n";
-        assert_eq!(fixed(before).as_deref(), Some(after));
-        let held = offenses("example.gemspec", after);
-        assert_eq!(held.len(), 1);
-        assert!(held[0].correction.is_none());
-        // Independent removals still apply together.
-        let before = "if false\n  Gem::Specification.new do |s|\n    s.date = 1\n  end\n  Gem::Specification.new do |t|\n    t.date = 2\n  end\nend\n";
-        let after = "if false\n  Gem::Specification.new do |s|\n  end\n  Gem::Specification.new do |t|\n  end\nend\n";
-        assert_eq!(fixed(before).as_deref(), Some(after));
+    fn removes_the_attribute_of_each_specification() {
+        let (before, after) = (
+            "Gem::Specification.new do |s|\n  s.date = x\nend\nGem::Specification.new do |t|\n  t.date = 2\nend\n",
+            "Gem::Specification.new do |s|\nend\nGem::Specification.new do |t|\nend\n",
+        );
+        assert_eq!(fixed(before).unwrap(), after, "{before}");
     }
 }

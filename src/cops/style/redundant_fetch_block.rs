@@ -1,4 +1,4 @@
-//! `Style/RedundantFetchBlock` — literal fetch defaults, detection only.
+//! `Style/RedundantFetchBlock` — literal fetch defaults.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::Offense,

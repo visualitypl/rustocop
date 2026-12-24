@@ -9,12 +9,8 @@
 //!   whitespace is not stripped), or `__FILE__`;
 //! - an interpolated string (or adjacent literals) whose first part is such
 //!   a string;
-//! - a `+` concatenation whose receiver is such a plain string.
-//!
-//! One deviation: the parser gem splits a non-squiggly string literal that
-//! spans several source lines (`"foo⏎bar"`, a multi-line `<<-X` heredoc)
-//! into a `dstr`, so RuboCop flags `open("foo⏎bar" + y)`. Prism gives one
-//! string; rustocop judges it by its content and accepts it.
+//! - a `+` concatenation whose receiver is such a plain string on one source
+//!   line (RuboCop's AST has a longer literal as a `dstr`).
 //!
 //! As in RuboCop's AST, a block argument (`&blk`) counts as an argument.
 //! `Kernel.open(x)` and `open` without arguments are not reported.
@@ -25,6 +21,7 @@ use crate::{
     cops::{
         Cop, NodeContext,
         ast::{call_arguments, is_global_const},
+        basic_literal::is_dstr,
     },
     offense::Offense,
     source::SourceFile,
@@ -63,7 +60,7 @@ impl Cop for Open {
         let Some(first) = call_arguments(&call).into_iter().next() else {
             return;
         };
-        if is_safe(&first) {
+        if is_safe(&first, file) {
             return;
         }
         let Some(selector) = call.message_loc() else {
@@ -90,7 +87,7 @@ impl Cop for Open {
 }
 
 /// Whether the argument is known not to start with `|` (RuboCop's `safe?`).
-fn is_safe(node: &Node<'_>) -> bool {
+fn is_safe(node: &Node<'_>, file: &SourceFile) -> bool {
     match node {
         Node::StringNode { .. } => {
             let string = node.as_string_node().unwrap();
@@ -105,21 +102,22 @@ fn is_safe(node: &Node<'_>) -> bool {
             .parts()
             .iter()
             .next()
-            .is_some_and(|first| is_safe(&first)),
-        Node::CallNode { .. } => is_concatenated_string(&node.as_call_node().unwrap()),
+            .is_some_and(|first| is_safe(&first, file)),
+        Node::CallNode { .. } => is_concatenated_string(&node.as_call_node().unwrap(), file),
         _ => false,
     }
 }
 
 /// `"literal" + rest`, with a safe plain string (or `__FILE__`) on the left.
-fn is_concatenated_string(call: &CallNode<'_>) -> bool {
+fn is_concatenated_string(call: &CallNode<'_>, file: &SourceFile) -> bool {
     call.name().as_slice() == b"+"
         && !call.is_safe_navigation()
         && call.receiver().is_some_and(|receiver| {
             matches!(
                 receiver,
                 Node::StringNode { .. } | Node::SourceFileNode { .. }
-            ) && is_safe(&receiver)
+            ) && !is_dstr(&receiver, file)
+                && is_safe(&receiver, file)
         })
 }
 
@@ -262,10 +260,6 @@ mod tests {
             "open(__FILE__)\n",
             "open(__FILE__ + \".bak\")\n",
             "URI.open(__FILE__ + x)\n",
-            // Multi-line strings are judged by content (RuboCop flags these
-            // two, as the parser gem splits them into a `dstr`).
-            "open(<<-X + y)\nfoo\nbar\nX\n",
-            "open(\"foo\nbar\" + y)\n",
             // RuboCop does not strip leading whitespace here.
             "open(\" | ls\")\n",
         ] {

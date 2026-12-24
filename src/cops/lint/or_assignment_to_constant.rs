@@ -36,12 +36,12 @@ impl Cop for OrAssignmentToConstant {
         };
         let (line, col) = file.line_col(operator.start_offset());
         out.push(Offense {
-            correction: cx
-                .corrections_requested()
-                .then(|| crate::offense::Correction {
-                    range: operator.start_offset()..operator.end_offset(),
-                    replacement: "=".into(),
-                }),
+            correction: (cx.corrections_requested()
+                && !cx.ancestors().any(|n| n.as_def_node().is_some()))
+            .then(|| crate::offense::Correction {
+                range: operator.start_offset()..operator.end_offset(),
+                replacement: "=".into(),
+            }),
             cop: self.name(),
             severity: self.severity(),
             message: "Avoid using or-assignment with constants.".into(),
