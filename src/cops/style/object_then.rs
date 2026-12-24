@@ -20,7 +20,7 @@ impl Cop for ObjectThen {
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
+        _: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
@@ -47,90 +47,16 @@ impl Cop for ObjectThen {
             col,
             end_line: line,
             message: "Prefer `then` over `yield_self`.".into(),
-            correction: (cx.corrections_requested()
-                && !file
-                    .object_then_bindings(cx.ancestors().next_back().unwrap_or(node))
-                    .custom)
-                .then(|| Correction {
-                    range: selector.start_offset()..selector.end_offset(),
-                    replacement: if call.receiver().is_some() {
-                        "then"
-                    } else {
-                        "self.then"
-                    }
-                    .into(),
-                }),
+            correction: Some(Correction {
+                range: selector.start_offset()..selector.end_offset(),
+                replacement: if call.receiver().is_some() {
+                    "then"
+                } else {
+                    "self.then"
+                }
+                .into(),
+            }),
         });
-    }
-}
-
-// One lazy, bounded main-AST walk, correction-only. We guard visible custom
-// dispatch/visibility rather than claiming to infer external monkey patches.
-#[derive(Default)]
-pub(crate) struct Bindings {
-    custom: bool,
-    #[cfg(test)]
-    pub(crate) visited: usize,
-}
-impl Bindings {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
-        let mut facts = Self::default();
-        crate::cops::walk::walk(&mut facts, root);
-        facts
-    }
-}
-impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Bindings {
-    fn enter(&mut self, node: Node<'pr>) {
-        use super::file_api::{binds_method, may_name_method};
-        const METHODS: &[&[u8]] = &[b"then", b"yield_self", b"method_missing"];
-        #[cfg(test)]
-        {
-            self.visited += 1;
-        }
-        if let Some(def) = node.as_def_node() {
-            self.custom |= METHODS.contains(&def.name().as_slice());
-        }
-        if let Some(alias) = node.as_alias_method_node() {
-            self.custom |= may_name_method(&alias.new_name(), METHODS);
-        }
-        if let Some(undef) = node.as_undef_node() {
-            self.custom |= undef.names().iter().any(|n| may_name_method(&n, METHODS));
-        }
-        if let Some(call) = node.as_call_node() {
-            self.custom |= binds_method(&call, METHODS)
-                || matches!(
-                    call.name().as_slice(),
-                    b"using"
-                        | b"refine"
-                        | b"eval"
-                        | b"class_eval"
-                        | b"module_eval"
-                        | b"instance_eval"
-                        | b"send"
-                        | b"__send__"
-                        | b"public_send"
-                        | b"private"
-                        | b"public"
-                        | b"protected"
-                        | b"module_function"
-                        | b"private_class_method"
-                        | b"public_class_method"
-                        | b"method"
-                        | b"public_method"
-                        | b"singleton_method"
-                        | b"instance_method"
-                        | b"public_instance_method"
-                );
-        }
-    }
-}
-
-/// Correction-only binding/visibility proof for ObjectThen selector edits.
-pub(crate) static OBJECT_THEN_BINDINGS: crate::source::Fact<Bindings> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn object_then_bindings(&self, root: &ruby_prism::Node<'_>) -> &Bindings {
-        OBJECT_THEN_BINDINGS.get(self, || Bindings::build(root))
     }
 }
 
@@ -192,24 +118,12 @@ mod tests {
     }
 
     #[test]
-    fn visible_custom_bindings_keep_offenses_but_withhold_edits() {
-        for binding in [
-            "def then; :different; end",
-            "def yield_self; :different; end",
-            "class X; alias then foo; end",
-            "class X; undef then; end",
-            "X.define_method(:then) { :different }",
-            "X.send(:private, :then)",
-            "X.private(:yield_self)",
-            "using R",
-            "eval(code)",
-            "binder = X.method(:define_method)",
-        ] {
-            let source = format!("{binding}\nobj.yield_self {{ it }}");
-            let found = correction_offenses(&ObjectThen, &source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
+    fn corrects_where_the_file_defines_the_methods() {
+        assert_correction(
+            &ObjectThen,
+            "def then; 1; end\nobj.yield_self { it }\nyield_self(&x)\n",
+            "def then; 1; end\nobj.then { it }\nself.then(&x)\n",
+        );
     }
     #[test]
     fn no_block_and_lookalikes_are_unchanged() {

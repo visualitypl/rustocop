@@ -703,15 +703,6 @@ pub(super) fn replacement(
     replacement_inner(node, cx, file, text, api, false)
 }
 
-pub(super) fn yaml_replacement(
-    node: &Node<'_>,
-    cx: &NodeContext<'_, '_>,
-    file: &SourceFile,
-    text: String,
-) -> Option<Correction> {
-    replacement_inner(node, cx, file, text, "YAMLFileRead", false)
-}
-
 fn replacement_inner(
     node: &Node<'_>,
     cx: &NodeContext<'_, '_>,
@@ -907,11 +898,9 @@ mod tests {
             crate::cops::testing::preorder_kinds(&source).len()
         );
         assert!(first.visited < 40_000);
-        for cop in [&Dir as &dyn Cop, &DirEmpty] {
-            let found = correction_offenses(cop, &source);
-            assert_eq!(found.len(), 2000);
-            assert!(found.iter().all(|o| o.correction.is_none()));
-        }
+        let found = correction_offenses(&Dir, &source);
+        assert_eq!(found.len(), 2000);
+        assert!(found.iter().all(|o| o.correction.is_none()));
     }
 
     #[test]

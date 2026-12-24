@@ -221,16 +221,6 @@ fn canonical_fixes_detection_only_and_clean_error_withheld_no_write() {
         ("x.is_a?(String)\n", 0, [0, 0, 0]),
         ("x.kind_of?(\n", 1, [0, 0, 0]),
         ("x.class == Date\ndef method_missing; end\n", 1, [0, 1, 1]),
-        (
-            "def is_a?(x); false; end\nx.kind_of?(String)\n",
-            1,
-            [1, 0, 0],
-        ),
-        (
-            "module R; refine String do; def is_a?(x); false; end; end; end\nusing R\n''.kind_of?(String)\n",
-            1,
-            [1, 0, 0],
-        ),
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
@@ -298,30 +288,9 @@ fn same(before: &Output, after: &Output) {
     assert_eq!(before.stderr, after.stderr);
 }
 #[test]
-fn ruby_custom_selectors_visibility_refinements_and_unsafe_comparisons_stay_unchanged() {
+fn ruby_visibility_and_unsafe_comparisons_stay_unchanged() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
-    for source in [
-        "o = Object.new\ndef o.kind_of?(x); [:custom, x]; end\np o.kind_of?(String)\n",
-        "o = Object.new\nclass << o; private :is_a?; end\np [o.kind_of?(Object), o.public_send(:kind_of?, Object)]\n",
-        "module R; refine String do; def is_a?(x); false; end; end; end\nusing R\np ''.kind_of?(String)\n",
-        "class C; def custom(x); :alias; end; alias kind_of? custom; end\np C.new.kind_of?(String)\n",
-        "class DSL; def self.kind_of?(*args, &block); [args, block.call]; end; end\np DSL.kind_of?(:model) { :dsl }\n",
-        "Object.new.tap { |o| o.define_singleton_method(:is_a?) { |x| false }; p o.kind_of?(Object) }\n",
-    ] {
-        fs::write(&path, source).unwrap();
-        let Some(before) = ruby(dir.path()) else {
-            return;
-        };
-        run(
-            dir.path(),
-            &["--only", CHECK, "--fix", "lib/a.rb"],
-            1,
-            [1, 0, 0],
-        );
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        same(&before, &ruby(dir.path()).unwrap());
-    }
     let source = "class Delegate\n def method_missing(name, *args); name == :upcase ? 'FOO' : super; end\nend\nd = Delegate.new\np [d.upcase, d.respond_to?(:upcase), d.respond_to?(:upcase, true), d.class.name == 'Delegate', d.class == Delegate]\nclass VisibleDelegate\n private def respond_to_missing?(name, include_private = false); name == :upcase || super; end\n def method_missing(name, *args); name == :upcase ? 'FOO' : super; end\nend\nv = VisibleDelegate.new\np [v.upcase, v.respond_to?(:upcase), v.respond_to?(:upcase, true), v.public_methods.include?(:respond_to_missing?)]\n";
     fs::write(&path, source).unwrap();
     let Some(before) = ruby(dir.path()) else {
@@ -353,139 +322,6 @@ fn ruby_custom_selectors_visibility_refinements_and_unsafe_comparisons_stay_unch
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
     assert_eq!(before.stdout, b"[true, :custom_equality]\n");
     same(&before, &ruby(dir.path()).unwrap());
-}
-#[test]
-fn ruby_module_function_visibility_is_not_changed_by_fixes() {
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for visibility in [
-        "module_function :is_a?",
-        "send(:module_function, :is_a?)",
-        "__send__('module_function', 'is_a?')",
-        "name = :is_a?; send(:module_function, name)",
-    ] {
-        let source = format!(
-            "module M; {visibility}; end\nclass C; include M; end\np [C.new.kind_of?(C), C.private_instance_methods.include?(:is_a?)]\n"
-        );
-        fs::write(&path, &source).unwrap();
-        let before = ruby(dir.path());
-        run(
-            dir.path(),
-            &["--only", CHECK, "--fix", "lib/a.rb"],
-            1,
-            [1, 0, 0],
-        );
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        if let Some(before) = before {
-            assert_eq!(before.stdout, b"[true, true]\n");
-            same(&before, &ruby(dir.path()).unwrap());
-        }
-    }
-}
-#[test]
-fn ruby_method_object_binders_and_visibility_are_reported_without_writes() {
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for (source, expected) in [
-        // Struct/Data member DSLs also bind the tested selectors, including
-        // through stored or reflectively acquired Method objects.
-        (
-            "klass = Struct.method(:new).call(:is_a?); obj = klass.new(false); p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "binder = Struct.public_method('new'); klass = binder[:is_a?]; obj = klass.new(false); p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "klass = Struct.send(:method, :new).call(:is_a?); obj = klass.new(false); p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "klass = Data.method(:define).call(:is_a?); obj = klass.new(false); p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "binder = Data.public_method('define'); klass = binder[:is_a?]; obj = klass.new(false); p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "klass = Data.public_send(:method, :define).call(:is_a?); obj = klass.new(false); p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        // Exact independent repro.
-        (
-            "obj = Object.new; obj.method(:define_singleton_method).call(:is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; obj.public_method('define_singleton_method')[:is_a?] { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; binder = obj.method(:define_singleton_method); binder.call(:is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; Module.instance_method(:define_method).bind_call(obj.singleton_class, :is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; Module.public_instance_method(:define_method).bind(obj.singleton_class)[:is_a?] { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; obj.singleton_class.method(:private).call(:is_a?); p [obj.kind_of?(Object), obj.respond_to?(:is_a?)]\n",
-            "[true, false]\n",
-        ),
-        (
-            "module M; method(:module_function).call(:is_a?); end; class C; include M; end; p [C.new.kind_of?(C), C.private_instance_methods.include?(:is_a?)]\n",
-            "[true, true]\n",
-        ),
-        (
-            "module M; binder = method(:module_function); binder[:is_a?]; end; class C; include M; end; p [C.new.kind_of?(C), C.private_instance_methods.include?(:is_a?)]\n",
-            "[true, true]\n",
-        ),
-        (
-            "obj = Object.new; selector = :define_singleton_method; obj.method(selector).call(:is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; obj.send(:method, :define_singleton_method).call(:is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; obj.method(:method).call(:define_singleton_method).call(:is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        (
-            "obj = Object.new; obj.method(:send).call(:define_singleton_method, :is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-        // singleton_method only retrieves singleton-owned methods: copy the
-        // inherited binder without defining either tested selector.
-        (
-            "obj = Object.new; class << obj; alias define_singleton_method define_singleton_method; end; obj.singleton_method(:define_singleton_method).call(:is_a?) { |_| false }; p obj.kind_of?(Object)\n",
-            "true\n",
-        ),
-    ] {
-        fs::write(&path, source).unwrap();
-        let before = ruby(dir.path());
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        for args in [
-            vec!["--only", CHECK, "lib/a.rb"],
-            vec!["--only", CHECK, "--fix", "lib/a.rb"],
-        ] {
-            let output = run(dir.path(), &args, 1, [1, 0, 0]);
-            assert!(output.stderr.is_empty(), "{output:?}");
-            assert_eq!(fs::read_to_string(&path).unwrap(), source);
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        }
-        if let Some(before) = before {
-            assert_eq!(before.stdout, expected.as_bytes(), "{source}: {before:?}");
-            same(&before, &ruby(dir.path()).unwrap());
-        }
-    }
 }
 #[test]
 fn ruby_benign_method_reflection_still_allows_canonical_fixes() {

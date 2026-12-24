@@ -112,16 +112,10 @@ impl Cop for ItBlockParameter {
             line,
             col,
             end_line: line,
-            correction: cx
-                .corrections_requested()
-                .then(|| {
-                    let root = cx.ancestors().next_back()?;
-                    file.it_parameter_facts(root)
-                        .edits
-                        .get(&node.location().start_offset())
-                        .cloned()
-                })
-                .flatten(),
+            correction: Some(Correction {
+                range: node.location().start_offset()..node.location().start_offset() + 2,
+                replacement: "it".into(),
+            }),
         });
     }
 }
@@ -147,7 +141,9 @@ impl ItBlockParameter {
         };
         let only = list.requireds().len() == 1
             && list.optionals().is_empty()
-            && list.rest().is_none()
+            && list
+                .rest()
+                .is_none_or(|n| n.as_implicit_rest_node().is_some())
             && list.posts().is_empty()
             && list.keywords().is_empty()
             && list.keyword_rest().is_none()
@@ -167,20 +163,9 @@ impl ItBlockParameter {
         if reads.inside {
             return;
         }
-        let edits: Vec<Correction> = std::iter::once(Correction {
-            range: parameters.location().start_offset()..parameters.location().end_offset(),
-            replacement: String::new(),
-        })
-        .chain(reads.outside.iter().map(|read| Correction {
-            range: read.clone(),
-            replacement: "it".into(),
-        }))
-        .collect();
-        let combined = cx
-            .corrections_requested()
-            .then(|| super::correction::combine(file, edits))
-            .flatten();
-        for (index, read) in reads.outside.iter().enumerate() {
+        let first = out.len();
+        let mut edits = Vec::new();
+        for read in &reads.outside {
             let (line, col) = file.line_col(read.start);
             out.push(Offense {
                 cop: self.name(),
@@ -189,8 +174,21 @@ impl ItBlockParameter {
                 line,
                 col,
                 end_line: line,
-                correction: if index == 0 { combined.clone() } else { None },
+                correction: None,
             });
+            edits.push(vec![
+                Correction {
+                    range: parameters.location().start_offset()..parameters.location().end_offset(),
+                    replacement: String::new(),
+                },
+                Correction {
+                    range: read.clone(),
+                    replacement: "it".into(),
+                },
+            ]);
+        }
+        if cx.corrections_requested() {
+            super::correction::attach_edits(file, &mut out[first..], edits);
         }
     }
 }
@@ -231,8 +229,13 @@ fn block_variables(b: &implicit_parameters::Block<'_>, name: ReadName<'_>) -> Re
                 _ => false,
             };
             if read {
-                let loc = node.location();
-                self.reads.push(loc.start_offset()..loc.end_offset());
+                // The read of `{x:}` reaches past the name.
+                let start = node.location().start_offset();
+                let name = match self.name {
+                    ReadName::It => b"it",
+                    ReadName::Local(name) => name,
+                };
+                self.reads.push(start..start + name.len());
             }
         }
     }
@@ -299,221 +302,6 @@ fn numbered_read(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
     }
     false
 }
-/// Correction-only all-use edits from the shared VariableForce analysis. One
-/// complete structural walk owns node edges; byte containment cannot correctly
-/// assign deferred heredoc interpolations in definition receivers/headers.
-#[derive(Default)]
-pub(crate) struct Facts {
-    edits: std::collections::HashMap<usize, crate::offense::Correction>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Facts {
-    pub(crate) fn build(root: &Node<'_>, file: &SourceFile) -> Self {
-        use crate::{
-            cops::{
-                variables::{ReferenceKind, ScopeAnalysis, ScopeId, scope_owns_child},
-                walk::{NodeVisitor, walk},
-            },
-            offense::Correction,
-        };
-        use std::collections::{HashMap, HashSet};
-        let Some(program) = root.as_program_node() else {
-            return Self::default();
-        };
-        let analysis = ScopeAnalysis::of(&program);
-        let mut scopes = HashMap::new();
-        let mut it_locals = HashSet::new();
-        for id in analysis.scopes_in_exit_order() {
-            let s = analysis.scope(id);
-            scopes.insert(
-                (
-                    s.node.location().start_offset(),
-                    s.node.location().end_offset(),
-                    std::mem::discriminant(&s.node),
-                ),
-                id,
-            );
-            if s.variables().any(|v| analysis.variable(v).name == b"it") {
-                it_locals.insert(id);
-            }
-        }
-        struct Frame<'pr> {
-            node: Node<'pr>,
-            active: ScopeId,
-            body: ScopeId,
-        }
-        struct Index<'a, 'pr> {
-            scopes: &'a HashMap<(usize, usize, std::mem::Discriminant<Node<'pr>>), ScopeId>,
-            frames: Vec<Frame<'pr>>,
-            bare_it: HashSet<ScopeId>,
-            reads: HashMap<usize, ScopeId>,
-            metadata: bool,
-            visits: usize,
-        }
-        fn metadata(name: &[u8]) -> bool {
-            matches!(
-                name,
-                b"parameters"
-                    | b"local_variables"
-                    | b"local_variable_get"
-                    | b"local_variable_set"
-                    | b"local_variable_defined?"
-                    | b"define_method"
-                    | b"define_singleton_method"
-            )
-        }
-        impl<'pr> NodeVisitor<'pr> for Index<'_, 'pr> {
-            fn enter(&mut self, node: Node<'pr>) {
-                self.visits += 1;
-                let own = self
-                    .scopes
-                    .get(&(
-                        node.location().start_offset(),
-                        node.location().end_offset(),
-                        std::mem::discriminant(&node),
-                    ))
-                    .copied();
-                let active = self
-                    .frames
-                    .last()
-                    .map(|p| {
-                        if scope_owns_child(&p.node, &node) {
-                            p.body
-                        } else {
-                            p.active
-                        }
-                    })
-                    .or(own)
-                    .expect("root scope");
-                let body = own.unwrap_or(active);
-                if node
-                    .as_local_variable_read_node()
-                    .is_some_and(|r| r.name().as_slice() == b"_1")
-                {
-                    self.reads.insert(node.location().start_offset(), active);
-                }
-                if node.as_call_node().is_some_and(|c| {
-                    c.receiver().is_none() && c.is_variable_call() && c.name().as_slice() == b"it"
-                }) {
-                    self.bare_it.insert(active);
-                }
-                self.metadata |= node.as_implicit_node().is_some()
-                    || node
-                        .as_symbol_node()
-                        .is_some_and(|s| metadata(s.unescaped()))
-                    || node
-                        .as_call_node()
-                        .is_some_and(|c| metadata(c.name().as_slice()))
-                    || node
-                        .as_call_or_write_node()
-                        .is_some_and(|c| metadata(c.read_name().as_slice()))
-                    || node
-                        .as_call_and_write_node()
-                        .is_some_and(|c| metadata(c.read_name().as_slice()))
-                    || node
-                        .as_call_operator_write_node()
-                        .is_some_and(|c| metadata(c.read_name().as_slice()));
-                self.frames.push(Frame { node, active, body });
-            }
-            fn leave(&mut self) {
-                self.frames.pop();
-            }
-        }
-        let mut index = Index {
-            scopes: &scopes,
-            frames: Vec::new(),
-            bare_it: HashSet::new(),
-            reads: HashMap::new(),
-            metadata: false,
-            visits: 0,
-        };
-        walk(&mut index, root);
-        let mut facts = Self::default();
-        #[cfg(test)]
-        {
-            facts.visits = index.visits;
-        }
-        if index.metadata {
-            return facts;
-        }
-        let visible_it = |mut scope| loop {
-            if it_locals.contains(&scope) {
-                break true;
-            }
-            let s = analysis.scope(scope);
-            if !s.kind.is_block() {
-                break false;
-            }
-            let Some(parent) = s.parent else {
-                break false;
-            };
-            scope = parent;
-        };
-        for id in analysis.scopes_in_exit_order() {
-            let scope = analysis.scope(id);
-            if !implicit_parameters::block(&scope.node)
-                .and_then(|b| b.parameters)
-                .and_then(|p| p.as_numbered_parameters_node())
-                .is_some_and(|p| p.maximum() == 1)
-                || visible_it(id)
-                || index.bare_it.contains(&id)
-            {
-                continue;
-            }
-            let Some(var) = scope
-                .variables()
-                .map(|v| analysis.variable(v))
-                .find(|v| v.name == b"_1")
-            else {
-                continue;
-            };
-            if !var.assignments.is_empty() || var.has_pattern_bindings {
-                continue;
-            }
-            let edits: Option<Vec<_>> = var
-                .references
-                .iter()
-                .map(|&r| {
-                    let r = analysis.reference(r);
-                    let active = *index.reads.get(&r.range.start)?;
-                    if r.kind != ReferenceKind::Read
-                        || visible_it(active)
-                        || file.bytes[r.range.clone()] != *b"_1"
-                    {
-                        return None;
-                    }
-                    Some(Correction {
-                        range: r.range.clone(),
-                        replacement: "it".into(),
-                    })
-                })
-                .collect();
-            // Each read is its own offense and edit, as upstream. Upstream
-            // leaves a disabled read as `_1` beside `it`, which is invalid;
-            // here a block with a disabled read is not corrected at all.
-            let Some(edits) = edits else { continue };
-            if edits.iter().all(|edit| {
-                let line = file.line_of(edit.range.start);
-                file.cop_enabled_for_lines("Style/ItBlockParameter", line, line)
-            }) {
-                for edit in edits {
-                    facts.edits.insert(edit.range.start, edit);
-                }
-            }
-        }
-        facts
-    }
-}
-
-pub(crate) static IT_PARAMETER_FACTS: crate::source::Fact<Facts> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn it_parameter_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        IT_PARAMETER_FACTS.get(self, || Facts::build(root, self))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop style/it_block_parameter_spec.rb (MIT,
@@ -601,12 +389,17 @@ mod tests {
         }
     }
     #[test]
-    fn independent_sibling_and_closed_scopes_do_not_inherit_collisions() {
+    fn reads_become_it_whatever_the_scopes_hold() {
         use crate::cops::testing::assert_correction;
         for (before, after) in [
             (
                 "outer { |it| foo { use(_1) } }; bar { use(_1) }",
-                "outer { |it| foo { use(_1) } }; bar { use(it) }",
+                "outer { |it| foo { use(it) } }; bar { use(it) }",
+            ),
+            ("it = 7; foo { use(_1) }", "it = 7; foo { use(it) }"),
+            (
+                "define_method(:foo) { puts _1 }",
+                "define_method(:foo) { puts it }",
             ),
             (
                 "it=7; def f; foo { use(_1) }; end",
@@ -688,10 +481,6 @@ mod tests {
                 &before,
                 &before.replace("_1", "it"),
             );
-            // An `it` binding introduced in the outer header would capture the
-            // newly spelled read, even past the inline definition's end.
-            let collision = format!("foo {{ use(_1); {header} }}\n#{{it=7}}\nTXT\n");
-            assert_correction(&ItBlockParameter::default(), &collision, &collision);
         }
         for closed in [
             "def f(x=<<~TXT); x; end",
@@ -707,41 +496,6 @@ mod tests {
                 &before.replace("use(_1)", "use(it)"),
             );
         }
-    }
-    #[test]
-    fn fixed_34_prism_binding_witness_not_merely_parser_success() {
-        use crate::cops::variables::ScopeAnalysis;
-        let before = "it=99; p = proc { use(_1) }";
-        let after = before.replace("_1", "it");
-        for (source, implicit) in [(before, true), (after.as_str(), false)] {
-            let parsed = ruby_prism::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let a = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            let scope = a
-                .scopes_in_exit_order()
-                .find(|&s| a.scope(s).kind.is_block())
-                .unwrap();
-            let b = implicit_parameters::block(&a.scope(scope).node).unwrap();
-            assert_eq!(
-                b.parameters
-                    .is_some_and(|p| p.as_numbered_parameters_node().is_some()),
-                implicit
-            );
-            let block_vars: Vec<_> = a.scope(scope).variables().collect();
-            assert_eq!(block_vars.len(), usize::from(implicit));
-            if !implicit {
-                let outer = a.scope(scope).parent.unwrap();
-                let it = a
-                    .scope(outer)
-                    .variables()
-                    .map(|id| a.variable(id))
-                    .find(|v| v.name == b"it")
-                    .unwrap();
-                assert!(it.captured_by_block);
-                assert_eq!(it.references.len(), 1); // naive edit changed binding AND proc arity
-            }
-        }
-        crate::cops::testing::assert_correction(&ItBlockParameter::default(), before, before);
     }
     #[test]
     fn invalid_nested_implicit_and_explicit_combinations_are_not_corrected() {
@@ -811,6 +565,11 @@ mod tests {
             &cop(Style::Always),
             "block do |arg|\n  foo(arg)\n  bar(arg)\nend\n",
             "block do \n  foo(it)\n  bar(it)\nend\n",
+        );
+        crate::cops::testing::assert_correction(
+            &cop(Style::Always),
+            "foo { |x,| x.y }\n",
+            "foo {  it.y }\n",
         );
         for accepted in [
             "block { |arg| other { |x, y| arg } }\n",

@@ -1,8 +1,8 @@
 //! `Style/DirEmpty` — direct directory emptiness checks (Ruby >= 2.4).
-use super::file_api::{argument, integer, no_arguments, replacement, send};
+use super::file_api::{argument, integer, no_arguments, send};
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -17,7 +17,7 @@ impl Cop for DirEmpty {
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
+        _: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
@@ -31,30 +31,14 @@ impl Cop for DirEmpty {
             if negative { "!" } else { "" }
         );
         let (line, col) = file.line_col(node.location().start_offset());
-        let correction = cx
-            .corrections_requested()
-            .then(|| {
-                // Unlike enumeration, Dir.empty? returns false for regular
-                // files and missing paths instead of raising ENOTDIR/ENOENT.
-                // Only intrinsic directory literals have a proven precondition
-                // without inspecting mutable filesystem state or re-evaluating
-                // a user path. Assume no concurrent filesystem mutation, as for
-                // the original emptiness check itself.
-                let directory = arg
-                    .as_string_node()
-                    .is_some_and(|s| matches!(s.unescaped(), b"." | b"./" | b"/"));
-                if !directory || std::str::from_utf8(arg.location().as_slice()).is_err() {
-                    return None;
-                }
-                // `!` binds less tightly than calls and comparison operators.
-                let text = if negative && cx.parent().is_some_and(|p| p.as_call_node().is_some()) {
-                    format!("({text})")
-                } else {
-                    text.clone()
-                };
-                replacement(node, cx, file, text, "Dir")
-            })
-            .flatten();
+        let range = node.location().start_offset()..ast::source_end(node);
+        // The replacement is lossy where the source is not UTF-8.
+        let correction = std::str::from_utf8(&file.bytes[range.clone()])
+            .is_ok()
+            .then(|| Correction {
+                range,
+                replacement: text.clone(),
+            });
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
@@ -144,10 +128,7 @@ mod tests {
                 assert_eq!(found.len(), 1, "{source}");
                 assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 3, 2));
                 assert_eq!(found[0].message, format!("Use `{replacement}` instead."));
-                // Pinned detection remains exact, but this arbitrary path may
-                // be a file or missing, so the upstream edit is withheld.
-                assert_correction(&DirEmpty, &source, &source);
-                for path in ["'.'", "'./'", "'/'", "\"\\x2e\""] {
+                for path in ["'path/to/dir'", "'.'", "path", "(a = b)"] {
                     assert_correction(
                         &DirEmpty,
                         &source.replace("'path/to/dir'", path),
@@ -169,49 +150,16 @@ mod tests {
     }
 
     #[test]
-    fn withholds_paths_that_may_be_missing_or_regular_files() {
-        for arg in ["path", "next_path()", "'regular'", "'missing'", "__dir__"] {
-            for tail in [
-                "entries({}).size == 2",
-                "children({}).empty?",
-                "each_child({}).none?",
-            ] {
-                let source = format!("Dir.{}", tail.replace("{}", arg));
-                let found = correction_offenses(&DirEmpty, &source);
-                assert_eq!(found.len(), 1);
-                assert!(found[0].correction.is_none(), "{source}");
-            }
-        }
-    }
-
-    #[test]
-    fn withholds_unproven_paths_and_preserves_negation_binding_for_directory_literals() {
-        for arg in [
-            "path",
-            "next_path()",
-            "\"a\\x2fb\"",
-            "%q(a/b)",
-            "\"#{path}/child\"",
-            "(path = next_path)",
-            "helper { next_path }",
-            "\"a\nb\"",
-            "\"# not a comment\"",
-        ] {
-            assert_correction(
-                &DirEmpty,
-                &format!("::Dir.children({arg}).empty?\n"),
-                &format!("::Dir.children({arg}).empty?\n"),
-            );
-        }
+    fn only_the_matched_expression_is_replaced() {
         assert_correction(
             &DirEmpty,
             "Dir.children('.').size.>(0).to_s\n",
-            "(!Dir.empty?('.')).to_s\n",
+            "!Dir.empty?('.').to_s\n",
         );
         assert_correction(
             &DirEmpty,
             "Dir.children('.').size.>(0) == expected\n",
-            "(!Dir.empty?('.')) == expected\n",
+            "!Dir.empty?('.') == expected\n",
         );
         assert_correction(
             &DirEmpty,

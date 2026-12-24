@@ -176,14 +176,13 @@ fn stdin_reports_and_never_writes() {
 fn directive_envelopes_forbid_partial_all_use_renames() {
     let d = project();
     for prefix in ["rubocop", "rustocop"] {
-        // RuboCop would leave the disabled read beside `it` (invalid code);
-        // a block with a disabled read is not corrected at all.
+        // The disabled read beside `it` would be invalid code.
         for middle in [
             format!("# {prefix}:disable {IT}\n  use(_1)\n# {prefix}:enable {IT}"),
             format!("use(_1) # {prefix}:disable {IT}"),
         ] {
             let s = format!("foo do\n  use(_1)\n{middle}\n  use(_1)\nend\n");
-            unchanged(d.path(), s.as_bytes(), &["--only", IT, "--fix", "x.rb"], 1);
+            unchanged(d.path(), s.as_bytes(), &["--only", IT, "--fix", "x.rb"], 2);
         }
         let middle = format!("# {prefix}:disable {IT}\n  other\n# {prefix}:enable {IT}");
         let path = d.path().join("x.rb");
@@ -203,8 +202,6 @@ fn directive_envelopes_forbid_partial_all_use_renames() {
 fn unsafe_uncorrectable_clean_and_error_files_keep_bytes_and_mtime() {
     let d = project();
     for (s, status) in [
-        ("it=7; foo { use(_1) }\n", 1),
-        ("f=proc { use(_1) }; p f.parameters\n", 1),
         ("foo do\n puts it\nend\n", 1),
         ("foo { _1 }\n", 0),
         ("foo { puts _2 }\n", 0),
@@ -270,37 +267,6 @@ fn ruby_version() -> Option<(u32, u32)> {
     let s = String::from_utf8(o.stdout).ok()?;
     let mut v = s.split('.');
     Some((v.next()?.parse().ok()?, v.next()?.parse().ok()?))
-}
-#[test]
-fn runtime_older_ruby_capture_and_metadata_withholding_witnesses() {
-    if ruby_version().is_none() {
-        eprintln!("SKIP Ruby unavailable");
-        return;
-    }
-    let d = project();
-    let s = "it=99\nf=proc { _1 + 1 }\np [f.arity, f.call(4)]\n";
-    fs::write(d.path().join("x.rb"), s).unwrap();
-    let original = ruby(d.path());
-    assert!(original.status.success());
-    assert_eq!(String::from_utf8_lossy(&original.stdout), "[1, 5]\n");
-    unchanged(d.path(), s.as_bytes(), &["--only", IT, "--fix", "x.rb"], 1);
-    fs::write(d.path().join("x.rb"), s.replace("_1", "it")).unwrap();
-    let naive = ruby(d.path());
-    assert!(naive.status.success());
-    assert_eq!(String::from_utf8_lossy(&naive.stdout), "[0, 100]\n");
-    for s in [
-        "f=proc { _1 + 1 }; p [f.arity,f.parameters,f.call(4)]\n",
-        "f=-> { _1 + 1 }; p [f.lambda?,f.parameters,f.call(4)]\n",
-        "p [3].map { use = _1; [use,local_variables] }\n",
-    ] {
-        fs::write(d.path().join("x.rb"), s).unwrap();
-        let before = ruby(d.path());
-        assert!(before.status.success());
-        unchanged(d.path(), s.as_bytes(), &["--only", IT, "--fix", "x.rb"], 1);
-        let after = ruby(d.path());
-        assert_eq!(before.stdout, after.stdout);
-        assert_eq!(before.stderr, after.stderr);
-    }
 }
 #[test]
 fn runtime_ruby34_canonical_control_flow_arity_effects_and_literal_values() {

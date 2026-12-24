@@ -104,18 +104,19 @@ fn it_in_block(c: &CallNode<'_>, cx: &NodeContext<'_, '_>) -> bool {
     if c.name().as_slice() != b"it" || !ast::call_arguments(c).is_empty() || c.block().is_some() {
         return false;
     }
+    // `each_ancestor(:block)` passes over a block with a numbered parameter
+    // or `it`.
     cx.ancestors()
         .find_map(|n| {
             n.as_block_node()
                 .map(|b| b.parameters())
                 .or_else(|| n.as_lambda_node().map(|b| b.parameters()))
-        })
-        .is_some_and(|parameters| {
-            parameters.is_none()
-                || parameters.is_some_and(|p| {
-                    p.as_numbered_parameters_node().is_some() || p.as_it_parameters_node().is_some()
+                .filter(|p| {
+                    p.as_ref()
+                        .is_none_or(|p| p.as_block_parameters_node().is_some())
                 })
         })
+        .is_some_and(|parameters| parameters.is_none())
 }
 #[derive(Default)]
 pub(crate) struct Facts {
@@ -281,7 +282,11 @@ impl Facts {
                         .is_some_and(|(p, _)| {
                             matches!(p, Node::ForNode { .. } | Node::MatchWriteNode { .. })
                         });
-                if let Some(name) = local_name(&n).filter(|_| !synthetic_capture) {
+                // RuboCop marks the right side of an `op_asgn`'s `lvasgn`,
+                // which has none.
+                if let Some(name) = local_name(&n).filter(|_| {
+                    !synthetic_capture && n.as_local_variable_operator_write_node().is_none()
+                }) {
                     let pattern = self.stack.iter().rev().find(|(p, _)| {
                         p.as_in_node().is_some()
                             || p.as_match_required_node().is_some()
@@ -457,6 +462,29 @@ mod tests {
             let found = crate::cops::testing::correction_offenses(&RedundantSelf, source);
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (1, col), "{source}");
+        }
+    }
+    #[test]
+    fn it_and_operator_assignments_follow_upstream() {
+        use crate::cops::testing::assert_correction;
+        for (before, after) in [
+            ("0.times { it; self.it }", "0.times { it; it }"),
+            // An operator assignment does not make a local variable of `foo`.
+            (
+                "def f\n  foo += self.foo\n  self.foo\nend\n",
+                "def f\n  foo += foo\n  foo\nend\n",
+            ),
+        ] {
+            assert_correction(&RedundantSelf, before, after);
+        }
+        // `self.it` is needed only in an ordinary block without parameters.
+        for (source, count) in [
+            ("0.times { self.it }", 0),
+            ("0.times { || self.it }", 1),
+            ("def f\n  foo ||= 1\n  self.foo\nend\n", 0),
+        ] {
+            let found = crate::cops::testing::correction_offenses(&RedundantSelf, source);
+            assert_eq!(found.len(), count, "{source}");
         }
     }
     #[test]

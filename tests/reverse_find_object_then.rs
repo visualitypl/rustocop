@@ -259,18 +259,3 @@ fn mixed_safe_style_and_layout_edits_compose_and_stabilize() {
         0,
     );
 }
-
-#[test]
-fn custom_method_visibility_remains_unchanged_at_runtime() {
-    let d = project();
-    let source = "class X\n  private\n  def then; :different; end\n  public\n  def run; yield_self { |x| x.equal?(self) }; end\nend\np X.new.run\n";
-    unchanged(
-        d.path(),
-        source.as_bytes(),
-        &["--only", THEN, "--fix", "a.rb"],
-        1,
-    );
-    if let Some(output) = observe(d.path()) {
-        assert_eq!(output, b"true\n");
-    }
-}

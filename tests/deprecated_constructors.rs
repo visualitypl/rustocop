@@ -43,7 +43,7 @@ fn rows() -> Vec<serde_json::Value> {
     serde_json::from_str(include_str!("fixtures/deprecated_constructors.json")).unwrap()
 }
 #[test]
-fn encoded_argument_diagnostics_match_reference_in_real_lint_fix_and_stdin() {
+fn encoded_argument_diagnostics_match_reference_in_real_lint_and_stdin() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!(
         "fixtures/deprecated_constructor_encodings.json"
     ))
@@ -85,18 +85,13 @@ fn encoded_argument_diagnostics_match_reference_in_real_lint_fix_and_stdin() {
                 );
             }
         };
-        for fix in [false, true] {
-            let mut args = vec!["--only", ERB, "lib/a.rb"];
-            if fix {
-                args.push("--fix");
-            }
-            check(&unchanged(dir.path(), &source, &args, None), "lib/a.rb");
-        }
+        let args = ["--only", ERB, "lib/a.rb"];
+        check(&unchanged(dir.path(), &source, &args, None), "lib/a.rb");
         if i >= rows.len() - 3 {
             let github = unchanged(
                 dir.path(),
                 &source,
-                &["--only", ERB, "--fix", "--format", "github", "lib/a.rb"],
+                &["--only", ERB, "--format", "github", "lib/a.rb"],
                 Some(1),
             );
             let text = std::str::from_utf8(&github.stdout).unwrap();

@@ -126,7 +126,6 @@ mod implicit_runtime_error;
 mod in_pattern_then;
 mod infinite_loop;
 mod inline_comment;
-pub(crate) mod interpolation_safety;
 pub(crate) mod inverse_methods;
 mod invertible_unless_condition;
 mod ip_addresses;

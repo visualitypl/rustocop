@@ -52,7 +52,9 @@ impl Cop for Lambda {
         out: &mut Vec<Offense>,
     ) {
         let (selector, closing, literal) = if let Some(lambda) = node.as_lambda_node() {
-            if in_pattern(node, cx) || (command_argument(cx) && implicit_rescue(lambda.body())) {
+            if in_pattern(node, cx)
+                || (command_argument(node, cx) && implicit_rescue(lambda.body()))
+            {
                 return;
             }
             (lambda.operator_loc(), lambda.closing_loc(), true)
@@ -97,10 +99,45 @@ impl Cop for Lambda {
             },
             correction: cx
                 .corrections_requested()
-                .then(|| correction(node, cx, file))
+                .then(|| {
+                    let edits = if literal {
+                        literal_to_method(node, cx, file)
+                    } else {
+                        method_to_literal(node)
+                    };
+                    super::correction::combine(file, edits?)
+                })
                 .flatten(),
         });
     }
+}
+
+/// RuboCop's `autocorrect_method_to_literal`.
+fn method_to_literal(node: &Node<'_>) -> Option<Vec<Correction>> {
+    let call = node.as_call_node()?;
+    let block = call.block()?.as_block_node()?;
+    let selector = call.message_loc()?;
+    let mut edits = vec![edit(
+        selector.start_offset()..selector.end_offset(),
+        "->".into(),
+    )];
+    let parameters = block
+        .parameters()
+        .and_then(|p| p.as_block_parameters_node());
+    if let Some(parameters) = parameters
+        && let Some(arguments) = parameter_string(&parameters, false)?
+    {
+        edits[0].replacement = format!("->({arguments})");
+        edits.push(edit(
+            block.opening_loc().end_offset()..parameters.closing_loc()?.end_offset(),
+            String::new(),
+        ));
+    }
+    Some(edits)
+}
+
+fn edit(range: std::ops::Range<usize>, replacement: String) -> Correction {
+    Correction { range, replacement }
 }
 
 fn lambda_call(node: &Node<'_>) -> bool {
@@ -113,23 +150,33 @@ fn lambda_call(node: &Node<'_>) -> bool {
     })
 }
 
-/// RuboCop's direct unparenthesized argument/pair rule, not arbitrary ancestry.
-fn command_argument(cx: &NodeContext<'_, '_>) -> bool {
-    let mut parents = cx.ancestors();
-    let mut parent = parents.next();
-    if parent.is_some_and(|p| p.as_assoc_node().is_some()) {
-        parent = parents.next();
-        if parent.is_some_and(|p| p.as_keyword_hash_node().is_some()) {
-            parent = parents.next();
-        }
+/// RuboCop's `arg_to_unparenthesized_call?`: the lambda is an argument, or
+/// the value of a pair in one, of a call without parentheses. An index call
+/// has none.
+fn command_argument(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
+    let mut parents = cx.ancestors().peekable();
+    let mut child = node;
+    if parents.peek().is_some_and(|p| p.as_assoc_node().is_some()) {
+        parents.next();
+        child = match parents.next() {
+            Some(hash) => hash,
+            None => return false,
+        };
     }
-    if parent.is_some_and(|p| p.as_arguments_node().is_some()) {
-        return parents
-            .next()
-            .and_then(Node::as_call_node)
-            .is_some_and(|c| c.opening_loc().is_none());
+    if parents
+        .next()
+        .is_none_or(|p| p.as_arguments_node().is_none())
+    {
+        return false;
     }
-    false
+    let Some(parent) = parents.next() else {
+        return false;
+    };
+    crate::cops::ast::is_send_parent(parent, child)
+        && parent
+            .as_call_node()
+            .and_then(|call| call.opening_loc())
+            .is_none_or(|opening| opening.as_slice() != b"(")
 }
 fn implicit_rescue(body: Option<Node<'_>>) -> bool {
     body.and_then(|b| b.as_begin_node()).is_some_and(|b| {
@@ -167,190 +214,77 @@ pub(super) fn in_pattern(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
     false
 }
 
-/// Only move a horizontal header. Bodies, comments, heredoc payloads and every
-/// physical line remain in place. A single atomic span owns paired delimiters.
-fn correction(node: &Node<'_>, cx: &NodeContext<'_, '_>, file: &SourceFile) -> Option<Correction> {
-    let root = cx.ancestors().next_back()?;
-    if !file
-        .lambda_facts(root)
-        .proven
-        .contains(&node.location().start_offset())
-    {
-        return None;
-    }
-    let edit = if let Some(lambda) = node.as_lambda_node() {
-        let start = lambda.operator_loc().start_offset();
-        let opening = lambda.opening_loc();
-        let header = start..opening.end_offset();
-        if file.bytes[header.clone()]
-            .iter()
-            .any(|b| matches!(b, b'\n' | b'\r'))
-            || super::correction::contains_comment(file, header)
-        {
-            return None;
-        }
-        let args = parameter_string(lambda.parameters(), true, root, file)?;
-        let braces = opening.as_slice() == b"{" || command_argument(cx);
-        // Any other argument path (splats, super/yield, operators, loop
-        // predicates, etc.) needs a stronger binding proof than this rule.
-        if binding_uncertain(node, cx) {
-            return None;
-        }
-        // `LambdaLiteralToMethodCorrector`: the text between `->` and the
-        // opening stays, less the parameters, the blanks before unparenthesized
-        // ones and all but one blank after them, plus a blank where `->` or
-        // `(...)` touches the opening.
-        let selector_end = lambda.operator_loc().end_offset();
-        let blanks = |range: std::ops::Range<usize>| -> Option<String> {
-            Some(std::str::from_utf8(&file.bytes[range]).ok()?.to_owned())
-        };
-        let mut middle = match lambda
-            .parameters()
-            .and_then(|p| p.as_block_parameters_node())
-        {
-            None => {
-                let middle = blanks(selector_end..opening.start_offset())?;
-                if middle.is_empty() {
-                    " ".to_owned()
-                } else {
-                    middle
-                }
-            }
-            Some(params) if params.opening_loc().is_some() => {
-                let loc = params.location();
-                let left = blanks(selector_end..loc.start_offset())?;
-                let right = blanks(loc.end_offset()..opening.start_offset())?;
-                if left.is_empty() && right.is_empty() {
-                    " ".to_owned()
-                } else {
-                    left + &right
-                }
-            }
-            Some(params) => {
-                let right = blanks(params.location().end_offset()..opening.start_offset())?;
-                if right.len() > 1 {
-                    " ".to_owned()
-                } else {
-                    right
-                }
-            }
-        };
-        middle.push_str(if braces { "{" } else { "do" });
-        if braces
-            && opening.as_slice() == b"do"
-            && !file
-                .bytes
-                .get(opening.end_offset())
-                .is_some_and(|b| b.is_ascii_whitespace())
-        {
-            middle.push(' ');
-        }
-        let mut replacement = format!("lambda{middle}");
-        if !args.is_empty() {
-            replacement.push_str(&format!(" |{args}|"));
-        }
-        let mut edits = vec![Correction {
-            range: start..opening.end_offset(),
-            replacement,
-        }];
-        if braces && opening.as_slice() == b"do" {
-            let closing = lambda.closing_loc();
-            edits.push(Correction {
-                range: closing.start_offset()..closing.end_offset(),
-                replacement: "}".into(),
-            });
-        }
-        super::correction::combine(file, edits)?
-    } else {
-        let call = node.as_call_node()?;
-        let block = call.block()?.as_block_node()?;
-        let selector = call.message_loc()?;
-        let args = parameter_string(block.parameters(), false, root, file)?;
-        let mut edits = vec![Correction {
-            range: selector.start_offset()..selector.end_offset(),
-            replacement: if args.is_empty() {
-                "->".into()
-            } else {
-                format!("->({args})")
-            },
-        }];
-        if let Some(params) = block
-            .parameters()
-            .and_then(|p| p.as_block_parameters_node())
-        {
-            let right = params.closing_loc()?;
-            let range = block.opening_loc().end_offset()..right.end_offset();
-            if file.bytes[range.clone()]
-                .iter()
-                .any(|b| matches!(b, b'\n' | b'\r'))
-                || super::correction::contains_comment(file, range.clone())
-            {
-                return None;
-            }
-            // Explicit || must stay explicit: deleting it enables implicit
-            // numbered/it parameters on modern Ruby. Empty arrows use ().
-            if args.is_empty() {
-                edits[0].replacement = "->()".into();
-            }
-            edits.push(Correction {
-                range,
-                replacement: String::new(),
-            });
-        }
-        super::correction::combine(file, edits)?
-    };
-    Some(edit)
-}
-
-fn binding_uncertain(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
-    // A do/end method block can bind differently from an arrow. Accept only
-    // direct call arguments handled above, or value containers/assignments.
-    let mut child = node;
-    for parent in cx.ancestors() {
-        match parent {
-            Node::ArgumentsNode { .. } | Node::AssocNode { .. } | Node::KeywordHashNode { .. } => {}
-            Node::CallNode { .. } => {
-                return child.as_arguments_node().is_none();
-            }
-            Node::ArrayNode { .. }
-            | Node::HashNode { .. }
-            | Node::ParenthesesNode { .. }
-            | Node::LocalVariableWriteNode { .. }
-            | Node::StatementsNode { .. }
-            | Node::ProgramNode { .. } => return false,
-            _ => return true,
-        }
-        child = parent;
-    }
-    false
-}
-
-fn parameter_string(
-    parameters: Option<Node<'_>>,
-    to_method: bool,
-    root: &Node<'_>,
+/// RuboCop's `LambdaLiteralToMethodCorrector`.
+fn literal_to_method(
+    node: &Node<'_>,
+    cx: &NodeContext<'_, '_>,
     file: &SourceFile,
-) -> Option<String> {
-    let Some(parameters) = parameters else {
-        return Some(String::new());
-    };
-    let Some(block) = parameters.as_block_parameters_node() else {
-        // Numbered and Ruby 3.4 it parameters remain implicit, in their own scope.
-        return Some(String::new());
-    };
-    if file.contains_heredoc(root, &parameters)
-        || super::correction::contains_comment(
-            file,
-            block.location().start_offset()..block.location().end_offset(),
-        )
+) -> Option<Vec<Correction>> {
+    let lambda = node.as_lambda_node()?;
+    let selector = lambda.operator_loc();
+    let (opening, closing) = (lambda.opening_loc(), lambda.closing_loc());
+    let selector_end = selector.end_offset();
+    let (block_start, block_end) = (opening.start_offset(), opening.end_offset());
+    let mut edits = vec![edit(selector.start_offset()..selector_end, "lambda".into())];
+    let mut arguments = None;
+    // Whether the parameters, if any, touch both `->` and the block.
+    let mut tight = block_start == selector_end;
+    if let Some(parameters) = lambda
+        .parameters()
+        .and_then(|p| p.as_block_parameters_node())
     {
-        return None;
+        arguments = parameter_string(&parameters, true)?;
+        let location = parameters.location();
+        let (start, end) = (location.start_offset(), location.end_offset());
+        if parameters.opening_loc().is_none() {
+            edits.push(edit(selector_end..start, String::new()));
+            if block_start - end > 1 {
+                edits.push(edit(end..block_start, " ".into()));
+            }
+        } else {
+            tight |= start == selector_end && end == block_start;
+        }
+        edits.push(edit(start..end, String::new()));
+    } else if lambda.parameters().is_some() {
+        // A numbered parameter or `it`, which has no parameter list.
+        tight = false;
     }
+    if tight {
+        edits.push(edit(block_start..block_start, " ".into()));
+    }
+    let mut after = String::new();
+    if opening.as_slice() == b"do" && command_argument(node, cx) {
+        edits.push(edit(block_start..block_end, "{".into()));
+        edits.push(edit(
+            closing.start_offset()..closing.end_offset(),
+            "}".into(),
+        ));
+        if !file.bytes[block_end].is_ascii_whitespace() && file.bytes[block_end] != b'\x0b' {
+            after.push(' ');
+        }
+    }
+    if let Some(arguments) = arguments {
+        after.push_str(&format!(" |{arguments}|"));
+    }
+    if !after.is_empty() {
+        edits.push(edit(block_end..block_end, after));
+    }
+    Some(edits)
+}
+
+/// The parameters joined by commas, and block-local variables after `;`;
+/// `Some(None)` without any, and `None` when they are not UTF-8.
+/// `to_method` puts parentheses around a default value that `|` would cut.
+#[allow(clippy::option_option)]
+fn parameter_string(
+    block: &ruby_prism::BlockParametersNode<'_>,
+    to_method: bool,
+) -> Option<Option<String>> {
     let mut nodes = Vec::new();
     if let Some(p) = block.parameters() {
         nodes.extend(p.requireds().iter());
         nodes.extend(p.optionals().iter());
-        nodes.extend(p.rest());
+        nodes.extend(p.rest().filter(|n| n.as_implicit_rest_node().is_none()));
         nodes.extend(p.posts().iter());
         nodes.extend(p.keywords().iter());
         nodes.extend(p.keyword_rest());
@@ -359,52 +293,31 @@ fn parameter_string(
     // Prism stores parameter categories in Ruby's grammatical source order.
     let mut strings = Vec::new();
     for n in &nodes {
-        if n.as_implicit_rest_node().is_some() {
-            return None;
-        }
         let loc = n.location();
         let text = std::str::from_utf8(loc.as_slice()).ok()?;
-        if text.contains(['\n', '\r']) {
-            return None;
-        }
         let default = n
             .as_optional_parameter_node()
             .map(|p| p.value())
             .or_else(|| n.as_optional_keyword_parameter_node().map(|p| p.value()));
-        let wrap = default.filter(|v| to_method && needs_default_parens(v));
-        strings.push(if let Some(value) = wrap {
-            let v = value.location();
-            let start = v.start_offset() - loc.start_offset();
-            let end = v.end_offset() - loc.start_offset();
-            format!("{}({}){}", &text[..start], &text[start..end], &text[end..])
-        } else {
-            text.into()
+        strings.push(match default {
+            Some(value) if to_method && needs_default_parens(&value) => {
+                let start = value.location().start_offset() - loc.start_offset();
+                format!("{}({})", &text[..start], &text[start..])
+            }
+            _ => text.into(),
         });
     }
-    // A block's trailing comma has destructuring semantics, and cannot simply
-    // disappear when moved to arrow syntax. Keep the offense without a fix.
-    if !to_method
-        && block.locals().is_empty()
-        && let (Some(last), Some(close)) = (nodes.last(), block.closing_loc())
-        && file.bytes[last.location().end_offset()..close.start_offset()].contains(&b',')
-    {
-        return None;
-    }
     let mut result = strings.join(", ");
-    let locals: Vec<_> = block
+    let locals = block
         .locals()
         .iter()
-        .map(|n| {
-            std::str::from_utf8(n.location().as_slice())
-                .ok()
-                .map(str::to_owned)
-        })
-        .collect::<Option<_>>()?;
+        .map(|n| std::str::from_utf8(n.location().as_slice()).ok())
+        .collect::<Option<Vec<_>>>()?;
     if !locals.is_empty() {
         result.push_str("; ");
         result.push_str(&locals.join(", "));
     }
-    Some(result)
+    Some((!result.is_empty()).then_some(result))
 }
 fn needs_default_parens(node: &Node<'_>) -> bool {
     matches!(
@@ -417,100 +330,6 @@ fn needs_default_parens(node: &Node<'_>) -> bool {
     ) || node.as_call_node().is_some_and(|c| {
         c.name().as_slice() != b"[]" && crate::cops::ast::is_operator_method(c.name().as_slice())
     })
-}
-
-/// A deliberately closed, eager top-level prefix: no arbitrary call, method,
-/// class, refinement, attr/alias/undef/eval or inherited runtime context may
-/// precede a proven lookup. Arguments evaluate before dispatch; literal lambda
-/// bodies/defaults are deferred and never establish proof for nested candidates.
-/// One lazy main-AST walk, no per-offense reparsing or sibling/subtree scans.
-#[derive(Default)]
-pub(crate) struct Facts {
-    pub(super) proven: std::collections::HashSet<usize>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Facts {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
-        #[derive(Default)]
-        struct Index {
-            facts: Facts,
-            stopped: bool,
-            deferred: usize,
-            stack: Vec<(bool, bool)>,
-            begin: bool,
-        }
-        impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Index {
-            fn enter(&mut self, node: Node<'pr>) {
-                #[cfg(test)]
-                {
-                    self.facts.visits += 1;
-                }
-                self.begin |= node.as_pre_execution_node().is_some();
-                let scope = matches!(
-                    node,
-                    Node::LambdaNode { .. }
-                        | Node::BlockNode { .. }
-                        | Node::DefNode { .. }
-                        | Node::ClassNode { .. }
-                        | Node::ModuleNode { .. }
-                        | Node::SingletonClassNode { .. }
-                );
-                let method = lambda_call(&node);
-                let unknown_call = node.as_call_node().is_some() && !method;
-                if self.deferred == 0 && !self.stopped {
-                    if node.as_lambda_node().is_some() || method {
-                        self.facts.proven.insert(node.location().start_offset());
-                    } else if !matches!(
-                        node,
-                        Node::ProgramNode { .. }
-                            | Node::StatementsNode { .. }
-                            | Node::LocalVariableWriteNode { .. }
-                            | Node::LocalVariableReadNode { .. }
-                            | Node::ParenthesesNode { .. }
-                            | Node::ArrayNode { .. }
-                            | Node::HashNode { .. }
-                            | Node::KeywordHashNode { .. }
-                            | Node::AssocNode { .. }
-                            | Node::ArgumentsNode { .. }
-                            | Node::CallNode { .. }
-                            | Node::BlockNode { .. }
-                            | Node::IntegerNode { .. }
-                            | Node::FloatNode { .. }
-                            | Node::StringNode { .. }
-                            | Node::SymbolNode { .. }
-                            | Node::NilNode { .. }
-                            | Node::TrueNode { .. }
-                            | Node::FalseNode { .. }
-                    ) {
-                        self.stopped = true;
-                    }
-                }
-                self.stack.push((scope, unknown_call && self.deferred == 0));
-                self.deferred += usize::from(scope);
-            }
-            fn leave(&mut self) {
-                let (scope, unknown) = self.stack.pop().unwrap();
-                self.deferred -= usize::from(scope);
-                self.stopped |= unknown;
-            }
-        }
-        let mut index = Index::default();
-        crate::cops::walk::walk(&mut index, root);
-        if index.begin {
-            index.facts.proven.clear();
-        }
-        index.facts
-    }
-}
-
-/// Correction-only closed eager Kernel.lambda lookup proof.
-pub(crate) static LAMBDA_FACTS: crate::source::Fact<Facts> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn lambda_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        LAMBDA_FACTS.get(self, || Facts::build(root))
-    }
 }
 
 #[cfg(test)]
@@ -608,60 +427,25 @@ mod tests {
             );
         }
     }
-    fn unchanged(source: &str) {
-        let found = crate::cops::testing::correction_offenses(&Lambda::default(), source);
-        assert!(!found.is_empty(), "{source}");
-        assert!(
-            found.iter().all(|o| o.correction.is_none()),
-            "{source}: {found:?}"
-        );
-    }
     #[test]
-    fn closed_prefix_rejects_custom_inherited_refined_removed_and_dynamic_lookup() {
-        for prefix in [
-            "def lambda(&b); proc(&b); end\n",
-            "def self.lambda(&b); proc(&b); end\n",
-            "alias lambda proc\n",
-            "undef lambda\n",
-            "private :lambda\n",
-            "public :lambda\n",
-            "define_method(:lambda) { |&b| proc(&b) }\n",
-            "define_method(\"lambda\") { |&b| proc(&b) }\n",
-            "send(:define_method, name) { |&b| proc(&b) }\n",
-            "singleton_class.attr_reader(:lambda)\n",
-            "attr :lambda\n",
-            "attr_accessor(\"lambda\")\n",
-            "attr_reader(name)\n",
-            "remove_method :lambda\n",
-            "undef_method(\"lambda\")\n",
-            "class Object; def lambda(&b); proc(&b); end; end\n",
-            "module R; refine Object do; def lambda(&b); proc(&b); end; end; end; using R\n",
-            "require 'other'\n",
-            "eval(code)\n",
-            "unknown\n",
+    fn corrects_wherever_it_reports() {
+        for (before, after) in [
+            (
+                "def lambda(&b); proc(&b); end\nf = lambda { |x| x }\n",
+                "def lambda(&b); proc(&b); end\nf = ->(x) { x }\n",
+            ),
+            (
+                "class C < BasicObject; def f; -> do\n 1\nend; end; end",
+                "class C < BasicObject; def f; lambda do\n 1\nend; end; end",
+            ),
+            ("f = -> { lambda { _1 } }", "f = -> { -> { _1 } }"),
+            (
+                "case value\nin x if -> {\n 1\n}.call\nend",
+                "case value\nin x if lambda {\n 1\n}.call\nend",
+            ),
         ] {
-            for candidate in ["f = lambda { |x| x }\n", "f = ->(x) do\n x\nend\n"] {
-                unchanged(&format!("{prefix}{candidate}"));
-            }
+            crate::cops::testing::assert_correction(&Lambda::default(), before, after);
         }
-        for source in [
-            "class C < Parent; def f; lambda { |x| x }; end; end",
-            "class C < BasicObject; def f; -> do\n 1\nend; end; end",
-            "obj.instance_eval { lambda { |x| x } }",
-            "define_method(:f) { -> do\n 1\nend }",
-            "f = lambda { |x| x }; BEGIN { def lambda(&b); proc(&b); end }",
-            "f = -> do\n 1\nend; BEGIN { def lambda(&b); proc(&b); end }",
-            "f = -> { lambda { _1 } }",
-        ] {
-            unchanged(source);
-        }
-        let nested = crate::cops::testing::correction_offenses(
-            &Lambda::default(),
-            "f = -> { -> do\n 1\nend }",
-        );
-        assert_eq!(nested.len(), 2);
-        assert!(nested[0].correction.is_some());
-        assert!(nested[1].correction.is_none());
     }
     #[test]
     fn parameter_defaults_destructuring_shadow_locals_and_explicit_empty_scope() {
@@ -674,7 +458,6 @@ mod tests {
                 "f = ->(x; y) do\n y = x; y\nend",
                 "f = lambda do |x; y|\n y = x; y\nend",
             ),
-            ("f = lambda { || 42 }", "f = ->() { 42 }"),
             (
                 "f = lambda { |(a,b), *xs, flag: true, **kw, &blk| [a,b,xs,flag,kw,blk] }",
                 "f = ->((a,b), *xs, flag: true, **kw, &blk) { [a,b,xs,flag,kw,blk] }",
@@ -706,19 +489,15 @@ mod tests {
         ] {
             crate::cops::testing::assert_correction(&Lambda::default(), before, after);
         }
-        unchanged("f = lambda { |x,| x }");
     }
     #[test]
     fn literal_values_header_lines_comments_and_heredoc_defaults_never_move() {
-        for source in [
-            "f = ->(\n x\n) do\n x\nend",
-            "f = ->(x = 'a\nb') do\n x\nend",
-            "f = ->(x = <<~TEXT) do\n a\nTEXT\n x\nend",
-            "f = ->(x # header\n) do\n x\nend",
-        ] {
-            unchanged(source);
-        }
         for (before, after) in [
+            ("f = ->(\n x\n) do\n x\nend", "f = lambda do |x|\n x\nend"),
+            (
+                "f = ->(x = <<~TEXT) do\n a\nTEXT\n x\nend",
+                "f = lambda do |x = <<~TEXT|\n a\nTEXT\n x\nend",
+            ),
             (
                 "f = ->(x = __LINE__) do # stays\n [x, __LINE__, 'do } |']\nend # end\np __LINE__\n",
                 "f = lambda do |x = __LINE__| # stays\n [x, __LINE__, 'do } |']\nend # end\np __LINE__\n",

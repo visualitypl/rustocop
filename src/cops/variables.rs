@@ -81,6 +81,49 @@ pub(crate) fn is_local_assignment(node: &Node<'_>) -> bool {
     )
 }
 
+/// Whether the assignment targets below `node`, whose parent is in a pattern
+/// or not, bind pattern variables or named captures (RuboCop's `match_var`,
+/// and `match_with_lvasgn`, which has no variable nodes) and not `lvasgn`s.
+pub(crate) fn binds_pattern(node: &Node<'_>, parent: bool) -> bool {
+    match node {
+        Node::MultiWriteNode { .. } | Node::ForNode { .. } | Node::RescueNode { .. } => false,
+        Node::MatchWriteNode { .. }
+        | Node::MatchRequiredNode { .. }
+        | Node::MatchPredicateNode { .. }
+        | Node::InNode { .. } => true,
+        _ => parent,
+    }
+}
+
+/// The name and its offset of a node that RuboCop has as an `lvar` or an
+/// `lvasgn`; `pattern` is what [`binds_pattern`] says of the node.
+pub(crate) fn local_use<'pr>(node: &Node<'pr>, pattern: bool) -> Option<(&'pr [u8], usize)> {
+    macro_rules! write {
+        ($access:ident) => {{
+            let node = node.$access()?;
+            (node.name().as_slice(), node.name_loc().start_offset())
+        }};
+    }
+    let start = node.location().start_offset();
+    Some(match node {
+        Node::LocalVariableReadNode { .. } => {
+            (node.as_local_variable_read_node()?.name().as_slice(), start)
+        }
+        Node::ItLocalVariableReadNode { .. } => (b"it", start),
+        Node::LocalVariableTargetNode { .. } if !pattern => (
+            node.as_local_variable_target_node()?.name().as_slice(),
+            start,
+        ),
+        Node::LocalVariableWriteNode { .. } => write!(as_local_variable_write_node),
+        Node::LocalVariableAndWriteNode { .. } => write!(as_local_variable_and_write_node),
+        Node::LocalVariableOrWriteNode { .. } => write!(as_local_variable_or_write_node),
+        Node::LocalVariableOperatorWriteNode { .. } => {
+            write!(as_local_variable_operator_write_node)
+        }
+        _ => return None,
+    })
+}
+
 /// Whether a local assigned inside `condition` is explicitly read inside
 /// `branch`. This is the syntactic descendant-name test used by GuardClause,
 /// not value liveness: it deliberately includes nested scopes and excludes

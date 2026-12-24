@@ -1,7 +1,12 @@
 //! `Naming/BinaryOperatorParameterName` — binary operators take `other`.
 use crate::{
-    cops::{Cop, NodeContext},
-    offense::Offense,
+    cops::{
+        Cop, NodeContext,
+        style::correction::combine,
+        variables::{binds_pattern, local_use},
+        walk::{NodeVisitor, walk},
+    },
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -92,10 +97,100 @@ impl Cop for BinaryOperatorParameterName {
             line,
             col,
             end_line: line,
-            correction: None,
+            correction: cx
+                .corrections_requested()
+                .then(|| {
+                    let mut rename = Rename {
+                        name: arg.name().as_slice(),
+                        parents: Vec::new(),
+                        starts: vec![arg.location().start_offset()],
+                    };
+                    walk(&mut rename, node);
+                    let edits = rename.starts.iter().map(|&start| Correction {
+                        range: start..start + rename.name.len(),
+                        replacement: "other".into(),
+                    });
+                    combine(file, edits.collect())
+                })
+                .flatten(),
         });
-        super::local_rename::attach(out, cx, file, arg.location().start_offset(), "other");
     }
+}
+
+/// Finds every read and assignment of `name` in the method, in nested
+/// methods too, but not in a block with a parameter of that name.
+struct Rename<'a> {
+    name: &'a [u8],
+    /// Whether each open node binds pattern variables, and whether it is in
+    /// a block that shadows the name.
+    parents: Vec<(bool, bool)>,
+    starts: Vec<usize>,
+}
+impl<'pr> NodeVisitor<'pr> for Rename<'_> {
+    fn enter(&mut self, node: Node<'pr>) {
+        let (pattern, shadowed) = self.parents.last().copied().unwrap_or_default();
+        let pattern = binds_pattern(&node, pattern);
+        let shadowed = shadowed || redeclares(&node, self.name);
+        if !shadowed
+            && let Some((name, start)) = local_use(&node, pattern)
+            && name == self.name
+        {
+            self.starts.push(start);
+        }
+        self.parents.push((pattern, shadowed));
+    }
+    fn leave(&mut self) {
+        self.parents.pop();
+    }
+}
+
+/// Whether `node` is a call with a block, or a lambda, that has a parameter
+/// `name`; one inside a destructuring parameter does not count.
+fn redeclares(node: &Node<'_>, name: &[u8]) -> bool {
+    let block = node
+        .as_call_node()
+        .and_then(|n| n.block())
+        .or_else(|| node.as_super_node().and_then(|n| n.block()))
+        .and_then(|n| n.as_block_node())
+        .or_else(|| node.as_forwarding_super_node().and_then(|n| n.block()));
+    let Some(parameters) = block
+        .and_then(|block| block.parameters())
+        .or_else(|| node.as_lambda_node().and_then(|n| n.parameters()))
+        .and_then(|p| p.as_block_parameters_node())
+    else {
+        return false;
+    };
+    let is_name = |id: Option<ruby_prism::ConstantId<'_>>| id.is_some_and(|n| n.as_slice() == name);
+    let any = |mut nodes: ruby_prism::NodeListIter<'_>| {
+        nodes.any(|p| {
+            is_name(
+                p.as_required_parameter_node()
+                    .map(|p| p.name())
+                    .or_else(|| p.as_optional_parameter_node().map(|p| p.name()))
+                    .or_else(|| p.as_required_keyword_parameter_node().map(|p| p.name()))
+                    .or_else(|| p.as_optional_keyword_parameter_node().map(|p| p.name()))
+                    .or_else(|| p.as_block_local_variable_node().map(|p| p.name())),
+            )
+        })
+    };
+    any(parameters.locals().iter())
+        || parameters.parameters().is_some_and(|p| {
+            any(p.requireds().iter())
+                || any(p.optionals().iter())
+                || any(p.posts().iter())
+                || any(p.keywords().iter())
+                || is_name(
+                    p.rest()
+                        .and_then(|p| p.as_rest_parameter_node())
+                        .and_then(|p| p.name()),
+                )
+                || is_name(
+                    p.keyword_rest()
+                        .and_then(|p| p.as_keyword_rest_parameter_node())
+                        .and_then(|p| p.name()),
+                )
+                || is_name(p.block().and_then(|p| p.name()))
+        })
 }
 
 #[cfg(test)]
@@ -122,41 +217,35 @@ mod tests {
         }
     }
     #[test]
-    fn canonical_atomic_renames_resolve_captures_shadowing_writes_and_shorthand() {
+    fn every_local_of_the_name_is_renamed_unless_a_block_parameter_shadows_it() {
         use crate::cops::testing::assert_correction;
-        assert_correction(
-            &super::BinaryOperatorParameterName,
-            "def +(arg)\n result = arg\n xs.each { |arg| result += arg }\n xs.each { |;arg| arg = 2 }\n f { |value=arg| arg += value }\n {arg:}\nend\n",
-            "def +(other)\n result = other\n xs.each { |arg| result += arg }\n xs.each { |;arg| arg = 2 }\n f { |value=other| other += value }\n {arg: other}\nend\n",
-        );
-    }
-    #[test]
-    fn uncertain_binding_and_metadata_keep_findings_without_edits() {
-        for body in [
-            "other = 1; arg + other",
-            "f { |other| arg }",
-            "f { |other=arg| arg }",
-            "other; arg",
-            "binding; arg",
-            "local_variables; arg",
-            "method(:+).parameters; arg",
-            "eval('arg')",
-            "send(:local_variables)",
-            "send(selector)",
-            "alias snapshot binding; snapshot",
-            "f { |;other| arg }",
-            "f { |other: arg| arg }",
-            "f { |(other, value)| arg }",
-            "f { |other| arg }; arg",
-            "case value; in {other:}; arg; end",
-            "arg => [arg]; arg",
-            "/(?<arg>.)/ =~ 'a'; arg",
+        for (before, after) in [
+            (
+                "def +(arg)\n result = arg\n xs.each { |arg| result += arg }\n xs.each { |;arg| arg = 2 }\n f { |value=arg| arg += value }\n {arg:}\nend\n",
+                "def +(other)\n result = other\n xs.each { |arg| result += arg }\n xs.each { |;arg| arg = 2 }\n f { |value=other| other += value }\n {other:}\nend\n",
+            ),
+            (
+                "def +(arg)\n other = 1; arg + other\nend\n",
+                "def +(other)\n other = 1; other + other\nend\n",
+            ),
+            (
+                "def +(arg); f { |(arg, b)| arg }; end\n",
+                "def +(other); f { |(arg, b)| other }; end\n",
+            ),
+            (
+                "def +(arg); arg.each { |arg| arg }; end\n",
+                "def +(other); arg.each { |arg| arg }; end\n",
+            ),
+            (
+                "def +(arg)\n case x\n in {arg:} then arg\n end\n binding\nend\n",
+                "def +(other)\n case x\n in {arg:} then other\n end\n binding\nend\n",
+            ),
+            (
+                "def +(arg)\n def x(arg); arg; end\n class << self; arg = 1; end\nend\n",
+                "def +(other)\n def x(arg); other; end\n class << self; other = 1; end\nend\n",
+            ),
         ] {
-            let s = format!("def +(arg); {body}; end");
-            let found =
-                crate::cops::testing::correction_offenses(&super::BinaryOperatorParameterName, &s);
-            assert_eq!(found.len(), 1, "{s}");
-            assert!(found[0].correction.is_none(), "{s}");
+            assert_correction(&super::BinaryOperatorParameterName, before, after);
         }
     }
     #[test]

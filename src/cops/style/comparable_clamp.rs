@@ -17,31 +17,23 @@ impl Cop for ComparableClamp {
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
+        _: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
         let (message, correction) = if array_clamp(node) {
             ("Use `Comparable#clamp` instead.".into(), None)
         } else if let Some((x, low, high)) = conditional_clamp(node, file) {
-            let x_source = file.reference_source(x.location().as_slice());
+            let source = |n: &Node<'_>| file.reference_source(n.location().as_slice());
             let receiver = if needs_parentheses(&x) {
-                format!("({x_source})")
+                format!("({})", source(&x))
             } else {
-                x_source
+                source(&x)
             };
-            let prefer = format!(
-                "{receiver}.clamp({}, {})",
-                file.reference_source(low.location().as_slice()),
-                file.reference_source(high.location().as_slice())
-            );
-            let correction = cx
-                .corrections_requested()
-                .then(|| correct(node, &x, &low, &high, &prefer, cx, file))
-                .flatten();
+            let prefer = format!("{receiver}.clamp({}, {})", source(&low), source(&high));
             (
                 format!("Use `{prefer}` instead of `if/elsif/else`."),
-                correction,
+                correct(node, &x, prefer, file),
             )
         } else {
             return;
@@ -67,22 +59,18 @@ fn single(statements: Option<ruby_prism::StatementsNode<'_>>) -> Option<Node<'_>
         .flatten()
 }
 fn parts<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>, Node<'pr>)> {
-    if let Some(n) = node.as_if_node() {
-        let no = n.subsequent()?;
-        let no = if let Some(e) = no.as_else_node() {
-            single(e.statements())?
-        } else {
-            no
-        };
-        Some((n.predicate(), single(n.statements())?, no))
-    } else {
-        let n = node.as_unless_node()?;
-        Some((
-            n.predicate(),
-            single(n.else_clause()?.statements())?,
-            single(n.statements())?,
-        ))
-    }
+    let n = node.as_if_node()?;
+    let no = n.subsequent()?;
+    let no = match no.as_else_node() {
+        Some(e) => single(e.statements())?,
+        None => no,
+    };
+    Some((n.predicate(), single(n.statements())?, no))
+}
+fn is_elsif(node: &Node<'_>) -> bool {
+    node.as_if_node()
+        .and_then(|n| n.if_keyword_loc())
+        .is_some_and(|l| l.as_slice() == b"elsif")
 }
 fn comparison<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>, bool)> {
     let call = node.as_call_node()?;
@@ -105,7 +93,11 @@ fn conditional_clamp<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
 ) -> Option<(Node<'pr>, Node<'pr>, Node<'pr>)> {
+    // Upstream raises an error where the branches are not an `elsif` chain.
     let (c1, a, rest) = parts(node)?;
+    if !is_elsif(&rest) {
+        return None;
+    }
     let (c2, b, x) = parts(&rest)?;
     let (l1, r1, less1) = comparison(&c1)?;
     let (l2, r2, less2) = comparison(&c2)?;
@@ -121,13 +113,16 @@ fn conditional_clamp<'pr>(
         (less2 && eq(&l2, &x) && eq(&r2, &b)) || (!less2 && eq(&r2, &x) && eq(&l2, &b));
     let second_high =
         (less2 && eq(&r2, &x) && eq(&l2, &b)) || (!less2 && eq(&l2, &x) && eq(&r2, &b));
-    if first_low && second_high {
-        Some((x, a, b))
-    } else if first_high && second_low {
-        Some((x, b, a))
-    } else {
-        None
+    if !(first_low && second_high || first_high && second_low) {
+        return None;
     }
+    // RuboCop's `min_condition?`, which compares source.
+    let is_x = |n: &Node<'_>| n.location().as_slice() == x.location().as_slice();
+    Some(if less1 && is_x(&l1) || !less1 && is_x(&r1) {
+        (x, a, b)
+    } else {
+        (x, b, a)
+    })
 }
 fn array_clamp(node: &Node<'_>) -> bool {
     fn pair<'pr>(node: &Node<'pr>, method: &[u8], outer: bool) -> Option<Vec<Node<'pr>>> {
@@ -155,143 +150,41 @@ fn array_clamp(node: &Node<'_>) -> bool {
     }
     false
 }
+/// RuboCop's `parenthesize_if_needed`.
 fn needs_parentheses(node: &Node<'_>) -> bool {
-    (node.as_integer_node().is_some() && node.location().as_slice().starts_with(b"-"))
-        || matches!(
-            node,
-            Node::AndNode { .. }
-                | Node::OrNode { .. }
-                | Node::IfNode { .. }
-                | Node::UnlessNode { .. }
-                | Node::RangeNode { .. }
-        )
-        || node
-            .as_call_node()
-            .is_some_and(|c| ast::is_operator_method(c.name().as_slice()))
-        || matches!(
-            node,
-            Node::LocalVariableWriteNode { .. }
-                | Node::InstanceVariableWriteNode { .. }
-                | Node::ClassVariableWriteNode { .. }
-                | Node::GlobalVariableWriteNode { .. }
-                | Node::ConstantWriteNode { .. }
-                | Node::ConstantPathWriteNode { .. }
-                | Node::MultiWriteNode { .. }
-        )
-}
-fn integer(node: &Node<'_>) -> Option<i32> {
-    let value: i32 = node.as_integer_node()?.value().try_into().ok()?;
-    ((-(1 << 30)..(1 << 30)).contains(&value)).then_some(value)
+    matches!(
+        node,
+        Node::AndNode { .. }
+            | Node::OrNode { .. }
+            | Node::IfNode { .. }
+            | Node::UnlessNode { .. }
+            | Node::RangeNode { .. }
+    ) || ast::is_assignment(node)
+        || node.as_call_node().is_some_and(|c| {
+            !c.is_safe_navigation() && ast::is_operator_method(c.name().as_slice())
+        })
 }
 fn correct(
     node: &Node<'_>,
-    x: &Node<'_>,
-    low: &Node<'_>,
-    high: &Node<'_>,
-    prefer: &str,
-    cx: &NodeContext<'_, '_>,
+    else_body: &Node<'_>,
+    prefer: String,
     file: &SourceFile,
 ) -> Option<Correction> {
-    integer(x)?;
-    if integer(low)? > integer(high)? {
-        return None;
-    }
-    let root = cx.ancestors().next_back()?;
-    let facts = file.comparable_clamp_safety(root);
     let loc = node.location();
-    let range = loc.start_offset()..loc.end_offset();
-    if facts.changed
-        || facts.first_effect.is_some_and(|end| end <= range.start)
-        || super::correction::contains_comment(file, range.clone())
-        || file.heredoc_pending_at(root, range.start)
-    {
-        return None;
-    }
-    let replacement = if node
-        .as_if_node()
-        .and_then(|n| n.if_keyword_loc())
-        .is_some_and(|l| l.as_slice() == b"elsif")
-    {
-        let end = node.as_if_node()?.end_keyword_loc()?;
-        let (_, col) = file.line_col(range.start);
-        let nl = if file.bytes[range.clone()].windows(2).any(|w| w == b"\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
-        format!(
-            "else{nl}{}{prefer}{nl}{}{}",
-            " ".repeat(col as usize + 1),
-            " ".repeat(col as usize - 1),
-            std::str::from_utf8(end.as_slice()).ok()?
-        )
+    std::str::from_utf8(loc.as_slice()).ok()?;
+    let start = loc.start_offset();
+    Some(if is_elsif(node) {
+        let (_, col) = file.line_col(start);
+        Correction {
+            range: start..else_body.location().end_offset(),
+            replacement: format!("else\n{}{prefer}", " ".repeat(col as usize + 1)),
+        }
     } else {
-        prefer.into()
-    };
-    Some(Correction { range, replacement })
-}
-
-/// Correction-only closed eager core proof, cached once per source. Unknown
-/// calls invalidate subsequent edits; declarations and deferred scopes invalidate
-/// all edits. Trust only comparisons/clamp on immediate small Integers.
-#[derive(Default)]
-pub(crate) struct Safety {
-    changed: bool,
-    first_effect: Option<usize>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Safety {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
-        let mut facts = Self::default();
-        crate::cops::walk::walk(&mut facts, root);
-        facts
-    }
-}
-impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Safety {
-    fn enter(&mut self, node: Node<'pr>) {
-        #[cfg(test)]
-        {
-            self.visits += 1;
+        Correction {
+            range: start..loc.end_offset(),
+            replacement: prefer,
         }
-        if let Some(c) = node.as_call_node() {
-            let trusted = c.receiver().is_some_and(|n| integer(&n).is_some())
-                && !c.is_safe_navigation()
-                && c.block().is_none()
-                && matches!(c.name().as_slice(), b"<" | b">" | b"clamp")
-                && ast::call_arguments(&c).iter().all(|n| integer(n).is_some());
-            if !trusted {
-                self.changed |= c.block().is_some();
-                let end = c.location().end_offset();
-                self.first_effect = Some(self.first_effect.map_or(end, |old| old.min(end)));
-            }
-        } else {
-            self.changed |= !ast::is_basic_literal(&node)
-                && !matches!(
-                    node,
-                    Node::ProgramNode { .. }
-                        | Node::ArrayNode { .. }
-                        | Node::StatementsNode { .. }
-                        | Node::ArgumentsNode { .. }
-                        | Node::IfNode { .. }
-                        | Node::ElseNode { .. }
-                        | Node::UnlessNode { .. }
-                        | Node::ParenthesesNode { .. }
-                        | Node::LocalVariableReadNode { .. }
-                        | Node::LocalVariableWriteNode { .. }
-                        | Node::SourceLineNode { .. }
-                );
-        }
-    }
-}
-
-/// Correction-only closed eager core proof for literal conditional clamps.
-pub(crate) static COMPARABLE_CLAMP_SAFETY: crate::source::Fact<Safety> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn comparable_clamp_safety(&self, root: &ruby_prism::Node<'_>) -> &Safety {
-        COMPARABLE_CLAMP_SAFETY.get(self, || Safety::build(root))
-    }
+    })
 }
 
 #[cfg(test)]
@@ -321,7 +214,14 @@ mod tests {
             ("x > high", "high", "low > x", "low"),
         ] {
             let s = conditional(first, a, second, b, "x");
-            for (s, line) in [(s.clone(), 1), (format!("if condition\n  work\nels{s}"), 3)] {
+            for (s, line, after) in [
+                (s.clone(), 1, "x.clamp(low, high)\n"),
+                (
+                    format!("if condition\n  work\nels{s}"),
+                    3,
+                    "if condition\n  work\nelse\n  x.clamp(low, high)\nend\n",
+                ),
+            ] {
                 let o = offenses(&s);
                 assert_eq!(o.len(), 1, "{s}");
                 assert_eq!((o[0].line, o[0].col), (line, 1));
@@ -329,11 +229,7 @@ mod tests {
                     o[0].message,
                     "Use `x.clamp(low, high)` instead of `if/elsif/else`."
                 );
-                assert!(
-                    correction_offenses(&ComparableClamp, &s)[0]
-                        .correction
-                        .is_none()
-                );
+                assert_correction(&ComparableClamp, &s, after);
             }
         }
     }
@@ -406,22 +302,35 @@ mod tests {
         assert!(offenses("if (x < low); low; elsif (high < x); high; else; x; end").is_empty());
     }
     #[test]
-    fn negative_integer_receiver_keeps_unary_binding() {
-        assert_correction(
-            &ComparableClamp,
-            "if -2 < -3; -3; elsif -1 < -2; -1; else; -2; end\n",
-            "(-2).clamp(-3, -1)\n",
-        );
+    fn receivers_get_parentheses_as_upstream_adds_them() {
+        for (x, receiver) in [
+            ("-2", "-2"),
+            ("a + b", "(a + b)"),
+            ("!a", "(!a)"),
+            ("a[1]", "(a[1])"),
+            ("a.b(1)", "a.b(1)"),
+        ] {
+            assert_correction(
+                &ComparableClamp,
+                &conditional(
+                    &format!("{x} < low"),
+                    "low",
+                    &format!("high < {x}"),
+                    "high",
+                    x,
+                ),
+                &format!("{receiver}.clamp(low, high)\n"),
+            );
+        }
     }
     #[test]
-    fn nested_if_ternary_and_unless_structural_forms_are_handled_without_upstream_crashes() {
+    fn only_elsif_chains_match() {
         for s in [
             "2 < 1 ? 1 : 3 < 2 ? 3 : 2\n",
             "if 2 < 1; 1; else; if 3 < 2; 3; else; 2; end; end\n",
             "unless 2 < 1; if 3 < 2; 3; else; 2; end; else; 1; end\n",
         ] {
-            assert_eq!(offenses(s).len(), 1, "{s}");
-            assert_correction(&ComparableClamp, s, "2.clamp(1, 3)\n");
+            assert!(offenses(s).is_empty(), "{s}");
         }
     }
     #[test]

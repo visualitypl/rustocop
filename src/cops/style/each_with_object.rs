@@ -1,16 +1,16 @@
 //! `Style/EachWithObject` — mutable accumulators returned by inject/reduce.
-use super::correction::{combine, contains_comment};
+use super::correction::combine;
 use crate::{
     cops::{
         Cop, NodeContext, ast,
-        variables::{AssignmentKind, ScopeAnalysis},
+        variables::{binds_pattern, local_use},
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{BlockNode, Node};
-use std::{collections::HashMap, ops::Range};
+use std::collections::HashSet;
 pub struct EachWithObject;
 impl Cop for EachWithObject {
     fn name(&self) -> &'static str {
@@ -83,26 +83,10 @@ impl Cop for EachWithObject {
         if returned.name().as_slice() != accumulator {
             return;
         }
-        let Some(root) = cx.ancestors().next_back() else {
-            return;
-        };
-        let facts = file.each_with_object_facts(root);
-        let block_loc = block.location();
-        let Some(span) = facts
-            .spans
-            .get(&(block_loc.start_offset(), block_loc.end_offset()))
-        else {
-            return;
-        };
-        let body_loc = body.location();
-        let Some(body_span) = facts
-            .spans
-            .get(&(body_loc.start_offset(), body_loc.end_offset()))
-        else {
-            return;
-        };
         // RuboCop checks the body's descendants, not parameter defaults.
-        if !numbered && facts.assigned(accumulator, body_span) {
+        let mut locals = Locals::default();
+        walk(&mut locals, &body.as_node());
+        if !numbered && locals.written.contains(accumulator) {
             return;
         }
         let selector = call.message_loc().unwrap();
@@ -110,58 +94,24 @@ impl Cop for EachWithObject {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                // Unknown/lazy/custom enumerators can change arity, return value,
-                // visibility and evaluation. Keep their diagnostics, not their edits.
-                if !call.receiver().is_some_and(|r| r.as_array_node().is_some())
-                    || !(initial.as_hash_node().is_some() || initial.as_array_node().is_some())
-                    || facts.custom_dispatch
-                    || facts.risky(span)
-                    || contains_comment(
-                        file,
-                        block.location().start_offset()..block.location().end_offset(),
-                    )
-                {
-                    return None;
-                }
                 let mut edits = vec![Correction {
                     range: selector.start_offset()..selector.end_offset(),
                     replacement: "each_with_object".into(),
                 }];
                 if numbered {
-                    // Nested blocks are individually withheld: numbered identities
-                    // are scoped, and swapping by spelling across them is unsafe.
-                    if Facts::has(&facts.nested_blocks, &(span.start + 1..span.end)) {
-                        return None;
-                    }
-                    for name in [b"_1".as_slice(), b"_2".as_slice()] {
-                        if let Some(reads) = facts.numbered_reads.get(name) {
-                            let first = reads.partition_point(|(p, _)| *p < span.start);
-                            for (_, range) in
-                                reads[first..].iter().take_while(|(p, _)| *p < span.end)
-                            {
-                                edits.push(Correction {
-                                    range: range.clone(),
-                                    replacement: if name == b"_1" { "_2" } else { "_1" }.into(),
-                                });
-                            }
+                    // Upstream swaps the reads below the body, whose only
+                    // statement is not one of them.
+                    let only = (body.body().len() == 1).then(|| last.location().start_offset());
+                    for &(start, first) in &locals.numbered {
+                        if Some(start) != only {
+                            edits.push(Correction {
+                                range: start..start + 2,
+                                replacement: if first { "_2" } else { "_1" }.into(),
+                            });
                         }
                     }
                 } else {
                     let params = params.as_ref()?;
-                    // Only ordinary two-required-argument headers are safely swappable.
-                    let p = block.parameters()?.as_block_parameters_node()?;
-                    let ordinary = p.parameters()?;
-                    if ordinary.requireds().len() != 2
-                        || !p.locals().is_empty()
-                        // Ruby allows duplicate underscore-prefixed parameters;
-                        // swapping their spelling cannot swap their bindings.
-                        || parameter_name(&params[0]) == parameter_name(&params[1])
-                        || params
-                            .iter()
-                            .any(|p| p.as_required_parameter_node().is_none())
-                    {
-                        return None;
-                    }
                     edits.push(Correction {
                         range: params[0].location().start_offset()
                             ..params[0].location().end_offset(),
@@ -257,171 +207,72 @@ fn parameter_name<'pr>(node: &Node<'pr>) -> Option<&'pr [u8]> {
         .map(|n| n.name().as_slice())
 }
 
-/// One lazy main-AST index, shared with EachForSimpleLoop's correction proof.
-/// AST preorder intervals handle heredocs outside their parent's byte span.
+/// The locals that a block's body assigns, and its reads of `_1` (`true`)
+/// and `_2` by offset.
+#[derive(Default)]
+struct Locals<'pr> {
+    patterns: Vec<bool>,
+    written: HashSet<&'pr [u8]>,
+    numbered: Vec<(usize, bool)>,
+}
+impl<'pr> NodeVisitor<'pr> for Locals<'pr> {
+    fn enter(&mut self, node: Node<'pr>) {
+        let pattern = binds_pattern(&node, self.patterns.last().is_some_and(|&p| p));
+        self.patterns.push(pattern);
+        if let Some((name, start)) = local_use(&node, pattern) {
+            if node.as_local_variable_read_node().is_none() {
+                self.written.insert(name);
+            } else if matches!(name, b"_1" | b"_2") {
+                self.numbered.push((start, name == b"_1"));
+            }
+        }
+    }
+    fn leave(&mut self) {
+        self.patterns.pop();
+    }
+}
+
+/// Whether the file may redefine the iterators, for EachForSimpleLoop's
+/// corrections.
 #[derive(Default)]
 pub(crate) struct Facts {
-    spans: HashMap<(usize, usize), Range<usize>>,
-    writes: HashMap<Vec<u8>, Vec<usize>>,
-    risks: Vec<usize>,
-    nested_blocks: Vec<usize>,
-    numbered_reads: HashMap<Vec<u8>, Vec<(usize, Range<usize>)>>,
     pub(super) custom_dispatch: bool,
-    #[cfg(test)]
-    pub(crate) visits: usize,
 }
 impl Facts {
-    fn has(positions: &[usize], span: &Range<usize>) -> bool {
-        let i = positions.partition_point(|p| *p < span.start);
-        positions.get(i).is_some_and(|p| *p < span.end)
-    }
-    fn assigned(&self, name: &[u8], span: &Range<usize>) -> bool {
-        self.writes.get(name).is_some_and(|p| Self::has(p, span))
-    }
-    fn risky(&self, span: &Range<usize>) -> bool {
-        Self::has(&self.risks, span)
-    }
     pub(crate) fn build(root: &Node<'_>) -> Self {
-        struct Builder {
-            facts: Facts,
-            stack: Vec<((usize, usize), usize, bool)>,
-            positions: HashMap<(usize, usize), usize>,
-            count: usize,
-            needs_assignments: bool,
-        }
-        impl<'pr> NodeVisitor<'pr> for Builder {
-            fn enter(&mut self, node: Node<'pr>) {
-                let p = self.count;
-                self.count += 1;
-                let loc = node.location();
-                self.positions
-                    .insert((loc.start_offset(), loc.end_offset()), p);
-                self.stack.push((
-                    (loc.start_offset(), loc.end_offset()),
-                    p,
-                    matches!(node, Node::BlockNode { .. } | Node::StatementsNode { .. }),
-                ));
-                let methods: &[&[u8]] =
-                    &[b"each", b"times", b"inject", b"reduce", b"each_with_object"];
-                self.facts.custom_dispatch |= node
-                    .as_def_node()
-                    .is_some_and(|d| methods.contains(&d.name().as_slice()))
-                    || node.as_alias_method_node().is_some()
-                    || node.as_undef_node().is_some();
-                if matches!(node, Node::BlockNode { .. } | Node::LambdaNode { .. }) {
-                    self.facts.nested_blocks.push(p);
-                }
-                if matches!(
-                    node,
-                    Node::NextNode { .. }
-                        | Node::BreakNode { .. }
-                        | Node::ReturnNode { .. }
-                        | Node::RedoNode { .. }
-                        | Node::RetryNode { .. }
-                        | Node::DefNode { .. }
-                        | Node::RescueNode { .. }
-                        | Node::EnsureNode { .. }
-                        | Node::ImplicitNode { .. }
-                        | Node::MatchWriteNode { .. }
-                        | Node::MatchRequiredNode { .. }
-                        | Node::MatchPredicateNode { .. }
-                        | Node::InNode { .. }
-                ) {
-                    self.facts.risks.push(p);
-                }
-                if let Some(call) = node.as_call_node() {
-                    self.needs_assignments |=
-                        matches!(call.name().as_slice(), b"inject" | b"reduce")
-                            && call.block().is_some();
-                    self.facts.custom_dispatch |= super::file_api::binds_method(&call, methods)
-                        || matches!(
-                            call.name().as_slice(),
-                            b"eval"
-                                | b"class_eval"
-                                | b"module_eval"
-                                | b"instance_eval"
-                                | b"using"
-                                | b"refine"
-                                | b"private"
-                                | b"protected"
-                                | b"public"
-                                | b"private_class_method"
-                                | b"public_class_method"
-                                | b"send"
-                                | b"__send__"
-                                | b"public_send"
-                        );
-                    if matches!(
+        let mut facts = Self::default();
+        walk(&mut facts, root);
+        facts
+    }
+}
+impl<'pr> NodeVisitor<'pr> for Facts {
+    fn enter(&mut self, node: Node<'pr>) {
+        let methods: &[&[u8]] = &[b"each", b"times", b"inject", b"reduce", b"each_with_object"];
+        self.custom_dispatch |= node
+            .as_def_node()
+            .is_some_and(|d| methods.contains(&d.name().as_slice()))
+            || node.as_alias_method_node().is_some()
+            || node.as_undef_node().is_some()
+            || node.as_call_node().is_some_and(|call| {
+                super::file_api::binds_method(&call, methods)
+                    || matches!(
                         call.name().as_slice(),
-                        b"binding"
-                            | b"local_variables"
-                            | b"eval"
-                            | b"local_variable_get"
-                            | b"local_variable_set"
-                    ) {
-                        self.facts.risks.push(p);
-                    }
-                }
-                if let Some(read) = node.as_local_variable_read_node()
-                    && matches!(read.name().as_slice(), b"_1" | b"_2")
-                {
-                    self.facts
-                        .numbered_reads
-                        .entry(read.name().as_slice().to_vec())
-                        .or_default()
-                        .push((p, loc.start_offset()..loc.end_offset()));
-                }
-            }
-            fn leave(&mut self) {
-                let (loc, p, indexed) = self.stack.pop().unwrap();
-                if indexed {
-                    self.facts.spans.insert(loc, p..self.count);
-                }
-            }
-        }
-        let mut b = Builder {
-            facts: Self::default(),
-            stack: vec![],
-            positions: HashMap::new(),
-            count: 0,
-            needs_assignments: false,
-        };
-        walk(&mut b, root);
-        if b.needs_assignments
-            && let Some(program) = root.as_program_node()
-        {
-            let analysis = ScopeAnalysis::of(&program);
-            for scope in analysis.scopes_in_exit_order() {
-                for id in analysis.scope(scope).variables() {
-                    let var = analysis.variable(id);
-                    for &assignment in &var.assignments {
-                        let a = analysis.assignment(assignment);
-                        // The pinned syntactic assignment predicate excludes
-                        // regexp captures. They still block corrections above.
-                        if a.kind == AssignmentKind::NamedCapture {
-                            continue;
-                        }
-                        let loc = a.node.location();
-                        if let Some(&pos) = b.positions.get(&(loc.start_offset(), loc.end_offset()))
-                        {
-                            b.facts
-                                .writes
-                                .entry(var.name.to_vec())
-                                .or_default()
-                                .push(pos);
-                        }
-                    }
-                }
-            }
-            for writes in b.facts.writes.values_mut() {
-                writes.sort_unstable();
-            }
-        }
-        #[cfg(test)]
-        {
-            b.facts.visits = b.count;
-        }
-        b.facts
+                        b"eval"
+                            | b"class_eval"
+                            | b"module_eval"
+                            | b"instance_eval"
+                            | b"using"
+                            | b"refine"
+                            | b"private"
+                            | b"protected"
+                            | b"public"
+                            | b"private_class_method"
+                            | b"public_class_method"
+                            | b"send"
+                            | b"__send__"
+                            | b"public_send"
+                    )
+            });
     }
 }
 
@@ -560,13 +411,30 @@ mod tests {
         );
     }
     #[test]
-    fn duplicate_underscore_parameters_keep_offenses_without_corrections() {
-        for name in ["_", "_memo"] {
-            let s = format!("[1,2].reduce({{}}) {{ |{name}, {name}| {name}[:key] = 1; {name} }}");
-            let o = correction_offenses(&EachWithObject, &s);
-            assert_eq!(o.len(), 1, "{s}");
-            assert_eq!((o[0].line, o[0].col), (1, 7));
-            assert!(o[0].correction.is_none(), "{s}");
+    fn corrects_wherever_it_reports() {
+        for (before, after) in [
+            (
+                "[1, 2].reduce({}) { |_, _| _[:key] = 1; _ }",
+                "[1, 2].each_with_object({}) { |_, _| _[:key] = 1;  }",
+            ),
+            (
+                "[1].reduce({}) { |a, (b, c)| a[b] = c; a }",
+                "[1].each_with_object({}) { |(b, c), a| a[b] = c;  }",
+            ),
+            (
+                "[1].reduce({}) { |a, e| next a if e; a[e] = 1; a }",
+                "[1].each_with_object({}) { |e, a| next a if e; a[e] = 1;  }",
+            ),
+            (
+                "[1].reduce({}) { |a, e| /(?<a>x)/ =~ e; a }",
+                "[1].each_with_object({}) { |e, a| /(?<a>x)/ =~ e;  }",
+            ),
+            (
+                "[1].reduce({}) { _2; proc { |x| x }; _1 }",
+                "[1].each_with_object({}) { _1; proc { |x| x }; _2 }",
+            ),
+        ] {
+            assert_correction(&EachWithObject, before, after);
         }
     }
     #[test]
@@ -577,35 +445,8 @@ mod tests {
             assert_eq!(o.len(), 1, "{s}");
             assert_eq!((o[0].line, o[0].col, o[0].end_line), (1, 5, 1));
             assert_eq!(o[0].message, "Use `each_with_object` instead of `reduce`.");
-            assert!(o[0].correction.is_none(), "{s}");
             let assigned_body = format!("[1].reduce({{}}) {{ |{header}| a = e; a }}");
             assert!(offenses(&assigned_body).is_empty(), "{assigned_body}");
-        }
-    }
-    #[test]
-    fn pattern_and_regexp_binding_offenses_are_not_unsafe_corrections() {
-        for body in [
-            "e => a; a",
-            "e in a; a",
-            "case e; in a; end; a",
-            "/(?<a>x)/ =~ e; a",
-        ] {
-            let s = format!("[\"x\"].reduce({{}}) {{ |a,e| {body} }}");
-            let o = correction_offenses(&EachWithObject, &s);
-            assert_eq!(o.len(), 1, "{s}");
-            assert!(o[0].correction.is_none(), "{s}");
-        }
-    }
-    #[test]
-    fn numbered_shorthand_and_nested_scopes_never_rename_keys_or_other_bindings() {
-        for s in [
-            "[1].reduce({}) { _2; {_1:}; _1 }",
-            "[1].reduce({}) { _2; proc { |x| x }; _1 }",
-            "[1].reduce({}) { _2; -> { 1 }; _1 }",
-        ] {
-            let o = correction_offenses(&EachWithObject, s);
-            assert_eq!(o.len(), 1, "{s}");
-            assert!(o[0].correction.is_none(), "{s}");
         }
     }
     #[test]

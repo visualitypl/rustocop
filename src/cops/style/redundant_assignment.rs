@@ -26,10 +26,7 @@ impl Cop for RedundantAssignment {
         if !method_tail(node, cx) {
             return;
         }
-        let correction = cx
-            .corrections_requested()
-            .then(|| correction(&assignment, &reference, cx, file))
-            .flatten();
+        let correction = correction(&assignment, &reference, file);
         super::negated_if::report(
             self,
             &assignment,
@@ -57,127 +54,31 @@ fn pair<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>)> {
 fn correction(
     assignment: &Node<'_>,
     reference: &Node<'_>,
-    cx: &NodeContext<'_, '_>,
     file: &SourceFile,
 ) -> Option<Correction> {
-    let root = cx.ancestors().next_back()?;
     let start = assignment.location().start_offset();
-    let end = reference.location().end_offset();
-    if end - start > 16 * 1024
-        || super::correction::contains_comment(
-            file,
-            file.line_start(file.line_of(start))..file.line_start(file.line_of(end) + 1),
-        )
-        || !file
-            .redundant_assignment_safety(root)
-            .removable
-            .contains(&start)
-        || file.contains_heredoc(root, assignment)
-        || file.heredoc_pending_at(root, start)
-    {
+    let read = reference.location();
+    // RuboCop's `comments_between_assignment_and_reference?`.
+    let lines = file.line_start(file.line_of(start))
+        ..file.line_start(file.line_of(read.start_offset()) + 1);
+    if super::correction::contains_comment(file, lines) {
         return None;
     }
     let value = assignment.as_local_variable_write_node()?.value();
     let text = std::str::from_utf8(value.location().as_slice()).ok()?;
-    let gap = std::str::from_utf8(
-        &file.bytes[assignment.location().end_offset()..reference.location().start_offset()],
+    super::correction::combine(
+        file,
+        vec![
+            Correction {
+                range: start..assignment.location().end_offset(),
+                replacement: text.into(),
+            },
+            Correction {
+                range: read.start_offset()..read.end_offset(),
+                replacement: String::new(),
+            },
+        ],
     )
-    .ok()?;
-    Some(Correction {
-        range: start..end,
-        replacement: format!("{text}{gap}"),
-    })
-}
-/// Compound attribute writes invoke a getter that is not a `CallNode` child.
-pub(super) fn observes_locals(node: &Node<'_>) -> bool {
-    node.as_call_node()
-        .is_some_and(|n| n.name().as_slice() == b"local_variables")
-        || node
-            .as_call_or_write_node()
-            .is_some_and(|n| n.read_name().as_slice() == b"local_variables")
-        || node
-            .as_call_and_write_node()
-            .is_some_and(|n| n.read_name().as_slice() == b"local_variables")
-        || node
-            .as_call_operator_write_node()
-            .is_some_and(|n| n.read_name().as_slice() == b"local_variables")
-}
-#[cfg(test)]
-thread_local! { static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-/// One lazy whole-file scope proof. Every reference must be a paired terminal
-/// read, so a remaining branch's read always has its own preceding write.
-/// Captures, reflection and other reads keep the finding but not the edit.
-#[derive(Default)]
-pub(crate) struct Safety {
-    removable: std::collections::HashSet<usize>,
-    pub(super) dynamic_writes: std::collections::HashSet<usize>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Safety {
-    pub(crate) fn of(root: &Node<'_>) -> Self {
-        #[cfg(test)]
-        BUILDS.with(|n| n.set(n.get() + 1));
-        use crate::cops::{
-            variables::{ReferenceKind, ScopeAnalysis},
-            walk::{NodeVisitor, walk},
-        };
-        #[derive(Default)]
-        struct Pairs {
-            reads: std::collections::HashSet<usize>,
-            observes_locals: bool,
-            visits: usize,
-        }
-        impl<'pr> NodeVisitor<'pr> for Pairs {
-            fn enter(&mut self, node: Node<'pr>) {
-                self.visits += 1;
-                self.observes_locals |= observes_locals(&node);
-                if let Some((_, reference)) = pair(&node) {
-                    self.reads.insert(reference.location().start_offset());
-                }
-            }
-        }
-        let mut pairs = Pairs::default();
-        walk(&mut pairs, root);
-        let mut result = Self::default();
-        #[cfg(test)]
-        {
-            result.visits = pairs.visits;
-        }
-        let Some(program) = root.as_program_node() else {
-            return result;
-        };
-        let analysis = ScopeAnalysis::of(&program);
-        for scope in analysis.scopes_in_exit_order() {
-            for id in analysis.scope(scope).variables() {
-                let var = analysis.variable(id);
-                if analysis.may_be_dynamically_mutated(id) {
-                    for id in &var.assignments {
-                        result
-                            .dynamic_writes
-                            .insert(analysis.assignment(*id).node.location().start_offset());
-                    }
-                }
-                if pairs.observes_locals
-                    || var.captured_by_block
-                    || var.has_pattern_bindings
-                    || analysis.may_be_dynamically_mutated(id)
-                    || var.references.iter().any(|r| {
-                        let r = analysis.reference(*r);
-                        r.kind != ReferenceKind::Read || !pairs.reads.contains(&r.range.start)
-                    })
-                {
-                    continue;
-                }
-                for id in &var.assignments {
-                    result
-                        .removable
-                        .insert(analysis.assignment(*id).node.location().start_offset());
-                }
-            }
-        }
-        result
-    }
 }
 fn method_tail(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
     let mut child = node;
@@ -244,24 +145,12 @@ fn method_tail(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
     false
 }
 
-pub(crate) static REDUNDANT_ASSIGNMENT_SAFETY: crate::source::Fact<Safety> =
-    crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn redundant_assignment_safety(&self, root: &ruby_prism::Node<'_>) -> &Safety {
-        REDUNDANT_ASSIGNMENT_SAFETY.get(self, || Safety::of(root))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop's style/redundant_assignment_spec.rb
     //! (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::RedundantAssignment;
-    use crate::{
-        cops::testing::{assert_correction, correction_offenses},
-        pipeline::lint_str,
-    };
+    use crate::{cops::testing::assert_correction, pipeline::lint_str};
     #[test]
     fn only_method_tail_branches_not_predicates_loops_or_nonlocals() {
         for source in [
@@ -343,35 +232,6 @@ mod tests {
                 "{source}"
             );
         }
-    }
-    #[test]
-    fn lazy_scope_index_and_statement_scans_have_bounded_work() {
-        let source = "def f; x=1; x; end\n".repeat(1000);
-        super::BUILDS.with(|n| n.set(0));
-        assert_eq!(
-            lint_str(&source)
-                .iter()
-                .filter(|o| o.cop == "Style/RedundantAssignment")
-                .count(),
-            1000
-        );
-        super::BUILDS.with(|n| assert_eq!(n.get(), 0));
-        let file = crate::source::SourceFile::new("x.rb".into(), source.as_bytes().to_vec());
-        let result = ruby_prism::parse(source.as_bytes());
-        let root = result.node();
-        // Main-parse correction evidence is built once and queried by offset.
-        let facts = file.redundant_assignment_safety(&root);
-        assert_eq!(facts.removable.len(), 1000);
-        assert!(facts.visits < source.len());
-        assert!(std::ptr::eq(facts, file.redundant_assignment_safety(&root)));
-        let found = correction_offenses(&RedundantAssignment, &source);
-        assert!(found.iter().all(|o| o.correction.is_some()));
-        let huge = format!("def f; x='{}'; x; end", "x".repeat(20000));
-        assert!(
-            correction_offenses(&RedundantAssignment, &huge)[0]
-                .correction
-                .is_none()
-        );
     }
     #[test]
     fn every_pinned_correction_is_canonical() {

@@ -149,13 +149,6 @@ fn directives_clean_and_error_files_hold_bytes_and_mtime() {
             );
         }
     }
-    let s = "[].reduce({}) do |a,e|\n  a[e]=e\n  a # rustocop:disable Style/EachWithObject\nend\n";
-    unchanged(
-        d.path(),
-        s.as_bytes(),
-        &["--only", COPS[1], "--fix", "a.rb"],
-        1,
-    );
 }
 #[test]
 fn stdin_reports_without_writes() {
@@ -327,29 +320,6 @@ p [trace, result, numbered]
     }
 }
 #[test]
-fn duplicate_underscore_bindings_preserve_runtime_values_and_file_metadata() {
-    let d = project();
-    for name in ["_", "_memo"] {
-        let s = format!(
-            "result = [1,2].reduce({{}}) {{ |{name}, {name}| {name}[:key] = 1; {name} }}\np result.to_a\n"
-        );
-        fs::write(d.path().join("a.rb"), &s).unwrap();
-        for ruby in rubies() {
-            assert_eq!(observe(&ruby, d.path()), b"[[:key, 1]]\n", "{s}");
-        }
-        let o = unchanged(
-            d.path(),
-            s.as_bytes(),
-            &["--only", COPS[1], "--fix", "a.rb"],
-            1,
-        );
-        assert!(String::from_utf8_lossy(&o.stdout).contains(COPS[1]));
-        for ruby in rubies() {
-            assert_eq!(observe(&ruby, d.path()), b"[[:key, 1]]\n", "{s}");
-        }
-    }
-}
-#[test]
 fn unsafe_values_visibility_lazy_receivers_and_control_flow_are_never_rewritten() {
     let d = project();
     let cases = [
@@ -360,44 +330,9 @@ fn unsafe_values_visibility_lazy_receivers_and_control_flow_are_never_rewritten(
             "custom\n",
         ),
         (
-            COPS[1],
-            "p [\"x\"].reduce({}) { |a,e| e => a; a }\n",
-            "\"x\"\n",
-        ),
-        (
-            COPS[1],
-            "p [\"x\"].reduce({}) { |a,e| /(?<a>x)/ =~ e; a }\n",
-            "\"x\"\n",
-        ),
-        (
-            COPS[1],
-            "x = [1].reduce({}) { _2; _1[:k] = {_1:}.keys; _1 }; p x.to_a\n",
-            "[[:k, [:_1]]]\n",
-        ),
-        (
-            COPS[1],
-            "class Custom; def reduce(x); yield x, :key; x; end; private; def each_with_object(x); raise; end; end\nx = Custom.new.reduce({}) { |a,e| a[e]=1; a }; p x.to_a\n",
-            "[[:key, 1]]\n",
-        ),
-        (
             COPS[2],
             "class Custom; def map; [yield(1)]; end; private; def select; raise; end; end\np Custom.new.map { |e| e if e == 1 }.compact\n",
             "[1]\n",
-        ),
-        (
-            COPS[1],
-            "x = [false,true].reduce({}) { |a,e| next nil if e; a }; p x\n",
-            "nil\n",
-        ),
-        (
-            COPS[1],
-            "x = [1,2].lazy.reduce({}) { |a,e| a[e]=e; a }; p x\n",
-            "{1=>1, 2=>2}\n",
-        ),
-        (
-            COPS[1],
-            "class Array; private :each_with_object; end\np [1].reduce({}) { |a,e| a[e]=e; a }\n",
-            "{1=>1}\n",
         ),
         (
             COPS[2],

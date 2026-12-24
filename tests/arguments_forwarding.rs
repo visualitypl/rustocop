@@ -106,29 +106,31 @@ fn cli_default_selectors_and_config_correct_only_when_requested() {
 }
 
 #[test]
-fn disabled_uses_or_signatures_withhold_the_entire_atomic_edit() {
+fn each_offense_is_disabled_on_its_own() {
     let dir = project();
     let path = dir.path().join("a.rb");
     for prefix in ["rustocop", "rubocop"] {
         for source in [
             format!("# {prefix}:disable {COP}\n{BEFORE}"),
             format!("# {prefix}:disable-next {COP}\n{BEFORE}"),
-            format!(
-                "def foo(*args, **kwargs, &block)\n  # {prefix}:disable-next {COP}\n  bar(*args, **kwargs, &block)\nend\n"
-            ),
+            // Without the parameters' correction the calls' would be invalid.
             format!(
                 "def foo(*args, **kwargs, &block) # {prefix}:disable {COP}\n  bar(*args, **kwargs, &block)\nend\n"
-            ),
-            format!(
-                "def foo(*args, **kwargs, &block)\n  bar(*args, **kwargs, &block) # {prefix}:disable {COP}\nend\n"
             ),
         ] {
             fs::write(&path, &source).unwrap();
             let modified = fs::metadata(&path).unwrap().modified().unwrap();
-            fix(dir.path(), COP);
+            cli(dir.path(), &["--only", COP, "--fix", "a.rb"]);
             assert_eq!(fs::read_to_string(&path).unwrap(), source);
             assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
         }
+        let call = format!("  bar(*args, **kwargs, &block) # {prefix}:disable {COP}\nend\n");
+        fs::write(&path, format!("def foo(*args, **kwargs, &block)\n{call}")).unwrap();
+        fix(dir.path(), COP);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("def foo(...)\n{call}")
+        );
         let source = format!("# {prefix}:disable {COP}\n{BEFORE}# {prefix}:enable {COP}\n{BEFORE}");
         fs::write(&path, &source).unwrap();
         fix(dir.path(), COP);
@@ -160,26 +162,27 @@ fn bom_crlf_legacy_literals_line_values_and_data_bytes_are_preserved() {
     let mut expected = b"# encoding: ISO-8859-1\ntext = '\xe9'\n".to_vec();
     expected.extend_from_slice(AFTER.as_bytes());
     assert_eq!(fs::read(&path).unwrap(), expected);
-    // An indivisible envelope with legacy bytes cannot be represented by the
-    // engine's String replacement; preserve the diagnostic and do not write.
-    let legacy = b"# encoding: ISO-8859-1\ndef foo(*args); text = '\xe9'; bar(*args); end\n";
-    fs::write(&path, legacy).unwrap();
-    let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let out = fix(dir.path(), COP);
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(fs::read(&path).unwrap(), legacy);
-    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    // Each argument is its own edit, so the bytes between them stay.
+    fs::write(
+        &path,
+        b"# encoding: ISO-8859-1\ndef foo(*args); text = '\xe9'; bar(*args); end\n",
+    )
+    .unwrap();
+    fix(dir.path(), COP);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        b"# encoding: ISO-8859-1\ndef foo(*); text = '\xe9'; bar(*); end\n"
+    );
 }
 
 #[test]
-fn withheld_clean_and_error_files_are_not_written_and_safe_methods_still_correct() {
+fn clean_and_error_files_are_not_written_and_other_methods_still_correct() {
     let dir = project();
     let path = dir.path().join("a.rb");
     for source in [
         AFTER,
         "def foo(*args)\n",
-        "def foo(*args); bar(*args); [*args]; end\n",
-        "def foo(*args, **kwargs, &block); p local_variables; bar(*args, **kwargs, &block); end\n",
+        "def foo(*args); bar(*args); args; end\n",
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
@@ -187,48 +190,13 @@ fn withheld_clean_and_error_files_are_not_written_and_safe_methods_still_correct
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
-    let uncertain = "def uncertain(*args); bar(*args); [*args]; end\n";
+    let uncertain = "def uncertain(*args); bar(*args); args; end\n";
     fs::write(&path, format!("{uncertain}{BEFORE}")).unwrap();
     fix(dir.path(), COP);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         format!("{uncertain}{AFTER}")
     );
-}
-
-#[test]
-fn uncovered_anonymous_splats_preserve_the_method_without_blocking_safe_siblings() {
-    let dir = project();
-    let path = dir.path().join("a.rb");
-    for extra_use in ["[*]", "{**}"] {
-        let uncertain = format!("def foo(*, **, &); bar(*, **, &); {extra_use}; end\n");
-        for sibling in ["", "def good(*args); baz(*args); end\n"] {
-            let source = format!("{uncertain}{sibling}");
-            fs::write(&path, &source).unwrap();
-            let modified = fs::metadata(&path).unwrap().modified().unwrap();
-            let out = fix(dir.path(), COP);
-            assert_eq!(out.status.code(), Some(1), "{out:?}");
-            assert_eq!(
-                fs::read_to_string(&path).unwrap(),
-                format!("{uncertain}{}", sibling.replace("*args", "*")),
-                "{out:?}"
-            );
-            assert!(String::from_utf8_lossy(&out.stdout).contains(COP));
-            assert_eq!(
-                ruby_prism::parse(&fs::read(&path).unwrap())
-                    .errors()
-                    .count(),
-                0
-            );
-            if sibling.is_empty() {
-                assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-            }
-            // The withheld offense must remain stable on another explicit run.
-            let modified = fs::metadata(&path).unwrap().modified().unwrap();
-            assert_eq!(fix(dir.path(), COP).status.code(), Some(1));
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        }
-    }
 }
 
 #[test]
@@ -310,12 +278,6 @@ def foo(x = mark(:default), *args, **kwargs, &block)
     $events << :ensure
   end
 end
-def separate(*args, **kwargs, &block)
-  sink(*args, {}, **kwargs, &block)
-end
-def post_rest(head = :default, *args, tail, **kwargs, &block)
-  sink(mark(head), *args, mark(tail), **kwargs, &block)
-end
 def positional(*args)
   sink(*args)
 end
@@ -332,10 +294,6 @@ $callback = ->(value) { $events << value }
 foo(& $callback)
 foo(:explicit, {}, **{}, &$callback)
 foo(:explicit, {k: 1}, k: 2, fail: true, &$callback)
-separate(1, **{}, &$callback)
-separate({}, k: 1, &$callback)
-post_rest(1, 2, 3, k: 4, &$callback)
-post_rest(:tail, &$callback)
 via_lambda({}, k: 1, &$callback)
 positional({k: 1})
 keywords(k: 1)
@@ -354,8 +312,6 @@ p $events
         corrected.contains("def foo(x = mark(:default), ...)"),
         "{corrected}"
     );
-    assert!(corrected.contains("sink(*, {}, **, &)"));
-    assert!(corrected.contains("def post_rest(head = :default, *, tail, **, &)"));
     assert!(corrected.contains("def positional(*)"));
     assert!(corrected.contains("def keywords(**)"));
     assert!(corrected.contains("def blocked(&)"));
@@ -369,31 +325,6 @@ p $events
     assert_eq!(before.status.code(), after.status.code(), "{after:?}");
     assert_eq!(before.stdout, after.stdout);
     assert_eq!(before.stderr, after.stderr);
-}
-
-#[test]
-fn ruby_witnesses_why_reflection_and_dynamic_callback_edits_are_withheld() {
-    let dir = project();
-    let path = dir.path().join("a.rb");
-    let runtime_prefix = "def bar(*values, **keywords, &callback); end\ndef factory; -> { p method(:foo).parameters }; end\n";
-    for (source, naive) in [
-        (format!("{BEFORE}p method(:foo).parameters\n"), format!("{AFTER}p method(:foo).parameters\n")),
-        (format!("{BEFORE}callback = factory\ncallback.call\n"), format!("{AFTER}callback = factory\ncallback.call\n")),
-        ("def foo(*args, **kwargs, &block)\n p local_variables.sort\n bar(*args, **kwargs, &block)\nend\nfoo(1, k: 2)\n".to_owned(), "def foo(...)\n p local_variables.sort\n bar(...)\nend\nfoo(1, k: 2)\n".to_owned()),
-        ("def foo(*args, **kwargs, &block)\n p eval('defined?(args)')\n bar(*args, **kwargs, &block)\nend\nfoo(1, k: 2)\n".to_owned(), "def foo(...)\n p eval('defined?(args)')\n bar(...)\nend\nfoo(1, k: 2)\n".to_owned()),
-    ] {
-        let Some(before) = ruby(&format!("{runtime_prefix}{source}")) else { return };
-        assert!(before.status.success(), "{before:?}");
-        fs::write(&path, &source).unwrap();
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        let out = fix(dir.path(), COP);
-        assert_eq!(out.status.code(), Some(1), "{out:?}");
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-        let changed = ruby(&format!("{runtime_prefix}{naive}")).unwrap();
-        assert!(changed.status.success(), "{changed:?}");
-        assert_ne!(before.stdout, changed.stdout, "unsafe naive witness must actually differ");
-    }
 }
 
 #[test]

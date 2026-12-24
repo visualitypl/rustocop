@@ -189,10 +189,6 @@ fn review_runtime_regressions_preserve_indexing_alias_bindings_and_path_errors()
             "Style/Dir",
             "class C; alias :__dir__ :object_id; def run; File.dirname(File.realpath(__FILE__)); end; end; p C.new.run\n",
         ),
-        (
-            "Style/DirEmpty",
-            "[:entries, :children, :each_child].each do |method|\n  [\"regular\", \"missing\"].each do |path|\n    p(begin\n      case method\n      when :entries then Dir.entries(path).size == 2\n      when :children then Dir.children(path).empty?\n      else Dir.each_child(path).none?\n      end\n    rescue SystemCallError => e; e.class.name; end)\n  end\nend\n",
-        ),
     ] {
         fs::write(&script, source).unwrap();
         let run = || {
@@ -341,51 +337,6 @@ fn literal_api_mutations_retain_offenses_and_preserve_ruby_behavior_without_writ
             "File.dirname(File.realpath(__FILE__))",
         ),
         (
-            "Style/DirEmpty",
-            "Dir.define_singleton_method(:children) { |path| [] }",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "::Dir.define_singleton_method('entries') { |path| ['.', '..'] }",
-            "Dir.entries('.').size == 2",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir&.define_singleton_method(:each_child) { |path| [].each }",
-            "Dir.each_child('.').none?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.define_singleton_method(:empty?) { |path| 123 }",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.singleton_class.alias_method(:children, :entries)",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.singleton_class.define_method(:empty?) { |path| 123 }",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.__send__('define_singleton_method', 'empty?') { |path| 123 }",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.singleton_class.undef_method(:children)",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.private_class_method(:empty?)",
-            "Dir.children('.').empty?",
-        ),
-        (
             "Style/Dir",
             "(File).define_singleton_method(:dirname) { |path| 123 }",
             "File.dirname(File.realpath(__FILE__))",
@@ -441,29 +392,9 @@ fn literal_api_mutations_retain_offenses_and_preserve_ruby_behavior_without_writ
             "File.dirname(File.realpath(__FILE__))",
         ),
         (
-            "Style/DirEmpty",
-            "Dir.instance_eval { define_singleton_method(:empty?) { |path| 123 } }",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.singleton_class.class_exec(:empty?) { |name| define_method(name) { |path| 123 } }",
-            "Dir.children('.').empty?",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.send(:instance_exec, :empty?) { |name| define_singleton_method(name) { |path| 123 } }",
-            "Dir.children('.').empty?",
-        ),
-        (
             "Style/Dir",
             "File.instance_eval { Dir.class_exec(define_singleton_method(:dirname) { |path| 123 }) {} }",
             "File.dirname(File.realpath(__FILE__))",
-        ),
-        (
-            "Style/DirEmpty",
-            "Dir.instance_eval { File.class_exec(define_singleton_method(:empty?) { |path| 123 }) {} }",
-            "Dir.children('.').empty?",
         ),
     ] {
         let source = format!(
@@ -483,12 +414,6 @@ fn literal_api_mutations_retain_offenses_and_preserve_ruby_behavior_without_writ
             || binding.starts_with("File.instance_eval { Dir.class_exec(")
         {
             assert_eq!(before.stdout, b"123\n", "exact reproduction");
-        }
-        if binding.starts_with("Dir.instance_eval { File.class_exec(") {
-            assert_eq!(
-                before.stdout, b"false\n",
-                "directory is nonempty before fixing"
-            );
         }
         let modified = fs::metadata(&script).unwrap().modified().unwrap();
         let output = cli(dir.path(), &["--only", cop, "--fix", "a.rb"], 1);

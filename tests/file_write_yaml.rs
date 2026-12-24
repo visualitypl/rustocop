@@ -59,7 +59,7 @@ fn touch_never_changes_timestamps_contents_or_return_values() {
 }
 
 #[test]
-fn yaml_null_corrections_preserve_defaults_keywords_and_api_binding() {
+fn yaml_corrections_preserve_defaults_and_keywords() {
     if !has_ruby() {
         return;
     }
@@ -98,102 +98,6 @@ fn yaml_null_corrections_preserve_defaults_keywords_and_api_binding() {
             let after = ruby(dir.path());
             assert_eq!(before.stdout, after.stdout);
             assert_eq!(before.stderr, after.stderr);
-        }
-    }
-    for binding in [
-        "YAML.define_singleton_method(:load_file) { |*args| 123 }",
-        "Psych.singleton_class.class_eval { alias load_file dump }",
-        "YAML.instance_eval { def load_file(*args); 123; end }",
-        "YAML.singleton_class.module_eval('def load_file(*args); 123; end')",
-        "File.define_singleton_method(:read) { |*args| 'data' }",
-        "File.const_set(:NULL, 'file.yml')",
-        "Encoding.default_external = Encoding::UTF_16LE",
-    ] {
-        fs::write(dir.path().join("file.yml"), "hello: world\n").unwrap();
-        let source = format!(
-            "require 'yaml'\n{binding}\np(begin; YAML.load(File.read(File::NULL)); rescue Exception => e; e.class.name; end)\n"
-        );
-        fs::write(dir.path().join("a.rb"), &source).unwrap();
-        let before = ruby(dir.path());
-        unchanged(dir.path(), "Style/YAMLFileRead", source.as_bytes(), 1);
-        let after = ruby(dir.path());
-        assert_eq!(before.stdout, after.stdout, "{source}");
-        assert_eq!(before.stderr, after.stderr, "{source}");
-    }
-}
-
-#[test]
-fn yaml_regular_paths_keep_encoding_bom_filename_exception_and_keyword_observations() {
-    if !has_ruby() {
-        return;
-    }
-    let dir = project();
-    for contents in [
-        b"".as_slice(),
-        b"hello: world\r\n",
-        b"\xef\xbb\xbfhello: world\n",
-        b"x: [",
-        b"\xff\xfea\0:\0 \0b\0\n\0",
-        b"!ruby/object:Object {}\n",
-        b"a: &a [1]\nb: *a\n",
-    ] {
-        fs::write(dir.path().join("file.yml"), contents).unwrap();
-        for method in ["load", "safe_load", "parse"] {
-            for options in ["", ", filename: nil"] {
-                let source = format!(
-                    "require 'yaml'\nbegin\n value = YAML.{method}(File.read('file.yml'){options})\n value = value.to_ruby if value.respond_to?(:to_ruby)\n p Marshal.dump(value).bytes\nrescue Exception => e\n p [e.class.name, e.message, (e.file if e.respond_to?(:file))]\nend\n"
-                );
-                fs::write(dir.path().join("a.rb"), &source).unwrap();
-                let before = ruby(dir.path());
-                unchanged(dir.path(), "Style/YAMLFileRead", source.as_bytes(), 1);
-                let after = ruby(dir.path());
-                assert_eq!(before.stdout, after.stdout, "{contents:?}: {source}");
-                assert_eq!(before.stderr, after.stderr);
-                if contents == b"x: [" {
-                    assert!(String::from_utf8_lossy(&before.stdout).contains("<unknown>"));
-                }
-            }
-        }
-    }
-    // The keyword expression must still observe the file AFTER File.read;
-    // helpers evaluate all arguments before opening it.
-    fs::write(dir.path().join("file.yml"), "old").unwrap();
-    let source = "require 'yaml'\ndef options; File.write('file.yml', 'new'); {}; end\np YAML.load(File.read('file.yml'), **options)\n";
-    fs::write(dir.path().join("a.rb"), source).unwrap();
-    let before = ruby(dir.path());
-    assert_eq!(before.stdout, b"\"old\"\n");
-    unchanged(dir.path(), "Style/YAMLFileRead", source.as_bytes(), 1);
-    fs::write(dir.path().join("file.yml"), "old").unwrap();
-    assert_eq!(before.stdout, ruby(dir.path()).stdout);
-}
-
-#[test]
-fn ordinary_yaml_helper_rewrites_really_change_filename_metadata_and_bom_errors() {
-    if !has_ruby() {
-        return;
-    }
-    let dir = project();
-    for contents in [b"x: [".as_slice(), b"\xff\xfea\0:\0 \0b\0\n\0"] {
-        fs::write(dir.path().join("file.yml"), contents).unwrap();
-        let source = "require 'yaml'\nbegin\n YAML.load(File.read('file.yml'))\nrescue Exception => e\n p [e.class.name, e.message, (e.file if e.respond_to?(:file))]\nend\n";
-        fs::write(dir.path().join("a.rb"), source).unwrap();
-        let before = ruby(dir.path());
-        assert!(String::from_utf8_lossy(&before.stdout).contains("Psych::SyntaxError"));
-        unchanged(dir.path(), "Style/YAMLFileRead", source.as_bytes(), 1);
-        assert_eq!(before.stdout, ruby(dir.path()).stdout);
-        // Execute only this controlled synthetic alternate, not application YAML.
-        fs::write(
-            dir.path().join("a.rb"),
-            source.replace("load(File.read('file.yml'))", "load_file('file.yml')"),
-        )
-        .unwrap();
-        let naive = ruby(dir.path());
-        assert_ne!(before.stdout, naive.stdout);
-        if contents == b"x: [" {
-            assert!(String::from_utf8_lossy(&before.stdout).contains("<unknown>"));
-            assert!(String::from_utf8_lossy(&naive.stdout).contains("file.yml"));
-        } else {
-            assert!(String::from_utf8_lossy(&naive.stdout).contains("ArgumentError"));
         }
     }
 }

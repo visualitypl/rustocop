@@ -28,7 +28,6 @@ pub(crate) mod heredoc;
 mod heredoc_delimiter_case;
 mod heredoc_delimiter_naming;
 mod inclusive_language;
-pub(crate) mod local_rename;
 pub(crate) mod memoized_instance_variable_name;
 mod method_name;
 mod method_parameter_name;
@@ -121,30 +120,19 @@ mod pinned_naming_tests {
             serde_json::from_str(include_str!("../../../tests/fixtures/ns05_source.json")).unwrap();
         assert_eq!(source.len(), 5);
         assert_pinned_diagnostics(&source);
-        let mut counts = (0, 0);
+        let mut corrected = 0;
         for call in calls {
             if let Some(after) = call["correction"].as_str() {
                 let before = call["source"].as_str().unwrap();
-                // A symbol-to-proc or an unrelated &bar conversion can call
-                // reflective code. These two pinned examples retain findings.
-                if [47, 109].contains(&call["spec_line"].as_u64().unwrap()) {
-                    crate::cops::testing::assert_correction(
-                        &super::BlockForwarding::default(),
-                        before,
-                        before,
-                    );
-                    counts.1 += 1;
-                } else {
-                    crate::cops::testing::assert_correction(
-                        &super::BlockForwarding::default(),
-                        before,
-                        after,
-                    );
-                    counts.0 += 1;
-                }
+                crate::cops::testing::assert_correction(
+                    &super::BlockForwarding::default(),
+                    before,
+                    after,
+                );
+                corrected += 1;
             }
         }
-        assert_eq!(counts, (9, 2));
+        assert_eq!(corrected, 11);
     }
 
     #[test]

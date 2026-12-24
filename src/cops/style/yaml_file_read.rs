@@ -1,8 +1,8 @@
 //! `Style/YAMLFileRead` — YAML convenience file readers.
-use super::file_api::{argument, send, yaml_replacement};
+use super::file_api::{argument, send};
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -21,7 +21,7 @@ impl Cop for YAMLFileRead {
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
+        _: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
@@ -65,79 +65,26 @@ impl Cop for YAMLFileRead {
             "{method}_file({}{rest_source})",
             String::from_utf8_lossy(path.location().as_slice())
         );
-        // File helpers set filename metadata and open in bom|utf-8, unlike
-        // File.read. Without known contents even explicit filename:nil cannot
-        // prove equivalence (UTF-16 BOM errors differ). Only the null device is
-        // provably empty without reading application files or evaluating Ruby.
-        let correction =
-            (cx.corrections_requested() && null_device(&path) && safe_options(rest, &method))
-                .then(|| {
-                    let receiver = call.receiver()?;
-                    let receiver = std::str::from_utf8(receiver.location().as_slice()).ok()?;
-                    // Never write replacement characters for legacy source bytes.
-                    std::str::from_utf8(node.location().as_slice()).ok()?;
-                    yaml_replacement(node, cx, file, format!("{receiver}.{prefer}"))
-                })
-                .flatten();
         let start = call.message_loc().unwrap_or(call.location()).start_offset();
+        let range = start..ast::source_end(node);
         let (line, col) = file.line_col(start);
+        // The replacement is lossy where the source is not UTF-8.
+        let correction = std::str::from_utf8(&file.bytes[range.clone()])
+            .is_ok()
+            .then(|| Correction {
+                range: range.clone(),
+                replacement: prefer.clone(),
+            });
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             message: format!("Use `{prefer}` instead."),
             line,
             col,
-            end_line: file.line_of(ast::source_end(node).saturating_sub(1).max(start)),
+            end_line: file.line_of(range.end.saturating_sub(1).max(start)),
             correction,
         });
     }
-}
-
-fn null_device(path: &Node<'_>) -> bool {
-    path.as_constant_path_node().is_some_and(|p| {
-        p.name().is_some_and(|n| n.as_slice() == b"NULL")
-            && p.parent()
-                .is_some_and(|p| ast::is_global_const(&p, &["File"]))
-    })
-}
-
-fn safe_options(rest: &[Node<'_>], method: &str) -> bool {
-    if rest.is_empty() {
-        return true;
-    }
-    if method == "parse" {
-        return false;
-    }
-    let [options] = rest else { return false };
-    let Some(hash) = options.as_keyword_hash_node() else {
-        return false;
-    };
-    hash.elements().iter().all(|n| {
-        let Some(pair) = n.as_assoc_node() else {
-            return false;
-        };
-        let Some(key) = pair.key().as_symbol_node() else {
-            return false;
-        };
-        // Unknown keywords can change ArgumentError backtraces/signatures.
-        if !matches!(
-            key.unescaped(),
-            b"filename"
-                | b"fallback"
-                | b"aliases"
-                | b"symbolize_names"
-                | b"freeze"
-                | b"strict_integer"
-        ) {
-            return false;
-        }
-        let value = pair.value();
-        value.as_nil_node().is_some()
-            || value.as_false_node().is_some()
-            || value.as_true_node().is_some()
-            || value.as_string_node().is_some()
-            || value.as_integer_node().is_some()
-    })
 }
 
 #[cfg(test)]
@@ -206,7 +153,26 @@ mod tests {
         }
     }
     #[test]
-    fn null_device_is_a_provably_empty_canonical_safe_case() {
+    fn corrects_from_the_selector_on() {
+        for (before, after) in [
+            (
+                "YAML.safe_load(File.read(path))\n",
+                "YAML.safe_load_file(path)\n",
+            ),
+            (
+                "YAML.load File.read(path), aliases: true\n",
+                "YAML.load_file(path, aliases: true)\n",
+            ),
+            (
+                "YAML.parse(File.read( # c\n  path)).x\n",
+                "YAML.parse_file(path).x\n",
+            ),
+        ] {
+            assert_correction(&YAMLFileRead, before, after);
+        }
+    }
+    #[test]
+    fn corrects_reads_of_the_null_device() {
         for receiver in ["YAML", "::YAML"] {
             for method in ["load", "safe_load", "parse"] {
                 for path in ["File::NULL", "::File::NULL"] {

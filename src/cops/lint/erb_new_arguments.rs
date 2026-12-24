@@ -1,7 +1,7 @@
 //! `Lint/ErbNewArguments` — ERB's deprecated positional constructor arguments.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -23,7 +23,7 @@ impl Cop for ErbNewArguments {
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
+        _: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
@@ -40,12 +40,8 @@ impl Cop for ErbNewArguments {
         }
         // RuboCop counts an explicit &block as a block_pass argument too.
         // Braced and keyword hashes both map to its hash node, at any slot.
-        for (i, argument) in ast::call_arguments(&call)
-            .iter()
-            .skip(1)
-            .take(3)
-            .enumerate()
-        {
+        let arguments = ast::call_arguments(&call);
+        for (i, argument) in arguments.iter().skip(1).take(3).enumerate() {
             if matches!(
                 argument,
                 Node::HashNode { .. } | Node::KeywordHashNode { .. }
@@ -71,90 +67,61 @@ impl Cop for ErbNewArguments {
                 col,
                 end_line: file.line_of(location.end_offset() - 1),
                 message,
-                // One actual arguments-range edit; the other slot's finding is
-                // retained until re-lint. Never drop evaluated ordinary args.
-                correction: (i == 0 && cx.corrections_requested())
-                    .then(|| closed_method_reference(node, cx, file))
-                    .flatten(),
+                correction: keyword_arguments(&arguments),
             });
         }
     }
 }
 
-/// The real stdlib establishes ERB.new on BOTH sides. Under defined? this
-/// constructor is not invoked: no deprecation warning, template compilation,
-/// argument evaluation, error or evaluation-order change. A single consumed
-/// reference in a closed two-statement program excludes namespace mutations,
-/// method hooks, source/VM/heap observations and delayed execution. Do not infer
-/// this property for ordinary constructors, unresolved APIs or arbitrary args.
-/// Exact spelling excludes comment/encoding/heredoc loss; inherited main-parse
-/// source/position/code-object/heap guards remain authoritative.
-fn closed_method_reference(
-    node: &Node<'_>,
-    cx: &NodeContext<'_, '_>,
-    file: &SourceFile,
-) -> Option<crate::offense::Correction> {
-    if file.data_start().is_some() {
-        return None;
-    }
-    let call = node.as_call_node()?;
-    if call.block().is_some() {
-        return None;
-    }
-    let receiver = call.receiver()?;
-    let receiver = match receiver.location().as_slice() {
-        b"ERB" => "ERB",
-        b"::ERB" => "::ERB",
-        _ => return None,
+fn hash<'pr>(node: &Node<'pr>) -> Option<ruby_prism::NodeList<'pr>> {
+    node.as_hash_node()
+        .map(|n| n.elements())
+        .or_else(|| node.as_keyword_hash_node().map(|n| n.elements()))
+}
+
+/// The arguments with those after the first as keywords, as upstream
+/// rewrites them: the 2nd is dropped, and so are the pairs of a hash other
+/// than `trim_mode` and `eoutvar`, which the 3rd and 4th override.
+fn keyword_arguments(arguments: &[Node<'_>]) -> Option<Correction> {
+    let source = |node: &Node<'_>| {
+        Some(
+            std::str::from_utf8(node.location().as_slice())
+                .ok()?
+                .to_owned(),
+        )
     };
-    let arguments = ast::call_arguments(&call);
-    let [template, safe_level, trim] = arguments.as_slice() else {
-        return None;
-    };
-    template.as_string_node()?;
-    safe_level.as_nil_node()?;
-    if !matches!(trim.location().as_slice(), b"'-'" | b"\"-\"") {
-        return None;
+    let (first, last) = (arguments.first()?, arguments.last()?);
+    let mut keywords = [None, None];
+    for pair in hash(last).iter().flat_map(|elements| elements.iter()) {
+        let Some(pair) = pair.as_assoc_node() else {
+            continue;
+        };
+        // `trim_mode:`, without its colon; not `"trim_mode":` or `:trim_mode =>`.
+        let slot = match pair.key().location().as_slice() {
+            b"trim_mode:" => 0,
+            b"eoutvar:" => 1,
+            _ => continue,
+        };
+        let name = ["trim_mode", "eoutvar"][slot];
+        keywords[slot] = Some(match pair.value().as_implicit_node() {
+            Some(_) => name.to_owned(),
+            None => source(&pair.value())?,
+        });
     }
-    let literal = template.location().as_slice();
-    if literal.len() < 2
-        || !matches!(literal[0], b'\'' | b'"')
-        || literal.last() != literal.first()
-        || literal.iter().any(|b| !b.is_ascii_graphic() && *b != b' ')
-        || literal.contains(&b'\\')
-    {
-        return None;
+    for (slot, keyword) in keywords.iter_mut().enumerate() {
+        if let Some(argument) = arguments.get(slot + 2).filter(|n| hash(n).is_none()) {
+            *keyword = Some(source(argument)?);
+        }
     }
-    let literal = std::str::from_utf8(literal).ok()?;
-    let trim = std::str::from_utf8(trim.location().as_slice()).ok()?;
-    if node.location().as_slice() != format!("{receiver}.new({literal}, nil, {trim})").as_bytes() {
-        return None;
+    let mut replacement = source(first)?;
+    for (name, value) in ["trim_mode", "eoutvar"].iter().zip(&keywords) {
+        if let Some(value) = value {
+            replacement.push_str(&format!(", {name}: {value}"));
+        }
     }
-    let mut ancestors = cx.ancestors();
-    ancestors.next()?.as_defined_node()?;
-    let array = ancestors.next()?.as_array_node()?;
-    if array.elements().len() != 1 {
-        return None;
-    }
-    let statements = ancestors.next()?.as_statements_node()?;
-    ancestors.next()?.as_program_node()?;
-    if ancestors.next().is_some() || statements.body().len() != 2 {
-        return None;
-    }
-    let body = statements.body();
-    let mut nodes = body.iter();
-    let require = nodes.next()?.as_call_node()?;
-    if !matches!(
-        require.location().as_slice(),
-        b"require 'erb'" | b"require \"erb\""
-    ) || nodes.next()?.location().start_offset() != array.location().start_offset()
-    {
-        return None;
-    }
-    let args = call.arguments()?.location();
-    Some(crate::offense::Correction {
-        range: args.start_offset()..args.end_offset(),
-        replacement: format!("{literal}, trim_mode: {trim}"),
+    Some(Correction {
+        range: first.location().start_offset()..last.location().end_offset(),
+        replacement,
     })
 }
 
@@ -187,8 +154,6 @@ mod tests {
                 expected,
                 "{row}"
             );
-            let found = crate::cops::testing::correction_offenses(&super::ErbNewArguments, source);
-            assert!(found.iter().all(|o| o.correction.is_none()), "{row}");
         }
     }
 
@@ -255,7 +220,6 @@ mod tests {
                 expected,
                 "{row}"
             );
-            assert!(found.iter().all(|o| o.correction.is_none()), "{row}");
         }
     }
 
@@ -325,79 +289,29 @@ mod tests {
     }
 
     #[test]
-    fn closed_loaded_method_reference_has_a_canonical_edit() {
-        for receiver in ["ERB", "::ERB"] {
-            for literal in ["'task-literal'", "\"hello <%= 1 %>\"", "''"] {
-                let before =
-                    format!("require 'erb'\n[defined?({receiver}.new({literal}, nil, '-'))]\n");
-                let after = format!(
-                    "require 'erb'\n[defined?({receiver}.new({literal}, trim_mode: '-'))]\n"
-                );
-                crate::cops::testing::assert_correction(&super::ErbNewArguments, &before, &after);
-            }
-        }
-    }
-
-    #[test]
-    fn uncertain_method_references_evaluation_comments_and_observers_keep_findings() {
-        let safe = "require 'erb'\n[defined?(ERB.new('task-literal', nil, '-'))]\n";
-        let mut sources = Vec::new();
-        for (from, to) in [
-            ("require 'erb'\n", ""),
-            ("require 'erb'", "require 'other'"),
+    fn arguments_become_keywords() {
+        for (before, after) in [
+            ("str, nil", "str"),
+            ("str, nil, '-'", "str, trim_mode: '-'"),
             (
-                "defined?(ERB.new('task-literal', nil, '-'))",
-                "ERB.new('task-literal', nil, '-')",
+                "str, nil, '-', '@output_buffer'",
+                "str, trim_mode: '-', eoutvar: '@output_buffer'",
             ),
-            ("[defined?", "[1, defined?"),
-            ("'task-literal'", "unknown"),
-            ("'task-literal'", "effect()"),
-            ("nil, '-'", "effect(), '-'"),
-            ("nil, '-'", "nil, effect()"),
-            ("nil, '-'", "nil, '-', '@buf'"),
-            ("nil, '-'", "nil, '-', **kwargs"),
-            ("nil, '-'", "nil, '-', &block"),
-            ("nil, '-'", "nil, # keep\n'-'"),
-            ("nil, '-'", "nil, <<~MODE\n-\nMODE\n"),
-            ("nil, '-'", "nil, '-' # keep\n"),
+            ("str, nil, trim_mode: '-'", "str, trim_mode: '-'"),
+            // An argument wins over a keyword, and other keywords go.
             (
-                ".new('task-literal', nil, '-')",
-                ".new('task-literal', nil, '-') { work }",
+                "str, nil, '-', trim_mode: '<', eoutvar: x, foo: 1, **z",
+                "str, trim_mode: '-', eoutvar: x",
             ),
+            ("str, nil, '-', :eoutvar => 1", "str, trim_mode: '-'"),
+            ("str, nil, # c\n  '-'", "str, trim_mode: '-'"),
         ] {
-            sources.push(safe.replace(from, to));
+            crate::cops::testing::assert_correction(
+                &super::ErbNewArguments,
+                &format!("ERB.new({before}).result\n"),
+                &format!("ERB.new({after}).result\n"),
+            );
         }
-        for observer in [
-            "GC.stat",
-            "ObjectSpace.each_object {}",
-            "TracePoint.new(:call) {}.enable",
-            "File.read(__FILE__)",
-            "RubyVM::InstructionSequence.compile_file(__FILE__)",
-            "p __LINE__",
-            "DATA.read\n__END__\ndata\n",
-            "ERB = Object",
-            "def ERB.new(*); :other; end",
-        ] {
-            if !observer.contains("__END__") {
-                sources.push(format!("{observer}\n{safe}"));
-            }
-            sources.push(format!("{safe}{observer}\n"));
-        }
-        sources.push(format!("def f; {safe}end"));
-        for source in sources {
-            let found = crate::cops::testing::correction_offenses(&super::ErbNewArguments, &source);
-            assert!(!found.is_empty(), "{source}");
-            assert!(found.iter().all(|o| o.correction.is_none()), "{source}");
-        }
-    }
-
-    #[test]
-    fn many_reference_siblings_keep_findings_without_root_rescans() {
-        let source = "require 'erb'\n".to_owned()
-            + &"[defined?(ERB.new('task-literal', nil, '-'))]\n".repeat(6000);
-        let found = crate::cops::testing::correction_offenses(&super::ErbNewArguments, &source);
-        assert_eq!(found.len(), 12000);
-        assert!(found.iter().all(|o| o.correction.is_none()));
     }
 
     #[test]

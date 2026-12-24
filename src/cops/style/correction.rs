@@ -95,6 +95,86 @@ pub(crate) fn combine(file: &SourceFile, mut edits: Vec<Correction>) -> Option<C
     })
 }
 
+/// Gives each offense a correction made of the edits at its index. RuboCop
+/// merges the edits of all of a cop's offenses into one rewriter, while an
+/// offense here holds one contiguous edit, so offenses whose edits reach
+/// into each other share a correction that makes all of them. An offense on
+/// lines where its cop is disabled is not corrected.
+pub(crate) fn attach_edits(
+    file: &SourceFile,
+    offenses: &mut [crate::offense::Offense],
+    edits: Vec<Vec<Correction>>,
+) {
+    let mut groups: Vec<(std::ops::Range<usize>, usize)> = edits
+        .iter()
+        .zip(offenses.iter())
+        .enumerate()
+        .filter(|(_, (_, o))| file.cop_enabled_for_lines(o.cop, o.line, o.end_line))
+        .filter_map(|(i, (edits, _))| {
+            let start = edits.iter().map(|e| e.range.start).min()?;
+            let end = edits.iter().map(|e| e.range.end).max()?;
+            Some((start..end, i))
+        })
+        .collect();
+    groups.sort_by_key(|(hull, _)| (hull.start, hull.end));
+    let mut rest = &groups[..];
+    while let Some((hull, _)) = rest.first() {
+        let mut end = hull.end;
+        let mut shared = 1;
+        while let Some((next, _)) = rest.get(shared).filter(|(next, _)| next.start <= end) {
+            end = end.max(next.end);
+            shared += 1;
+        }
+        let (group, after) = rest.split_at(shared);
+        rest = after;
+        let mut all: Vec<Correction> = Vec::new();
+        for edit in group.iter().flat_map(|&(_, i)| &edits[i]) {
+            if edit.range.is_empty() || !all.contains(edit) {
+                all.push(edit.clone());
+            }
+        }
+        let shared = combine(file, all);
+        for &(_, i) in group {
+            offenses[i].correction = shared.clone().or_else(|| combine(file, edits[i].clone()));
+        }
+    }
+}
+
+/// RuboCop's `add_parentheses` for a call with arguments that ends at `end`:
+/// `(` in place of the character after its selector, and `)` at its end.
+pub(crate) fn add_call_parentheses(selector_end: usize, end: usize) -> [Correction; 2] {
+    [
+        Correction {
+            range: end..end,
+            replacement: ")".into(),
+        },
+        Correction {
+            range: selector_end..selector_end + 1,
+            replacement: "(".into(),
+        },
+    ]
+}
+
+/// RuboCop's `add_parentheses` for the parameters of a `def`: `(` in place
+/// of the space before them, and `)` after them.
+pub(crate) fn add_parameter_parentheses(
+    parameters: &ruby_prism::ParametersNode<'_>,
+    file: &SourceFile,
+) -> [Correction; 2] {
+    let location = parameters.location();
+    let (start, end) = (location.start_offset(), location.end_offset());
+    [
+        Correction {
+            range: blank_start(&file.bytes, start)..start,
+            replacement: "(".into(),
+        },
+        Correction {
+            range: end..end,
+            replacement: ")".into(),
+        },
+    ]
+}
+
 /// RuboCop's `range_by_whole_lines(range, include_final_newline: true)`.
 pub(crate) fn whole_lines(file: &SourceFile, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
     file.line_start(file.line_of(r.start))

@@ -236,33 +236,6 @@ fn controlled_runtime_preserves_strict_arity_flow_captures_defaults_and_binding(
     }
 }
 #[test]
-fn custom_proc_witness_is_not_rewritten_to_strict_lambda() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project();
-    let source =
-        "def lambda(&b); b; end\nf = lambda { |x,y| [x,y] }; p [f.lambda?, f.arity, f.call(1)]\n";
-    fs::write(dir.path().join("x.rb"), source).unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&ruby(dir.path()).stdout),
-        "[false, 2, [1, nil]]\n"
-    );
-    unchanged(
-        dir.path(),
-        source.as_bytes(),
-        &["--only", COP, "--fix", "x.rb"],
-        1,
-    );
-    // Witness: the syntactically valid naive edit changes strict arity.
-    fs::write(
-        dir.path().join("x.rb"),
-        source.replace("f = lambda { |x,y|", "f = ->(x,y) {"),
-    )
-    .unwrap();
-    assert!(!ruby(dir.path()).status.success());
-}
-#[test]
 fn incompatible_symbol_proc_composition_gate_when_that_peer_is_available() {
     let registry = rustocop::cops::Registry::new();
     let only = if registry.has_cop("Style/SymbolProc") {

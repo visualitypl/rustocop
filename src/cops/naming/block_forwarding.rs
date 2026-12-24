@@ -5,7 +5,8 @@ use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
-        variables::{ScopeAnalysis, scope_owns_child},
+        style::correction::{add_call_parentheses, add_parameter_parentheses, attach_edits},
+        variables::{binds_pattern, local_use},
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -53,17 +54,15 @@ impl Cop for BlockForwarding {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(program) = node.as_program_node() else {
+        if node.as_program_node().is_none() {
             return;
-        };
-        // Detection follows the pin's syntactic descendant/source tests in
-        // one complete index walk. Structural intervals, not byte offsets,
-        // own defaults/heredocs. Binding analysis is correction-only, once.
+        }
+        // Structural intervals, not byte offsets, own defaults and heredocs.
         let mut index = Index::default();
         walk(&mut index, node);
-        let mut bindings = None;
-        let mut safety = None;
         let mut reported = HashSet::new();
+        let first = out.len();
+        let mut edits = Vec::new();
         for def in &index.defs {
             let method = def.location().start_offset();
             let Some(parameters) = def.parameters() else {
@@ -72,32 +71,36 @@ impl Cop for BlockForwarding {
             let Some(parameter) = parameters.block() else {
                 continue;
             };
-            if self.explicit {
-                if parameter.name().is_none() {
-                    self.explicit_offenses(def, &parameter, &index, &mut reported, cx, file, out);
-                }
-                continue;
-            }
-            if parameter.name().is_none() {
-                continue;
-            }
-            // Pinned matcher retains its historical keyword-parameter exception
-            // even at the fixed 3.4 target; **kwargs alone is not a keyword arg.
-            if index.keyword_methods.contains(&method) {
+            if parameter.name().is_none() != self.explicit {
                 continue;
             }
             let source = parameter.location().as_slice();
             let ranges = &index.methods[&method];
             // Deliberately includes shadowed locals and nested closed scopes.
             // Upstream compares the raw signature minus '&', not its name.
-            if index.uses_local(source.get(1..).unwrap_or_default(), ranges.body) {
+            if !self.explicit
+                && (index.keyword_methods.contains(&method)
+                    || index.uses_local(source.get(1..).unwrap_or_default(), ranges.body))
+            {
                 continue;
             }
-            let forwards = index.matching_forwards(source, ranges.subtree);
-            let first = out.len();
-            for (start, end) in
-                std::iter::once(span(&parameter.as_node())).chain(forwards.iter().map(|f| f.span))
+            let (style, replacement, correct) = if self.explicit {
+                (
+                    "explicit",
+                    "&block",
+                    !index.uses_local(b"block", ranges.body),
+                )
+            } else {
+                ("anonymous", "&", true)
+            };
+            let parameter = Forward {
+                span: span(&parameter.as_node()),
+                call: None,
+            };
+            for forward in
+                std::iter::once(&parameter).chain(index.matching_forwards(source, ranges.subtree))
             {
+                let (start, end) = forward.span;
                 // Multiple enclosing methods can match one descendant pass;
                 // upstream's offense set reports that source location once.
                 if !reported.insert((start, end)) {
@@ -107,100 +110,47 @@ impl Cop for BlockForwarding {
                 out.push(Offense {
                     cop: self.name(),
                     severity: self.severity(),
-                    message: "Use anonymous block forwarding.".into(),
+                    message: format!("Use {style} block forwarding."),
                     line,
                     col,
                     end_line: file.line_of(end.saturating_sub(1)),
                     correction: None,
                 });
-            }
-            // The bundle stands for every offense of the method (upstream
-            // corrects each separately); a partly disabled group stays as is.
-            if cx.corrections_requested()
-                && out.len() > first
-                && out[first..]
-                    .iter()
-                    .all(|o| file.cop_enabled_for_lines(self.name(), o.line, o.end_line))
-            {
-                let (analysis, scopes) = bindings.get_or_insert_with(|| {
-                    let analysis = ScopeAnalysis::of(&program);
-                    let scopes: HashMap<_, _> = analysis
-                        .scopes_in_exit_order()
-                        .filter_map(|id| {
-                            let scope = analysis.scope(id);
-                            scope.node.as_def_node().map(|_| (span(&scope.node).0, id))
-                        })
-                        .collect();
-                    (analysis, scopes)
+                let parentheses = match forward.call {
+                    _ if self.explicit => None,
+                    Some((selector, end)) => Some(add_call_parentheses(selector, end)),
+                    None if forward.span == parameter.span && def.lparen_loc().is_none() => {
+                        Some(add_parameter_parentheses(&parameters, file))
+                    }
+                    None => None,
+                };
+                let edit = Correction {
+                    range: start..end,
+                    replacement: replacement.into(),
+                };
+                edits.push(if correct {
+                    std::iter::once(edit)
+                        .chain(parentheses.into_iter().flatten())
+                        .collect()
+                } else {
+                    Vec::new()
                 });
-                let safety = safety.get_or_insert_with(|| file.forwarding_safety(node, analysis));
-                if !safety.observes_bindings
-                    && !index.shadowed.contains(&method)
-                    && let Some(scope) = scopes.get(&method)
-                    && let Some(proven) =
-                        proven_forwards(analysis.scope(*scope), analysis, &index, file, source)
-                {
-                    // A syntactic match may belong to a different parameter or
-                    // even be a method call. Never rewrite those identities.
-                    out[first].correction = rewrite(def, &proven, file);
-                }
             }
         }
-    }
-}
-
-impl BlockForwarding {
-    /// The `explicit` style: an anonymous `&` parameter and every anonymous
-    /// `&` pass in the method, each corrected to `&block` unless the body
-    /// has a local variable `block`.
-    #[allow(clippy::too_many_arguments)]
-    fn explicit_offenses(
-        &self,
-        def: &ruby_prism::DefNode<'_>,
-        parameter: &ruby_prism::BlockParameterNode<'_>,
-        index: &Index<'_>,
-        reported: &mut HashSet<Span>,
-        cx: &NodeContext<'_, '_>,
-        file: &SourceFile,
-        out: &mut Vec<Offense>,
-    ) {
-        let ranges = &index.methods[&def.location().start_offset()];
-        let source = parameter.location().as_slice();
-        let forwards = index.matching_forwards(source, ranges.subtree);
-        let correct = cx.corrections_requested() && !index.uses_local(b"block", ranges.body);
-        for (start, end) in forwards
-            .iter()
-            .map(|f| f.span)
-            .chain(std::iter::once(span(&parameter.as_node())))
-        {
-            if !reported.insert((start, end)) {
-                continue;
-            }
-            let (line, col) = file.line_col(start);
-            out.push(Offense {
-                cop: self.name(),
-                severity: self.severity(),
-                message: "Use explicit block forwarding.".into(),
-                line,
-                col,
-                end_line: file.line_of(end.saturating_sub(1)),
-                correction: correct.then(|| Correction {
-                    range: start..end,
-                    replacement: "&block".into(),
-                }),
-            });
+        if cx.corrections_requested() {
+            attach_edits(file, &mut out[first..], edits);
         }
     }
 }
 
 struct Forward {
     span: Span,
-    parens: Option<Option<(usize, usize, usize)>>,
+    /// The ends of the selector and of the call it is passed to, when that has
+    /// no parentheses.
+    call: Option<(usize, usize)>,
 }
 struct Frame<'pr> {
     node: Node<'pr>,
-    active: Option<usize>,
-    body: Option<usize>,
     enters_parameters: bool,
     ordinal: usize,
     body_range: Span,
@@ -216,13 +166,11 @@ struct MethodRanges {
 struct Index<'pr> {
     frames: Vec<Frame<'pr>>,
     forwards: HashMap<Span, Forward>,
-    forward_reads: HashMap<Span, Span>,
     forward_sources: HashMap<&'pr [u8], Vec<(usize, Span)>>,
     local_uses: HashMap<&'pr [u8], Vec<usize>>,
     methods: HashMap<usize, MethodRanges>,
     defs: Vec<ruby_prism::DefNode<'pr>>,
     ordinal: usize,
-    shadowed: HashSet<usize>,
     parameter_owners: Vec<usize>,
     keyword_methods: HashSet<usize>,
 }
@@ -248,101 +196,12 @@ impl Index<'_> {
     }
 }
 
-// Corrections cover every explicit read of exactly this method parameter.
-// A raw-spelling mismatch remains diagnostic-only: removing just the signature
-// would strand its read, while editing a nonmatching pass exceeds the finding.
-fn proven_forwards<'a>(
-    scope: &crate::cops::variables::Scope<'_>,
-    analysis: &ScopeAnalysis<'_>,
-    index: &'a Index<'_>,
-    file: &SourceFile,
-    source: &[u8],
-) -> Option<Vec<&'a Forward>> {
-    let name = scope.node.as_def_node()?.parameters()?.block()?.name()?;
-    let variable = scope
-        .variables()
-        .map(|v| analysis.variable(v))
-        .find(|v| v.name == name.as_slice())?;
-    if !variable.assignments.is_empty() || variable.has_pattern_bindings {
-        return None;
-    }
-    let mut forwards = Vec::new();
-    for r in &variable.references {
-        let r = analysis.reference(*r);
-        if !r.is_explicit() {
-            continue;
-        }
-        let range = index.forward_reads.get(&(r.range.start, r.range.end))?;
-        let forward = &index.forwards[range];
-        if file.bytes.get(range.0..range.1)? != source {
-            return None;
-        }
-        forwards.push(forward);
-    }
-    forwards.sort_by_key(|f| f.span);
-    Some(forwards)
-}
-
 impl<'pr> NodeVisitor<'pr> for Index<'pr> {
     fn enter(&mut self, node: Node<'pr>) {
         let ordinal = self.ordinal;
         self.ordinal += 1;
-        // Same syntactic lvasgn projection as the shared variable helpers:
-        // pattern/capture targets are match_var, real writes remain lvasgn.
-        let assignment_targets = matches!(
-            node,
-            Node::MultiWriteNode { .. } | Node::ForNode { .. } | Node::RescueNode { .. }
-        );
-        let pattern = !assignment_targets
-            && (self.frames.last().is_some_and(|p| p.pattern)
-                || matches!(
-                    node,
-                    Node::MatchWriteNode { .. }
-                        | Node::MatchRequiredNode { .. }
-                        | Node::MatchPredicateNode { .. }
-                        | Node::InNode { .. }
-                ));
-        let name = match node {
-            Node::LocalVariableReadNode { .. } => Some(
-                node.as_local_variable_read_node()
-                    .unwrap()
-                    .name()
-                    .as_slice(),
-            ),
-            Node::ItLocalVariableReadNode { .. } => Some(b"it".as_slice()),
-            Node::LocalVariableWriteNode { .. } => Some(
-                node.as_local_variable_write_node()
-                    .unwrap()
-                    .name()
-                    .as_slice(),
-            ),
-            Node::LocalVariableTargetNode { .. } if !pattern => Some(
-                node.as_local_variable_target_node()
-                    .unwrap()
-                    .name()
-                    .as_slice(),
-            ),
-            Node::LocalVariableAndWriteNode { .. } => Some(
-                node.as_local_variable_and_write_node()
-                    .unwrap()
-                    .name()
-                    .as_slice(),
-            ),
-            Node::LocalVariableOrWriteNode { .. } => Some(
-                node.as_local_variable_or_write_node()
-                    .unwrap()
-                    .name()
-                    .as_slice(),
-            ),
-            Node::LocalVariableOperatorWriteNode { .. } => Some(
-                node.as_local_variable_operator_write_node()
-                    .unwrap()
-                    .name()
-                    .as_slice(),
-            ),
-            _ => None,
-        };
-        if let Some(name) = name
+        let pattern = binds_pattern(&node, self.frames.last().is_some_and(|p| p.pattern));
+        if let Some((name, _)) = local_use(&node, pattern)
             && !self
                 .frames
                 .last()
@@ -368,58 +227,24 @@ impl<'pr> NodeVisitor<'pr> for Index<'pr> {
         ) {
             self.keyword_methods.extend(&self.parameter_owners);
         }
-        let active = self.frames.last().and_then(|p| {
-            if scope_owns_child(&p.node, &node) {
-                p.body
-            } else {
-                p.active
-            }
-        });
-        let body = match node {
-            Node::DefNode { .. } => Some(span(&node).0),
-            Node::ClassNode { .. } | Node::ModuleNode { .. } | Node::SingletonClassNode { .. } => {
-                None
-            }
-            _ => active,
-        };
-        let parameters = node
-            .as_block_node()
-            .and_then(|b| b.parameters())
-            .or_else(|| node.as_lambda_node().and_then(|b| b.parameters()))
-            .and_then(|p| p.as_block_parameters_node())
-            .and_then(|p| p.parameters());
-        if parameters.is_some_and(|p| p.block().is_some())
-            && let Some(owner) = active
-        {
-            self.shadowed.insert(owner);
-        }
-        if let Some(block) = node.as_block_argument_node()
+        if node.as_block_argument_node().is_some()
             && let Some(parent) = self.frames.last()
         {
             let range = span(&node);
-            let parens = delimiters(&parent.node, range);
             self.forwards.insert(
                 range,
                 Forward {
                     span: range,
-                    parens,
+                    call: without_parentheses(&parent.node),
                 },
             );
             self.forward_sources
                 .entry(node.location().as_slice())
                 .or_default()
                 .push((ordinal, range));
-            if let Some(value) = block
-                .expression()
-                .filter(|e| e.as_local_variable_read_node().is_some())
-            {
-                self.forward_reads.insert(span(&value), range);
-            }
         }
         self.frames.push(Frame {
             node,
-            active,
-            body,
             enters_parameters: parameter_owner.is_some(),
             ordinal,
             body_range: (0, 0),
@@ -451,76 +276,21 @@ impl<'pr> NodeVisitor<'pr> for Index<'pr> {
     }
 }
 
-// Outer None means an unsupported owner; inner None means existing delimiters.
-fn delimiters(parent: &Node<'_>, block: Span) -> Option<Option<(usize, usize, usize)>> {
-    let (selector, arguments) = if let Some(call) = parent.as_call_node() {
-        if call.opening_loc().is_some() {
-            return Some(None);
+/// The ends of the selector and of a call without parentheses. RuboCop's
+/// `parenthesized_call?` is false for an index call, whose selector is its
+/// brackets.
+fn without_parentheses(call: &Node<'_>) -> Option<(usize, usize)> {
+    let end = call.location().end_offset();
+    if let Some(n) = call.as_call_node() {
+        match n.opening_loc() {
+            None => Some((n.message_loc()?.end_offset(), end)),
+            Some(opening) if opening.as_slice() == b"[" => Some((end, end)),
+            Some(_) => None,
         }
-        (call.message_loc()?.end_offset(), call.arguments())
-    } else if let Some(call) = parent.as_super_node() {
-        if call.lparen_loc().is_some() {
-            return Some(None);
-        }
-        (call.keyword_loc().end_offset(), call.arguments())
     } else {
-        return matches!(
-            parent,
-            Node::IndexTargetNode { .. }
-                | Node::IndexAndWriteNode { .. }
-                | Node::IndexOrWriteNode { .. }
-                | Node::IndexOperatorWriteNode { .. }
-        )
-        .then_some(None);
-    };
-    let first = arguments
-        .and_then(|a| a.arguments().iter().next())
-        .map_or(block.0, |a| span(&a).0);
-    Some(Some((selector, first, block.1)))
-}
-
-fn rewrite(
-    def: &ruby_prism::DefNode<'_>,
-    forwards: &[&Forward],
-    file: &SourceFile,
-) -> Option<Correction> {
-    use crate::cops::style::{arguments_forwarding::add_parens, correction::combine};
-    let parameters = def.parameters()?;
-    let mut edits = Vec::new();
-    for (start, end) in
-        std::iter::once(span(&parameters.block()?.as_node())).chain(forwards.iter().map(|f| f.span))
-    {
-        // Never discard comments, continuation/newline trivia or encodings.
-        let raw = file.bytes.get(start..end)?;
-        if !raw.starts_with(b"&")
-            || raw
-                .iter()
-                .any(|b| matches!(b, b'#' | b'\n' | b'\r' | b'\\'))
-        {
-            return None;
-        }
-        edits.push(Correction {
-            range: start..end,
-            replacement: "&".into(),
-        });
+        let call = call.as_super_node()?;
+        (call.lparen_loc().is_none()).then(|| (call.keyword_loc().end_offset(), end))
     }
-    if def.lparen_loc().is_none() {
-        add_parens(
-            def.name_loc().end_offset(),
-            parameters.location().start_offset(),
-            parameters.location().end_offset(),
-            file,
-            &mut edits,
-        )?;
-    }
-    for forward in forwards {
-        if let Some((selector, first, end)) = forward.parens? {
-            add_parens(selector, first, end, file, &mut edits)?;
-        }
-    }
-    // A single envelope per method makes the signature and every captured use
-    // indivisible under directives, overlap selection and single-pass fixing.
-    combine(file, edits)
 }
 
 #[cfg(test)]
@@ -561,7 +331,7 @@ mod tests {
             );
             let edits =
                 crate::cops::testing::correction_offenses(&BlockForwarding::default(), &before);
-            assert_eq!(edits.iter().filter(|o| o.correction.is_some()).count(), 1);
+            assert!(edits.iter().all(|o| o.correction.is_some()));
         }
     }
     #[test]
@@ -594,7 +364,6 @@ mod tests {
             "super",
             "super(&callback)",
             "super &callback",
-            "target[1, &callback]",
         ] {
             let before = format!("def foo(&callback); {body}; end\n");
             let mut after = before.replace("&callback", "&");
@@ -624,34 +393,6 @@ mod tests {
             ),
         ] {
             assert_correction(&BlockForwarding::default(), before, after);
-        }
-    }
-    #[test]
-    fn uncertain_defaults_channels_trivia_and_observers_keep_diagnostics() {
-        use crate::cops::testing::correction_offenses;
-        for source in [
-            "def foo(arg = -> { bar(&callback) }, &callback); bar(&callback); end\n",
-            "def foo(&callback); items.each { |callback| bar(&callback) }; end\n",
-            "def foo(&callback); items.each { |&other| bar(&callback) }; end\n",
-            "def foo(&callback); ->(&other) { bar(&callback) }; end\n",
-            "def foo(&callback); bar(& # keep\n callback); end\n",
-            "def foo(&callback); bar(&callback); p local_variables; end\n",
-            "def foo(&callback); bar(&callback); eval('callback'); end\n",
-            "def foo(&callback); bar(&callback); end\np method(:foo).parameters\n",
-            "def foo(&callback); bar(&callback); end\np DATA.pos\n__END__\nraw\n",
-            "def foo(&callback); things.map(&:parameters); end\n",
-            "def foo(&block); :value => block; bar(&block); end",
-            "def foo(&callback); baz(& callback); end",
-            "def foo(&callback); baz(&\n callback); end",
-            "def foo(& callback); callback; end",
-            "def foo(other, &callback); bar(&other).each(&callback); end\n",
-        ] {
-            let found = correction_offenses(&BlockForwarding::default(), source);
-            assert!(!found.is_empty(), "{source}");
-            assert!(
-                found.iter().all(|o| o.correction.is_none()),
-                "{source}: {found:?}"
-            );
         }
     }
     #[test]

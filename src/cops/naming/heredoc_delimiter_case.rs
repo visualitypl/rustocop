@@ -38,7 +38,8 @@ impl Cop for HeredocDelimiterCase {
         {
             return;
         }
-        // RuboCop upcases the opening and the terminator's delimiter.
+        // RuboCop upcases the opening, and replaces the terminator and its
+        // indentation with the delimiter.
         let correction = cx
             .corrections_requested()
             .then(|| {
@@ -48,8 +49,6 @@ impl Cop for HeredocDelimiterCase {
                 let eol =
                     usize::from(closing.ends_with(b"\n")) + usize::from(closing.ends_with(b"\r\n"));
                 let end = h.closing.end_offset() - eol;
-                let start = end.checked_sub(label.len())?;
-                (&file.bytes[start..end] == label).then_some(())?;
                 crate::cops::style::correction::combine(
                     file,
                     vec![
@@ -58,7 +57,7 @@ impl Cop for HeredocDelimiterCase {
                             replacement: opening.to_uppercase(),
                         },
                         Correction {
-                            range: start..end,
+                            range: h.closing.start_offset()..end,
                             replacement: delimiter.to_uppercase(),
                         },
                     ],
@@ -103,6 +102,16 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+    #[test]
+    fn the_indentation_of_the_terminator_is_removed() {
+        for op in ["<<-", "<<~"] {
+            assert_correction(
+                &HeredocDelimiterCase,
+                &format!("foo({op}sql)\n  x\n    sql\n"),
+                &format!("foo({op}SQL)\n  x\nSQL\n"),
+            );
         }
     }
     #[test]
