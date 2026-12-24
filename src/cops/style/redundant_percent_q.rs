@@ -271,9 +271,8 @@ mod tests {
             ("%Q()", "\"\""),
             ("%Q(a\r\nb)", "\"a\r\nb\""),
             ("%q(a\nb)", "'a\nb'"),
-            ("%Q(#{%Q(hi)})", "\"#{%Q(hi)}\""),
+            ("%Q(#{%Q(hi)})", "\"#{\"hi\"}\""),
         ] {
-            // Nested offenses overlap: the outer edit applies atomically first.
             assert_correction(&RedundantPercentQ, before, after);
         }
     }

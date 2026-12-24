@@ -1235,28 +1235,12 @@ fn ns04_existing_canonical_fixes_and_style_layout_composition_remain_single_pass
         ],
         None,
     );
-    // Atomic exception rename includes the fail token; overlapping SignalException
-    // is deferred, not lost or applied against stale byte offsets.
-    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    // SignalException corrects between the edits of the rename.
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "def +(other); other; end\nbegin; rescue => e; fail; e; end\n"
+        "def +(other); other; end\nbegin; rescue => e; raise; e; end\n"
     );
-    let run = cli(
-        dir.path(),
-        "",
-        &[
-            "--only",
-            "Naming/BinaryOperatorParameterName,Naming/RescuedExceptionsVariableName,Style/SignalException,Layout",
-            "--fix",
-            "--fix-passes",
-            "1",
-            "lib/a.rb",
-        ],
-        None,
-    );
-    assert_ne!(run.status.code(), Some(2), "{run:?}");
-    assert!(fs::read_to_string(&path).unwrap().contains("raise"));
 }
 
 const FILE_NAME: &str = "Naming/FileName";

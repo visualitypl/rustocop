@@ -192,10 +192,7 @@ fn correction(file: &SourceFile, first: u32, current: &Node<'_>, count: u32) -> 
             replacement: String::new(),
         });
     }
-    Some(Correction {
-        range: after(newline)..after(newline),
-        replacement: line_break.to_owned(),
-    })
+    Correction::insert_after(file, newline..after(newline), line_break)
 }
 
 #[cfg(test)]

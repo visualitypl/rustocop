@@ -288,14 +288,13 @@ fn nested_fragments_are_bounded_and_composed_fixes_stabilize() {
         s = format!("%r{{#{{{s}}}}}");
     }
     fs::write(d.path().join("a.rb"), &s).unwrap();
-    for _ in 0..9 {
-        cli(
-            d.path(),
-            &["--only", COP, "--fix", "--fix-passes", "1", "a.rb"],
-            i32::from(s.matches("%r{").count() > 1),
-        );
-        s = fs::read_to_string(d.path().join("a.rb")).unwrap();
-    }
+    // The literals' delimiters are separate edits, so one pass corrects all.
+    cli(
+        d.path(),
+        &["--only", COP, "--fix", "--fix-passes", "1", "a.rb"],
+        0,
+    );
+    s = fs::read_to_string(d.path().join("a.rb")).unwrap();
     assert!(!s.contains("%r{"));
     let source = "def f\n  return ({ :a => 'hi' });\nend\np [f, %r!abc!, /a\\//]\n";
     for only in [

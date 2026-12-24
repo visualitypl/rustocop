@@ -185,7 +185,7 @@ fn move_comment(
         (start..start, format!("{text}\n"))
     };
     crate::offense::Correction::from_edits(
-        &file.bytes,
+        file,
         vec![(removal_range(file, comment), String::new()), insertion],
     )
 }

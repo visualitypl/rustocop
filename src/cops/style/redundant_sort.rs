@@ -131,7 +131,7 @@ fn correction(
             ));
         }
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 fn endpoint(call: &CallNode<'_>) -> Option<bool> {

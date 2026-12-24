@@ -1,6 +1,7 @@
 //! `Style/BisectedAttrAccessor` — combine matching readers and writers.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -152,12 +153,12 @@ fn correction(
         if rest.is_empty() {
             return Some(edit(lines, format!("{indent}{accessor}")));
         }
-        let at = range.start;
-        return super::correction::combine(
+        let reader = format!("{indent}attr_reader {}", join(&rest)?);
+        return Correction::from_edits(
             file,
             vec![
-                edit(at..at, accessor),
-                edit(range, format!("{indent}attr_reader {}", join(&rest)?)),
+                Edit::Before(range.clone(), accessor),
+                Edit::Replace(range, reader),
             ],
         );
     }

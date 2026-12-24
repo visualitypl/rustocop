@@ -4,6 +4,7 @@ use crate::{
         Cop, NodeContext,
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -146,7 +147,7 @@ fn separator(
     loc: ruby_prism::Location<'_>,
     within: std::ops::Range<usize>,
     replacement: String,
-) -> Correction {
+) -> Edit {
     let mut range = loc.start_offset()..loc.end_offset();
     while range.start > within.start && file.bytes[range.start - 1].is_ascii_whitespace() {
         range.start -= 1;
@@ -154,7 +155,7 @@ fn separator(
     while range.end < within.end && file.bytes[range.end].is_ascii_whitespace() {
         range.end += 1;
     }
-    Correction { range, replacement }
+    Edit::Replace(range, replacement)
 }
 fn rewrite(
     node: &Node<'_>,
@@ -198,10 +199,10 @@ fn rewrite(
                 return None;
             }
             for l in [p.opening_loc(), p.closing_loc()] {
-                edits.push(Correction {
-                    range: l.start_offset()..l.end_offset(),
-                    replacement: String::new(),
-                });
+                edits.push(Edit::Replace(
+                    l.start_offset()..l.end_offset(),
+                    String::new(),
+                ));
             }
         }
         edits.push(separator(
@@ -217,17 +218,16 @@ fn rewrite(
             span.clone(),
             format!("{nl}else{nl}"),
         ));
-        edits.push(Correction {
-            range: span.start..span.start,
-            replacement: if *parens { "(if " } else { "if " }.into(),
-        });
-        edits.push(Correction {
-            range: span.end..span.end,
-            replacement: format!("{nl}end{}", if *parens { ")" } else { "" }),
-        });
+        edits.push(Edit::Before(
+            span.clone(),
+            if *parens { "(if " } else { "if " }.into(),
+        ));
+        edits.push(Edit::After(
+            span.clone(),
+            format!("{nl}end{}", if *parens { ")" } else { "" }),
+        ));
     }
-    let edit = super::correction::combine(file, edits)?;
-    Some(edit)
+    Correction::from_edits(file, edits)
 }
 #[cfg(test)]
 thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }

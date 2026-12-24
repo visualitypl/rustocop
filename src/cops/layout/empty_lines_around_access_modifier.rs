@@ -32,12 +32,13 @@ use std::collections::HashMap;
 
 use ruby_prism::Node;
 
-use super::{empty_line_after_guard_clause::line_break_after, indentation_width::bare_access};
+use super::{indentation_width::bare_access, parser_block::line_break};
 use crate::{
     cops::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -205,14 +206,15 @@ impl EmptyLinesAroundAccessModifier {
                 .corrections_requested()
                 .then(|| {
                     // On the modifier's lines and the ones next to them.
-                    let after = line_break_after(file, last_line, None);
+                    let end = file.line_start(last_line) + file.line_text(last_line).len();
+                    let lines = file.line_start(first_line)..end;
+                    let newline = line_break(file, end);
                     let mut edits = Vec::new();
                     if insert_before {
-                        let start = file.line_start(first_line);
-                        edits.push((start..start, after.replacement.clone()));
+                        edits.push(Edit::Before(lines.clone(), newline.into()));
                     }
                     if insert_after {
-                        edits.push((after.range, after.replacement));
+                        edits.push(Edit::After(lines, newline.into()));
                     }
                     if remove_after {
                         let next = file.line_start(last_line + 1);
@@ -220,9 +222,9 @@ impl EmptyLinesAroundAccessModifier {
                             .ok()
                             .and_then(|rest| rest.chars().next())
                             .map_or(1, char::len_utf8);
-                        edits.push((next..next + width, String::new()));
+                        edits.push(Edit::Replace(next..next + width, String::new()));
                     }
-                    Correction::from_edits(&file.bytes, edits)
+                    Correction::from_edits(file, edits)
                 })
                 .flatten(),
             cop: self.name(),

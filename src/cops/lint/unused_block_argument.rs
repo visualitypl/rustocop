@@ -121,7 +121,7 @@ fn correction(
     variable: &crate::cops::variables::Variable<'_>,
     file: &SourceFile,
 ) -> Option<crate::offense::Correction> {
-    let name = variable.declaration_range.clone();
+    let mut name = variable.declaration_range.clone();
     match variable.declaration {
         Declaration::Parameter(ParameterKind::RequiredKeyword | ParameterKind::OptionalKeyword) => {
             None
@@ -147,10 +147,14 @@ fn correction(
                 replacement: String::new(),
             })
         }
-        _ => Some(crate::offense::Correction {
-            replacement: format!("_{}", std::str::from_utf8(&file.bytes[name.clone()]).ok()?),
-            range: name,
-        }),
+        _ => {
+            // Without the default value.
+            name.end = name.end.min(name.start + variable.name.len());
+            Some(crate::offense::Correction {
+                replacement: format!("_{}", std::str::from_utf8(&file.bytes[name.clone()]).ok()?),
+                range: name,
+            })
+        }
     }
 }
 #[derive(Default)]

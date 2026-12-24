@@ -125,7 +125,7 @@ fn correction(body: &[Node<'_>], index: usize, file: &SourceFile) -> Option<Corr
         let at = node.location().end_offset();
         edits.push((at..at, if braces { "}" } else { " end" }.into()));
     }
-    Correction::from_edits(bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// Ruby's `\s`.

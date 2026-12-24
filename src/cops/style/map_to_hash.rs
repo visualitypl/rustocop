@@ -97,7 +97,7 @@ fn correction(
         let (start, end) = (location.start_offset(), location.end_offset());
         edits.push((start..end, file.text(start + 1..end - 1)?.into()));
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// The sole block parameter when it is a list of plain names, `|(k, v)|`.

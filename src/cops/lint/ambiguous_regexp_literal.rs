@@ -67,10 +67,7 @@ impl Cop for AmbiguousRegexpLiteral {
         }
         let correction = match offense_node(node, cx) {
             Target::Call(call) => correction::add_parentheses(call, file),
-            Target::Wrap(range) => file.text(range.clone()).map(|text| Correction {
-                replacement: format!("({text})"),
-                range,
-            }),
+            Target::Wrap(range) => correction::wrap(file, range, "(", ")"),
             Target::Block(end) => Some(Correction {
                 range: end..end,
                 replacement: "()".into(),

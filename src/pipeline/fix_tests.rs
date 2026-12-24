@@ -788,8 +788,9 @@ fn corrections_that_undo_each_other_stop_with_an_error() {
     ]);
     let (dir, config) = project("ping\n");
     let report = run_project(dir.path(), &config, &registry, true);
-    assert_eq!(fs::read(dir.path().join("x.rb")).unwrap(), b"pong\n");
-    assert_eq!(report.corrections_applied, 1);
+    // RuboCop writes the pass that closes the loop.
+    assert_eq!(fs::read(dir.path().join("x.rb")).unwrap(), b"ping\n");
+    assert_eq!(report.corrections_applied, 2);
     assert_eq!(report.offense_count(), 1);
     assert_eq!(report.errors.len(), 1);
     assert!(

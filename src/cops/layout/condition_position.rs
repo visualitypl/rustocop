@@ -143,7 +143,7 @@ fn correction(conditional: &Conditional<'_>, file: &SourceFile) -> Option<Correc
     };
     let source = std::str::from_utf8(condition.as_slice()).ok()?;
     Correction::from_edits(
-        &file.bytes,
+        file,
         vec![
             (keyword_end..keyword_end, format!(" {source}")),
             (removal, String::new()),

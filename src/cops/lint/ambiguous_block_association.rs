@@ -25,6 +25,7 @@ use crate::{
         settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -38,19 +39,16 @@ fn wrap_in_parentheses(
     let selector_end = call.message_loc()?.end_offset();
     let first = arguments.first()?.location().start_offset();
     let last = arguments.last()?.location().end_offset();
-    super::super::style::correction::combine(
-        file,
-        vec![
-            crate::offense::Correction {
-                range: selector_end..first,
-                replacement: "(".into(),
-            },
-            crate::offense::Correction {
-                range: last..last,
-                replacement: ")".into(),
-            },
-        ],
-    )
+    let space = selector_end..first;
+    let edits = vec![
+        Edit::Replace(space.clone(), String::new()),
+        Edit::Before(space, "(".into()),
+        Edit::After(
+            arguments.last()?.location().start_offset()..last,
+            ")".into(),
+        ),
+    ];
+    crate::offense::Correction::from_edits(file, edits)
 }
 
 /// The `Lint/AmbiguousBlockAssociation` cop.

@@ -91,7 +91,7 @@ impl Cop for InvertibleUnlessCondition {
                     "if".to_owned(),
                 )];
                 invert_edits(&condition, &self.methods, &mut edits)?;
-                crate::offense::Correction::from_edits(&file.bytes, edits)
+                crate::offense::Correction::from_edits(file, edits)
             })
             .flatten();
         let (line, col) = file.line_col(loc.start_offset());

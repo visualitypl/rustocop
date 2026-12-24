@@ -14,6 +14,7 @@ use crate::{
         Cop, NodeContext, ast,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -129,10 +130,7 @@ fn correction(
     file: &SourceFile,
 ) -> Option<Correction> {
     let (opening, closing) = (block.opening.clone(), block.closing.clone());
-    let edit = |range: std::ops::Range<usize>, replacement: &str| Correction {
-        range,
-        replacement: replacement.to_owned(),
-    };
+    let edit = |range: std::ops::Range<usize>, text: &str| Edit::Replace(range, text.to_owned());
     let space = |at: usize| {
         file.bytes
             .get(at)
@@ -151,10 +149,9 @@ fn correction(
         }
         let mut edits = vec![edit(opening.clone(), "{"), edit(closing, "}")];
         if !space(opening.start + 2) {
-            let at = opening.end;
-            edits.push(edit(at..at, " "));
+            edits.push(Edit::After(opening, " ".into()));
         }
-        return super::correction::combine(file, edits);
+        return Correction::from_edits(file, edits);
     }
     // `loop_condition?`: a `do` in a loop condition starts the loop body.
     let mut child = node;
@@ -175,17 +172,18 @@ fn correction(
         }
         child = parent;
     }
-    let (b, e) = (opening.start, closing.start);
     let mut edits = Vec::new();
-    if b == 0 || !space(b - 1) {
-        edits.push(edit(b..b, " "));
+    for brace in [&opening, &closing] {
+        if brace.start == 0 || !space(brace.start - 1) {
+            edits.push(Edit::Before(brace.clone(), " ".into()));
+        }
     }
-    if !space(e - 1) {
-        edits.push(edit(e..e, " "));
+    if !space(opening.end) {
+        edits.push(Edit::After(opening.clone(), " ".into()));
     }
-    edits.push(edit(b..b + 1, if space(b + 1) { "do" } else { "do " }));
-    edits.push(edit(e..e + 1, "end"));
-    let line = file.line_of(e);
+    edits.push(edit(opening, "do"));
+    let line = file.line_of(closing.start);
+    edits.push(edit(closing, "end"));
     if let Some(comment) = file
         .comments()
         .iter()
@@ -221,12 +219,15 @@ fn correction(
         }
         edits.push(edit(comment.start..comment_end, ""));
         edits.push(edit(pre_end..comment.start, ""));
-        edits.push(edit(pre_end..pre_end, "\n"));
+        edits.push(Edit::After(chain_end..pre_end, "\n".into()));
         let text = std::str::from_utf8(&file.bytes[comment.clone()]).ok()?;
         let start = node.location().start_offset();
-        edits.push(edit(start..start, &format!("{text}\n")));
+        edits.push(Edit::Before(
+            start..node.location().end_offset(),
+            format!("{text}\n"),
+        ));
     }
-    super::correction::combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// Follow the inverse of RuboCop's get_blocks traversal: only sends,

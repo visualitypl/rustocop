@@ -6,6 +6,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -105,7 +106,7 @@ impl Cop for Lambda {
                     } else {
                         method_to_literal(node)
                     };
-                    super::correction::combine(file, edits?)
+                    Correction::from_edits(file, edits?)
                 })
                 .flatten(),
         });
@@ -113,7 +114,7 @@ impl Cop for Lambda {
 }
 
 /// RuboCop's `autocorrect_method_to_literal`.
-fn method_to_literal(node: &Node<'_>) -> Option<Vec<Correction>> {
+fn method_to_literal(node: &Node<'_>) -> Option<Vec<Edit>> {
     let call = node.as_call_node()?;
     let block = call.block()?.as_block_node()?;
     let selector = call.message_loc()?;
@@ -127,7 +128,10 @@ fn method_to_literal(node: &Node<'_>) -> Option<Vec<Correction>> {
     if let Some(parameters) = parameters
         && let Some(arguments) = parameter_string(&parameters, false)?
     {
-        edits[0].replacement = format!("->({arguments})");
+        edits.push(Edit::After(
+            selector.start_offset()..selector.end_offset(),
+            format!("({arguments})"),
+        ));
         edits.push(edit(
             block.opening_loc().end_offset()..parameters.closing_loc()?.end_offset(),
             String::new(),
@@ -136,8 +140,8 @@ fn method_to_literal(node: &Node<'_>) -> Option<Vec<Correction>> {
     Some(edits)
 }
 
-fn edit(range: std::ops::Range<usize>, replacement: String) -> Correction {
-    Correction { range, replacement }
+fn edit(range: std::ops::Range<usize>, text: String) -> Edit {
+    Edit::Replace(range, text)
 }
 
 fn lambda_call(node: &Node<'_>) -> bool {
@@ -219,7 +223,7 @@ fn literal_to_method(
     node: &Node<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
-) -> Option<Vec<Correction>> {
+) -> Option<Vec<Edit>> {
     let lambda = node.as_lambda_node()?;
     let selector = lambda.operator_loc();
     let (opening, closing) = (lambda.opening_loc(), lambda.closing_loc());
@@ -250,7 +254,7 @@ fn literal_to_method(
         tight = false;
     }
     if tight {
-        edits.push(edit(block_start..block_start, " ".into()));
+        edits.push(Edit::Before(block_start..block_end, " ".into()));
     }
     let mut after = String::new();
     if opening.as_slice() == b"do" && command_argument(node, cx) {
@@ -267,7 +271,7 @@ fn literal_to_method(
         after.push_str(&format!(" |{arguments}|"));
     }
     if !after.is_empty() {
-        edits.push(edit(block_end..block_end, after));
+        edits.push(Edit::After(block_start..block_end, after));
     }
     Some(edits)
 }

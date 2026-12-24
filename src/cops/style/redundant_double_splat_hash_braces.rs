@@ -239,7 +239,7 @@ fn correction(
             .filter(|brace| !(merged.start <= brace.start && brace.end <= merged.end))
             .map(|brace| (brace.clone(), String::new())),
     );
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 pub(crate) static REDUNDANT_DOUBLE_SPLATS: crate::source::Fact<Index> = crate::source::Fact::new();

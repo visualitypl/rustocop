@@ -153,7 +153,7 @@ fn correction(
         edits.push((at..at, "(".to_owned()));
         edits.push((end..end, ")".to_owned()));
     }
-    crate::offense::Correction::from_edits(&file.bytes, edits)
+    crate::offense::Correction::from_edits(file, edits)
 }
 
 // Prism fuses the getter send in compound assignment and the setter send

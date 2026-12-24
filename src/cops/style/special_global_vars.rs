@@ -9,6 +9,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -263,7 +264,7 @@ impl SpecialGlobalVars {
             (true, true) => format!("#{{{name}}}"),
             (true, false) => format!("{{{name}}}"),
         };
-        let mut edits = vec![(target, replacement)];
+        let mut edits = vec![Edit::Replace(target, replacement)];
         if self.style == Style::English
             && self.require_english
             && from_english(name)
@@ -271,7 +272,7 @@ impl SpecialGlobalVars {
         {
             edits.extend(require_english(node, cx, file)?);
         }
-        Correction::from_edits(&file.bytes, edits)
+        Correction::from_edits(file, edits)
     }
 }
 
@@ -314,7 +315,7 @@ fn require_english(
     node: &Node<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
-) -> Option<Vec<(std::ops::Range<usize>, String)>> {
+) -> Option<Vec<Edit>> {
     let program = cx.ancestors().last()?.as_program_node()?;
     let statements: Vec<_> = program.statements().body().iter().collect();
     let start = node.location().start_offset();
@@ -348,14 +349,17 @@ fn require_english(
             .filter(|s| requires_english(s))
         {
             let loc = sibling.location();
-            edits.push((
+            edits.push(Edit::Replace(
                 super::correction::whole_lines(file, loc.start_offset()..loc.end_offset()),
                 String::new(),
             ));
         }
     }
-    let at = statements[0].location().start_offset();
-    edits.push((at..at, "require 'English'\n".into()));
+    let first = statements[0].location();
+    edits.push(Edit::Before(
+        first.start_offset()..first.end_offset(),
+        "require 'English'\n".into(),
+    ));
     Some(edits)
 }
 

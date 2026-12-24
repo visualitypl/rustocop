@@ -110,7 +110,7 @@ impl Cop for DirectiveScope {
             if let Some(message) = message {
                 let correction = replacement.and_then(|replacement| {
                     crate::offense::Correction::from_edits(
-                        &file.bytes,
+                        file,
                         vec![
                             (d.range.clone(), replacement),
                             (

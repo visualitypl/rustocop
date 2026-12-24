@@ -1,6 +1,7 @@
 //! `Style/YodaCondition` — forbid literal/constant-first comparisons.
 use crate::{
     cops::{Cop, NodeContext, ast},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -67,13 +68,13 @@ impl Cop for YodaCondition {
                     b">=" => "<=",
                     other => std::str::from_utf8(other).ok()?,
                 };
-                let at = rhs.location().end_offset();
+                let rhs = rhs.location();
                 Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
-                        (start..rhs.location().start_offset(), String::new()),
-                        (
-                            at..at,
+                        Edit::Replace(start..rhs.start_offset(), String::new()),
+                        Edit::After(
+                            rhs.start_offset()..rhs.end_offset(),
                             format!(
                                 " {operator} {}",
                                 String::from_utf8_lossy(lhs.location().as_slice())

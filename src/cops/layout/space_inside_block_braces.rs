@@ -139,16 +139,12 @@ impl Cop for SpaceInsideBlockBraces {
             } else {
                 "Space missing inside {."
             };
-            super::brace_spacing::report(
-                self,
-                cx,
-                file,
-                highlight,
-                left + 1..left + 1,
-                " ",
-                message,
-                out,
-            );
+            let (range, spaced) = if pipe {
+                (left..left + 2, "{ |")
+            } else {
+                (left + 1..left + 1, " ")
+            };
+            super::brace_spacing::report(self, cx, file, highlight, range, spaced, message, out);
         }
         // With the fixed `space` style, a multiline closing brace is exempt,
         // even when it immediately follows the body on that line.

@@ -1,7 +1,8 @@
 //! Parentheses for explicit `super` arguments.
 use crate::{
     cops::{Cop, NodeContext},
-    offense::Offense,
+    corrections::Edit,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -42,7 +43,25 @@ impl Cop for SuperWithArgsParentheses {
             message: "Use parentheses for `super` with arguments.".into(),
             correction: cx
                 .corrections_requested()
-                .then(|| super::method_call_with_args_parentheses::correction(node, end, file))
+                .then(|| {
+                    let mut arguments: Vec<_> = (call.arguments().iter())
+                        .flat_map(|arguments| arguments.arguments().iter())
+                        .collect();
+                    arguments.extend(
+                        call.block()
+                            .filter(|b| b.as_block_argument_node().is_some()),
+                    );
+                    let (first, last) =
+                        (arguments.first()?.location(), arguments.last()?.location());
+                    let edits = vec![
+                        Edit::Replace(
+                            call.keyword_loc().end_offset()..first.start_offset(),
+                            "(".into(),
+                        ),
+                        Edit::After(last.start_offset()..last.end_offset(), ")".into()),
+                    ];
+                    Correction::from_edits(file, edits)
+                })
                 .flatten(),
         });
     }
@@ -68,7 +87,7 @@ mod tests {
             ("super x do\n body\nend", "super(x) do\n body\nend"),
             ("super x { body }", "super(x { body })"),
             ("super foo 1, 2", "super(foo 1, 2)"),
-            ("super (value)", "super(value)"),
+            ("super (value)", "super((value))"),
             ("super (a; b)", "super((a; b))"),
             ("super (value if condition)", "super((value if condition))"),
             (
@@ -82,10 +101,7 @@ mod tests {
                 "super <<~TEXT\n  café #{__LINE__}\nTEXT\n",
                 "super(<<~TEXT)\n  café #{__LINE__}\nTEXT\n",
             ),
-            (
-                "super \\\n value,\n __LINE__",
-                "super(\\\n value,\n __LINE__)",
-            ),
+            ("super \\\n value,\n __LINE__", "super(value,\n __LINE__)"),
         ] {
             assert_correction(&SuperWithArgsParentheses, before, after);
         }

@@ -96,7 +96,7 @@ impl Cop for StringReplacement {
                         .map_or("", |_| ")");
                     edits.push((span.end..end, suffix.to_owned()));
                 }
-                Correction::from_edits(&file.bytes, edits)
+                Correction::from_edits(file, edits)
             })
             .flatten();
         let (line, col) = file.line_col(selector.start_offset());

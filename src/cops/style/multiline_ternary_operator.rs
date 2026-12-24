@@ -168,7 +168,7 @@ fn correction(
     {
         edits.push((parent..parent, comments));
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// Where the node's parent in RuboCop's AST starts; `None` for its root.

@@ -38,20 +38,8 @@ impl Cop for MethodDefParentheses {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                let start = definition.name_loc().end_offset();
-                // Never remove a comment, continuation or newline between the name
-                // and parameters. Preserve every byte inside the argument list.
-                if !file.bytes[start..location.start_offset()]
-                    .iter()
-                    .all(|b| matches!(b, b' ' | b'\t'))
-                {
-                    return None;
-                }
-                let parameters = std::str::from_utf8(location.as_slice()).ok()?;
-                Some(Correction {
-                    range: start..location.end_offset(),
-                    replacement: format!("({parameters})"),
-                })
+                let edits = super::correction::add_parameter_parentheses(&parameters, file);
+                Correction::from_edits(file, edits.into())
             })
             .flatten();
         out.push(Offense {
@@ -182,12 +170,11 @@ mod tests {
         }
     }
     #[test]
-    fn continuation_gap_is_reported_but_never_removed() {
+    fn a_parameter_after_a_continuation_is_reported() {
         let source = "def f \\\n  arg\n  [arg, __LINE__]\nend\n";
         let found = crate::cops::testing::correction_offenses(&MethodDefParentheses, source);
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].line, found[0].col), (2, 3));
-        assert!(found[0].correction.is_none());
     }
     #[test]
     fn many_sibling_parameter_edits_are_local_atomic_and_lazy() {

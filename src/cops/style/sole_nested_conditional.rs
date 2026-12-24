@@ -9,6 +9,7 @@ use crate::{
         variables,
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -178,11 +179,8 @@ fn conditional<'pr>(node: &Node<'pr>) -> Option<Conditional<'pr>> {
 fn range(loc: &Location<'_>) -> std::ops::Range<usize> {
     loc.start_offset()..loc.end_offset()
 }
-fn edit(range: std::ops::Range<usize>, replacement: impl Into<String>) -> Correction {
-    Correction {
-        range,
-        replacement: replacement.into(),
-    }
+fn edit(range: std::ops::Range<usize>, replacement: impl Into<String>) -> Edit {
+    Edit::Replace(range, replacement.into())
 }
 fn text<'a>(node: &'a Node<'_>) -> Option<&'a str> {
     std::str::from_utf8(node.location().as_slice()).ok()
@@ -200,15 +198,17 @@ fn correction(
         |n: &Conditional<'_>| n.keyword.start_offset()..n.predicate.location().end_offset();
     if outer.modifier {
         correct_node(inner, &mut edits, file)?;
-        let at = inner.predicate.location().start_offset();
-        edits.push(edit(at..at, format!("{} && ", chainable(outer, file)?)));
+        edits.push(Edit::Before(
+            range(&inner.predicate.location()),
+            format!("{} && ", chainable(outer, file)?),
+        ));
         edits.push(edit(spaces_around(file, header(outer)), ""));
     } else {
         correct_node(outer, &mut edits, file)?;
         let outer_end = outer.predicate.location().end_offset();
         if inner.modifier {
-            edits.push(edit(
-                outer_end..outer_end,
+            edits.push(Edit::After(
+                range(&outer.predicate.location()),
                 format!(" && {}", chainable(inner, file)?),
             ));
             edits.push(edit(spaces_around(file, header(inner)), ""));
@@ -238,15 +238,17 @@ fn correction(
                 .map(|c| std::str::from_utf8(&file.bytes[c.clone()]).ok())
                 .collect::<Option<Vec<_>>>()?;
             if !lifted.is_empty() {
-                let at = outer.keyword.start_offset();
-                edits.push(edit(at..at, format!("{}\n", lifted.join("\n"))));
+                edits.push(Edit::Before(
+                    range(&outer.keyword),
+                    format!("{}\n", lifted.join("\n")),
+                ));
             }
         }
     }
-    super::correction::combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
-fn correct_node(n: &Conditional<'_>, edits: &mut Vec<Correction>, file: &SourceFile) -> Option<()> {
+fn correct_node(n: &Conditional<'_>, edits: &mut Vec<Edit>, file: &SourceFile) -> Option<()> {
     if n.keyword.as_slice() == b"unless" {
         edits.push(edit(range(&n.keyword), "if"));
     }
@@ -301,7 +303,7 @@ fn with_parentheses(condition: &Node<'_>, file: &SourceFile) -> Option<String> {
             .as_and_node()
             .is_some_and(|_| contains_assignment(condition))
         || call.as_ref().is_some_and(|c| {
-            (has_arguments(c) && !parenthesized(c))
+            (has_arguments(c) && !parenthesized(c) && !ast::is_match_with_lvasgn(c))
                 || c.message_loc().is_some_and(|m| m.as_slice() == b"not")
         });
     if !needed {

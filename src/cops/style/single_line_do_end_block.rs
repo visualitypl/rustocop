@@ -1,6 +1,7 @@
 //! `Style/SingleLineDoEndBlock` — a `do`...`end` block on several lines.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -72,18 +73,19 @@ impl Cop for SingleLineDoEndBlock {
             .corrections_requested()
             .then(|| {
                 // `do_line`
-                let start = parameters
+                let range = |l: &ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
+                let line = parameters
                     .and_then(|p| p.as_block_parameters_node())
                     .filter(|p| p.parameters().is_some() || !p.locals().is_empty())
-                    .map_or(open.end_offset(), |p| p.location().end_offset());
-                let mut edits = vec![(start..start, "\n".to_owned())];
+                    .map_or(range(&open), |p| range(&p.location()));
+                let mut edits = vec![Edit::After(line, "\n".to_owned())];
                 if let Some(end) = body.and_then(|body| trailing_heredoc(&body, file)) {
-                    edits.push((close.start_offset()..close.end_offset(), String::new()));
-                    edits.push((end..end, "\nend".to_owned()));
+                    edits.push(Edit::Replace(range(&close), String::new()));
+                    edits.push(Edit::After(end..end, "\nend".to_owned()));
                 } else {
-                    edits.push((close.start_offset()..close.start_offset(), "\n".to_owned()));
+                    edits.push(Edit::Before(range(&close), "\n".to_owned()));
                 }
-                Correction::from_edits(&file.bytes, edits)
+                Correction::from_edits(file, edits)
             })
             .flatten();
         out.push(Offense {

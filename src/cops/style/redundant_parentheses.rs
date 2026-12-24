@@ -1548,23 +1548,18 @@ fn apply(source: &[u8], edits: &[Edit]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Preserve the existing corrector's overlapping-deletion behavior, but emit
-/// one atomic replacement including any comma/whitespace outside the highlight.
+/// The correction that makes `edits`.
 fn atomic_correction(file: &SourceFile, edits: &[Edit]) -> Option<Correction> {
-    let start = edits.iter().map(|edit| edit.range.start).min()?;
-    let end = edits.iter().map(|edit| edit.range.end).max()?;
-    let relative: Vec<_> = edits
+    let edits = edits
         .iter()
-        .map(|edit| Edit {
-            range: edit.range.start - start..edit.range.end - start,
-            text: edit.text,
+        .map(|edit| {
+            Some((
+                edit.range.clone(),
+                std::str::from_utf8(edit.text).ok()?.into(),
+            ))
         })
-        .collect();
-    let correction = Correction {
-        range: start..end,
-        replacement: String::from_utf8(apply(&file.bytes[start..end], &relative)?).ok()?,
-    };
-    Some(correction)
+        .collect::<Option<Vec<(Range<usize>, String)>>>()?;
+    Correction::from_edits(file, edits)
 }
 
 /// The indices of the candidates whose removal leaves the parse unchanged,

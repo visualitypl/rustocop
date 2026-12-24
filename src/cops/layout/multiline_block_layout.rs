@@ -28,6 +28,7 @@ use crate::{
         Companions, Cop, NodeContext,
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -273,19 +274,28 @@ fn correction(block: &ParserBlock<'_>, file: &SourceFile) -> Option<Correction> 
         let end = args.location().end_offset();
         let blanks = file.bytes[end..].iter();
         let end = end + blanks.take_while(|b| matches!(b, b' ' | b'\t')).count();
-        edits.push((block.opening.end..end, format!(" |{}|", string.upstream)));
+        edits.push(Edit::Replace(
+            block.opening.end..end,
+            format!(" |{}|", string.upstream),
+        ));
         before_body_line = file.last_line_of(args.location());
     }
     if let Some(body) = block.body_range()
         && file.line_of(body.start) == before_body_line
     {
         let column = file.line_col(block.start).1 as usize - 1;
-        edits.push((
-            body.start..body.start,
-            format!("{}  {}", line_break(file, body.start), " ".repeat(column)),
-        ));
+        let text = format!("{}  {}", line_break(file, body.start), " ".repeat(column));
+        // Before the first statement, or before a body that starts with `(`.
+        let first = block.body.as_ref().and_then(|b| b.as_statements_node());
+        let first = first.and_then(|statements| statements.body().first());
+        let first = first.filter(|_| file.bytes[body.start] != b'(');
+        let first = first.map_or(body, |statement| {
+            let location = statement.location();
+            location.start_offset()..location.end_offset()
+        });
+        edits.push(Edit::Before(first, text));
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

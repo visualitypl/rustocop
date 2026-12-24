@@ -98,7 +98,7 @@ impl Cop for NumberConversion {
                             edits.push((span(&open), " ".into()));
                             edits.push((span(&close), String::new()));
                         }
-                        correction = Correction::from_edits(&file.bytes, edits);
+                        correction = Correction::from_edits(file, edits);
                     }
                     Some(advice(&source(arg, file), &block))
                 })

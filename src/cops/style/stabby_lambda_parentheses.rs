@@ -1,7 +1,7 @@
 //! `Style/StabbyLambdaParentheses` — fixed `require_parentheses`.
 use crate::{
     cops::{Cop, NodeContext},
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -40,13 +40,7 @@ impl Cop for StabbyLambdaParentheses {
         let (line, col) = file.line_col(loc.start_offset());
         let correction = cx
             .corrections_requested()
-            .then(|| {
-                let edit = Correction {
-                    range: loc.start_offset()..loc.end_offset(),
-                    replacement: format!("({})", std::str::from_utf8(loc.as_slice()).ok()?),
-                };
-                Some(edit)
-            })
+            .then(|| super::correction::wrap(file, loc.start_offset()..loc.end_offset(), "(", ")"))
             .flatten();
         out.push(Offense {
             cop: self.name(),

@@ -61,15 +61,18 @@ impl Cop for ExpandPathArguments {
             let (path, base) = (path.location(), base.location());
             let correct = cx.corrections_requested()
                 && std::str::from_utf8(node.location().as_slice()).is_ok();
-            let correction = correct.then(|| Correction {
-                range: path.start_offset()..base.end_offset(),
-                replacement: if depth < 2 {
-                    dir.to_owned()
-                } else {
-                    let between = &file.bytes[path.end_offset()..base.start_offset()];
-                    format!("'{parent}'{}__dir__", String::from_utf8_lossy(between))
-                },
-            });
+            let correction = correct
+                .then(|| {
+                    let path = path.start_offset()..path.end_offset();
+                    let base = base.start_offset()..base.end_offset();
+                    let edits = if depth < 2 {
+                        vec![(path.start..base.end, dir.to_owned())]
+                    } else {
+                        vec![(path, format!("'{parent}'")), (base, "__dir__".to_owned())]
+                    };
+                    Correction::from_edits(file, edits)
+                })
+                .flatten();
             let selector = call.message_loc().unwrap();
             let (line, col) = file.line_col(selector.start_offset());
             out.push(Offense {
@@ -119,7 +122,7 @@ impl Cop for ExpandPathArguments {
             .then(|| {
                 let range = |l: ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
                 Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
                         (range(base.location()), "__dir__".to_owned()),
                         (range(parent.call_operator_loc()?), String::new()),

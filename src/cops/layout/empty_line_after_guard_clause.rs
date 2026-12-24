@@ -28,6 +28,7 @@
 //! next line, with that line's own line ending.
 use ruby_prism::{Location, Node, StatementsNode};
 
+use super::parser_block::line_break;
 use crate::{
     cops::{Cop, NodeContext},
     offense::{Correction, Offense},
@@ -146,7 +147,12 @@ impl EmptyLineAfterGuardClause {
         Some(Offense {
             correction: cx
                 .corrections_requested()
-                .then(|| line_break_after(file, target, allowed_comment(file, target + 1))),
+                .then(|| {
+                    let first = heredoc.map_or(start, |heredoc| heredoc.body.start);
+                    let comment = allowed_comment(file, target + 1);
+                    line_break_after(file, file.line_of(first), target, comment)
+                })
+                .flatten(),
             cop: self.name(),
             severity: self.severity(),
             message: MSG.into(),
@@ -314,27 +320,20 @@ fn simplecov(text: &[u8]) -> bool {
     })
 }
 
-/// `insert_after(range_by_whole_lines(...), "\n")` after `line`, or after
-/// `comment` (a comment on the next line) when given: a line break with the
-/// line's own ending at the end of its content.
+/// `insert_after(range_by_whole_lines(...), "\n")` after the lines from
+/// `first` to `line`, or after `comment` (a comment on the next line) when
+/// given: a line break with the line's own ending at the end of its content.
 pub(super) fn line_break_after(
     file: &SourceFile,
+    first: u32,
     line: u32,
     comment: Option<std::ops::Range<usize>>,
-) -> Correction {
-    let (line, at) = match comment {
-        Some(comment) => (line + 1, comment.end),
-        None => (line, file.line_start(line) + file.line_text(line).len()),
-    };
-    let newline = if file.bytes[..file.line_start(line + 1)].ends_with(b"\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    Correction {
-        range: at..at,
-        replacement: newline.into(),
-    }
+) -> Option<Correction> {
+    let after = comment.unwrap_or_else(|| {
+        file.line_start(first)..file.line_start(line) + file.line_text(line).len()
+    });
+    let newline = line_break(file, after.end);
+    Correction::insert_after(file, after, newline)
 }
 
 /// Upstream's `last_heredoc_argument(node)`, as the heredoc's opening offset.

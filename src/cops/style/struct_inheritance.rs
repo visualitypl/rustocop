@@ -4,6 +4,7 @@ use crate::{
         Cop, NodeContext, ast,
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -112,27 +113,27 @@ fn correction(
         keyword.start_offset()
     };
     let mut edits = vec![
-        (
+        Edit::Replace(
             keyword_start..space_right_blank(bytes, keyword.end_offset()),
             String::new(),
         ),
-        (span(&class.inheritance_operator_loc()?), "=".to_owned()),
+        Edit::Replace(span(&class.inheritance_operator_loc()?), "=".to_owned()),
     ];
     let parent_end = call.location().end_offset();
     if let Some(block) = call.block().and_then(|b| b.as_block_node()) {
         let close = block.closing_loc();
-        edits.push((
+        edits.push(Edit::Replace(
             blank_left(close.start_offset())..space_right_blank(bytes, close.end_offset()),
             String::new(),
         ));
         if data && block.opening_loc().as_slice() == b"{" {
-            edits.push((span(&block.opening_loc()), "do".to_owned()));
+            edits.push(Edit::Replace(span(&block.opening_loc()), "do".to_owned()));
         }
     } else if class.body().is_none() {
         let end = class.end_keyword_loc();
         let single =
             file.line_of(class.location().start_offset()) == file.line_of(end.start_offset());
-        edits.push((
+        edits.push(Edit::Replace(
             if single {
                 parent_end..class.location().end_offset()
             } else {
@@ -146,14 +147,15 @@ fn correction(
             .map(|a| String::from_utf8_lossy(a.location().as_slice()).into_owned())
             .collect::<Vec<_>>()
             .join(", ");
-        edits.push((
+        edits.push(Edit::Replace(
             call.message_loc()?.end_offset()..parent_end,
             format!("({arguments}) do"),
         ));
     } else {
-        edits.push((parent_end..parent_end, " do".to_owned()));
+        let parent = call.location().start_offset()..parent_end;
+        edits.push(Edit::After(parent, " do".to_owned()));
     }
-    crate::offense::Correction::from_edits(bytes, edits)
+    crate::offense::Correction::from_edits(file, edits)
 }
 
 /// One lazy complete main-AST walk for both cops, then constant-time queries.

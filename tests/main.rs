@@ -59,6 +59,7 @@ mod constant_overwritten_in_rescue;
 mod constant_reassignment;
 mod constant_scoping;
 mod cop_directive_syntax;
+mod corrections_merge;
 mod data_defaults;
 mod data_source_positions;
 mod declaration_empty_lines;

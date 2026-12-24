@@ -156,7 +156,7 @@ fn remove_brackets(
         let at = args.last()?.as_array_node()?.closing_loc()?.end_offset();
         edits.push((at..at, ")".into()));
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 #[cfg(test)]
 mod tests {

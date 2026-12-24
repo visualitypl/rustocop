@@ -61,19 +61,27 @@ impl Cop for BlockComments {
 /// RuboCop's corrector. It finds `=end` by the length of `"\n=end"`, so a text
 /// after `=end`, or no newline after it, leaves odd remains.
 fn convert(file: &SourceFile, range: std::ops::Range<usize>) -> Option<Correction> {
-    let text = std::str::from_utf8(&file.bytes[range.clone()])
-        .ok()?
-        .replace("\r\n", "\n");
-    let text: Vec<char> = text.chars().collect();
-    let (end, rest) = if text.last() == Some(&'\n') {
+    let raw = std::str::from_utf8(&file.bytes[range.clone()]).ok()?;
+    // A `\r\n` is one character, as in RuboCop's normalized buffer.
+    let text: Vec<(usize, char)> = raw
+        .char_indices()
+        .filter(|&(i, char)| char != '\r' || !raw[i + 1..].starts_with('\n'))
+        .collect();
+    let (end, rest) = if text.last().is_some_and(|&(_, char)| char == '\n') {
         (text.len() - 5, text.len())
     } else {
         (text.len() - 6, text.len() - 2)
     };
-    let contents: String = text.get("=begin\n".len()..end)?.iter().collect();
-    let mut replacement = String::new();
+    let begin = "=begin\n".len();
+    let contents: String = text
+        .get(begin..end)?
+        .iter()
+        .map(|&(_, char)| char)
+        .collect();
+    let offset = |index: usize| range.start + text.get(index).map_or(raw.len(), |&(i, _)| i);
+    let mut edits = vec![(range.start..offset(begin), String::new())];
     if !contents.is_empty() {
-        replacement.push_str("# ");
+        let mut replacement = "# ".to_owned();
         let contents = contents.replace("\n\n", "\n#\n");
         let mut chars = contents.chars().peekable();
         while let Some(char) = chars.next() {
@@ -82,9 +90,10 @@ fn convert(file: &SourceFile, range: std::ops::Range<usize>) -> Option<Correctio
                 replacement.push_str("# ");
             }
         }
+        edits.push((offset(begin)..offset(end), replacement));
     }
-    replacement.extend(&text[rest..]);
-    Some(Correction { range, replacement })
+    edits.push((offset(end)..offset(rest), String::new()));
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

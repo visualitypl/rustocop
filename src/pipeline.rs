@@ -220,6 +220,8 @@ pub struct FileReport {
     pub warnings: Vec<String>,
     /// Offenses that a directive disables, whose corrections apply still.
     disabled: Vec<Offense>,
+    /// The edits of the corrections made of several.
+    separate_edits: crate::corrections::SeparateEdits,
 }
 
 impl FileReport {
@@ -239,6 +241,7 @@ impl FileReport {
             internal_errors: Vec::new(),
             warnings: Vec::new(),
             disabled: Vec::new(),
+            separate_edits: Default::default(),
         }
     }
 
@@ -1405,6 +1408,7 @@ fn lint_file(
     // As in RuboCop, an enabled offense's correction applies in full, even
     // where it reaches lines on which its cop is disabled.
     report.result.offenses = offenses;
+    report.separate_edits = crate::corrections::SeparateEdits::take(&file);
     let CorrectionMode::Apply(passes) = mode else {
         return report;
     };
@@ -1490,6 +1494,7 @@ fn correct_files(
     let mut total = 0;
     let mut done = 0;
     let mut stopped = None;
+    let mut redundant_removed = false;
     // Cops whose edits made this pass fail validation, often because of the
     // edits of another cop: their corrections wait for the next pass.
     let mut withheld: Vec<&'static str> = Vec::new();
@@ -1554,10 +1559,12 @@ fn correct_files(
                 offense.cop == "Lint/RedundantCopDisableDirective"
             })
             .collect();
-        let mut applied = crate::corrections::apply(source, &safe);
+        let separate: Vec<_> = pending.iter().map(|r| &r.separate_edits).collect();
+        let mut applied = crate::corrections::apply_separate(source, &safe, &separate);
         if applied.as_ref().is_ok_and(|applied| applied.count == 0) {
-            applied = crate::corrections::apply(source, &redundant);
+            applied = crate::corrections::apply_separate(source, &redundant, &separate);
             safe = redundant;
+            redundant_removed = true;
         }
         let applied = match applied {
             Ok(applied) => applied,
@@ -1576,13 +1583,6 @@ fn correct_files(
                     "corrections did not settle after {max_passes} passes"
                 ));
             }
-            break;
-        }
-        if max_passes > 1 && seen.contains(&content_key(&bytes)) {
-            stopped = Some(
-                "corrections restored an earlier version of the file; later passes were skipped"
-                    .into(),
-            );
             break;
         }
         // Re-lint each display path once per pass to validate the new Ruby and
@@ -1608,9 +1608,17 @@ fn correct_files(
                 .collect()
         };
         let mut next = relint(&bytes);
+        // RuboCop looks for redundant disables once: the ones it left are not
+        // among the offenses of the passes after it.
+        if redundant_removed {
+            for report in &mut next {
+                (report.result.offenses)
+                    .retain(|offense| offense.cop != "Lint/RedundantCopDisableDirective");
+            }
+        }
         if invalid(&next) {
             // `safe` has no withheld cop, so each round withholds new ones.
-            let breaking = breaking_cops(source, &safe, |bytes| invalid(&relint(bytes)));
+            let breaking = breaking_cops(source, &safe, &separate, |bytes| invalid(&relint(bytes)));
             if breaking.is_empty() {
                 stopped = Some("corrections failed validation".into());
                 break;
@@ -1621,7 +1629,7 @@ fn correct_files(
             }
             continue;
         }
-        seen.insert(content_key(&bytes));
+        let looped = !seen.insert(content_key(&bytes)) && max_passes > 1;
         withheld.clear();
         withheld_panics.clear();
         total += applied.count;
@@ -1633,7 +1641,7 @@ fn correct_files(
         let lines: Vec<&[u8]> = source.split(|&b| b == b'\n').collect();
         fixed.extend(
             safe.into_iter()
-                .filter(|offense| offense.correctable())
+                .filter(|offense| offense.correctable() && !left_alone(offense))
                 .map(|offense| {
                     let line = lines
                         .get(offense.line as usize - 1)
@@ -1645,6 +1653,14 @@ fn correct_files(
                 }),
         );
         accepted = Some((bytes, next));
+        // RuboCop stops here too, and keeps what this pass wrote.
+        if looped {
+            stopped = Some(
+                "corrections restored an earlier version of the file; later passes were skipped"
+                    .into(),
+            );
+            break;
+        }
     }
     let withheld = (!withheld.is_empty()).then(|| LintError {
         path: shown.clone(),
@@ -1707,6 +1723,7 @@ fn lf_line_endings(bytes: Vec<u8>) -> Vec<u8> {
 fn breaking_cops(
     source: &[u8],
     safe: &[Offense],
+    separate: &[&crate::corrections::SeparateEdits],
     invalid: impl Fn(&[u8]) -> bool,
 ) -> Vec<&'static str> {
     let mut cops: Vec<&'static str> = Vec::new();
@@ -1723,7 +1740,7 @@ fn breaking_cops(
             .filter(|offense| offense.cop == cop || passed.contains(&offense.cop))
             .cloned()
             .collect();
-        let valid = crate::corrections::apply(source, &trial)
+        let valid = crate::corrections::apply_separate(source, &trial, separate)
             .is_ok_and(|applied| !invalid(&lf_line_endings(applied.bytes)));
         if valid {
             passed.push(cop);
@@ -1732,6 +1749,13 @@ fn breaking_cops(
         }
     }
     breaking
+}
+
+/// Whether a correctable offense was not corrected in this pass because of
+/// another offense of its cop: its correction is an insertion of nothing.
+fn left_alone(offense: &Offense) -> bool {
+    let nothing = |c: &crate::offense::Correction| c.range.is_empty() && c.replacement.is_empty();
+    offense.correction.as_ref().is_some_and(nothing)
 }
 
 fn content_key(bytes: &[u8]) -> (usize, u64) {
@@ -1828,6 +1852,16 @@ pub(crate) fn lint_str_in(
     active: &[&dyn crate::cops::Cop],
     source: &str,
 ) -> Vec<Offense> {
+    lint_str_for_edits(config, active, source).0
+}
+
+/// [`lint_str_in`], with the separate edits of the corrections.
+#[cfg(test)]
+pub(crate) fn lint_str_for_edits(
+    config: &ResolvedConfig,
+    active: &[&dyn crate::cops::Cop],
+    source: &str,
+) -> (Vec<Offense>, crate::corrections::SeparateEdits) {
     let report = lint_one_in_mode(
         Path::new("test.rb"),
         Path::new("test.rb"),
@@ -1838,9 +1872,8 @@ pub(crate) fn lint_str_in(
         CorrectionMode::Collect,
     );
     assert!(!report.rejected(), "{source:?}: {report:?}");
-    report.result.offenses
+    (report.result.offenses, report.separate_edits)
 }
-
 /// The correction test seam: collect eligible corrections, but never write.
 #[cfg(test)]
 pub(crate) fn lint_str_with_corrections(

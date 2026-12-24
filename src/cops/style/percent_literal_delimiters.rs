@@ -158,34 +158,18 @@ impl Cop for PercentLiteralDelimiters {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                // A single atomic envelope prevents a partial delimiter change when
-                // another correction overlaps, or a body line disables the cop.
-                // Non-UTF-8 interiors cannot be stored losslessly in Correction.
                 // Ruby permits physical-newline delimiters. Replacing those
                 // would remove code lines and can expose deferred heredoc text.
                 if source.len() != prefix_len + 1 || matches!(used, b'\n' | b'\r') {
                     return None;
                 }
-                let delimiter_start = opening.end_offset() - 1;
-                // A Q->q edit is proven against the OLD delimiters. If those
-                // delimiters consume escapes, changing both case and delimiters
-                // can retain a backslash (e.g. %Q=a\=b= -> %q(a\=b)). Include
-                // the unchanged Q in the envelope so these edits must defer.
-                let (start, replacement) = if kind == b"%Q"
-                    && escaped_delimiter(
-                        &file.bytes[opening.end_offset()..closing.start_offset()],
-                        used,
-                        used_close,
-                    ) {
-                    (delimiter_start - 1, format!("Q{}", char::from(left)))
-                } else {
-                    (delimiter_start, char::from(left).to_string())
-                };
+                let replacement =
+                    format!("{}{}", std::str::from_utf8(kind).ok()?, char::from(left));
                 super::correction::combine(
                     file,
                     vec![
                         Correction {
-                            range: start..opening.end_offset(),
+                            range: opening.start_offset()..opening.end_offset(),
                             replacement,
                         },
                         Correction {

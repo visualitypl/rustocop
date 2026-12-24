@@ -115,7 +115,7 @@ impl Cop for CollectionQuerying {
                         space_left(&file.bytes, from.start_offset())..node.location().end_offset(),
                         String::new(),
                     ));
-                    Correction::from_edits(&file.bytes, edits)
+                    Correction::from_edits(file, edits)
                 })
                 .flatten(),
         });

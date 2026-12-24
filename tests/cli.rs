@@ -2156,9 +2156,6 @@ fn brace_spacing_and_style_edits_resolve_whole_conflicts_deterministically() {
             snapshots.push(current);
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
-        // The insertion immediately before :x conflicts with HashSyntax's
-        // contiguous symbol/rocket edit; defer the whole Style correction.
-        assert!(snapshots[1].contains("{ :x => 1 }"), "{snapshots:?}");
         let stable = rustocop(
             dir.path(),
             &["--fix", "--fix-passes", "1", "--only", selected, "x.rb"],
@@ -2596,7 +2593,7 @@ fn paren_spacing_and_redundant_parentheses_have_deterministic_overlap_selection(
         );
         assert_eq!(
             stdout_lines(&fixed).last().unwrap(),
-            "1 file inspected, 4 corrections applied, 0 offenses remaining"
+            "1 file inspected, 6 corrections applied, 0 offenses remaining"
         );
         let again = rustocop(dir.path(), &["--fix", "--only", only, "x.rb"], "");
         assert_eq!(again.status.code(), Some(0), "{again:?}");

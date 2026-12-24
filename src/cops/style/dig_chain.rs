@@ -99,7 +99,7 @@ impl Cop for DigChain {
                         ),
                     ));
                 }
-                Correction::from_edits(&file.bytes, edits)
+                Correction::from_edits(file, edits)
             })
             .flatten();
         let arguments = arguments

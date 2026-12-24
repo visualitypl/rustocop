@@ -41,7 +41,7 @@ impl Cop for YodaExpression {
                     |n: &Node<'_>| String::from_utf8_lossy(n.location().as_slice()).into_owned();
                 let span = |n: &Node<'_>| n.location().start_offset()..n.location().end_offset();
                 crate::offense::Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![(span(&lhs), text(&rhs)), (span(&rhs), text(&lhs))],
                 )
             })

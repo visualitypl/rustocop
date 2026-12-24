@@ -241,7 +241,7 @@ impl Cop for InverseMethods {
                 String::from_utf8_lossy(method)
             ),
             correction: if cx.corrections_requested() {
-                Correction::from_edits(&file.bytes, edits)
+                Correction::from_edits(file, edits)
             } else {
                 None
             },

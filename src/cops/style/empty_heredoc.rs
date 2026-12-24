@@ -65,12 +65,14 @@ impl Cop for EmptyHeredoc {
                 {
                     return None;
                 }
-                let tail =
-                    std::str::from_utf8(&file.bytes[opening.end_offset()..closing_start]).ok()?;
-                Some(Correction {
-                    range: start..end,
-                    replacement: format!("{}{tail}", empty_string(!self.double_quotes)),
-                })
+                let edits = vec![
+                    (
+                        start..opening.end_offset(),
+                        empty_string(!self.double_quotes).to_owned(),
+                    ),
+                    (closing_start..end, String::new()),
+                ];
+                Correction::from_edits(file, edits)
             })
             .flatten();
         let (line, col) = file.line_col(start);

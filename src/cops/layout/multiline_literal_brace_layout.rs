@@ -233,10 +233,8 @@ fn correction<'pr>(
     let brace = literal.closing.clone()?;
     // `correct_same_line_brace`.
     if closing_same {
-        return Some(Correction {
-            range: brace.start..brace.start,
-            replacement: line_break(file, brace.start).to_owned(),
-        });
+        let newline = line_break(file, brace.start);
+        return Correction::insert_before(file, brace, newline);
     }
     let last = literal.children.last()?;
     let bytes = &file.bytes;
@@ -276,7 +274,7 @@ fn correction<'pr>(
     }
     edits.push((end..end, content));
     edits.push((removed, String::new()));
-    Correction::from_edits(bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// `correct_heredoc_argument_method_chain`: when the call's first argument

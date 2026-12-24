@@ -1,7 +1,7 @@
 //! `Lint/AmbiguousOperatorPrecedence` — make mixed operator precedence explicit.
 use crate::{
     cops::{Cop, NodeContext},
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -44,19 +44,15 @@ impl Cop for AmbiguousOperatorPrecedence {
         let loc = node.location();
         let (line, col) = file.line_col(loc.start_offset());
         out.push(Offense {
-            // An atomic wrap keeps every original interior byte/newline and
-            // adds no evaluation, lookup or allocation. The shared main-parse
-            // guards subsequently withhold source/DATA/code/heap/heredoc risks.
-            // Non-UTF-8 spans remain diagnosed without a lossy replacement.
             correction: cx
                 .corrections_requested()
                 .then(|| {
-                    std::str::from_utf8(loc.as_slice())
-                        .ok()
-                        .map(|source| Correction {
-                            range: loc.start_offset()..loc.end_offset(),
-                            replacement: format!("({source})"),
-                        })
+                    crate::cops::style::correction::wrap(
+                        file,
+                        loc.start_offset()..loc.end_offset(),
+                        "(",
+                        ")",
+                    )
                 })
                 .flatten(),
             cop: self.name(),

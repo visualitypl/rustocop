@@ -176,7 +176,10 @@ fn magic_comments_shebangs_and_directives_keep_their_meaning() {
 #[test]
 fn default_selection_converges() {
     let dir = project();
-    let (out, after) = fix(dir.path(), "def foo#\n  1\nend\n", &[]);
+    let (_, first) = fix(dir.path(), "def foo#\n  1\nend\n", &[]);
+    // As in RuboCop, the space before the removed comment stays for one pass.
+    assert_eq!(first, "def foo \n  1\nend\n");
+    let (out, after) = fix(dir.path(), &first, &[]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(after, "def foo\n  1\nend\n");
     unchanged(

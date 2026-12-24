@@ -1,6 +1,7 @@
 //! `Style/DoubleNegation` — fixed `allowed_in_returns`; unsafe correction.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -57,16 +58,12 @@ impl Cop for DoubleNegation {
             .corrections_requested()
             .then(|| {
                 let end = crate::cops::bundler::ordered_gem_node::send_end(&outer);
-                Correction::from_edits(
-                    &file.bytes,
-                    vec![
-                        (
-                            selector.start_offset()..selector.end_offset(),
-                            String::new(),
-                        ),
-                        (end..end, ".nil?".into()),
-                    ],
-                )
+                let (start, selector_end) = (selector.start_offset(), selector.end_offset());
+                let edits = vec![
+                    Edit::Replace(start..selector_end, String::new()),
+                    Edit::After(start..end, ".nil?".into()),
+                ];
+                Correction::from_edits(file, edits)
             })
             .flatten();
         let (line, col) = file.line_col(selector.start_offset());

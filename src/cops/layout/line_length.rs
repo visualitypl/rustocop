@@ -168,10 +168,10 @@ impl Cop for LineLength {
                     else {
                         continue;
                     };
-                    let correction = breaks.at.get(&line).map(|&at| Correction {
-                        range: at..at,
-                        replacement: "\n".into(),
-                    });
+                    let correction = breaks
+                        .at
+                        .get(&line)
+                        .and_then(|range| Correction::insert_before(file, range.clone(), "\n"));
                     (length, excess_start, correction)
                 };
             let (line, col) = position(file, line, excess_start);
@@ -623,7 +623,7 @@ fn is_word_char(bytes: &[u8]) -> bool {
 /// rewritten (`endless_methods_by_line`).
 #[derive(Default)]
 struct Breaks {
-    at: HashMap<u32, usize>,
+    at: HashMap<u32, Range<usize>>,
     endless: HashMap<u32, Option<Correction>>,
 }
 
@@ -668,7 +668,7 @@ impl Breaks {
                     collector
                         .breaks
                         .at
-                        .insert(file.line_of(token.start), token.end);
+                        .insert(file.line_of(token.start), token.end..token.end + 1);
                 }
             }
         }
@@ -805,19 +805,19 @@ impl<'pr> Collector<'_, 'pr> {
         };
         // The line that the receiver starts on, where the block may not be.
         let line = self.first_line(node);
-        self.breaks.at.insert(line, pos);
+        self.breaks.at.insert(line, pos..pos + 1);
     }
 
     /// `check_for_breakable_node`: the first one on a line wins.
     fn check_breakable(&mut self, node: &Node<'pr>) {
-        if let Some(start) = self.extract_breakable_node(node) {
+        if let Some(range) = self.extract_breakable_node(node) {
             // `compact_nested_array_break?`: the first element of a
             // bracketed array, itself starting with `[`.
             if self.compact_brackets
                 && let Some(array) = node.as_array_node()
                 && array.opening_loc().is_some_and(|o| o.as_slice() == b"[")
                 && array.elements().iter().next().is_some_and(|first| {
-                    first.location().start_offset() == start
+                    first.location().start_offset() == range.start
                         && first.location().as_slice().starts_with(b"[")
                 })
             {
@@ -825,13 +825,13 @@ impl<'pr> Collector<'_, 'pr> {
             }
             self.breaks
                 .at
-                .entry(self.file.line_of(start))
-                .or_insert(start);
+                .entry(self.file.line_of(range.start))
+                .or_insert(range);
         }
     }
 
-    /// `extract_breakable_node`: where the chosen element starts.
-    fn extract_breakable_node(&self, node: &Node<'pr>) -> Option<usize> {
+    /// `extract_breakable_node`: the range of the chosen element.
+    fn extract_breakable_node(&self, node: &Node<'pr>) -> Option<Range<usize>> {
         let elements = match node {
             Node::CallNode { .. } => {
                 let call = node.as_call_node().unwrap();
@@ -951,7 +951,7 @@ impl<'pr> Collector<'_, 'pr> {
         node: &Node<'pr>,
         line: u32,
         mut elements: Vec<Node<'pr>>,
-    ) -> Option<usize> {
+    ) -> Option<Range<usize>> {
         // An unparenthesized call keeps its first argument in place.
         if let Some(call) = node.as_call_node()
             && call.opening_loc().is_none_or(|o| o.as_slice() != b"(")
@@ -985,7 +985,8 @@ impl<'pr> Collector<'_, 'pr> {
         } else {
             &elements[index - 1]
         };
-        Some(chosen.location().start_offset())
+        let chosen = chosen.location();
+        Some(chosen.start_offset()..chosen.end_offset())
     }
 
     /// `heredoc_begin_position`: the first heredoc among the children (the

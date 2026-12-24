@@ -82,7 +82,7 @@ impl Cop for FrozenStringLiteralComment {
             value.eq_ignore_ascii_case(b"true") || value.eq_ignore_ascii_case(b"false")
         });
         let missing = |message: &str| Offense {
-            correction: Some(insert_comment(file)),
+            correction: insert_comment(file),
             cop: self.name(),
             severity: self.severity(),
             message: message.to_string(),
@@ -194,7 +194,7 @@ fn specified_comment(file: &SourceFile) -> Option<std::ops::Range<usize>> {
 /// tokens at all, comments included.
 /// Upstream's `insert_comment`: on a line of its own after a leading shebang
 /// and/or encoding comment, else at the top.
-fn insert_comment(file: &SourceFile) -> crate::offense::Correction {
+fn insert_comment(file: &SourceFile) -> Option<Correction> {
     use crate::cops::lint::magic_comment_header::{first_code_offset, parse};
     let bytes = &file.bytes;
     let comments = file.comments();
@@ -231,10 +231,8 @@ fn insert_comment(file: &SourceFile) -> crate::offense::Correction {
                     end -= 1;
                 }
             }
-            crate::offense::Correction {
-                range: end..end,
-                replacement: "\n# frozen_string_literal: true".into(),
-            }
+            let line = file.line_start(line)..end;
+            Correction::insert_after(file, line, "\n# frozen_string_literal: true")
         }
         None => {
             let at = if bytes.starts_with(b"\xEF\xBB\xBF") {
@@ -242,10 +240,8 @@ fn insert_comment(file: &SourceFile) -> crate::offense::Correction {
             } else {
                 0
             };
-            crate::offense::Correction {
-                range: at..at,
-                replacement: "# frozen_string_literal: true\n".into(),
-            }
+            let text = "# frozen_string_literal: true\n";
+            Correction::insert_before(file, at..bytes.len(), text)
         }
     }
 }

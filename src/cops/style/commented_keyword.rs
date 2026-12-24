@@ -72,12 +72,16 @@ impl Cop for CommentedKeyword {
                     start -= 1;
                 }
                 let end = crate::offense::space_right_blank(bytes, comment.end);
-                let mut edits = vec![(start..end, String::new())];
+                let mut edits = vec![crate::corrections::Edit::Replace(start..end, String::new())];
                 if keyword != "end" {
                     let at = file.line_start(line);
-                    edits.push((at..at, format!("{}\n", String::from_utf8_lossy(text))));
+                    let text = format!("{}\n", String::from_utf8_lossy(text));
+                    edits.push(crate::corrections::Edit::Before(
+                        at..at + file.line_text(line).len(),
+                        text,
+                    ));
                 }
-                crate::offense::Correction::from_edits(bytes, edits)
+                crate::offense::Correction::from_edits(file, edits)
             };
             out.push(Offense {
                 correction,

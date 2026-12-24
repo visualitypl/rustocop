@@ -9,7 +9,8 @@ use crate::{
         variables::{binds_pattern, local_use},
         walk::{NodeVisitor, walk},
     },
-    offense::{Correction, Offense},
+    corrections::Edit,
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -116,25 +117,19 @@ impl Cop for BlockForwarding {
                     end_line: file.line_of(end.saturating_sub(1)),
                     correction: None,
                 });
-                let parentheses = match forward.call {
-                    _ if self.explicit => None,
-                    Some((selector, end)) => Some(add_call_parentheses(selector, end)),
+                let mut edit = vec![Edit::Replace(start..end, replacement.into())];
+                match forward.call {
+                    _ if self.explicit => {}
+                    Some((selector, end)) => edit.extend(add_call_parentheses(selector, end)),
                     None if forward.span == parameter.span && def.lparen_loc().is_none() => {
-                        Some(add_parameter_parentheses(&parameters, file))
+                        edit.extend(add_parameter_parentheses(&parameters, file));
                     }
-                    None => None,
-                };
-                let edit = Correction {
-                    range: start..end,
-                    replacement: replacement.into(),
-                };
-                edits.push(if correct {
-                    std::iter::once(edit)
-                        .chain(parentheses.into_iter().flatten())
-                        .collect()
-                } else {
-                    Vec::new()
-                });
+                    None => {}
+                }
+                if !correct {
+                    edit.clear();
+                }
+                edits.push(edit);
             }
         }
         if cx.corrections_requested() {

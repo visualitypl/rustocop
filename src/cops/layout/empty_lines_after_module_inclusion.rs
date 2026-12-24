@@ -80,7 +80,8 @@ impl EmptyLinesAfterModuleInclusion {
         Some(Offense {
             correction: cx
                 .corrections_requested()
-                .then(|| insertion(file, last_line)),
+                .then(|| insertion(file, node))
+                .flatten(),
             cop: self.name(),
             severity: self.severity(),
             message: MSG.into(),

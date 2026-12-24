@@ -8,6 +8,7 @@ use crate::{
         Companions, Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -587,17 +588,18 @@ fn correction(file: &SourceFile, element: &Element, deltas: &Deltas) -> Option<C
             value: Some(value),
             ..
         }) => vec![
-            (key.start, deltas.key),
-            (operator.start, deltas.separator),
-            (*value, deltas.value),
+            (key.clone(), deltas.key),
+            (operator.clone(), deltas.separator),
+            (*value..element.range.end, deltas.value),
         ],
-        _ => vec![(element.range.start, deltas.key)],
+        _ => vec![(element.range.clone(), deltas.key)],
     };
-    let edits = edits.into_iter().map(|(offset, delta)| {
+    let edits = edits.into_iter().map(|(range, delta)| {
         let width = delta.unsigned_abs() as usize;
         if delta > 0 {
-            return (offset..offset, " ".repeat(width));
+            return Edit::Before(range, " ".repeat(width));
         }
+        let offset = range.start;
         let line = file.line_start(file.line_of(offset));
         let start = if file.bytes[line..offset].is_ascii() {
             offset.saturating_sub(width)
@@ -606,9 +608,9 @@ fn correction(file: &SourceFile, element: &Element, deltas: &Deltas) -> Option<C
             let line: Vec<usize> = file.character_offsets(line..offset).collect();
             line[line.len().saturating_sub(width)]
         };
-        (start..offset, String::new())
+        Edit::Replace(start..offset, String::new())
     });
-    Correction::from_edits(&file.bytes, edits.collect())
+    Correction::from_edits(file, edits.collect())
 }
 /// `autocorrect_incompatible_with_other_cops?` under ArgumentAlignment's
 /// fixed indentation: a call's hash whose first pair is on the line of the

@@ -284,8 +284,7 @@ fn leading_and_magic_compose() {
     );
 }
 
-/// The guard-clause and multi-line-condition insertions at the same line end
-/// are one line break, and the program's result is unchanged.
+/// Both cops add their line break at the same line end, as in RuboCop.
 #[test]
 fn guard_and_condition_insertions_compose() {
     let dir = project();
@@ -303,7 +302,7 @@ fn guard_and_condition_insertions_compose() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         String::from_utf8_lossy(&after),
-        "def f(a, b)\n  return :early if a &&\n    b\n\n  :late\nend\np f(true, true), f(true, false)\n"
+        "def f(a, b)\n  return :early if a &&\n    b\n\n\n  :late\nend\np f(true, true), f(true, false)\n"
     );
     assert_eq!(ruby(dir.path()), before);
     if let Some(before) = before {

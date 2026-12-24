@@ -1,6 +1,7 @@
 //! `Lint/Loop` — posttest begin/end loops, without unsafe rewrites.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -72,8 +73,8 @@ fn correction(node: &Node<'_>, file: &SourceFile) -> Option<crate::offense::Corr
         text = format!("\n{indent}  {text}");
     }
     let mut edits = vec![
-        (open.start_offset()..open.end_offset(), "loop do".to_owned()),
-        (
+        Edit::Replace(open.start_offset()..open.end_offset(), "loop do".to_owned()),
+        Edit::Replace(
             end.end_offset()..node.location().end_offset(),
             String::new(),
         ),
@@ -83,11 +84,11 @@ fn correction(node: &Node<'_>, file: &SourceFile) -> Option<crate::offense::Corr
         while from > 0 && matches!(file.bytes[from - 1], b' ' | b'\t') {
             from -= 1;
         }
-        edits.push((from..end.start_offset(), text));
+        edits.push(Edit::Replace(from..end.start_offset(), text));
     } else {
-        edits.push((end.start_offset()..end.start_offset(), text));
+        edits.push(Edit::Before(end.start_offset()..end.end_offset(), text));
     }
-    crate::offense::Correction::from_edits(&file.bytes, edits)
+    crate::offense::Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

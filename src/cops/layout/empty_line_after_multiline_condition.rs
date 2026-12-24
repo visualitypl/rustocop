@@ -52,7 +52,8 @@ impl Cop for EmptyLineAfterMultilineCondition {
             out.push(Offense {
                 correction: cx
                     .corrections_requested()
-                    .then(|| line_break_after(file, last_line, None)),
+                    .then(|| line_break_after(file, line, last_line, None))
+                    .flatten(),
                 cop: self.name(),
                 severity: self.severity(),
                 message: MSG.into(),

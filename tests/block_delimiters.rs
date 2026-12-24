@@ -85,7 +85,7 @@ fn default_fix_really_corrects_and_stabilizes_without_changing_public_defaults()
     let dir = project();
     // The blank line keeps Layout/EmptyLineAfterMagicComment quiet.
     let source = "# Copyright (c) 2026 Example\n# frozen_string_literal: true\n\n[1].each do |x| puts(x) end\n";
-    let expected = source.replace("do |x| puts(x) end", "{ |x| puts(x) }");
+    let expected = source.replace("do |x| puts(x) end", "do |x|\n  puts(x)\nend");
     let path = dir.path().join("x.rb");
     fs::write(&path, source).unwrap();
     cli(dir.path(), &["--fix", "x.rb"]);
@@ -198,34 +198,18 @@ fn incompatible_and_style_layout_peers_correct_in_registry_order() {
 }
 
 #[test]
-fn hash_signal_and_semicolon_overlaps_defer_whole_inner_edits() {
+fn other_cops_correct_inside_a_block_whose_braces_change() {
     let dir = project();
     let path = dir.path().join("x.rb");
     let only = format!(
         "{COP},Style/HashSyntax,Style/SignalException,Style/Semicolon,Style/StringLiterals"
     );
-    let source = "each {\n fail({:a => 'x'}); side_effect\n}\n";
-    fs::write(&path, source).unwrap();
-    cli(
-        dir.path(),
-        &["--only", &only, "--fix", "--fix-passes", "1", "x.rb"],
-    );
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "each do\n fail({:a => 'x'}); side_effect\nend\n"
-    );
-    cli(
-        dir.path(),
-        &["--only", &only, "--fix", "--fix-passes", "1", "x.rb"],
-    );
-    let second = "each do\n raise({a: \"x\"})\n side_effect\nend\n";
-    assert_eq!(fs::read_to_string(&path).unwrap(), second);
-    unchanged(
-        dir.path(),
-        second.as_bytes(),
-        &["--only", &only, "--fix", "--fix-passes", "1", "x.rb"],
-        0,
-    );
+    let args = ["--only", &only, "--fix", "--fix-passes", "1", "x.rb"];
+    fs::write(&path, "each {\n fail({:a => 'x'}); side_effect\n}\n").unwrap();
+    cli(dir.path(), &args);
+    let after = "each do\n raise({a: \"x\"})\n side_effect\nend\n";
+    assert_eq!(fs::read_to_string(&path).unwrap(), after);
+    unchanged(dir.path(), after.as_bytes(), &args, 0);
 }
 
 #[test]

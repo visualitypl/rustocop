@@ -66,10 +66,8 @@ impl Cop for EmptyLineAfterMagicComment {
             "\n"
         };
         out.push(Offense {
-            correction: Some(Correction {
-                range: at..at,
-                replacement: newline.into(),
-            }),
+            // Before the first character of the line.
+            correction: Correction::insert_before(file, at..at + 1, newline),
             cop: self.name(),
             severity: self.severity(),
             message: MSG.into(),

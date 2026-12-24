@@ -666,6 +666,6 @@ fn mixed_style_layout_composition_stabilizes_within_six_explicit_passes() {
     assert!(
         fs::read_to_string(&path)
             .unwrap()
-            .contains("def one() = \"x\"")
+            .contains("def one\n    \"x\"\n  end")
     );
 }

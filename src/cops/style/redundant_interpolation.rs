@@ -151,7 +151,7 @@ fn correction(node: &Node<'_>, part: &Node<'_>, file: &SourceFile) -> Option<Cor
     let (open, close) = (string.opening_loc()?, string.closing_loc()?);
     let range = |l: &ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
     Correction::from_edits(
-        &file.bytes,
+        file,
         vec![
             (range(&open), String::new()),
             (range(&close), String::new()),

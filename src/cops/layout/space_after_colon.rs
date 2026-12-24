@@ -74,10 +74,10 @@ impl Cop for SpaceAfterColon {
         {
             return;
         }
-        let correction = (cx.corrections_requested()).then(|| Correction {
-            range: colon + 1..colon + 1,
-            replacement: " ".into(),
-        });
+        let correction = cx
+            .corrections_requested()
+            .then(|| Correction::insert_after(file, colon..colon + 1, " "))
+            .flatten();
         let (line, col) = file.line_col(colon);
         out.push(Offense {
             correction,

@@ -2,10 +2,12 @@
 
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
-    source::SourceFile,
+    source::{Fact, SourceFile},
 };
 use ruby_prism::{Location, Node, StatementsNode};
+use std::{collections::HashMap, sync::Mutex};
 
 pub struct Next;
 impl Cop for Next {
@@ -72,20 +74,21 @@ impl Cop for Next {
             offending.as_unless_node().unwrap().predicate()
         };
         let (line, col) = file.line_col(offending.location().start_offset());
+        let end_line = file.line_of(condition.location().end_offset().saturating_sub(1));
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             message: "Use `next` to skip iteration.".into(),
             line,
             col,
-            end_line: file.line_of(condition.location().end_offset().saturating_sub(1)),
-            correction: cx
-                .corrections_requested()
-                .then(|| match Conditional::parse(&offending) {
-                    Some(c) => c.rewrite(&offending, file),
-                    None => modifier(&offending, file),
-                })
-                .flatten(),
+            end_line,
+            correction: (cx.corrections_requested()
+                && file.cop_enabled_for_lines(self.name(), line, end_line))
+            .then(|| match Conditional::parse(&offending) {
+                Some(c) => c.rewrite(&offending, file),
+                None => modifier(&offending, file),
+            })
+            .flatten(),
         });
     }
 }
@@ -150,14 +153,18 @@ fn modifier(node: &Node<'_>, file: &SourceFile) -> Option<Correction> {
     };
     let loc = node.location();
     let indentation = " ".repeat(file.line_col(loc.start_offset()).1 as usize - 1);
-    Some(Correction {
-        range: loc.start_offset()..loc.end_offset(),
-        replacement: format!(
-            "next {inverse} {}\n{indentation}{}",
-            source(condition.location())?,
-            source(body.location())?
+    let next = format!(
+        "next {inverse} {}\n{indentation}",
+        source(condition.location())?
+    );
+    let edits = vec![
+        Edit::Before(loc.start_offset()..loc.end_offset(), next),
+        Edit::Replace(
+            body.location().end_offset()..loc.end_offset(),
+            String::new(),
         ),
-    })
+    ];
+    Correction::from_edits(file, edits)
 }
 struct Conditional<'pr> {
     keyword: Location<'pr>,
@@ -177,13 +184,11 @@ impl<'pr> Conditional<'pr> {
             .then
             .as_ref()
             .map_or(self.condition.location().end_offset(), |l| l.end_offset());
-        let mut edits = vec![Correction {
-            range: start..header_end,
-            replacement: format!(
-                "next {} {condition}",
-                if self.unless { "if" } else { "unless" }
-            ),
-        }];
+        let inverse = if self.unless { "if" } else { "unless" };
+        let mut edits = vec![
+            Edit::Before(start..end, format!("next {inverse} {condition}")),
+            Edit::Replace(start..header_end, String::new()),
+        ];
         let end_line = file.line_of(end);
         let mut end_begin = file.line_start(end_line);
         let rest = &file.line_text(end_line)[end - file.line_start(end_line)..];
@@ -191,10 +196,7 @@ impl<'pr> Conditional<'pr> {
             end_begin -= 1;
             end_begin -= usize::from(file.bytes[..end_begin].ends_with(b"\r"));
         }
-        edits.push(Correction {
-            range: end_begin..end,
-            replacement: String::new(),
-        });
+        edits.push(Edit::Replace(end_begin..end, String::new()));
         // `reindentable_lines`, without lines starting inside a string.
         let content = string_content(node, file);
         let line = file.line_of(start);
@@ -214,24 +216,23 @@ impl<'pr> Conditional<'pr> {
         if let Some(actual) = lines.iter().filter_map(|&n| indent(n)).min() {
             let target =
                 indent(file.line_of(self.condition.location().start_offset())).unwrap_or(0);
-            if actual > target {
-                let delta = actual - target;
-                // A line of the condition goes with the header.
-                for n in lines
-                    .into_iter()
-                    .filter(|&n| file.line_start(n) >= header_end)
-                {
-                    let at = file.line_start(n);
-                    let text = std::str::from_utf8(file.line_text(n)).ok()?;
-                    let bytes: usize = text.chars().take(delta).map(char::len_utf8).sum();
-                    edits.push(Correction {
-                        range: at..at + bytes,
-                        replacement: String::new(),
-                    });
+            // `@reindented_lines`: the characters that outer rewrites already
+            // take off a line count for the ones inside.
+            static REINDENTED: Fact<Mutex<HashMap<u32, i64>>> = Fact::new();
+            let mut reindented = REINDENTED.get(file, Default::default).lock().unwrap();
+            for n in lines {
+                let removed = reindented.entry(n).or_default();
+                *removed += actual as i64 - target as i64;
+                let text = std::str::from_utf8(file.line_text(n)).ok()?;
+                let removed = usize::try_from(*removed).unwrap_or(0);
+                let bytes: usize = text.chars().take(removed).map(char::len_utf8).sum();
+                let at = file.line_start(n);
+                if bytes > 0 && at >= header_end {
+                    edits.push(Edit::Replace(at..at + bytes, String::new()));
                 }
             }
         }
-        super::correction::combine(file, edits)
+        Correction::from_edits(file, edits)
     }
 
     fn parse(node: &Node<'pr>) -> Option<Self> {

@@ -157,10 +157,7 @@ impl Cop for LeadingCommentSpace {
             reported.insert(start);
             let (line, col) = file.line_col(start);
             out.push(Offense {
-                correction: Some(Correction {
-                    range: start + 1..start + 1,
-                    replacement: " ".into(),
-                }),
+                correction: Correction::insert_after(file, start..start + 1, " "),
                 cop: self.name(),
                 severity: self.severity(),
                 message: "Missing space after `#`.".into(),

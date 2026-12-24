@@ -1,6 +1,7 @@
 //! `Style/IfUnlessModifierOfIfUnless` — modifiers on conditional bodies.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -36,7 +37,7 @@ impl Cop for IfUnlessModifierOfIfUnless {
             end_line: line,
             correction: cx
                 .corrections_requested()
-                .then(|| correction(node, cx))
+                .then(|| correction(node, file))
                 .flatten(),
         });
     }
@@ -63,37 +64,21 @@ fn candidate<'pr>(node: &Node<'pr>) -> Option<(Location<'pr>, Node<'pr>, Node<'p
 }
 /// RuboCop's corrections of a chain of modifiers, which it makes together:
 /// each offense of the chain has the edit of all of them.
-fn correction<'a, 'pr: 'a>(node: &'a Node<'pr>, cx: &NodeContext<'a, 'pr>) -> Option<Correction> {
-    let span = |n: &Node<'_>| (n.location().start_offset(), n.location().end_offset());
-    let mut outermost = node;
-    for ancestor in cx.ancestors().filter(|a| a.as_statements_node().is_none()) {
-        if !candidate(ancestor).is_some_and(|(_, _, body)| span(&body) == span(outermost)) {
-            break;
-        }
-        outermost = ancestor;
-    }
+fn correction(node: &Node<'_>, file: &SourceFile) -> Option<Correction> {
+    let (keyword, condition, body) = candidate(node)?;
     let source = |bytes| std::str::from_utf8(bytes).ok();
-    let mut headers = String::new();
-    let mut ends = String::new();
-    let mut next = candidate(outermost);
-    let mut innermost = None;
-    while let Some((keyword, condition, body)) = next {
-        headers.push_str(source(keyword.as_slice())?);
-        headers.push(' ');
-        headers.push_str(source(condition.location().as_slice())?);
-        headers.push('\n');
-        ends.push_str("\nend");
-        next = candidate(&body);
-        innermost = Some(body);
-    }
-    let loc = outermost.location();
-    Some(Correction {
-        range: loc.start_offset()..loc.end_offset(),
-        replacement: format!(
-            "{headers}{}{ends}",
-            source(innermost?.location().as_slice())?
-        ),
-    })
+    let (start, end) = (body.location().start_offset(), body.location().end_offset());
+    let header = format!(
+        "{} {}\n",
+        source(keyword.as_slice())?,
+        source(condition.location().as_slice())?
+    );
+    let edits = vec![
+        Edit::Before(start..end, header),
+        Edit::After(start..end, "\nend".into()),
+        Edit::Replace(end..condition.location().end_offset(), String::new()),
+    ];
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

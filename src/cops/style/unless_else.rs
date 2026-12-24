@@ -79,7 +79,7 @@ fn correct(
     let keyword = n.keyword_loc();
     let (body_source, other_source) = (source(&body)?, source(&other)?);
     Correction::from_edits(
-        &file.bytes,
+        file,
         vec![
             (
                 keyword.start_offset()..keyword.end_offset(),

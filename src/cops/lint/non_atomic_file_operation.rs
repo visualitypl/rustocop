@@ -349,7 +349,7 @@ fn correction(
             edits.push((at..at, "mode: ".into()));
         }
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 fn report(
     cop: &NonAtomicFileOperation,

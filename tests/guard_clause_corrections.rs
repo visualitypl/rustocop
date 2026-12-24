@@ -83,7 +83,7 @@ fn fixing_obeys_config_selectors_and_reenabled_directives() {
 fn default_fix_is_a_single_atomic_pass_not_an_implicit_formatter_loop() {
     let d = project();
     let before = b"def f(c)\n  if c\n    value = { :foo => 'bar' }; side_effect(value)\n    return (value)\n  end\nend\n";
-    let after = b"def f(c)\n  return unless c\n    value = { :foo => 'bar' }; side_effect(value)\n    return (value)\n  \nend\n";
+    let after = b"def f(c)\n  return unless c\n    value = { foo: \"bar\" }\n side_effect(value)\n    value\n  \nend\n";
     unchanged(d.path(), before, &["a.rb"], 1);
     fs::write(d.path().join("a.rb"), before).unwrap();
     cli(d.path(), &["--fix", "--fix-passes", "1", "a.rb"], 1);

@@ -89,8 +89,10 @@ pub(super) fn next_line_free(file: &SourceFile, line: u32) -> bool {
 
 /// Upstream's autocorrection: a line break after the declaration's last line,
 /// or after the `enable` directive on the next line.
-pub(super) fn insertion(file: &SourceFile, line: u32) -> Correction {
-    line_break_after(file, line, enable_comment(file, line + 1))
+pub(super) fn insertion(file: &SourceFile, node: &Node<'_>) -> Option<Correction> {
+    let first = file.line_of(node.location().start_offset());
+    let last = file.last_line_of(node.location());
+    line_break_after(file, first, last, enable_comment(file, last + 1))
 }
 
 /// A parser `send` (not `csend`, not the call of a literal block) named one

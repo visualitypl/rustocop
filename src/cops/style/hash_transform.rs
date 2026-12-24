@@ -227,7 +227,7 @@ fn candidate<'pr>(
         let body = body.location();
         let name = std::str::from_utf8(transformed).ok()?;
         Correction::from_edits(
-            &file.bytes,
+            file,
             vec![
                 (leading, String::new()),
                 (

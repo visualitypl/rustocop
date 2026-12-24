@@ -122,7 +122,7 @@ fn correction(
             parent_parentheses(node, cx, &mut edits);
         }
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// `add_parentheses_to_parent_call`: a hash literal starting an unparenthesized

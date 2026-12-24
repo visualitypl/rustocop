@@ -1,6 +1,6 @@
 //! Atomic corrections assembled from several edits to one source snapshot.
 
-use crate::{cops::ast, offense::Correction, source::SourceFile};
+use crate::{cops::ast, corrections::Edit, offense::Correction, source::SourceFile};
 
 /// The start of the spaces and tabs, then line breaks, before `start`
 /// (`range_with_surrounding_space(side: :left)`); `\r\n` is one break, as in
@@ -17,6 +17,20 @@ pub(crate) fn blank_start(bytes: &[u8], start: usize) -> usize {
         }
     }
     pos
+}
+
+/// RuboCop's `corrector.wrap`.
+pub(crate) fn wrap(
+    file: &SourceFile,
+    range: std::ops::Range<usize>,
+    before: impl Into<String>,
+    after: impl Into<String>,
+) -> Option<Correction> {
+    let edits = vec![
+        Edit::Before(range.clone(), before.into()),
+        Edit::After(range, after.into()),
+    ];
+    Correction::from_edits(file, edits)
 }
 
 /// RuboCop's `Util#add_parentheses` for a call, `super` or `yield`: `()`
@@ -49,10 +63,7 @@ pub(crate) fn add_parentheses(
             replacement: "()".into(),
         });
     }
-    Some(Correction {
-        range: selector_end..end,
-        replacement: format!("({})", file.text(selector_end + 1..end)?),
-    })
+    Correction::from_edits(file, add_call_parentheses(selector_end, end).into())
 }
 
 /// Comment rewrites must not activate, deactivate or change a magic header.
@@ -100,87 +111,34 @@ pub(super) fn method_newline_safe(
         || file.contains_heredoc(root, node))
 }
 
-/// A cop offense holds one contiguous edit. Include untouched interior bytes
-/// when a syntax change requires several coordinated edits, so overlaps and
-/// disabled lines defer the *whole* correction rather than half of it.
-pub(crate) fn combine(file: &SourceFile, mut edits: Vec<Correction>) -> Option<Correction> {
-    edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
-    let start = edits.first()?.range.start;
-    let end = edits.iter().map(|edit| edit.range.end).max()?;
-    let mut replacement = Vec::new();
-    let mut cursor = start;
-    for edit in edits {
-        if edit.range.start < cursor || edit.range.end > file.bytes.len() {
-            return None;
-        }
-        replacement.extend_from_slice(&file.bytes[cursor..edit.range.start]);
-        replacement.extend_from_slice(edit.replacement.as_bytes());
-        cursor = edit.range.end;
-    }
-    replacement.extend_from_slice(&file.bytes[cursor..end]);
-    Some(Correction {
-        range: start..end,
-        replacement: String::from_utf8(replacement).ok()?,
-    })
+/// One correction from several edits: a cop makes all of them or none.
+pub(crate) fn combine(file: &SourceFile, edits: Vec<Correction>) -> Option<Correction> {
+    let edits = edits
+        .into_iter()
+        .map(|edit| (edit.range, edit.replacement))
+        .collect();
+    Correction::from_edits(file, edits)
 }
 
-/// Gives each offense a correction made of the edits at its index. RuboCop
-/// merges the edits of all of a cop's offenses into one rewriter, while an
-/// offense here holds one contiguous edit, so offenses whose edits reach
-/// into each other share a correction that makes all of them. An offense on
-/// lines where its cop is disabled is not corrected.
+/// Gives each offense a correction made of the edits at its index.
 pub(crate) fn attach_edits(
     file: &SourceFile,
     offenses: &mut [crate::offense::Offense],
-    edits: Vec<Vec<Correction>>,
+    edits: Vec<Vec<Edit>>,
 ) {
-    let mut groups: Vec<(std::ops::Range<usize>, usize)> = edits
-        .iter()
-        .zip(offenses.iter())
-        .enumerate()
-        .filter(|(_, (_, o))| file.cop_enabled_for_lines(o.cop, o.line, o.end_line))
-        .filter_map(|(i, (edits, _))| {
-            let start = edits.iter().map(|e| e.range.start).min()?;
-            let end = edits.iter().map(|e| e.range.end).max()?;
-            Some((start..end, i))
-        })
-        .collect();
-    groups.sort_by_key(|(hull, _)| (hull.start, hull.end));
-    let mut rest = &groups[..];
-    while let Some((hull, _)) = rest.first() {
-        let mut end = hull.end;
-        let mut shared = 1;
-        while let Some((next, _)) = rest.get(shared).filter(|(next, _)| next.start <= end) {
-            end = end.max(next.end);
-            shared += 1;
-        }
-        let (group, after) = rest.split_at(shared);
-        rest = after;
-        let mut all: Vec<Correction> = Vec::new();
-        for edit in group.iter().flat_map(|&(_, i)| &edits[i]) {
-            if edit.range.is_empty() || !all.contains(edit) {
-                all.push(edit.clone());
-            }
-        }
-        let shared = combine(file, all);
-        for &(_, i) in group {
-            offenses[i].correction = shared.clone().or_else(|| combine(file, edits[i].clone()));
-        }
+    for (offense, edits) in offenses.iter_mut().zip(edits) {
+        offense.correction = Correction::from_edits(file, edits);
     }
 }
 
 /// RuboCop's `add_parentheses` for a call with arguments that ends at `end`:
 /// `(` in place of the character after its selector, and `)` at its end.
-pub(crate) fn add_call_parentheses(selector_end: usize, end: usize) -> [Correction; 2] {
+pub(crate) fn add_call_parentheses(selector_end: usize, end: usize) -> [Edit; 3] {
+    let begin = selector_end..selector_end + 1;
     [
-        Correction {
-            range: end..end,
-            replacement: ")".into(),
-        },
-        Correction {
-            range: selector_end..selector_end + 1,
-            replacement: "(".into(),
-        },
+        Edit::Replace(begin.clone(), String::new()),
+        Edit::Before(begin, "(".into()),
+        Edit::After(end..end, ")".into()),
     ]
 }
 
@@ -189,34 +147,13 @@ pub(crate) fn add_call_parentheses(selector_end: usize, end: usize) -> [Correcti
 pub(crate) fn add_parameter_parentheses(
     parameters: &ruby_prism::ParametersNode<'_>,
     file: &SourceFile,
-) -> [Correction; 2] {
+) -> [Edit; 2] {
     let location = parameters.location();
     let (start, end) = (location.start_offset(), location.end_offset());
     [
-        Correction {
-            range: blank_start(&file.bytes, start)..start,
-            replacement: "(".into(),
-        },
-        Correction {
-            range: end..end,
-            replacement: ")".into(),
-        },
+        Edit::Replace(blank_start(&file.bytes, start)..start, "(".into()),
+        Edit::After(start..end, ")".into()),
     ]
-}
-
-/// Deletions, with those that overlap joined as RuboCop's corrector joins them.
-pub(crate) fn deletions(
-    mut ranges: Vec<std::ops::Range<usize>>,
-) -> impl Iterator<Item = (std::ops::Range<usize>, String)> {
-    ranges.sort_by_key(|range| range.start);
-    let mut joined: Vec<std::ops::Range<usize>> = Vec::new();
-    for range in ranges {
-        match joined.last_mut() {
-            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-            _ => joined.push(range),
-        }
-    }
-    joined.into_iter().map(|range| (range, String::new()))
 }
 
 /// Whether only whitespace precedes `offset` on its line (`begins_its_line?`).

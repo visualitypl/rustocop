@@ -37,7 +37,7 @@ impl Cop for OrderedMagicComments {
                     };
                     let correction = text(&a).zip(text(&b)).and_then(|(ta, tb)| {
                         crate::offense::Correction::from_edits(
-                            &file.bytes,
+                            file,
                             vec![(a.clone(), tb), (b.clone(), ta)],
                         )
                     });

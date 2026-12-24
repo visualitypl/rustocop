@@ -1,6 +1,7 @@
 //! `Style/TrailingUnderscoreVariable` — fixed named-underscore allowance.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -165,18 +166,16 @@ fn local_target(node: &Node<'_>) -> bool {
 
 /// RuboCop's corrector.
 fn correction(node: &Node<'_>, finding: &Finding, file: &SourceFile) -> Option<Correction> {
-    let mut edits = vec![Correction {
-        range: finding.range.clone(),
-        replacement: finding.replacement.clone(),
-    }];
+    let mut edits = vec![Edit::Replace(
+        finding.range.clone(),
+        finding.replacement.clone(),
+    )];
     if finding.replacement == "[" {
-        let end = node.location().end_offset();
-        edits.push(Correction {
-            range: end..end,
-            replacement: "]".into(),
-        });
+        let node = node.location();
+        let range = node.start_offset()..node.end_offset();
+        edits.push(Edit::After(range, "]".into()));
     }
-    super::correction::combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

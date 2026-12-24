@@ -65,10 +65,11 @@ impl Cop for SpaceBeforeComment {
             }
             let (line, col) = file.line_col(start);
             out.push(Offense {
-                correction: Some(Correction {
-                    range: start..start,
-                    replacement: " ".into(),
-                }),
+                correction: Correction::insert_before(
+                    file,
+                    start..comment.location().end_offset(),
+                    " ",
+                ),
                 cop: self.name(),
                 severity: self.severity(),
                 message: "Put a space before an end-of-line comment.".into(),

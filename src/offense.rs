@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::corrections::Edit;
+
 /// The cop departments rustocop ships.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Department {
@@ -230,29 +232,38 @@ pub struct GlobalOffense {
 
 impl Correction {
     /// One correction from several edits of the original source, as
-    /// RuboCop's corrector combines them: an empty range is an insertion,
-    /// placed before a replacement that starts at the same offset, and
-    /// insertions at one offset keep the given order. `None` when edits
-    /// overlap (upstream's clobbering error) or the text between two edits is
-    /// not UTF-8.
-    pub fn from_edits(
-        source: &[u8],
-        mut edits: Vec<(std::ops::Range<usize>, String)>,
+    /// RuboCop's corrector combines them: of the insertions and replacements
+    /// that a cop gives as pairs, insertions at one offset keep the given
+    /// order. `None` when edits clash (upstream's clobbering error) or the
+    /// text between two edits is not UTF-8. The file keeps the edits, for
+    /// the corrections of other cops to merge with.
+    pub(crate) fn from_edits(
+        file: &crate::source::SourceFile,
+        edits: Vec<impl Into<Edit>>,
     ) -> Option<Correction> {
-        edits.retain(|(range, text)| !(range.is_empty() && text.is_empty()));
-        edits.sort_by_key(|(range, _)| (range.start, !range.is_empty()));
-        let start = edits.first()?.0.start;
-        let mut replacement = Vec::new();
-        let mut cursor = start;
-        for (range, text) in &edits {
-            if range.start < cursor {
-                return None;
-            }
-            replacement.extend_from_slice(&source[cursor..range.start]);
-            replacement.extend_from_slice(text.as_bytes());
-            cursor = range.end;
-        }
-        Correction::replacing(source, start..cursor, replacement)
+        let edits: Vec<_> = edits.into_iter().map(Into::into).collect();
+        let (range, replacement) = crate::corrections::combined(&file.bytes, &edits)?;
+        let correction = Correction::replacing(&file.bytes, range, replacement)?;
+        crate::corrections::SeparateEdits::keep(file, &correction.range, edits);
+        Some(correction)
+    }
+
+    /// RuboCop's `corrector.insert_before(range, text)`.
+    pub(crate) fn insert_before(
+        file: &crate::source::SourceFile,
+        range: std::ops::Range<usize>,
+        text: impl Into<String>,
+    ) -> Option<Correction> {
+        Correction::from_edits(file, vec![Edit::Before(range, text.into())])
+    }
+
+    /// RuboCop's `corrector.insert_after(range, text)`.
+    pub(crate) fn insert_after(
+        file: &crate::source::SourceFile,
+        range: std::ops::Range<usize>,
+        text: impl Into<String>,
+    ) -> Option<Correction> {
+        Correction::from_edits(file, vec![Edit::After(range, text.into())])
     }
 
     /// The correction that replaces `range`. When the replacement is not

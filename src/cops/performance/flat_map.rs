@@ -127,7 +127,7 @@ impl Cop for FlatMap {
         let correction = (one && cx.corrections_requested())
             .then(|| {
                 Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
                         (map.location().end_offset()..end, String::new()),
                         (start..selector.end_offset(), "flat_map".to_owned()),

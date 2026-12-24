@@ -3,6 +3,7 @@
 //! Detection only: changing comparison dispatch/evaluation count is unsafe.
 use crate::{
     cops::{Cop, NodeContext, ast},
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -106,17 +107,18 @@ impl Cop for CaseLikeIf {
             .then(|| {
                 let start = node.location().start_offset();
                 let indent = " ".repeat(file.line_col(start).1 as usize - 1);
-                let mut edits = vec![(
-                    start..start,
+                let mut edits = vec![Edit::Before(
+                    start..node.location().end_offset(),
                     format!(
                         "case {}\n{indent}",
                         String::from_utf8_lossy(target.location().as_slice())
                     ),
                 )];
                 for (keyword, (end, conditions)) in keywords.iter().zip(&branches) {
-                    edits.push((*keyword..*end, format!("when {}", conditions.join(", "))));
+                    let when = format!("when {}", conditions.join(", "));
+                    edits.push(Edit::Replace(*keyword..*end, when));
                 }
-                crate::offense::Correction::from_edits(&file.bytes, edits)
+                crate::offense::Correction::from_edits(file, edits)
             })
             .flatten();
         let (line, col) = file.line_col(node.location().start_offset());

@@ -73,8 +73,12 @@ impl Cop for ClosingHeredocIndentation {
         let start = file.line_start(closing_number);
         let correction = if cx.corrections_requested() {
             Some(Correction {
-                range: start..start + closing,
-                replacement: " ".repeat(opening),
+                range: start..start + closing_line.trim_ascii_end().len(),
+                replacement: format!(
+                    "{}{}",
+                    " ".repeat(opening),
+                    String::from_utf8_lossy(closing_line[closing..].trim_ascii_end())
+                ),
             })
         } else {
             None

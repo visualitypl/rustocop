@@ -232,7 +232,7 @@ fn correction(
             )]
         }
     };
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

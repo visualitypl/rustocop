@@ -126,7 +126,7 @@ impl Cop for CommandLiteral {
                     if backticks {
                         let (open, close) = self.delimiters.pair(b"%x");
                         return Correction::from_edits(
-                            &file.bytes,
+                            file,
                             vec![
                                 (
                                     opening.start_offset()..opening.end_offset(),

@@ -1,6 +1,7 @@
 //! `Lint/ElseLayout` — suspicious same-line else bodies.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -134,11 +135,13 @@ fn correction(
         .ok()?
         .chars()
         .count();
-    let start = node.as_else_node()?.else_keyword_loc().end_offset();
-    Some(crate::offense::Correction {
-        range: start..first,
-        replacement: format!("\n{}", " ".repeat(column + 2)),
-    })
+    let keyword = node.as_else_node()?.else_keyword_loc();
+    let (start, end) = (keyword.start_offset(), keyword.end_offset());
+    let edits = vec![
+        Edit::After(start..end, "\n".into()),
+        Edit::Replace(end..first, " ".repeat(column + 2)),
+    ];
+    crate::offense::Correction::from_edits(file, edits)
 }
 #[cfg(test)]
 mod tests {

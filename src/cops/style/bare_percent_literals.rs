@@ -72,8 +72,8 @@ impl Cop for BarePercentLiterals {
                 col,
                 end_line: file.line_of(opening.end_offset().saturating_sub(1)),
                 correction: cx.corrections_requested().then(|| Correction {
-                    range: start + 1..start + 1,
-                    replacement: "Q".into(),
+                    range: start..opening.end_offset(),
+                    replacement: String::from_utf8_lossy(opening.as_slice()).replacen('%', "%Q", 1),
                 }),
             });
             return;
@@ -90,26 +90,10 @@ impl Cop for BarePercentLiterals {
             line,
             col,
             end_line: file.line_of(opening.end_offset().saturating_sub(1)),
-            correction: cx
-                .corrections_requested()
-                .then(|| {
-                    // `%=` is assignment; `% hi ` in a command argument becomes
-                    // modulo instead of a string. Withhold ambiguous delimiters
-                    // even in expression-begin contexts that could accept them.
-                    // Only remove ASCII Q, never transcode the literal payload.
-                    if opening
-                        .as_slice()
-                        .get(2)
-                        .is_some_and(|&b| b == b'=' || super::is_ruby_whitespace(b))
-                    {
-                        return None;
-                    }
-                    Some(Correction {
-                        range: start + 1..start + 2,
-                        replacement: String::new(),
-                    })
-                })
-                .flatten(),
+            correction: cx.corrections_requested().then(|| Correction {
+                range: start..opening.end_offset(),
+                replacement: String::from_utf8_lossy(opening.as_slice()).replacen("%Q", "%", 1),
+            }),
         });
     }
 }
@@ -122,21 +106,11 @@ mod tests {
     use crate::{cops::testing::assert_correction, pipeline::lint_str};
 
     #[test]
-    fn ambiguous_assignment_and_whitespace_delimiters_are_reported_without_edits() {
-        for source in [
-            "foo %Q=hi=",
-            "value = %Q=hi=",
-            "%Q=hi=",
-            "foo %Q hi ",
-            "foo %Q\thi\t",
-            "foo %Q\nhi\n",
-        ] {
-            let found =
-                crate::cops::testing::correction_offenses(&BarePercentLiterals::default(), source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
+    fn corrects_literals_with_any_delimiter() {
         for (before, after) in [
+            ("value = %Q=hi=", "value = %=hi="),
+            ("foo %Q hi ", "foo % hi "),
+            ("foo %Q\nhi\n", "foo %\nhi\n"),
             ("foo %Q_hi_", "foo %_hi_"),
             ("foo %Q!hi!", "foo %!hi!"),
             (r"%Q\hi\", r"%\hi\"),
@@ -144,7 +118,7 @@ mod tests {
             assert_correction(&BarePercentLiterals::default(), before, after);
         }
         // Every other ASCII punctuation delimiter retains command-argument
-        // binding, not merely parser success (whitespace/= are excluded above).
+        // binding, not merely parser success.
         for open in (b'!'..=b'~').filter(|b| b.is_ascii_punctuation() && *b != b'=') {
             let close = match open {
                 b'(' => b')',

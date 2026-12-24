@@ -5,6 +5,7 @@ use crate::{
         variables::{ReferenceKind, ScopeAnalysis, VariableId},
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -227,11 +228,11 @@ fn correction(
     let bytes = &file.bytes;
     let span = |l: &ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
     let start = each.location().start_offset();
-    let mut edits = vec![(span(&each.message_loc()?), method.to_owned())];
+    let mut edits = vec![Edit::Replace(span(&each.message_loc()?), method.to_owned())];
     match assignment {
         Some(asgn) => {
             let end = space_right_blank(bytes, space_right(bytes, asgn.end));
-            edits.push((asgn.start..end, String::new()));
+            edits.push(Edit::Replace(asgn.start..end, String::new()));
         }
         None => {
             // [].tap { |dest| ... }: the tap through the `each`, and the
@@ -240,9 +241,12 @@ fn correction(
             ancestors.next();
             let block = ancestors.next()?.as_block_node()?;
             let tap = ancestors.next()?;
-            edits.push((tap.location().start_offset()..start, String::new()));
+            edits.push(Edit::Replace(
+                tap.location().start_offset()..start,
+                String::new(),
+            ));
             let close = block.closing_loc();
-            edits.push((
+            edits.push(Edit::Replace(
                 space_left(bytes, close.start_offset())..close.end_offset(),
                 String::new(),
             ));
@@ -251,17 +255,18 @@ fn correction(
     // correct_push_node
     let (push_loc, arg_loc) = (push.location(), argument.location());
     if argument.as_keyword_hash_node().is_some() {
-        edits.push((
-            arg_loc.start_offset()..arg_loc.start_offset(),
-            "{ ".to_owned(),
-        ));
-        edits.push((arg_loc.end_offset()..arg_loc.end_offset(), " }".to_owned()));
+        let argument = arg_loc.start_offset()..arg_loc.end_offset();
+        edits.push(Edit::Before(argument.clone(), "{ ".to_owned()));
+        edits.push(Edit::After(argument, " }".to_owned()));
     }
-    edits.push((
+    edits.push(Edit::Replace(
         push_loc.start_offset()..arg_loc.start_offset(),
         String::new(),
     ));
-    edits.push((arg_loc.end_offset()..push_loc.end_offset(), String::new()));
+    edits.push(Edit::Replace(
+        arg_loc.end_offset()..push_loc.end_offset(),
+        String::new(),
+    ));
     // correct_return_value_handling
     let body: Vec<_> = parent.body().iter().collect();
     let index = body
@@ -273,16 +278,16 @@ fn correction(
             .is_some_and(|r| r.name().as_slice() == name)
     {
         let loc = next.location();
-        edits.push((
+        edits.push(Edit::Replace(
             space_left(bytes, loc.start_offset())..loc.end_offset(),
             String::new(),
         ));
     }
-    edits.push((
-        start..start,
+    edits.push(Edit::Before(
+        start..each.location().end_offset(),
         format!("{} = ", String::from_utf8_lossy(name)),
     ));
-    crate::offense::Correction::from_edits(bytes, edits)
+    crate::offense::Correction::from_edits(file, edits)
 }
 fn empty_tap(cx: &NodeContext<'_, '_>, declaration: &Range<usize>) -> bool {
     let mut ancestors = cx.ancestors();

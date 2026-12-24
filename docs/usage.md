@@ -133,10 +133,9 @@ formats of the last two names. `--format` may be given more than once, and
 
 Every format shows a file's path as RuboCop does: relative to the current
 directory when the file is in it, else absolute. RuboCop's formats list the
-offenses that `-a` and `-A` corrected, marked `[Corrected]`, as RuboCop does,
-but where a correction gives way to a wider one of another cop and is made in a
-later pass, it is listed where it was in that pass. More than one format on
-stdout prints each in full in turn, where RuboCop interleaves them.
+offenses that `-a` and `-A` corrected, marked `[Corrected]`, as RuboCop does.
+More than one format on stdout prints each in full in turn, where RuboCop
+interleaves them.
 `progress`, `clang` and `tap` show each offense's line with a `^` under it,
 which marks one character: an offense records where it starts but not where it
 ends, unless it goes on to a later line, when the mark goes to the end of the

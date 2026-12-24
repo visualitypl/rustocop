@@ -123,7 +123,7 @@ fn correction(
     let lines_start = file.line_start(file.line_of(container.location().start_offset()));
     let lines_end = file.line_start(file.last_line_of(container.location()) + 1);
     Correction::from_edits(
-        &file.bytes,
+        file,
         vec![
             (
                 sibling_container.location().start_offset()

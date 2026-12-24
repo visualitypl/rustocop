@@ -11,6 +11,7 @@ use ruby_prism::Node;
 
 use crate::{
     config::ResolvedConfig,
+    corrections::SeparateEdits,
     isolation::{CaughtPanic, catch},
     offense::{Department, GlobalOffense, Offense, Severity},
     source::SourceFile,
@@ -1373,11 +1374,15 @@ impl<'pr> CopWalker<'_, '_, 'pr> {
                 return;
             };
             let out = &mut *self.out;
+            let before = out.len();
             let called = catch(|| {
                 if LEAVE {
                     cop.leave_node(node, &cx, file, out);
                 } else {
                     cop.check_node(node, &cx, file, out);
+                }
+                if out.len() > before {
+                    SeparateEdits::assign(file, cop.name());
                 }
             });
             match called {
@@ -1500,6 +1505,7 @@ pub(crate) fn run_cops_with_corrections(
         match catch(|| {
             cop.check_source(file, out);
             cop.check_parse(result, file, out);
+            SeparateEdits::assign(file, cop.name());
         }) {
             Ok(()) => live.push(Running {
                 id: live.len(),
@@ -1558,7 +1564,10 @@ pub(crate) fn run_post_investigation(
         if !cx.cops.iter().any(|c| c.name == cop.name() && c.completed) {
             continue;
         }
-        if let Err(panic) = catch(|| cop.check_post_investigation(cx, file, out)) {
+        if let Err(panic) = catch(|| {
+            cop.check_post_investigation(cx, file, out);
+            SeparateEdits::assign(file, cop.name());
+        }) {
             panics.push(CopPanic {
                 cop: cop.name(),
                 position: None,

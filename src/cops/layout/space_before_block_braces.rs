@@ -26,6 +26,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -123,28 +124,25 @@ impl Cop for SpaceBeforeBlockBraces {
         if spaced != want_none {
             return;
         }
-        let (range, message, correction) = if want_none {
+        let (range, message, edit) = if want_none {
             (
                 space..brace,
                 DETECTED,
-                Correction {
-                    range: space..brace,
-                    replacement: String::new(),
-                },
+                Edit::Replace(space..brace, String::new()),
             )
         } else {
             (
                 brace..brace + 1,
                 MSG,
-                Correction {
-                    range: brace..brace,
-                    replacement: " ".into(),
-                },
+                Edit::Before(brace..brace + 1, " ".into()),
             )
         };
         let (line, col) = file.line_col(range.start);
         out.push(Offense {
-            correction: cx.corrections_requested().then_some(correction),
+            correction: cx
+                .corrections_requested()
+                .then(|| Correction::from_edits(file, vec![edit]))
+                .flatten(),
             cop: self.name(),
             severity: self.severity(),
             message: message.into(),

@@ -118,9 +118,13 @@ impl Cop for SymbolConversion {
             correction: cx
                 .corrections_requested()
                 .then(|| {
+                    // The colon of a key is not in RuboCop's node.
+                    let label = node.location().as_slice().ends_with(b":");
+                    let text = correction.strip_suffix(b":").filter(|_| label);
                     Some(crate::offense::Correction {
-                        range: start..end,
-                        replacement: String::from_utf8(correction.clone()).ok()?,
+                        range: start..end - usize::from(text.is_some()),
+                        replacement: String::from_utf8(text.unwrap_or(&correction).to_vec())
+                            .ok()?,
                     })
                 })
                 .flatten(),

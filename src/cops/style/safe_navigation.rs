@@ -4,6 +4,7 @@ use crate::{
         Cop, NodeContext, ast,
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense, space_right},
     source::SourceFile,
 };
@@ -395,16 +396,16 @@ fn strip_begin(node: Node<'_>) -> Option<Node<'_>> {
 
 /// The `&` upstream's `add_safe_nav_to_all_methods_in_chain` inserts: before
 /// the dot of each plain, non-operator call of the chain.
-fn chain_edits<'a, 'pr: 'a>(
-    calls: impl Iterator<Item = &'a CallNode<'pr>>,
-    edits: &mut Vec<(Range<usize>, String)>,
-) {
+fn chain_edits<'a, 'pr: 'a>(calls: impl Iterator<Item = &'a CallNode<'pr>>, edits: &mut Vec<Edit>) {
     for call in calls {
         if !call.is_safe_navigation()
             && !ast::is_operator_method(call.name().as_slice())
             && let Some(dot) = call.call_operator_loc()
         {
-            edits.push((dot.start_offset()..dot.start_offset(), "&".into()));
+            edits.push(Edit::Before(
+                dot.start_offset()..dot.end_offset(),
+                "&".into(),
+            ));
         }
     }
 }
@@ -415,8 +416,8 @@ fn comment_edit(
     file: &SourceFile,
     node: &Node<'_>,
     children: &[&Node<'_>],
-    target: usize,
-    edits: &mut Vec<(Range<usize>, String)>,
+    target: Range<usize>,
+    edits: &mut Vec<Edit>,
 ) {
     let mut ranges = Vec::new();
     let mut begin = file.line_of(node.location().start_offset());
@@ -435,7 +436,7 @@ fn comment_edit(
         })
         .collect();
     if !comments.is_empty() {
-        edits.push((target..target, format!("{}\n", comments.join("\n"))));
+        edits.push(Edit::Before(target, format!("{}\n", comments.join("\n"))));
     }
 }
 
@@ -451,21 +452,24 @@ fn if_correction(
     let body_range = range(&body.location());
     let node_range = range(&node.location());
     let mut edits = vec![
-        (node_range.start..body_range.start, String::new()),
-        (body_range.end..node_range.end, String::new()),
+        Edit::Replace(node_range.start..body_range.start, String::new()),
+        Edit::Replace(body_range.end..node_range.end, String::new()),
     ];
     if checked
         .as_call_node()
         .is_some_and(|c| c.is_safe_navigation())
     {
-        edits.push((
+        edits.push(Edit::Replace(
             range(&receiver.location()),
             String::from_utf8(checked.location().as_slice().to_vec()).ok()?,
         ));
     }
     if !method.is_safe_navigation() {
-        let dot = method.call_operator_loc()?.start_offset();
-        edits.push((dot..dot, "&".into()));
+        let dot = method.call_operator_loc()?;
+        edits.push(Edit::Before(
+            dot.start_offset()..dot.end_offset(),
+            "&".into(),
+        ));
     }
     let predicate;
     let mut children = Vec::new();
@@ -487,9 +491,9 @@ fn if_correction(
         .and_then(|n| single(n.statements()));
     children.extend(then.iter());
     children.extend(otherwise.iter());
-    comment_edit(file, node, &children, body_range.start, &mut edits);
+    comment_edit(file, node, &children, body_range, &mut edits);
     chain_edits(outer.iter().rev(), &mut edits);
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 fn and_correction(
@@ -502,28 +506,27 @@ fn and_correction(
 ) -> Option<Correction> {
     let receiver = calls.last()?.receiver()?;
     let lhs_range = range(&lhs.location());
-    let rhs_start = rhs.location().start_offset();
     let mut edits = vec![
-        (
+        Edit::Replace(
             lhs_range.start..space_right(&file.bytes, lhs_range.end),
             String::new(),
         ),
-        (op.start..space_right(&file.bytes, op.end), String::new()),
+        Edit::Replace(op.start..space_right(&file.bytes, op.end), String::new()),
     ];
     let (left, right) = (and.left(), and.right());
     comment_edit(
         file,
         &and.as_node(),
         &[&left, &right],
-        rhs_start,
+        range(&rhs.location()),
         &mut edits,
     );
-    edits.push((
+    edits.push(Edit::Replace(
         range(&receiver.location()),
         String::from_utf8(lhs.location().as_slice().to_vec()).ok()?,
     ));
     chain_edits(calls.iter().rev(), &mut edits);
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 fn single(statements: Option<StatementsNode<'_>>) -> Option<Node<'_>> {

@@ -22,6 +22,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -240,41 +241,24 @@ fn return_correction(node: &ruby_prism::ReturnNode<'_>, file: &SourceFile) -> Op
     while file.bytes.get(end) == Some(&b'\n') {
         end += 1;
     }
-    let mut edits = vec![Correction {
-        range: loc.start_offset()..end,
-        replacement: String::new(),
-    }];
+    let mut edits = Vec::new();
     let first = &arguments[0];
-    // `splat_argument?`: the first argument loses its `*`.
-    if arguments.iter().any(|a| a.as_splat_node().is_some())
-        && let Some(splat) = first.as_splat_node()
-    {
-        let star = splat.operator_loc();
-        edits.push(Correction {
-            range: star.start_offset()..star.end_offset(),
-            replacement: String::new(),
-        });
-    }
-    let wrapper = if arguments.len() > 1 {
+    let brackets = if arguments.len() > 1 {
         Some(("[", "]"))
-    } else if first.as_keyword_hash_node().is_some() {
-        Some(("{", "}"))
     } else {
-        None
+        first.as_keyword_hash_node().map(|_| ("{", "}"))
     };
-    if let Some((open, close)) = wrapper {
-        let start = first.location().start_offset();
-        let end = arguments.last()?.location().end_offset();
-        edits.push(Correction {
-            range: start..start,
-            replacement: open.into(),
-        });
-        edits.push(Correction {
-            range: end..end,
-            replacement: close.into(),
-        });
+    let range = |node: &Node<'_>| node.location().start_offset()..node.location().end_offset();
+    if let Some((open, close)) = brackets {
+        edits.push(Edit::Before(range(first), open.into()));
+        edits.push(Edit::After(range(arguments.last()?), close.into()));
     }
-    super::correction::combine(file, edits)
+    if let Some(splat) = first.as_splat_node() {
+        let list = file.text(splat.operator_loc().end_offset()..range(first).end)?;
+        edits.push(Edit::Replace(range(first), list.into()));
+    }
+    edits.push(Edit::Replace(loc.start_offset()..end, String::new()));
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

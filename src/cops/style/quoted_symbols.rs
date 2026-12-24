@@ -202,11 +202,10 @@ fn quoted_correction(
         }
     }
     replacement.push(quote);
-    if close.as_slice().ends_with(b":") {
-        replacement.push(b':');
-    }
+    // The `:` of a hash key stays.
+    let colon = usize::from(close.as_slice().ends_with(b":"));
     Some(Correction {
-        range: open.start_offset()..close.end_offset(),
+        range: open.start_offset()..close.end_offset() - colon,
         replacement: String::from_utf8(replacement).ok()?,
     })
 }

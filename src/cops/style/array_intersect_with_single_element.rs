@@ -78,7 +78,7 @@ impl Cop for ArrayIntersectWithSingleElement {
                 };
                 let loc = array.location();
                 crate::offense::Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
                         (
                             selector.start_offset()..selector.end_offset(),

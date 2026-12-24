@@ -159,7 +159,7 @@ fn correction<'pr>(
         // `correct_to_elsif_from_modifier_form`
         let body = branch(inner)?.location().end_offset();
         edits.push((body..condition.end, String::new()));
-        return Correction::from_edits(&file.bytes, edits);
+        return Correction::from_edits(file, edits);
     };
     // `correct_to_elsif_from_if_inside_else_form`
     let whole_lines = |range| super::correction::whole_lines(file, range);
@@ -172,7 +172,7 @@ fn correction<'pr>(
         edits.push((whole_lines(header), String::new()));
     }
     edits.push((whole_lines(range(end)), String::new()));
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// RuboCop's `IfThenCorrector` without an indentation of the branches.

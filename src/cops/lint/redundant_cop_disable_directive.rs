@@ -314,19 +314,10 @@ impl Cop for RedundantCopDisableDirective {
                     })
                     .collect();
                 let ranges: Vec<_> = tokens.iter().map(|(_, range)| range.clone()).collect();
-                let removals = (tokens.iter().zip(&ranges).enumerate())
-                    .filter(|(_, ((name, _), _))| !unknown(name))
-                    .map(|(index, _)| list_removal(file, &ranges, index));
-                // The removals of a list may overlap, so the first offense
-                // with one makes them all.
-                let mut correction =
-                    crate::cops::style::correction::combine(file, merged(removals));
-                for (name, range) in tokens {
-                    let own = (!unknown(name)).then(|| {
-                        correction.take().unwrap_or_else(|| Correction {
-                            range: range.start..range.start,
-                            replacement: String::new(),
-                        })
+                for (index, (name, range)) in tokens.into_iter().enumerate() {
+                    let own = (!unknown(name)).then(|| Correction {
+                        range: list_removal(file, &ranges, index),
+                        replacement: String::new(),
                     });
                     report(range, vec![describe(name)], own);
                 }
@@ -424,23 +415,6 @@ fn list_removal(file: &SourceFile, ranges: &[Range<usize>], index: usize) -> Ran
         end += 1;
     }
     start..space_after(bytes, end, false)
-}
-
-/// Deletions in order of their start, those that touch as one.
-fn merged(ranges: impl Iterator<Item = Range<usize>>) -> Vec<Correction> {
-    let mut edits: Vec<Correction> = Vec::new();
-    for range in ranges {
-        match edits.last_mut() {
-            Some(last) if range.start <= last.range.end => {
-                last.range.end = last.range.end.max(range.end);
-            }
-            _ => edits.push(Correction {
-                range,
-                replacement: String::new(),
-            }),
-        }
-    }
-    edits
 }
 
 #[cfg(test)]

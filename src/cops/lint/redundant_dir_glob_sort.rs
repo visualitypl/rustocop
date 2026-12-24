@@ -115,7 +115,7 @@ impl Cop for RedundantDirGlobSort {
             line,
             col,
             end_line: line,
-            correction: Correction::from_edits(&file.bytes, edits),
+            correction: Correction::from_edits(file, edits),
         });
     }
 }

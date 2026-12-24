@@ -172,7 +172,7 @@ impl MapCompact {
                 String::new(),
             ));
         }
-        Correction::from_edits(&file.bytes, edits)
+        Correction::from_edits(file, edits)
     }
 }
 

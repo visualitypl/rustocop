@@ -40,7 +40,7 @@ impl Cop for UnpackFirst {
         let current = file.reference_source(&file.bytes[start..end]);
         let correction = cx
             .corrections_requested()
-            .then(|| correction(&call, &unpack))
+            .then(|| correction(&call, &unpack, file))
             .flatten();
         let format = file.reference_source(format.location().as_slice());
         let (line, col) = file.line_col(start);
@@ -85,16 +85,19 @@ fn unpack_and_first<'pr>(call: &CallNode<'pr>) -> Option<(CallNode<'pr>, Node<'p
 }
 
 /// RuboCop's corrector: `unpack1`, without the first-element access.
-fn correction(call: &CallNode<'_>, unpack: &CallNode<'_>) -> Option<Correction> {
+fn correction(call: &CallNode<'_>, unpack: &CallNode<'_>, file: &SourceFile) -> Option<Correction> {
     let selector = unpack.message_loc()?;
-    let retained = std::str::from_utf8(
-        &unpack.location().as_slice()[selector.end_offset() - unpack.location().start_offset()..],
-    )
-    .ok()?;
-    Some(Correction {
-        range: selector.start_offset()..ast::source_end(&call.as_node()),
-        replacement: format!("unpack1{retained}"),
-    })
+    let edits = vec![
+        (
+            selector.start_offset()..selector.end_offset(),
+            "unpack1".to_owned(),
+        ),
+        (
+            unpack.location().end_offset()..ast::source_end(&call.as_node()),
+            String::new(),
+        ),
+    ];
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

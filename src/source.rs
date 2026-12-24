@@ -2351,7 +2351,12 @@ mod tests {
             );
             assert_eq!(out.len(), n);
             assert_eq!(out.iter().filter(|o| o.correction.is_some()).count(), 1);
-            let applied = crate::corrections::apply(&f.bytes, &out).unwrap();
+            let applied = crate::corrections::apply_separate(
+                &f.bytes,
+                &out,
+                &[&crate::corrections::SeparateEdits::take(&f)],
+            )
+            .unwrap();
             assert_eq!(
                 applied.bytes,
                 format!("x{}.call", ".()".repeat(n - 1)).as_bytes()

@@ -154,16 +154,19 @@ impl Finding {
 
 /// `adjust_squiggly` and `adjust_minus`; a squished heredoc gets both.
 fn correction(heredoc: &Heredoc<'_>, finding: &Finding, file: &SourceFile) -> Option<Correction> {
-    let opening = heredoc.opening.start_offset();
     let mut edits = Vec::new();
     if finding.kind != Kind::Squiggly {
-        let end = opening + if finding.kind == Kind::Dash { 3 } else { 2 };
-        edits.push((opening..end, "<<~".to_owned()));
+        let opening = &heredoc.opening;
+        let label = opening.as_slice()[if finding.kind == Kind::Dash { 3 } else { 2 }..].to_vec();
+        edits.push((
+            opening.start_offset()..opening.end_offset(),
+            format!("<<~{}", String::from_utf8(label).ok()?),
+        ));
     }
     if finding.kind == Kind::Squiggly || finding.squish {
         // `indented_body`: `/^[^\S\r\n]{level}/` becomes the wanted indentation.
         let indentation = " ".repeat(finding.base + WIDTH);
-        let mut start = finding.body.start;
+        let mut body = Vec::new();
         for line in file.bytes[finding.body.clone()].split_inclusive(|&b| b == b'\n') {
             let blanks = line.iter().take(finding.level);
             if blanks.clone().count() == finding.level
@@ -171,19 +174,24 @@ fn correction(heredoc: &Heredoc<'_>, finding: &Finding, file: &SourceFile) -> Op
                     .clone()
                     .all(|&b| ruby_space(b) && !matches!(b, b'\r' | b'\n'))
             {
-                edits.push((start..start + finding.level, indentation.clone()));
+                body.extend_from_slice(indentation.as_bytes());
+                body.extend_from_slice(&line[finding.level..]);
+            } else {
+                body.extend_from_slice(line);
             }
-            start += line.len();
         }
+        edits.push((finding.body.clone(), String::from_utf8(body).ok()?));
         // `indented_end`: the terminator is only ever moved right.
         let line = file.line_of(heredoc.closing.start_offset());
-        let level = indent_level(file.line_text(line));
-        if level < finding.base {
-            let start = file.line_start(line);
-            edits.push((start..start + level, " ".repeat(finding.base)));
-        }
+        let (start, end) = (file.line_start(line), file.line_text(line));
+        let level = indent_level(end);
+        let indentation = " ".repeat(level.max(finding.base));
+        edits.push((
+            start..start + end.len(),
+            format!("{indentation}{}", std::str::from_utf8(&end[level..]).ok()?),
+        ));
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

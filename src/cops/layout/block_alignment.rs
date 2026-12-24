@@ -80,10 +80,11 @@ impl Cop for BlockAlignment {
                     .1;
                 match column.cmp(&end_col) {
                     Ordering::Equal => None,
-                    Ordering::Greater => Some(Correction {
-                        range: end..end,
-                        replacement: " ".repeat((column - end_col) as usize),
-                    }),
+                    Ordering::Greater => Correction::insert_before(
+                        file,
+                        end..block.close.end_offset(),
+                        " ".repeat((column - end_col) as usize),
+                    ),
                     Ordering::Less => Some(Correction {
                         range: end - (end_col - column) as usize..end,
                         replacement: String::new(),

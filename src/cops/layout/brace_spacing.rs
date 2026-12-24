@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -23,10 +24,18 @@ pub(super) fn report(
     message: &str,
     out: &mut Vec<Offense>,
 ) {
-    let correction = cx.corrections_requested().then(|| Correction {
-        range,
-        replacement: replacement.to_owned(),
-    });
+    // An insertion is RuboCop's before or after the highlighted range.
+    let edit = if !range.is_empty() {
+        Edit::Replace(range, replacement.to_owned())
+    } else if range.start == highlight.start {
+        Edit::Before(highlight.clone(), replacement.to_owned())
+    } else {
+        Edit::After(highlight.clone(), replacement.to_owned())
+    };
+    let correction = cx
+        .corrections_requested()
+        .then(|| Correction::from_edits(file, vec![edit]))
+        .flatten();
     let (line, col) = file.line_col(highlight.start);
     out.push(Offense {
         correction,

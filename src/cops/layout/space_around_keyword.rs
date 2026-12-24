@@ -448,15 +448,14 @@ impl Cop for SpaceAroundKeyword {
                 Side::Before => format!("Space before keyword `{text}` is missing."),
                 Side::After => format!("Space after keyword `{text}` is missing."),
             };
-            let at = match side {
-                Side::Before => range.start,
-                Side::After => range.end,
-            };
-            let correction = cx.corrections_requested().then(|| Correction {
-                range: at..at,
-                replacement: " ".into(),
-            });
             let (line, col) = file.line_col(range.start);
+            let correction = cx
+                .corrections_requested()
+                .then(|| match side {
+                    Side::Before => Correction::insert_before(file, range, " "),
+                    Side::After => Correction::insert_after(file, range, " "),
+                })
+                .flatten();
             out.push(Offense {
                 correction,
                 cop: self.name(),

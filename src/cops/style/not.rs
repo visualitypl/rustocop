@@ -1,6 +1,7 @@
 //! `Style/Not` — keyword negation, with binding-preserving safe fixes.
 use crate::{
     cops::{Cop, NodeContext, ast},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -90,8 +91,12 @@ fn correct(call: &ruby_prism::CallNode<'_>, file: &SourceFile) -> Option<Correct
         );
     }
     if requires_parens(&receiver) {
-        let end = call.location().end_offset();
-        return super::correction::combine(file, vec![edit(range, "!("), edit(end..end, ")")]);
+        let whole = call.location().start_offset()..call.location().end_offset();
+        let edits = vec![
+            Edit::Replace(range, "!(".into()),
+            Edit::After(whole, ")".into()),
+        ];
+        return Correction::from_edits(file, edits);
     }
     Some(edit(range, "!"))
 }

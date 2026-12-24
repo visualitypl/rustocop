@@ -2,6 +2,7 @@
 
 use crate::{
     cops::{Companions, Cop, NodeContext, ast},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -204,24 +205,24 @@ fn correction(
     };
     let case = node.as_case_node().is_some() || node.as_case_match_node().is_some();
     let last = branches.len() - 1;
-    let mut edits = vec![Correction {
-        range: loc.start_offset()..loc.start_offset(),
-        replacement: lhs.clone(),
-    }];
+    let mut edits = vec![Edit::Before(
+        loc.start_offset()..loc.end_offset(),
+        lhs.clone(),
+    )];
     for (index, (branch, assignment)) in branches.iter().zip(assignments).enumerate() {
         let b = branch.location();
-        edits.push(Correction {
-            range: b.start_offset()..b.end_offset(),
-            replacement: value(assignment, index == last || (!case && index == 0)),
-        });
+        edits.push(Edit::Replace(
+            b.start_offset()..b.end_offset(),
+            value(assignment, index == last || (!case && index == 0)),
+        ));
     }
     if indent_end {
-        edits.push(Correction {
-            range: end.start_offset()..end.start_offset(),
-            replacement: " ".repeat(lhs.chars().count()),
-        });
+        edits.push(Edit::Before(
+            end.start_offset()..end.end_offset(),
+            " ".repeat(lhs.chars().count()),
+        ));
     }
-    super::correction::combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// A fixed-policy branch must contain exactly one expression, not merely

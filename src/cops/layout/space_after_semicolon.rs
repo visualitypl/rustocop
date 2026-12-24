@@ -58,8 +58,8 @@ impl Cop for SpaceAfterSemicolon {
             let (line, col) = file.line_col(token.offset);
             out.push(Offense {
                 correction: cx.corrections_requested().then(|| Correction {
-                    range: token.offset + 1..token.offset + 1,
-                    replacement: " ".into(),
+                    range: token.offset..token.offset + 1,
+                    replacement: "; ".into(),
                 }),
                 cop: self.name(),
                 severity: self.severity(),

@@ -83,7 +83,7 @@ impl Cop for PercentStringArray {
                     edits.push((start..start + lead, String::new()));
                     edits.push((end - trail..end, String::new()));
                 }
-                crate::offense::Correction::from_edits(&file.bytes, edits)
+                crate::offense::Correction::from_edits(file, edits)
             })
             .flatten();
         let (line, col) = file.reference_line_col(node.location().start_offset());

@@ -236,7 +236,7 @@ fn native_34_numbered_and_it_parameters_preserve_results() {
 }
 
 #[test]
-fn nested_overlap_is_deterministic_and_stabilizes_in_two_explicit_passes() {
+fn nested_conditions_are_corrected_in_one_pass() {
     let d = project();
     let before = "log=[]\n[false,true].each do |x|\n if x\n  [false,true].each do |y|\n   if y\n    log << :first\n    log << :second\n    log << :third\n   end\n  end\n end\nend\np log\n";
     fs::write(d.path().join("a.rb"), before).unwrap();
@@ -244,25 +244,11 @@ fn nested_overlap_is_deterministic_and_stabilizes_in_two_explicit_passes() {
         d.path(),
         &["--only", COP, "--fix", "--fix-passes", "1", "a.rb"],
     );
-    assert_eq!(first.status.code(), Some(1), "{first:?}");
-    let after_first = fs::read(d.path().join("a.rb")).unwrap();
-    assert_ne!(after_first, before.as_bytes());
-    let second = cli(
-        d.path(),
-        &["--only", COP, "--fix", "--fix-passes", "1", "a.rb"],
-    );
-    assert_eq!(second.status.code(), Some(0), "{second:?}");
-    let after_second = fs::read(d.path().join("a.rb")).unwrap();
-    assert_ne!(after_second, after_first);
-    unchanged(
-        d.path(),
-        &after_second,
-        &["--only", COP, "--fix", "--fix-passes", "1", "a.rb"],
-        0,
-    );
+    assert_eq!(first.status.code(), Some(0), "{first:?}");
+    let after = "log=[]\n[false,true].each do |x|\n next unless x\n [false,true].each do |y|\n  next unless y\n  log << :first\n  log << :second\n  log << :third\n end\nend\np log\n";
+    assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), after);
     if Command::new("ruby").arg("--version").output().is_ok() {
-        same_runtime(before.as_bytes(), &after_first);
-        same_runtime(before.as_bytes(), &after_second);
+        same_runtime(before.as_bytes(), after.as_bytes());
     }
 }
 

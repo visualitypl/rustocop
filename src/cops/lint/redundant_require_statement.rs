@@ -109,7 +109,7 @@ impl Cop for RedundantRequireStatement {
                     Some(parent) => {
                         let at = parent.location().end_offset();
                         crate::offense::Correction::from_edits(
-                            &file.bytes,
+                            file,
                             vec![
                                 (
                                     loc.start_offset()

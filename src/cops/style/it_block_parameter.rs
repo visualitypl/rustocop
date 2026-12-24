@@ -10,6 +10,7 @@ use crate::{
         settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -177,14 +178,11 @@ impl ItBlockParameter {
                 correction: None,
             });
             edits.push(vec![
-                Correction {
-                    range: parameters.location().start_offset()..parameters.location().end_offset(),
-                    replacement: String::new(),
-                },
-                Correction {
-                    range: read.clone(),
-                    replacement: "it".into(),
-                },
+                Edit::Replace(
+                    parameters.location().start_offset()..parameters.location().end_offset(),
+                    String::new(),
+                ),
+                Edit::Replace(read.clone(), "it".into()),
             ]);
         }
         if cx.corrections_requested() {

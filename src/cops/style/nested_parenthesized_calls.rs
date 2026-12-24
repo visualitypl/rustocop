@@ -1,6 +1,7 @@
 //! Parenthesize direct command-call children of parenthesized invocations.
 use crate::{
     cops::{Cop, NodeContext, ast},
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -95,7 +96,7 @@ impl Cop for NestedParenthesizedCalls {
                     // RuboCop's `autocorrect`: the whitespace (and line
                     // continuations) before the first argument become `(`.
                     let first = args.first()?.location().start_offset();
-                    let last = args.last()?.location().end_offset();
+                    let last = args.last()?.location();
                     let mut open = first;
                     loop {
                         if open >= 2 && &file.bytes[open - 2..open] == b"\\\n" {
@@ -106,17 +107,12 @@ impl Cop for NestedParenthesizedCalls {
                             break;
                         }
                     }
-                    super::correction::combine(
+                    let last = last.start_offset()..last.end_offset();
+                    crate::offense::Correction::from_edits(
                         file,
                         vec![
-                            crate::offense::Correction {
-                                range: open..first,
-                                replacement: "(".into(),
-                            },
-                            crate::offense::Correction {
-                                range: last..last,
-                                replacement: ")".into(),
-                            },
+                            Edit::Replace(open..first, "(".into()),
+                            Edit::After(last, ")".into()),
                         ],
                     )
                 })

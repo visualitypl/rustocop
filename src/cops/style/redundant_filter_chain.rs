@@ -74,7 +74,7 @@ impl Cop for RedundantFilterChain {
             .then(|| {
                 let receiver_end = predicate.receiver()?.location().end_offset();
                 Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
                         (receiver_end..end.end_offset(), String::new()),
                         (start.start_offset()..start.end_offset(), prefer.into()),

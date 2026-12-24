@@ -332,7 +332,7 @@ impl SpaceInsideArrayLiteralBrackets {
         } else if !sides.space_before_right {
             edits.push((right..right, " ".to_owned()));
         }
-        Correction::from_edits(bytes, edits)
+        Correction::from_edits(file, edits)
     }
 }
 

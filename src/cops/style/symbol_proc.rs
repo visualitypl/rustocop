@@ -7,6 +7,7 @@ use crate::{
         Cop, NodeContext, ast,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -261,13 +262,12 @@ fn correction(
     } else {
         ","
     };
-    Correction::from_edits(
-        bytes,
-        vec![
-            (end..end, format!("{comma} &:{method}")),
-            (block_range, String::new()),
-        ],
-    )
+    let argument = last.location().start_offset()..end;
+    let edits = vec![
+        Edit::After(argument, format!("{comma} &:{method}")),
+        Edit::Replace(block_range, String::new()),
+    ];
+    Correction::from_edits(file, edits)
 }
 
 // Shared with TallyMethod. These match fixed-depth block shapes, not variable

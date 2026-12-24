@@ -138,7 +138,7 @@ impl Cop for HashEachMethods {
             .filter(|_| cx.corrections_requested())
             .and_then(|selector| {
                 Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
                         (
                             selector.start_offset()..selector.end_offset(),

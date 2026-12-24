@@ -10,6 +10,7 @@ use crate::{
         node_comments::{comments_of, range_with_comments},
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -227,7 +228,7 @@ struct Fix<'a, 'pr> {
     scope_end: Option<usize>,
     root: &'a Node<'pr>,
 }
-type Edits = Vec<(std::ops::Range<usize>, String)>;
+type Edits = Vec<Edit>;
 
 /// Returns the number of direct siblings examined, for bounded-work tests.
 fn check_group(
@@ -240,9 +241,6 @@ fn check_group(
 ) -> usize {
     let mut seen = [false; 4];
     let mut visited = 0;
-    let first_offense = out.len();
-    let mut all_edits = Vec::new();
-    let mut merged = 0;
     let utf8 = fix.is_some() && std::str::from_utf8(&file.bytes).is_ok();
     for child in children.iter().rev() {
         visited += 1;
@@ -281,16 +279,12 @@ fn check_group(
         let mut correction = None;
         if let Some(edits) = edits {
             if utf8 {
-                correction = Correction::from_edits(&file.bytes, edits.clone());
+                correction = Correction::from_edits(file, edits);
             }
             // The `end` is on a line that goes: RuboCop raises, and reports
             // nothing.
             if utf8 && correction.is_none() {
                 continue;
-            }
-            if file.cop_enabled_for_lines(cop.name(), line, line) {
-                all_edits.extend(edits);
-                merged += 1;
             }
         }
         out.push(Offense {
@@ -305,20 +299,6 @@ fn check_group(
             end_line: line,
             correction,
         });
-    }
-    // RuboCop merges the corrections of one pass. Several that go before the
-    // same `end` overlap here, so each offense gets all of them; what is moved
-    // last comes first, which is the order of this loop.
-    let (removals, mut all_edits): (Edits, Edits) =
-        all_edits.into_iter().partition(|(_, text)| text.is_empty());
-    let removals = removals.into_iter().map(|(range, _)| range).collect();
-    all_edits.extend(super::correction::deletions(removals));
-    if merged > 1
-        && let Some(all) = Correction::from_edits(&file.bytes, all_edits)
-    {
-        for offense in &mut out[first_offense..] {
-            offense.correction = offense.correction.take().map(|_| all.clone());
-        }
     }
     visited
 }
@@ -346,14 +326,14 @@ fn correction(
         let other = sibling.as_call_node()?;
         (other.name().as_slice() == call.name().as_slice()
             && ast::call_arguments(&other).is_empty())
-        .then(|| sibling.location().end_offset())
+        .then(|| sibling.location().start_offset()..sibling.location().end_offset())
     });
     let insertion = match (bare, fix.scope_end) {
-        (Some(at), _) => (at..at, format!("\n\n{source}")),
-        (None, Some(at)) => (at..at, format!("{name}\n\n{source}\n")),
+        (Some(bare), _) => Edit::After(bare, format!("\n\n{source}")),
+        (None, Some(at)) => Edit::Before(at..at + 3, format!("{name}\n\n{source}\n")),
         (None, None) => {
             let whole = child.location();
-            return vec![(
+            return vec![Edit::Replace(
                 whole.start_offset()..whole.end_offset(),
                 format!("{name}\n\n{source}"),
             )];
@@ -361,11 +341,10 @@ fn correction(
     };
     // `range_with_comments_and_lines` of the definitions and of the call.
     let removed = definitions.iter().copied().chain([child]).map(|node| {
-        super::correction::whole_lines(file, range_with_comments(fix.root, node, file))
+        let lines = super::correction::whole_lines(file, range_with_comments(fix.root, node, file));
+        Edit::Replace(lines, String::new())
     });
-    std::iter::once(insertion)
-        .chain(super::correction::deletions(removed.collect()))
-        .collect()
+    std::iter::once(insertion).chain(removed).collect()
 }
 
 /// Parser's leading comments of a statement: the comments on lines of their

@@ -6,6 +6,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -302,7 +303,6 @@ fn requires_parentheses(node: &Node<'_>) -> bool {
 fn correction(value: &Node<'_>, file: &SourceFile) -> Option<Correction> {
     let loc = value.location();
     let range = loc.start_offset()..loc.end_offset();
-    let end = range.end;
     if let Some(array) = value.as_array_node() {
         let elements: Vec<_> = array.elements().iter().collect();
         if let [element] = elements.as_slice()
@@ -326,28 +326,25 @@ fn correction(value: &Node<'_>, file: &SourceFile) -> Option<Correction> {
         }
         if array.opening_loc().is_none() {
             return Correction::from_edits(
-                &file.bytes,
+                file,
                 vec![
-                    (range.start..range.start, "[".into()),
-                    (end..end, "]".into()),
-                    (end..end, ".freeze".into()),
+                    Edit::Before(range.clone(), "[".into()),
+                    Edit::After(range.clone(), "]".into()),
+                    Edit::After(range, ".freeze".into()),
                 ],
             );
         }
     }
     if requires_parentheses(value) {
         return Correction::from_edits(
-            &file.bytes,
+            file,
             vec![
-                (range.start..range.start, "(".into()),
-                (end..end, ").freeze".into()),
+                Edit::Before(range.clone(), "(".into()),
+                Edit::After(range, ").freeze".into()),
             ],
         );
     }
-    Some(Correction {
-        range: end..end,
-        replacement: ".freeze".into(),
-    })
+    Correction::insert_after(file, range, ".freeze")
 }
 
 // Ruby 3.4 freezes ranges/regexps but not interpolated strings. Prism also

@@ -153,7 +153,7 @@ impl Cop for ClassStructure {
             max_index = max_index.max(Some(order));
             previous = Some(order);
         }
-        if let Some(correction) = Correction::from_edits(&file.bytes, join_deletions(edits)) {
+        if let Some(correction) = Correction::from_edits(file, join_deletions(edits)) {
             for index in moving {
                 out[index].correction = Some(correction.clone());
             }

@@ -93,7 +93,7 @@ impl Cop for MinMaxComparison {
                         let else_node = if_node?.subsequent()?.as_else_node()?;
                         let body = else_node.statements()?.location();
                         Correction::from_edits(
-                            &file.bytes,
+                            file,
                             vec![
                                 (
                                     keyword.start_offset()

@@ -7,6 +7,7 @@ use crate::{
         settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -143,16 +144,19 @@ fn rewrite(
         (Some(statements), _) => statements
             .body()
             .iter()
-            .map(|n| n.location().start_offset())
+            .map(|n| n.location().start_offset()..n.location().end_offset())
             .collect(),
-        (None, Some(body)) => vec![clause_start(body)?],
+        (None, Some(body)) => vec![clause_start(body).map(|at| at..at)?],
         (None, None) => Vec::new(),
     }
     .into_iter()
-    .map(|start| (start..start, format!("\n{indentation}  ")))
+    .map(|part| Edit::Before(part, format!("\n{indentation}  ")))
     .collect();
-    let end = def.end_keyword_loc()?.start_offset();
-    edits.push((end..end, format!("\n{indentation}")));
+    let end = def.end_keyword_loc()?;
+    edits.push(Edit::Before(
+        end.start_offset()..end.end_offset(),
+        format!("\n{indentation}"),
+    ));
     // `move_comment`
     let line = file.line_of(loc.start_offset());
     let comments = file.comments();
@@ -162,13 +166,13 @@ fn rewrite(
     {
         let comment = comment.clone();
         let source = std::str::from_utf8(&file.bytes[comment.clone()]).ok()?;
-        edits.push((
-            loc.start_offset()..loc.start_offset(),
+        edits.push(Edit::Before(
+            loc.start_offset()..loc.end_offset(),
             format!("{}\n{indentation}", source.trim_end_matches('\r')),
         ));
-        edits.push((comment, String::new()));
+        edits.push(Edit::Replace(comment, String::new()));
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// Where the body of a definition with a `rescue` or `ensure` starts.

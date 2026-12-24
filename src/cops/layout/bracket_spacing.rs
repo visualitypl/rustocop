@@ -180,10 +180,7 @@ pub(super) fn remove_space(file: &SourceFile, left: usize, right: usize) -> Opti
     let after = inside.iter().take_while(blank).count();
     let before = inside.iter().rev().take_while(blank).count();
     let edits = [left..left + after, right - before..right];
-    Correction::from_edits(
-        &file.bytes,
-        edits.map(|range| (range, String::new())).to_vec(),
-    )
+    Correction::from_edits(file, edits.map(|range| (range, String::new())).to_vec())
 }
 
 /// Line-continuation bytes are not tokens between otherwise empty brackets.

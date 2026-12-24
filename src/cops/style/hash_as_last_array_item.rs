@@ -89,13 +89,12 @@ impl Cop for HashAsLastArrayItem {
             correction: cx
                 .corrections_requested()
                 .then(|| {
-                    let text = std::str::from_utf8(loc.as_slice()).ok()?;
                     let start = loc.start_offset();
                     let single = file.line_of(start) == file.last_line_of(hash.location());
                     let same_line =
                         file.line_of(node.location().start_offset()) == file.line_of(start);
-                    let replacement = if single || same_line {
-                        format!("{{{text}}}")
+                    let (open, close) = if single || same_line {
+                        ("{".to_owned(), "}".to_owned())
                     } else {
                         let line_start = file.line_start(file.line_of(start));
                         let indent = " ".repeat(
@@ -104,12 +103,9 @@ impl Cop for HashAsLastArrayItem {
                                 .chars()
                                 .count(),
                         );
-                        format!("{{\n{indent}{text}\n{indent}}}")
+                        (format!("{{\n{indent}"), format!("\n{indent}}}"))
                     };
-                    Some(crate::offense::Correction {
-                        range: start..loc.end_offset(),
-                        replacement,
-                    })
+                    super::correction::wrap(file, start..loc.end_offset(), open, close)
                 })
                 .flatten(),
         });
@@ -161,7 +157,7 @@ impl HashAsLastArrayItem {
             if file.bytes.get(at) == Some(&b',') {
                 edits.push((at..at + 1, String::new()));
             }
-            crate::offense::Correction::from_edits(&file.bytes, edits)
+            crate::offense::Correction::from_edits(file, edits)
         });
         out.push(Offense {
             cop: self.name(),
@@ -196,7 +192,7 @@ mod tests {
                 "[a: <<~`CMD`]\nnever execute\nCMD\n",
                 "[{a: <<~`CMD`}]\nnever execute\nCMD\n",
             ),
-            ("[a: /#{[inner: 1]}/o]", "[{a: /#{[inner: 1]}/o}]"),
+            ("[a: /#{[inner: 1]}/o]", "[{a: /#{[{inner: 1}]}/o}]"),
         ] {
             assert_correction(&HashAsLastArrayItem::default(), s, a);
         }

@@ -6,6 +6,7 @@ use crate::{
         settings::{Kind, Setting, Values},
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -76,8 +77,7 @@ impl Cop for AndOr {
                 })
                 .map(|(index, _)| index)
         };
-        // The outermost operator reports the ones inside it too, as RuboCop
-        // merges their corrections.
+        // The outermost operator reports the ones inside it too.
         if checked.is_none_or(|n| cx.ancestors().take(n).any(|n| keyword(n).is_some())) {
             return;
         }
@@ -87,16 +87,6 @@ impl Cop for AndOr {
             found: Vec::new(),
         };
         walk(&mut operators, node);
-        let mut merged = Edits::default();
-        for operator in &operators.found {
-            let lines = &operator.range;
-            let (first, last) = (file.line_of(lines.start), file.line_of(lines.end - 1));
-            if file.cop_enabled_for_lines(self.name(), first, last) {
-                merged.wraps.extend_from_slice(&operator.edits.wraps);
-                merged.other.extend_from_slice(&operator.edits.other);
-            }
-        }
-        let merged = merged.correction(file);
         for operator in operators.found {
             let (line, col) = file.line_col(operator.range.start);
             let (prefer, current) = operator.words;
@@ -109,7 +99,7 @@ impl Cop for AndOr {
                 message: format!("Use `{prefer}` instead of `{current}`."),
                 correction: cx
                     .corrections_requested()
-                    .then(|| merged.clone().or_else(|| operator.edits.correction(file)))
+                    .then(|| Correction::from_edits(file, operator.edits))
                     .flatten(),
             });
         }
@@ -167,28 +157,13 @@ impl<'pr> NodeVisitor<'pr> for Operators<'pr> {
     }
 }
 
-/// The edits of one correction: wraps, and other insertions/replacements.
-#[derive(Default)]
-struct Edits {
-    wraps: Vec<Range>,
-    other: Vec<(Range, String)>,
-}
+/// The edits of one correction.
+type Edits = Vec<Edit>;
 
-impl Edits {
-    fn correction(self, file: &SourceFile) -> Option<Correction> {
-        // Nested wraps: the larger range's parentheses go outside.
-        let mut opens = self.wraps.clone();
-        opens.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
-        let mut closes = self.wraps;
-        closes.sort_by_key(|r| (r.end, std::cmp::Reverse(r.start)));
-        let mut all: Vec<(Range, String)> = opens
-            .into_iter()
-            .map(|r| (r.start..r.start, "(".to_owned()))
-            .collect();
-        all.extend(self.other);
-        all.extend(closes.into_iter().map(|r| (r.end..r.end, ")".to_owned())));
-        Correction::from_edits(&file.bytes, all)
-    }
+/// `corrector.wrap(node, '(', ')')`.
+fn wrap(range: Range, edits: &mut Edits) {
+    edits.push(Edit::Before(range.clone(), "(".into()));
+    edits.push(Edit::After(range, ")".into()));
 }
 
 /// Upstream's `process_logical_operator` corrector block.
@@ -215,13 +190,13 @@ fn edits(node: &Node<'_>, operator: &Range, prefer: &str, in_and: bool) -> Optio
             correct_other(expr, last, &mut edits);
         }
     }
-    edits.other.push((operator.clone(), prefer.to_owned()));
+    edits.push(Edit::Replace(operator.clone(), prefer.to_owned()));
     // keep_operator_precedence
     let span = |n: &Node<'_>| n.location().start_offset()..n.location().end_offset();
     if or && in_and {
-        edits.wraps.push(span(node));
+        wrap(span(node), &mut edits);
     } else if !or && right.as_or_node().is_some() {
-        edits.wraps.push(span(&right));
+        wrap(span(&right), &mut edits);
     }
     Some(edits)
 }
@@ -253,10 +228,9 @@ fn correct_send(node: &Node<'_>, call: &ruby_prism::CallNode<'_>, last: bool, ed
         let (Some(receiver), Some(last_argument)) = (call.receiver(), arguments.last()) else {
             return;
         };
-        let start = receiver.location().start_offset();
-        let end = last_argument.location().end_offset();
-        edits.other.push((start..start, "(".into()));
-        edits.other.push((end..end, ")".into()));
+        let range = |l: ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
+        edits.push(Edit::Before(range(receiver.location()), "(".into()));
+        edits.push(Edit::After(range(last_argument.location()), ")".into()));
         return;
     }
     if matches!(name, b"==" | b"===" | b"!=" | b"<=" | b">=" | b">" | b"<") {
@@ -275,10 +249,13 @@ fn correct_send(node: &Node<'_>, call: &ruby_prism::CallNode<'_>, last: bool, ed
         .windows(2)
         .any(|w| w[0] == b'?' && !matches!(w[1], b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\x0b'));
     let end = if predicate_glued { begin } else { begin + 1 };
-    let close = arguments.last().unwrap().location().end_offset();
-    edits.other.push((begin..begin, "(".into()));
-    edits.other.push((begin..end, String::new()));
-    edits.other.push((close..close, ")".into()));
+    let last = arguments.last().unwrap().location();
+    edits.push(Edit::Replace(begin..end, String::new()));
+    edits.push(Edit::Before(begin..end, "(".into()));
+    edits.push(Edit::After(
+        last.start_offset()..last.end_offset(),
+        ")".into(),
+    ));
 }
 
 /// `correct_other`: wrap, unless a parenthesized call or a bare keyword
@@ -307,7 +284,7 @@ fn correct_other(node: &Node<'_>, last: bool, edits: &mut Edits) {
         return;
     }
     let loc = node.location();
-    edits.wraps.push(loc.start_offset()..loc.end_offset());
+    wrap(loc.start_offset()..loc.end_offset(), edits);
 }
 
 #[cfg(test)]

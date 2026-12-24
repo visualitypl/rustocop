@@ -15,6 +15,18 @@ pub(crate) fn correction_offenses(cop: &dyn Cop, source: &str) -> Vec<Offense> {
     crate::pipeline::lint_str_with_corrections(&[cop], source)
 }
 
+/// The offenses of `cops`, and the source after one pass of their corrections.
+fn correct_once(
+    config: &crate::config::ResolvedConfig,
+    cops: &[&dyn Cop],
+    source: &str,
+) -> (Vec<Offense>, crate::corrections::AppliedCorrections) {
+    let (offenses, edits) = crate::pipeline::lint_str_for_edits(config, cops, source);
+    let applied =
+        crate::corrections::apply_separate(source.as_bytes(), &offenses, &[&edits]).unwrap();
+    (offenses, applied)
+}
+
 /// The source after applying a cop's corrections until none apply, as the
 /// spec's `expect_correction` loops (at most 20 passes).
 pub(crate) fn fix_until_stable(cop: &dyn Cop, source: &str) -> String {
@@ -25,8 +37,7 @@ pub(crate) fn fix_until_stable(cop: &dyn Cop, source: &str) -> String {
 pub(crate) fn fix_all_until_stable(cops: &[&dyn Cop], source: &str) -> String {
     let mut source = source.to_string();
     for _ in 0..20 {
-        let found = crate::pipeline::lint_str_with_corrections(cops, &source);
-        let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
+        let (_, applied) = correct_once(&Default::default(), cops, &source);
         if applied.count == 0 {
             break;
         }
@@ -80,9 +91,8 @@ pub(crate) fn assert_correction_in(
         0,
         "{before}"
     );
-    let offenses = offenses_in(config, cop, before);
+    let (offenses, applied) = correct_once(config, &[cop], before);
     assert!(!offenses.is_empty(), "{}: {before}", cop.name());
-    let applied = crate::corrections::apply(before.as_bytes(), &offenses).unwrap();
     assert_eq!(applied.bytes, after.as_bytes(), "{}: {before}", cop.name());
     assert_eq!(
         crate::parser::parse(&applied.bytes).errors().count(),

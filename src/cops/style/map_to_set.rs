@@ -71,7 +71,7 @@ impl Cop for MapToSet {
                     let dot = to_set.call_operator_loc()?.start_offset();
                     let end = to_set.message_loc()?.end_offset();
                     Correction::from_edits(
-                        &file.bytes,
+                        file,
                         vec![
                             (space_left(&file.bytes, dot)..end, String::new()),
                             (selector_range.clone(), "to_set".into()),

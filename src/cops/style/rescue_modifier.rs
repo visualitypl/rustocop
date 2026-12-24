@@ -1,6 +1,7 @@
 //! `Style/RescueModifier` — prefer normal begin/rescue syntax.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::Offense,
     source::SourceFile,
 };
@@ -89,24 +90,20 @@ fn correction(
             .map(str::to_owned)
     };
     let op = operation.location();
-    let insert = |at: usize, text: String| Correction {
-        range: at..at,
-        replacement: text,
-    };
-    let mut edits = vec![insert(op.start_offset(), format!("begin\n{indentation}"))];
+    let whole = op.start_offset()..op.end_offset();
+    let remove = |range| Edit::Replace(range, String::new());
+    let mut edits = Vec::new();
     let unbracketed = operation
         .as_array_node()
         .is_some_and(|a| a.opening_loc().is_none());
     if unbracketed {
-        edits.push(insert(op.start_offset(), "[".into()));
-        edits.push(insert(op.end_offset(), "]".into()));
+        edits.push(Edit::Before(whole.clone(), "[".into()));
+        edits.push(Edit::After(whole.clone(), "]".into()));
     }
-    edits.push(Correction {
-        range: op.end_offset()..node.location().end_offset(),
-        replacement: String::new(),
-    });
-    edits.push(insert(
-        heredoc_end(&operation).unwrap_or(op.end_offset()),
+    edits.push(remove(op.end_offset()..node.location().end_offset()));
+    edits.push(Edit::Before(whole.clone(), format!("begin\n{indentation}")));
+    edits.push(Edit::After(
+        heredoc_end(&operation).map_or(whole, |end| end..end),
         format!(
             "\n{offset}rescue\n{indentation}{}\n{offset}end",
             text(&fallback)?
@@ -119,10 +116,7 @@ fn correction(
         while bytes.get(right).is_some_and(u8::is_ascii_whitespace) {
             right += 1;
         }
-        edits.push(Correction {
-            range: open.start_offset()..right,
-            replacement: String::new(),
-        });
+        edits.push(remove(open.start_offset()..right));
         let close = parentheses.closing_loc();
         let mut left = close.start_offset();
         while left > 0 && matches!(bytes[left - 1], b' ' | b'\t') {
@@ -131,12 +125,9 @@ fn correction(
         while left > 0 && bytes[left - 1] == b'\n' {
             left -= 1;
         }
-        edits.push(Correction {
-            range: left..close.end_offset(),
-            replacement: String::new(),
-        });
+        edits.push(remove(left..close.end_offset()));
     }
-    super::correction::combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

@@ -165,7 +165,7 @@ impl Cop for RedundantEach {
                         .into(),
                     )),
                 }
-                Correction::from_edits(&file.bytes, edits)
+                Correction::from_edits(file, edits)
             })
             .flatten();
         out.push(Offense {

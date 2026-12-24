@@ -485,6 +485,6 @@ fn style_layout_composition_is_order_independent_and_stabilizes_without_hidden_p
     );
     assert_eq!(
         current,
-        "def f(a) = [\"x\", { key: a }]\n\ndef g(a, b)\n  raise \"oops\"\nend\n"
+        "def f(a)\n  [\"x\", { key: a }]\nend\n\ndef g(a, b)\n  raise \"oops\"\nend\n"
     );
 }

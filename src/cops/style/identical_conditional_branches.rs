@@ -6,6 +6,7 @@ use crate::{
         Cop, NodeContext, ast,
         walk::{NodeVisitor, walk},
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -39,8 +40,6 @@ impl Cop for IdenticalConditionalBranches {
         let tails: Vec<_> = edges.iter().map(|b| &b.1).collect();
         // Upstream's correctors remove each reported expression; the first
         // also inserts it before (heads) or after (tails) the conditional.
-        // The edits interleave, so the first offense carries those of the
-        // group and the others an empty one.
         let correctable = cx.corrections_requested()
             && !node
                 .as_if_node()
@@ -49,8 +48,7 @@ impl Cop for IdenticalConditionalBranches {
                 .is_some_and(|then| then.is_some());
         let emit = |expressions: &[&Node<'_>], after: bool, out: &mut Vec<Offense>| {
             let mut seen = file.identical_branch_edges().lock().unwrap();
-            let mut edits = Vec::new();
-            let mut fixed = Vec::new();
+            let mut inserted = false;
             for expression in expressions {
                 let loc = expression.location();
                 if !seen.insert((loc.start_offset(), loc.end_offset())) {
@@ -65,15 +63,13 @@ impl Cop for IdenticalConditionalBranches {
                         file.last_line_of(expression.location()),
                     )
                 {
-                    edits.push((removal_range(expression, file), String::new()));
-                    fixed.push(out.len());
-                    correction = Some(Correction {
-                        range: loc.start_offset()..loc.start_offset(),
-                        replacement: String::new(),
-                    });
-                    if fixed.len() == 1 {
+                    let removed = removal_range(expression, file);
+                    let mut edits = vec![Edit::Replace(removed, String::new())];
+                    if !inserted {
                         edits.extend(insertion(node, cx.parent(), expression, after, file));
+                        inserted = true;
                     }
+                    correction = Correction::from_edits(file, edits);
                 }
                 let (line, col) = file.line_col(loc.start_offset());
                 out.push(Offense {
@@ -88,9 +84,6 @@ impl Cop for IdenticalConditionalBranches {
                     end_line: file.last_line_of(loc),
                     correction,
                 });
-            }
-            if let Some(&lead) = fixed.first() {
-                out[lead].correction = Correction::from_edits(&file.bytes, edits);
             }
         };
         if duplicated(&tails, condition.as_ref(), file) {
@@ -165,7 +158,7 @@ fn insertion(
     expression: &Node<'_>,
     after: bool,
     file: &SourceFile,
-) -> Vec<(std::ops::Range<usize>, String)> {
+) -> Vec<Edit> {
     let text = String::from_utf8_lossy(expression.location().as_slice()).into_owned();
     let column = |offset: usize| " ".repeat(file.line_col(offset).1 as usize - 1);
     let (start, end) = (node.location().start_offset(), node.location().end_offset());
@@ -177,19 +170,20 @@ fn insertion(
                 let assignment =
                     String::from_utf8_lossy(&file.bytes[parent_start..start]).into_owned();
                 vec![
-                    (parent_start..start, String::new()),
-                    (end..end, format!("\n{indentation}{assignment}{text}")),
+                    Edit::Replace(parent_start..start, String::new()),
+                    Edit::After(start..end, format!("\n{indentation}{assignment}{text}")),
                 ]
             } else {
-                vec![(parent_start..parent_start, format!("{text}\n{indentation}"))]
+                let parent = parent_start..parent.location().end_offset();
+                vec![Edit::Before(parent, format!("{text}\n{indentation}"))]
             }
         }
         None => {
             let indentation = column(start);
             if after {
-                vec![(end..end, format!("\n{indentation}{text}"))]
+                vec![Edit::After(start..end, format!("\n{indentation}{text}"))]
             } else {
-                vec![(start..start, format!("{text}\n{indentation}"))]
+                vec![Edit::Before(start..end, format!("{text}\n{indentation}"))]
             }
         }
     }

@@ -57,13 +57,8 @@ impl Cop for AmbiguousRange {
                 correction: cx
                     .corrections_requested()
                     .then(|| {
-                        crate::offense::Correction::from_edits(
-                            &file.bytes,
-                            vec![
-                                (loc.start_offset()..loc.start_offset(), "(".into()),
-                                (loc.end_offset()..loc.end_offset(), ")".into()),
-                            ],
-                        )
+                        let boundary = loc.start_offset()..loc.end_offset();
+                        crate::cops::style::correction::wrap(file, boundary, "(", ")")
                     })
                     .flatten(),
                 cop: self.name(),

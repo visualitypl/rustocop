@@ -156,7 +156,7 @@ fn correction(
     let closing = closing_quote(file, one, two)?;
     let spaces = std::str::from_utf8(&file.bytes[blanks.clone()]).ok()?;
     Correction::from_edits(
-        &file.bytes,
+        file,
         vec![
             (closing..closing, spaces.to_owned()),
             (blanks.clone(), String::new()),

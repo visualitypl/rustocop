@@ -252,7 +252,7 @@ impl ClassAndModuleChildren {
         let end_padding = padding.replacen(&" ".repeat(column(end.start_offset())), "", 1);
         let span = |l: &ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
         Correction::from_edits(
-            &file.bytes,
+            file,
             vec![
                 (span(&keyword), namespace_keyword.to_owned()),
                 (
@@ -307,7 +307,7 @@ impl ClassAndModuleChildren {
             (remove_end(file, inner, &inner_definition), String::new()),
         ];
         edits.extend(unindent(node, &inner_definition, file, root));
-        Correction::from_edits(&file.bytes, edits)
+        Correction::from_edits(file, edits)
     }
 }
 

@@ -1,6 +1,7 @@
 //! `Style/KeywordParametersOrder` — required keywords before optional ones.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -108,15 +109,19 @@ fn correction(
         inserted.push_str(std::str::from_utf8(loc.as_slice()).ok()?);
         inserted.push_str(", ");
     }
-    let mut edits = vec![(start..start, inserted)];
+    let first = start..first.location().end_offset();
+    let mut edits = vec![Edit::Before(first, inserted)];
     // `append_newline_to_last_kwoptarg`
     let ends_with_required = required.last().is_some_and(|loc| loc.end_offset() == last);
     if definition.as_def_node().is_some() && !parentheses && ends_with_required {
         let optional = keywords
             .iter()
             .rfind(|k| k.as_optional_keyword_parameter_node().is_some())?;
-        let end = optional.location().end_offset();
-        edits.push((end..end, "\n".to_owned()));
+        let optional = optional.location();
+        edits.push(Edit::After(
+            optional.start_offset()..optional.end_offset(),
+            "\n".to_owned(),
+        ));
     }
     // `remove_kwargs`
     let removed = required.iter().map(|loc| {
@@ -136,8 +141,8 @@ fn correction(
         }
         begin..end
     });
-    edits.extend(super::correction::deletions(removed.collect()));
-    Correction::from_edits(&file.bytes, edits)
+    edits.extend(removed.map(|range| Edit::Replace(range, String::new())));
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

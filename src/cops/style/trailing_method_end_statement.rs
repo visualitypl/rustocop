@@ -59,14 +59,12 @@ impl Cop for TrailingMethodEndStatement {
                         return None;
                     }
                     let indent = file.line_col(def.def_keyword_loc().start_offset()).1 - 1;
-                    Some(Correction {
-                        range: offset..offset,
-                        replacement: format!(
-                            "{}{}",
-                            super::trailing_body_on_class::newline(file, line),
-                            " ".repeat(indent as usize)
-                        ),
-                    })
+                    let text = format!(
+                        "{}{}",
+                        super::trailing_body_on_class::newline(file, line),
+                        " ".repeat(indent as usize)
+                    );
+                    Correction::insert_before(file, offset..end.end_offset(), text)
                 })
                 .flatten(),
         });

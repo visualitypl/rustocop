@@ -101,18 +101,13 @@ impl Cop for RescueStandardError {
             message: "Avoid rescuing without specifying an error class.".into(),
             correction: cx
                 .corrections_requested()
-                .then(|| correction(keyword.end_offset()))
+                .then(|| {
+                    let keyword = keyword.start_offset()..keyword.end_offset();
+                    crate::offense::Correction::insert_after(file, keyword, " StandardError")
+                })
                 .flatten(),
         });
     }
-}
-
-/// RuboCop's corrector for the explicit style.
-fn correction(offset: usize) -> Option<crate::offense::Correction> {
-    Some(crate::offense::Correction {
-        range: offset..offset,
-        replacement: " StandardError".into(),
-    })
 }
 
 #[cfg(test)]

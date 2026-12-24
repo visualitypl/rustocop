@@ -166,7 +166,7 @@ fn correction(
         ],
         None => vec![(offense_range.clone(), replacement)],
     };
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

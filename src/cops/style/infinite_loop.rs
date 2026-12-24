@@ -178,7 +178,7 @@ fn correction(
         let begin = begin.as_begin_node()?;
         let (open, end) = (begin.begin_keyword_loc()?, begin.end_keyword_loc()?);
         return Correction::from_edits(
-            &file.bytes,
+            file,
             vec![
                 (open.start_offset()..open.end_offset(), "loop do".into()),
                 (end.end_offset()..whole.end, String::new()),

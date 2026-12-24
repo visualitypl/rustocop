@@ -11,6 +11,7 @@ use crate::{
         settings::{Kind, Setting, Values},
         variables,
     },
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -266,8 +267,7 @@ fn rewrite(
     file: &SourceFile,
 ) -> Option<Correction> {
     let text = |l: &Location<'_>| std::str::from_utf8(l.as_slice()).ok().map(str::to_owned);
-    let edit =
-        |range: std::ops::Range<usize>, replacement: String| Correction { range, replacement };
+    let edit = |range: std::ops::Range<usize>, text: String| Edit::Replace(range, text);
     let range = c.keyword.start_offset()..c.condition.location().end_offset();
     let replacement = match multiline {
         Some((keyword, exit)) => {
@@ -297,11 +297,11 @@ fn rewrite(
         closing.end_offset() - trim
     });
     if multiline.is_some() {
-        let at = match heredoc_end {
-            Some(end) if guard.is_some() => end,
-            _ => range.end,
+        let after = match heredoc_end {
+            Some(end) if guard.is_some() => end..end,
+            _ => range,
         };
-        edits.push(edit(at..at, "\nend".into()));
+        edits.push(Edit::After(after, "\nend".into()));
     }
     let removed = match guard {
         Some(Guard::If) => c.body.as_ref().map(|b| b.location()),
@@ -320,7 +320,10 @@ fn rewrite(
             if let Some(leave) = leave_branch {
                 let loc = leave.location();
                 edits.push(whole(&loc));
-                edits.push(edit(heredoc_end..heredoc_end, format!("\n{}", text(&loc)?)));
+                edits.push(Edit::After(
+                    heredoc_end..heredoc_end,
+                    format!("\n{}", text(&loc)?),
+                ));
             }
             edits.push(whole(&other.else_keyword_loc()));
             edits.push(whole(&removed?));
@@ -337,7 +340,7 @@ fn rewrite(
             edits.push(edit(loc.start_offset()..loc.end_offset(), String::new()));
         }
     }
-    super::correction::combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// RuboCop's `find_heredoc_argument`, answering the heredoc's closing.

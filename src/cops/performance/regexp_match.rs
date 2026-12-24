@@ -289,7 +289,7 @@ fn correction(
     if matches!(kind, Kind::Operator) && call.name().as_slice() == b"!~" {
         edits.push((recv.start..recv.start, "!".to_owned()));
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 /// The scope root of a node: its nearest `def`, `defs`, `class` or

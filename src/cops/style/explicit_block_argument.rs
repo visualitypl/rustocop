@@ -1,10 +1,12 @@
 //! `Style/ExplicitBlockArgument`: exact wrapper detection with conservative forwarding proofs.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
-    source::SourceFile,
+    source::{Fact, SourceFile},
 };
 use ruby_prism::Node;
+use std::{collections::HashSet, sync::Mutex};
 pub struct ExplicitBlockArgument;
 const MSG: &str =
     "Consider using explicit block argument in the surrounding method's signature over `yield`.";
@@ -108,20 +110,21 @@ impl Cop for ExplicitBlockArgument {
         let start = call.unwrap_or(node).location().start_offset();
         let end = node.location().end_offset();
         let (line, col) = file.line_col(start);
+        let end_line = file.line_of(end.saturating_sub(1));
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             line,
             col,
-            end_line: file.line_of(end.saturating_sub(1)),
+            end_line,
             message: MSG.into(),
-            correction: cx
-                .corrections_requested()
-                .then(|| {
-                    call.zip(block.as_ref())
-                        .and_then(|(call, block)| rewrite(call, block, &def, file))
-                })
-                .flatten(),
+            correction: (cx.corrections_requested()
+                && file.cop_enabled_for_lines(self.name(), line, end_line))
+            .then(|| {
+                call.zip(block.as_ref())
+                    .and_then(|(call, block)| rewrite(call, block, &def, file))
+            })
+            .flatten(),
         });
     }
 }
@@ -151,9 +154,10 @@ fn rewrite(
     {
         return None;
     }
+    let call_start = call.location().start_offset();
     let send_end = crate::cops::ast::send_end(call)?;
     let mut edits = vec![edit(send_end..block.location().end_offset(), String::new())];
-    let insert_after = |edits: &mut Vec<Correction>, last: &Node<'_>| {
+    let insert_after = |edits: &mut Vec<Edit>, last: &Node<'_>| {
         let mut end = last.location().end_offset();
         while file.bytes.get(end) == Some(&b',') {
             end += 1;
@@ -163,7 +167,8 @@ fn rewrite(
         } else {
             ","
         };
-        edits.push(edit(end..end, format!("{comma} &{name}")));
+        let last = last.location().start_offset()..end;
+        edits.push(Edit::After(last, format!("{comma} &{name}")));
     };
     // The call.
     if let Some(c) = call.as_call_node() {
@@ -181,7 +186,7 @@ fn rewrite(
                 &mut edits,
                 c.opening_loc(),
                 c.closing_loc(),
-                send_end,
+                call_start..send_end,
                 &format!("&{name}"),
             );
         }
@@ -192,7 +197,7 @@ fn rewrite(
                 &mut edits,
                 s.lparen_loc(),
                 s.rparen_loc(),
-                send_end,
+                call_start..send_end,
                 &format!("&{name}"),
             ),
         }
@@ -205,13 +210,15 @@ fn rewrite(
             .flatten()
             .collect::<Vec<_>>();
         arguments.push(format!("&{name}"));
-        edits.push(edit(
-            send_end..send_end,
+        edits.push(Edit::After(
+            call_start..send_end,
             format!("({})", arguments.join(", ")),
         ));
     }
-    // The method.
-    if existing.is_none() {
+    // The method, once for all of its offenses.
+    static METHODS: Fact<Mutex<HashSet<usize>>> = Fact::new();
+    let mut methods = METHODS.get(file, Default::default).lock().unwrap();
+    if existing.is_none() && methods.insert(def.location().start_offset()) {
         if let Some(last) = def_params.last() {
             insert_after(&mut edits, last);
         } else if let (Some(open), Some(close)) = (def.lparen_loc(), def.rparen_loc()) {
@@ -220,23 +227,26 @@ fn rewrite(
                 format!("(&{name})"),
             ));
         } else {
-            let at = def.name_loc().end_offset();
-            edits.push(edit(at..at, format!("(&{name})")));
+            let method = def.name_loc();
+            edits.push(Edit::After(
+                method.start_offset()..method.end_offset(),
+                format!("(&{name})"),
+            ));
         }
     }
-    super::correction::combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
-fn edit(range: std::ops::Range<usize>, replacement: String) -> Correction {
-    Correction { range, replacement }
+fn edit(range: std::ops::Range<usize>, text: String) -> Edit {
+    Edit::Replace(range, text)
 }
 
 /// RuboCop's `correct_call_node` for a call without arguments.
 fn call_parentheses(
-    edits: &mut Vec<Correction>,
+    edits: &mut Vec<Edit>,
     open: Option<ruby_prism::Location<'_>>,
     close: Option<ruby_prism::Location<'_>>,
-    send_end: usize,
+    send: std::ops::Range<usize>,
     arguments: &str,
 ) {
     match (open.filter(|o| o.as_slice() == b"("), close) {
@@ -246,7 +256,7 @@ fn call_parentheses(
                 format!("({arguments})"),
             ));
         }
-        _ => edits.push(edit(send_end..send_end, format!("({arguments})"))),
+        _ => edits.push(Edit::After(send, format!("({arguments})"))),
     }
 }
 

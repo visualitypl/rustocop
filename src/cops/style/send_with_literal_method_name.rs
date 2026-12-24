@@ -74,7 +74,7 @@ impl Cop for SendWithLiteralMethodName {
                         replacement: method.to_owned(),
                     }),
                     Some(second) => crate::offense::Correction::from_edits(
-                        &file.bytes,
+                        file,
                         vec![
                             (
                                 selector.start_offset()..selector.end_offset(),

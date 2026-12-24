@@ -57,7 +57,7 @@ impl Cop for RedundantWithObject {
                 }
                 let dot = call.call_operator_loc()?;
                 crate::offense::Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
                         (range, String::new()),
                         (dot.start_offset()..dot.end_offset(), String::new()),

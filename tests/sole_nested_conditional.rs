@@ -412,7 +412,7 @@ fn mixed_style_layout_overlap_is_atomic_deterministic_and_stabilizes() {
     let selected = format!(
         "{COP},Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/Semicolon,Style/RedundantParentheses,Style/SignalException,Layout/EndAlignment,Layout/IndentationWidth"
     );
-    let first = "if first && second\n    work('x');\n  end\n";
+    let first = "if first && second\n    work(\"x\")\n  end\n";
     for _ in 0..2 {
         fix(dir.path(), before, first, &selected);
     }

@@ -101,10 +101,9 @@ impl Cop for PercentQLiterals {
             correction: cx
                 .corrections_requested()
                 .then(|| {
-                    Some(Correction {
-                        range: start + 1..start + 2,
-                        replacement: if self.upper { "Q" } else { "q" }.into(),
-                    })
+                    let mut literal = file.bytes[start..closing.end_offset()].to_vec();
+                    literal[1] = if self.upper { b'Q' } else { b'q' };
+                    Correction::replacing(&file.bytes, start..closing.end_offset(), literal)
                 })
                 .flatten(),
         });

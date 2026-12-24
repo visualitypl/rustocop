@@ -78,7 +78,7 @@ impl Cop for InterpolationCheck {
                     ("\"", "\"")
                 };
                 crate::offense::Correction::from_edits(
-                    &file.bytes,
+                    file,
                     vec![
                         (open.start_offset()..open.end_offset(), start.to_owned()),
                         (close.start_offset()..close.end_offset(), end.to_owned()),

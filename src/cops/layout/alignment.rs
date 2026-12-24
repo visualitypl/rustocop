@@ -122,7 +122,7 @@ impl Alignment {
 
     /// `AlignmentCorrector.correct` of an AST node with this expression.
     pub fn correction(&self, file: &SourceFile, root: &Node<'_>) -> Option<Correction> {
-        Correction::from_edits(&file.bytes, self.node_edits(file, root))
+        Correction::from_edits(file, self.node_edits(file, root))
     }
 
     fn node_edits(&self, file: &SourceFile, root: &Node<'_>) -> Vec<(Range<usize>, String)> {
@@ -135,7 +135,7 @@ impl Alignment {
     /// `AlignmentCorrector.correct` of a source range, which spares the
     /// strings around it too.
     pub fn range_correction(&self, file: &SourceFile, root: &Node<'_>) -> Option<Correction> {
-        Correction::from_edits(&file.bytes, self.edits(file, &strings(file, root).insides))
+        Correction::from_edits(file, self.edits(file, &strings(file, root).insides))
     }
 
     /// `autocorrect_line` for the expression's start and each of its further
@@ -218,7 +218,7 @@ pub(super) fn shift_ranges(
     let edits = ranges
         .into_iter()
         .flat_map(|expression| Alignment { expression, delta }.edits(file, insides));
-    Correction::from_edits(&file.bytes, edits.collect())
+    Correction::from_edits(file, edits.collect())
 }
 
 /// `AlignmentCorrector.correct` of the AST nodes with these expressions.
@@ -231,7 +231,7 @@ pub(super) fn shift_nodes(
     let edits = expressions
         .into_iter()
         .flat_map(|expression| Alignment { expression, delta }.node_edits(file, root));
-    Correction::from_edits(&file.bytes, edits.collect())
+    Correction::from_edits(file, edits.collect())
 }
 
 /// `AlignmentCorrector.string_ranges` of the whole file.

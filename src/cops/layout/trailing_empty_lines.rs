@@ -88,16 +88,9 @@ fn correction(file: &SourceFile, start: usize) -> Correction {
     } else {
         "\n"
     };
-    // Retain any already-canonical prefix.
-    let common = suffix
-        .iter()
-        .zip(newline.as_bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let range = start + common..file.bytes.len();
     Correction {
-        range,
-        replacement: newline[common..].into(),
+        range: start..file.bytes.len(),
+        replacement: newline.into(),
     }
 }
 
@@ -189,14 +182,14 @@ mod tests {
     }
 
     #[test]
-    fn corrections_touch_only_the_required_eof_bytes() {
+    fn corrections_replace_the_whitespace_at_the_end() {
         use crate::{cops::testing::correction_offenses, offense::Correction};
         for (source, range, replacement) in [
             ("x = 0", 5..5, "\n"),
-            ("x = 0\n\n\n", 6..8, ""),
-            ("x = 0\r\n\r\n", 7..9, ""),
+            ("x = 0\n\n\n", 5..8, "\n"),
+            ("x = 0\r\n\r\n", 5..9, "\r\n"),
             ("x = 0 \n\n", 5..8, "\n"),
-            ("x = <<H\nbody\nH\n\n", 15..16, ""),
+            ("x = <<H\nbody\nH\n\n", 14..16, "\n"),
         ] {
             let found = correction_offenses(&TrailingEmptyLines, source);
             assert_eq!(found.len(), 1, "{source:?}");

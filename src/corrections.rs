@@ -1,38 +1,130 @@
 //! Merges the corrections of one pass into the source, as RuboCop does.
 
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range, sync::Mutex};
 
 use anyhow::{Result, ensure};
 
 use crate::{
     offense::{Correction, Offense},
-    source::registry_order::{INCOMPATIBLE, REGISTRY_ORDER},
+    source::{
+        Fact, SourceFile,
+        registry_order::{INCOMPATIBLE, REGISTRY_ORDER},
+    },
 };
 
-/// The corrected bytes and number of replacements actually applied.
+/// One call on RuboCop's corrector. The text put around a range stays out of
+/// a replacement of the range, and of anything inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Edit {
+    /// `replace`, or `remove` when the text is empty.
+    Replace(Range<usize>, String),
+    /// `insert_before`.
+    Before(Range<usize>, String),
+    /// `insert_after`.
+    After(Range<usize>, String),
+}
+
+/// An empty range is an insertion there, any other a replacement.
+impl From<(Range<usize>, String)> for Edit {
+    fn from((range, text): (Range<usize>, String)) -> Self {
+        if range.is_empty() {
+            Edit::Before(range, text)
+        } else {
+            Edit::Replace(range, text)
+        }
+    }
+}
+
+/// The edits of the corrections that are made of several, by the cop and the
+/// range of the correction.
+#[derive(Debug, Default)]
+pub(crate) struct SeparateEdits {
+    of: HashMap<(&'static str, usize, usize), Vec<Vec<Edit>>>,
+    /// The ones that no cop has given to an offense yet.
+    new: Vec<(Range<usize>, Vec<Edit>)>,
+}
+
+static KEPT: Fact<Mutex<SeparateEdits>> = Fact::new();
+
+impl SeparateEdits {
+    /// Keep the edits that a correction of `range` in `file` is made of.
+    pub(crate) fn keep(file: &SourceFile, range: &Range<usize>, edits: Vec<Edit>) {
+        let mut kept = KEPT.get(file, Default::default).lock().unwrap();
+        kept.new.push((range.clone(), edits));
+    }
+
+    /// The edits kept since the last call belong to the offenses that `cop`
+    /// has just added.
+    pub(crate) fn assign(file: &SourceFile, cop: &'static str) {
+        let Some(kept) = KEPT.peek(file) else {
+            return;
+        };
+        let SeparateEdits { of, new } = &mut *kept.lock().unwrap();
+        for (range, edits) in new.drain(..) {
+            let same_range = of.entry((cop, range.start, range.end)).or_default();
+            if !same_range.contains(&edits) {
+                same_range.push(edits);
+            }
+        }
+    }
+
+    /// The edits kept for `file`.
+    pub(crate) fn take(file: &SourceFile) -> Self {
+        let kept = KEPT.peek(file).map(|kept| kept.lock().unwrap());
+        kept.map_or_else(Self::default, |mut kept| std::mem::take(&mut *kept))
+    }
+
+    /// The actions of a correction of `cop`, when it is made of several edits.
+    fn actions(
+        &self,
+        source: &[u8],
+        cop: &'static str,
+        correction: &Correction,
+    ) -> Option<Vec<Action<'_>>> {
+        let Correction { range, replacement } = correction;
+        let edits = self.of.get(&(cop, range.start, range.end))?;
+        edits
+            .iter()
+            .filter_map(|edits| actions(edits))
+            .find(|actions| {
+                merged_text(source, actions).is_some_and(|(_, text)| text == replacement.as_bytes())
+            })
+    }
+}
+
+/// The corrected bytes and number of corrections actually applied.
 #[derive(Debug)]
 pub struct AppliedCorrections {
     /// Source after the selected edits, preserving all untouched bytes.
     pub bytes: Vec<u8>,
-    /// Number of edits made.
+    /// Number of corrections made.
     pub count: usize,
 }
 
+/// [`apply_separate`] for corrections that are one edit each.
+#[cfg(test)]
+pub(crate) fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> {
+    apply_separate(source, offenses, &[])
+}
+
 /// Apply corrections already filtered for safety and directives by the caller.
-/// Ranges refer to the original bytes, not to intermediate results.
+/// Ranges refer to the original bytes, not to intermediate results. `separate`
+/// has the edits of the corrections made of several.
 ///
 /// The cops' corrections merge in the order of RuboCop's registry
 /// (`Team#collate_corrections`). A cop makes all of its corrections or none:
 /// none when it is incompatible with a cop that corrected before it, or when
 /// one of its edits clashes with an edit already made. They are left to the
-/// next pass. Of a cop's own edits that overlap, the first by (start, end,
+/// next pass. Of a cop's own corrections that clash, the first by (start, end,
 /// replacement, message) wins.
 ///
-/// Adjacent replacements are allowed; insertions on either boundary of a
-/// replacement clash, as do insertions at the same offset. Invalid ranges
-/// reject the entire batch without modifying the source. Raw bytes are used
-/// deliberately: Ruby source need not be UTF-8.
-pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> {
+/// Invalid ranges reject the entire batch without modifying the source. Raw
+/// bytes are used deliberately: Ruby source need not be UTF-8.
+pub(crate) fn apply_separate(
+    source: &[u8],
+    offenses: &[Offense],
+    separate: &[&SeparateEdits],
+) -> Result<AppliedCorrections> {
     let mut candidates = Vec::new();
     for offense in offenses {
         let Some(correction) = &offense.correction else {
@@ -61,9 +153,12 @@ pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> 
             offense.message.as_str(),
         )
     });
+    // Offenses may share a correction.
+    candidates.dedup_by(|(_, a, x), (_, b, y)| a.cop == b.cop && x == y);
 
-    // The edits made, by offset. None overlap.
-    let mut made: Vec<Edit<'_>> = Vec::new();
+    // The edits made, by offset.
+    let mut made: Vec<Action<'_>> = Vec::new();
+    let mut count = 0;
     let mut corrected: Vec<&str> = Vec::new();
     for group in candidates.chunk_by(|(_, a, _), (_, b, _)| a.cop == b.cop) {
         let cop = group[0].1.cop;
@@ -72,65 +167,276 @@ pub fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrections> 
         }
         // As in RuboCop, a cop whose edits clash counts as one that corrected.
         corrected.push(cop);
-        let mut edits: Vec<Edit<'_>> = Vec::new();
-        for (_, _, Correction { range, replacement }) in group {
-            if edits.last().is_none_or(|(last, _)| !overlap(last, range)) {
-                edits.push((range.clone(), replacement));
+        let mut own: Vec<Action<'_>> = Vec::new();
+        let mut corrections = 0;
+        for (_, _, correction) in group {
+            let actions = (separate.iter())
+                .find_map(|separate| separate.actions(source, cop, correction))
+                .unwrap_or_else(|| vec![Action::of(correction)]);
+            let touched = own.partition_point(|a| a.range.end < actions[0].range.start);
+            if let Some(merged) = merge(own[touched..].to_vec(), actions) {
+                own.truncate(touched);
+                own.extend(merged);
+                corrections += 1;
             }
         }
-        if let Some(merged) = merge(&made, edits) {
+        if let Some(merged) = merge(made.clone(), own) {
             made = merged;
+            count += corrections;
         }
     }
     let mut bytes = Vec::new();
     let mut offset = 0;
-    for (range, replacement) in &made {
+    for (range, replacement) in replacements(&made) {
         bytes.extend_from_slice(&source[offset..range.start]);
         bytes.extend_from_slice(replacement.as_bytes());
         offset = range.end;
     }
     bytes.extend_from_slice(&source[offset..]);
-    Ok(AppliedCorrections {
-        bytes,
-        count: made.len(),
-    })
+    Ok(AppliedCorrections { bytes, count })
 }
 
-type Edit<'a> = (Range<usize>, &'a str);
+/// The range that `edits` reach over and its new text, or `None` when two of
+/// them clash. Insertions at one offset keep the given order.
+pub(crate) fn combined(source: &[u8], edits: &[Edit]) -> Option<(Range<usize>, Vec<u8>)> {
+    merged_text(source, &actions(edits)?)
+}
 
-/// The edits of `made` and `edits`, both by offset, or `None` when two clash
-/// (`Parser::Source::TreeRewriter#merge`): deletions that overlap become one,
-/// and a replacement swallows a deletion inside it.
-fn merge<'a>(made: &[Edit<'a>], edits: Vec<Edit<'a>>) -> Option<Vec<Edit<'a>>> {
-    let mut all: Vec<Edit<'a>> = made.iter().cloned().chain(edits).collect();
-    all.sort_by_key(|(range, _)| (range.start, range.end));
-    let mut merged: Vec<Edit<'a>> = Vec::with_capacity(all.len());
-    for (range, text) in all {
-        let Some((last, last_text)) = merged.last_mut().filter(|(last, _)| overlap(last, &range))
-        else {
-            merged.push((range, text));
-            continue;
-        };
-        let deletes = |range: &Range<usize>, text: &str| !range.is_empty() && text.is_empty();
-        let contains = |a: &Range<usize>, b: &Range<usize>| a.start <= b.start && b.end <= a.end;
-        if *last == range && *last_text == text || deletes(&range, text) && contains(last, &range) {
+fn merged_text(source: &[u8], actions: &[Action<'_>]) -> Option<(Range<usize>, Vec<u8>)> {
+    let replacements = replacements(actions);
+    let start = replacements.first()?.0.start;
+    let mut text = Vec::new();
+    let mut cursor = start;
+    for (range, replacement) in replacements {
+        text.extend_from_slice(source.get(cursor..range.start)?);
+        text.extend_from_slice(replacement.as_bytes());
+        cursor = range.end;
+    }
+    (cursor <= source.len()).then_some((start..cursor, text))
+}
+
+/// The actions of one correction.
+fn actions(edits: &[Edit]) -> Option<Vec<Action<'_>>> {
+    let mut parts: Vec<Action<'_>> = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let mut action = Action::new(match edit {
+            Edit::Replace(range, _) | Edit::Before(range, _) | Edit::After(range, _) => {
+                range.clone()
+            }
+        });
+        match edit {
+            Edit::Replace(range, text) if range.is_empty() && text.is_empty() => continue,
+            Edit::Replace(_, text) => action.text = Some(text),
+            Edit::Before(_, text) | Edit::After(_, text) if text.is_empty() => continue,
+            Edit::Before(_, text) => action.before.push(text),
+            Edit::After(_, text) => action.after.push(text),
+        }
+        parts.push(action);
+    }
+    parts.sort_by_key(|action| (action.range.start, action.range.end));
+    // An insertion at an offset is one action: its texts keep their order.
+    parts.dedup_by(|next, last| {
+        let same = next.range.is_empty()
+            && next.range == last.range
+            && next.after.is_empty()
+            && last.after.is_empty()
+            && next.text.is_none()
+            && last.text.is_none();
+        if same {
+            last.before.append(&mut next.before);
+        }
+        same
+    });
+    let apart = parts
+        .windows(2)
+        .all(|pair| pair[0].range.end <= pair[1].range.start && pair[0].range != pair[1].range);
+    if apart {
+        return Some(parts);
+    }
+    let mut root = Action::new(0..usize::MAX);
+    for action in parts {
+        root = root.combine(action)?;
+    }
+    Some(root.children)
+}
+
+/// `made` with the actions of `more`, both by offset, or `None` when two
+/// clash (`TreeRewriter#merge`).
+fn merge<'a>(made: Vec<Action<'a>>, more: Vec<Action<'a>>) -> Option<Vec<Action<'a>>> {
+    if made.is_empty() {
+        return Some(more);
+    }
+    // Only actions that touch each other need RuboCop's hierarchy.
+    let mut merged = Vec::with_capacity(made.len() + more.len());
+    let (mut made, mut more) = (made.into_iter().peekable(), more.into_iter().peekable());
+    loop {
+        let start = |action: Option<&Action<'_>>| action.map_or(usize::MAX, |a| a.range.start);
+        let mut end = start(made.peek()).min(start(more.peek()));
+        if end == usize::MAX {
+            return Some(merged);
+        }
+        let mut root = Action::new(0..usize::MAX);
+        let mut added = Vec::new();
+        loop {
+            if let Some(action) = made.next_if(|a| a.range.start <= end) {
+                end = end.max(action.range.end);
+                root.children.push(action);
+            } else if let Some(action) = more.next_if(|a| a.range.start <= end) {
+                end = end.max(action.range.end);
+                added.push(action);
+            } else {
+                break;
+            }
+        }
+        if root.children.is_empty() {
+            merged.append(&mut added);
             continue;
         }
-        if deletes(last, last_text) && contains(&range, last) {
-            (*last, *last_text) = (range, text);
-        } else if deletes(last, last_text) && deletes(&range, text) {
-            last.end = range.end;
-        } else {
-            return None;
+        for action in added {
+            root = root.combine(action)?;
+        }
+        merged.append(&mut root.children);
+    }
+}
+
+/// The replacements of `actions`, by offset (`ordered_replacements`).
+fn replacements<'a>(actions: &[Action<'a>]) -> Vec<(Range<usize>, &'a str)> {
+    fn add<'a>(action: &Action<'a>, out: &mut Vec<(Range<usize>, &'a str)>) {
+        let Range { start, end } = action.range;
+        out.extend(action.before.iter().map(|text| (start..start, *text)));
+        out.extend(action.text.map(|text| (start..end, text)));
+        for child in &action.children {
+            add(child, out);
+        }
+        out.extend(action.after.iter().map(|text| (end..end, *text)));
+    }
+    let mut out = Vec::with_capacity(actions.len());
+    for action in actions {
+        add(action, &mut out);
+    }
+    out
+}
+
+/// `Parser::Source::TreeRewriter::Action`: what happens to a range, and
+/// inside it. The children are by offset and none overlap.
+#[derive(Debug, Clone)]
+struct Action<'a> {
+    range: Range<usize>,
+    before: Vec<&'a str>,
+    text: Option<&'a str>,
+    after: Vec<&'a str>,
+    children: Vec<Action<'a>>,
+}
+
+impl<'a> Action<'a> {
+    fn new(range: Range<usize>) -> Self {
+        Action {
+            range,
+            before: Vec::new(),
+            text: None,
+            after: Vec::new(),
+            children: Vec::new(),
         }
     }
-    Some(merged)
-}
 
-/// Whether two ranges overlap, or one is an insertion at the other's edge.
-fn overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
-    a.start < b.end && b.start < a.end
-        || (a.start == b.end || b.start == a.end) && (a.is_empty() || b.is_empty())
+    fn of(correction: &'a Correction) -> Self {
+        let mut action = Action::new(correction.range.clone());
+        if action.range.is_empty() {
+            action.before.push(&correction.replacement);
+        } else {
+            action.text = Some(&correction.replacement);
+        }
+        action
+    }
+
+    /// `insertion?`: whether this adds text, and does not only delete.
+    fn inserts(&self) -> bool {
+        !self.before.is_empty()
+            || !self.after.is_empty()
+            || self.text.is_some_and(|text| !text.is_empty())
+    }
+
+    /// `do_combine`; `None` is a `ClobberingError`.
+    fn combine(mut self, action: Action<'a>) -> Option<Self> {
+        if action.range != self.range {
+            return self.place(action);
+        }
+        if let (Some(old), Some(new)) = (self.text, action.text)
+            && old != new
+        {
+            return None;
+        }
+        self.before.splice(0..0, action.before);
+        self.text = action.text.or(self.text);
+        self.after.extend(action.after);
+        self.swallow()?.place_all(action.children)
+    }
+
+    fn place_all(self, actions: Vec<Action<'a>>) -> Option<Self> {
+        actions.into_iter().try_fold(self, Action::place)
+    }
+
+    /// A replacement takes the place of the deletions inside it.
+    fn swallow(mut self) -> Option<Self> {
+        if self.text.is_some() {
+            if self.children.iter().any(Action::inserts) {
+                return None;
+            }
+            self.children.clear();
+        }
+        Some(self)
+    }
+
+    /// `place_in_hierarchy`, with its `analyse_hierarchy`.
+    fn place(mut self, mut action: Action<'a>) -> Option<Self> {
+        let Range { start, end } = action.range;
+        let children = &mut self.children;
+        let left = children.partition_point(|child| child.range.end <= start);
+        let from = left.saturating_sub(1);
+        let right = from + children[from..].partition_point(|child| child.range.start < end);
+        let parent = if right < left {
+            // Both are empty, at one offset.
+            Some(right)
+        } else if right == left {
+            children.insert(left, action);
+            return self.swallow();
+        } else {
+            (right == left + 1
+                && children[left].range.start <= start
+                && children[left].range.end >= end)
+                .then_some(left)
+        };
+        if let Some(parent) = parent {
+            let child = std::mem::replace(&mut children[parent], Action::new(0..0));
+            children[parent] = child.combine(action)?;
+            return self.swallow();
+        }
+        let mut inner: Vec<Action<'a>> = children.drain(left..right).collect();
+        let mut crossed = Vec::new();
+        if inner[0].range.start < start {
+            crossed.push(inner.remove(0));
+        }
+        if inner.last().is_some_and(|last| last.range.end > end) {
+            crossed.extend(inner.pop());
+        }
+        if crossed.is_empty() {
+            let inside = std::mem::take(&mut action.children);
+            action.children = inner;
+            let action = action.swallow()?.place_all(inside)?;
+            children.insert(left, action);
+            return self.swallow();
+        }
+        // Deletions that cross become one.
+        if action.inserts() || crossed.iter().any(Action::inserts) {
+            return None;
+        }
+        children.splice(left..left, inner);
+        for child in crossed {
+            action.range.start = action.range.start.min(child.range.start);
+            action.range.end = action.range.end.max(child.range.end);
+        }
+        self.swallow()?.combine(action)
+    }
 }
 
 /// Whether either cop names the other in RuboCop's
@@ -293,7 +599,7 @@ mod tests {
                     ("Lint/Debugger", 2..3, ""),
                 ]
             ),
-            ("ag".into(), 1)
+            ("ag".into(), 3)
         );
     }
 
@@ -305,7 +611,7 @@ mod tests {
         ] {
             assert_eq!(
                 corrected("abcdef", &[(replacing, 1..5, "x"), (deleting, 2..3, "")]),
-                ("axf".into(), 1)
+                ("axf".into(), 2)
             );
         }
         // But one that only overlaps the deletion clashes, as does an
@@ -324,8 +630,9 @@ mod tests {
         }
     }
 
+    /// Values from RuboCop's corrector.
     #[test]
-    fn insertions_at_same_offset_or_replacement_boundary_conflict() {
+    fn insertions_go_outside_the_ones_made_before() {
         let offenses = [
             offense("Style/A", 0..0, "a"),
             offense("Style/B", 0..0, "b"),
@@ -333,7 +640,57 @@ mod tests {
             offense("Style/D", 1..1, "d"),
         ];
         let applied = apply(b"x", &offenses).unwrap();
-        assert_eq!(applied.bytes, b"axd");
+        assert_eq!(applied.bytes, b"bacd");
+        assert_eq!(applied.count, 4);
+    }
+
+    /// Text put around a range stays when the range or a part of it is
+    /// replaced, and clashes with a replacement of more.
+    #[test]
+    fn insertions_know_the_range_they_are_around() {
+        let wrapped = vec![
+            Edit::Before(2..4, "(".into()),
+            Edit::After(2..4, ")".into()),
+        ];
+        for (range, corrected, count) in [
+            (2..4, &b"ab(x)ef"[..], 2),
+            (3..4, b"ab(cx)ef", 2),
+            (4..5, b"ab(cd)xf", 2),
+            (1..4, b"ab(cd)ef", 1),
+        ] {
+            let edits = SeparateEdits {
+                of: HashMap::from([(("Lint/Debugger", 2, 4), vec![wrapped.clone()])]),
+                ..Default::default()
+            };
+            let offenses = [
+                offense("Lint/Debugger", 2..4, "(cd)"),
+                offense("Style/Semicolon", range.clone(), "x"),
+            ];
+            let applied = apply_separate(b"abcdef", &offenses, &[&edits]).unwrap();
+            assert_eq!(applied.bytes, corrected, "{range:?}");
+            assert_eq!(applied.count, count, "{range:?}");
+        }
+    }
+
+    /// Two cops may correct inside each other's corrections of several edits.
+    #[test]
+    fn corrections_of_several_edits_leave_the_text_between_them_free() {
+        let edits = SeparateEdits {
+            of: HashMap::from([(
+                ("Lint/Debugger", 0, 6),
+                vec![vec![
+                    Edit::Replace(0..1, "x".into()),
+                    Edit::Replace(5..6, "y".into()),
+                ]],
+            )]),
+            ..Default::default()
+        };
+        let offenses = [
+            offense("Lint/Debugger", 0..6, "xbcdey"),
+            offense("Style/Semicolon", 2..3, "z"),
+        ];
+        let applied = apply_separate(b"abcdef", &offenses, &[&edits]).unwrap();
+        assert_eq!(applied.bytes, b"xbzdey");
         assert_eq!(applied.count, 2);
     }
 

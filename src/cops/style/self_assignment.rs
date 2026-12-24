@@ -1,6 +1,7 @@
 //! `Style/SelfAssignment` — prefer compound variable assignment.
 use crate::{
     cops::{Cop, NodeContext, ast},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -145,20 +146,12 @@ fn correction(
     let rhs = std::str::from_utf8(operand.location().as_slice())
         .ok()?
         .to_owned();
-    let edit = super::correction::combine(
-        file,
-        vec![
-            Correction {
-                range: equal.start_offset()..equal.start_offset(),
-                replacement: std::str::from_utf8(operator).ok()?.into(),
-            },
-            Correction {
-                range: value.start_offset()..value.end_offset(),
-                replacement: rhs,
-            },
-        ],
-    )?;
-    Some(edit)
+    let operator = std::str::from_utf8(operator).ok()?.into();
+    let edits = vec![
+        Edit::Before(equal.start_offset()..equal.end_offset(), operator),
+        Edit::Replace(value.start_offset()..value.end_offset(), rhs),
+    ];
+    Correction::from_edits(file, edits)
 }
 #[cfg(test)]
 thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }

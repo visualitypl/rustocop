@@ -15,7 +15,8 @@ use crate::{
         variables::{binds_pattern, local_use},
         walk::{NodeVisitor, walk},
     },
-    offense::{Correction, Offense},
+    corrections::Edit,
+    offense::Offense,
     source::SourceFile,
 };
 
@@ -230,7 +231,7 @@ struct Report<'a> {
     nested: bool,
     first: usize,
     parenthesized: HashSet<Span>,
-    edits: Vec<Vec<Correction>>,
+    edits: Vec<Vec<Edit>>,
     file: &'a SourceFile,
     out: &'a mut Vec<Offense>,
 }
@@ -262,10 +263,7 @@ impl Report<'_> {
             end_line: self.file.line_of(end.saturating_sub(1)),
             correction: None,
         });
-        let mut edits = vec![Correction {
-            range: start..end,
-            replacement: replacement.into(),
-        }];
+        let mut edits = vec![Edit::Replace(start..end, replacement.into())];
         match owner {
             Some(Owner::Def(def)) => {
                 if def.lparen_loc().is_none()

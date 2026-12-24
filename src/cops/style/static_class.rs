@@ -66,7 +66,7 @@ impl Cop for StaticClass {
                         edits.push((span(&sclass.end_keyword_loc()), String::new()));
                     }
                 }
-                crate::offense::Correction::from_edits(&file.bytes, edits)
+                crate::offense::Correction::from_edits(file, edits)
             })
             .flatten();
         let (line, col) = file.line_col(node.location().start_offset());

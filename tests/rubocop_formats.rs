@@ -369,6 +369,48 @@ fn a_fix_run_on_stdin_prints_the_corrected_source() {
     );
 }
 
+/// An offense in a reindented body is corrected in the same pass, or is left
+/// alone in it by its own cop: both are listed once.
+#[test]
+fn an_offense_in_a_reindented_body_is_listed_once() {
+    let dir = bare_project(&[(".rubocop.yml", CONFIG)]);
+    for source in [
+        "def foo\n    puts \"a\"\nend\n",
+        "def foo\nif a\nb\nend\nend\n",
+    ] {
+        std::fs::write(dir.path().join("a.rb"), format!("{FSL}{source}")).unwrap();
+        let only = "Layout/IndentationWidth,Style/StringLiterals";
+        let (stdout, _) = run(
+            dir.path(),
+            &["-a", "--only", only, "--format", "simple", "a.rb"],
+        );
+        assert!(
+            stdout.ends_with("1 file inspected, 2 offenses detected, 2 offenses corrected\n"),
+            "{stdout}"
+        );
+    }
+}
+
+/// RuboCop looks for redundant disables once, before the passes that follow
+/// their correction, so one it cannot correct is not listed after another.
+#[test]
+fn a_redundant_disable_left_after_another_is_not_listed() {
+    let dir = bare_project(&[(".rubocop.yml", CONFIG)]);
+    let source = format!("{FSL}p 1 # rubocop:disable Foo/Bar\np 2 # rubocop:disable Lint/Void\n");
+    std::fs::write(dir.path().join("a.rb"), source).unwrap();
+    assert_eq!(
+        run(dir.path(), &["-a", "--format", "simple", "a.rb"]),
+        (
+            "== a.rb ==\n\
+             W:  3:  5: Lint/CopDirectiveSyntax: Unknown cop name Foo/Bar.\n\
+             W:  4:  5: [Corrected] Lint/RedundantCopDisableDirective: Unnecessary disabling of Lint/Void.\n\n\
+             1 file inspected, 2 offenses detected, 1 offense corrected\n"
+                .to_owned(),
+            Some(1)
+        )
+    );
+}
+
 /// `-x` and `--except Lint` select Lint/Syntax out, `--only` does not.
 #[test]
 fn a_syntax_error_is_an_offense_of_lint_syntax() {

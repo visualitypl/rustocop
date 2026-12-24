@@ -347,7 +347,7 @@ fn move_before(
     let (older, moved) = (with_comments(older), with_comments(statement));
     let text = String::from_utf8(file.bytes[moved.clone()].to_vec()).ok()?;
     crate::offense::Correction::from_edits(
-        &file.bytes,
+        file,
         vec![(older.start..older.start, text), (moved, String::new())],
     )
 }

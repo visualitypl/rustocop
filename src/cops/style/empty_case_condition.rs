@@ -119,7 +119,7 @@ fn correct(
             edits.push((range, joined.join(" || ")));
         }
     }
-    Correction::from_edits(&file.bytes, edits)
+    Correction::from_edits(file, edits)
 }
 
 fn parenthesize_condition(condition: &Node<'_>) -> Option<String> {

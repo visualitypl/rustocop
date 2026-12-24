@@ -2,6 +2,7 @@
 //! `false`; unsafe, as predicates need not return actual booleans.
 use crate::{
     cops::{Cop, NodeContext},
+    corrections::Edit,
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -139,10 +140,15 @@ fn correction(file: &SourceFile, node: &Node<'_>, if_branch: bool) -> Option<Cor
             .iter()
             .next()?;
         let column = file.line_col(then.location().start_offset()).1 - 1;
-        return Some(Correction {
-            range: start..otherwise.location().end_offset(),
-            replacement: format!("else\n{}{replacement}", " ".repeat(column as usize)),
-        });
+        let range = start..otherwise.location().end_offset();
+        let edits = vec![
+            Edit::Before(range.clone(), "else\n".into()),
+            Edit::Replace(
+                range,
+                format!("{}{replacement}", " ".repeat(column as usize)),
+            ),
+        ];
+        return Correction::from_edits(file, edits);
     }
     Some(Correction {
         range: start..node.location().end_offset(),

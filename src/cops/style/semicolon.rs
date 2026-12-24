@@ -547,7 +547,7 @@ impl Layout {
                 edits.push((arguments.end..arguments.end, ")".into()));
             }
         }
-        Correction::from_edits(&file.bytes, edits)
+        Correction::from_edits(file, edits)
     }
 
     /// A string or command literal: one token, or a heredoc's opening, body

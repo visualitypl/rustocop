@@ -24,7 +24,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 
@@ -112,14 +112,17 @@ impl Reporter<'_> {
     fn report(&mut self, operator: &Location<'_>, assignment: &Location<'_>) {
         let (line, col) = self.file.line_col(operator.start_offset());
         let safe = !self.cop.no_safe_assignment;
-        let source = String::from_utf8(assignment.as_slice().to_vec())
-            .ok()
-            .filter(|_| safe);
         self.out.push(Offense {
-            correction: source.map(|source| Correction {
-                range: assignment.start_offset()..assignment.end_offset(),
-                replacement: format!("({source})"),
-            }),
+            correction: safe
+                .then(|| {
+                    crate::cops::style::correction::wrap(
+                        self.file,
+                        assignment.start_offset()..assignment.end_offset(),
+                        "(",
+                        ")",
+                    )
+                })
+                .flatten(),
             cop: self.cop.name(),
             severity: self.cop.severity(),
             message: if safe {
