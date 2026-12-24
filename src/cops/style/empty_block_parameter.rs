@@ -20,7 +20,7 @@ impl Cop for EmptyBlockParameter {
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
+        _: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
@@ -34,7 +34,6 @@ impl Cop for EmptyBlockParameter {
             self,
             &parameters,
             block.opening_loc().end_offset(),
-            cx,
             file,
             out,
             "Omit pipes for the empty block parameters.",

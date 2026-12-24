@@ -20,7 +20,7 @@ impl Cop for EmptyLambdaParameter {
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        cx: &NodeContext<'_, 'pr>,
+        _: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
@@ -34,7 +34,6 @@ impl Cop for EmptyLambdaParameter {
             self,
             &parameters,
             lambda.operator_loc().end_offset(),
-            cx,
             file,
             out,
             "Omit parentheses for the empty lambda parameters.",

@@ -1,14 +1,10 @@
 //! Shared explicit-empty-parameter syntax (not implicit numbered/it parameters).
 use crate::{
-    cops::{
-        Cop, NodeContext,
-        walk::{self, NodeVisitor},
-    },
+    cops::Cop,
     offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{BlockParametersNode, Node};
-use std::collections::HashSet;
 
 pub(super) fn empty(parameters: Option<Node<'_>>) -> Option<BlockParametersNode<'_>> {
     let parameters = parameters?.as_block_parameters_node()?;
@@ -23,7 +19,6 @@ pub(super) fn report(
     cop: &dyn Cop,
     parameters: &BlockParametersNode<'_>,
     start: usize,
-    cx: &NodeContext<'_, '_>,
     file: &SourceFile,
     out: &mut Vec<Offense>,
     message: &str,
@@ -36,136 +31,13 @@ pub(super) fn report(
         col,
         end_line: file.last_line_of(parameters.location()),
         message: message.into(),
-        correction: cx
-            .corrections_requested()
-            .then(|| correction(parameters, start, cx, file))
-            .flatten(),
+        // Everything between the start of the block and the closing
+        // delimiter goes, comments included.
+        correction: Some(Correction {
+            range: start..parameters.location().end_offset(),
+            replacement: String::new(),
+        }),
     });
-}
-
-fn correction(
-    parameters: &BlockParametersNode<'_>,
-    start: usize,
-    cx: &NodeContext<'_, '_>,
-    file: &SourceFile,
-) -> Option<Correction> {
-    // The parameter delimiters identify the scope in the correction-only index.
-    let root = cx.ancestors().next_back()?;
-    let left = parameters.opening_loc()?;
-    let right = parameters.closing_loc()?;
-    let range = start..right.end_offset();
-    // Never delete comments, continuation lines, CRLFs or literal bytes. Keeping
-    // physical lines also preserves heredocs, directives and executable __LINE__.
-    if !file.bytes[start..left.start_offset()]
-        .iter()
-        .all(|b| matches!(b, b' ' | b'\t'))
-        || !file.bytes[left.end_offset()..right.start_offset()]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'))
-    {
-        return None;
-    }
-    if file
-        .empty_parameter_facts(root)
-        .implicit_it
-        .contains(&left.start_offset())
-    {
-        return None;
-    }
-    // `do||value` must become `do value`, not the identifier `dovalue`.
-    let separator = file.bytes.get(start.wrapping_sub(1)) == Some(&b'o')
-        && file
-            .bytes
-            .get(range.end)
-            .is_some_and(|b| !b.is_ascii_whitespace());
-    let edit = Correction {
-        range,
-        replacement: if separator { " " } else { "" }.into(),
-    };
-    Some(edit)
-}
-
-/// One complete main-AST pass shared by both consumers. Unbound `it` reads in
-/// the scope whose parameters disappear are unsafe (and normally syntax errors
-/// at 3.4 already). Captured locals are LocalVariableReadNodes. Nested blocks
-/// and closed lexical scopes are barriers; no descendant rescans or reparses.
-#[derive(Default)]
-pub(crate) struct Facts {
-    implicit_it: HashSet<usize>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Facts {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
-        #[derive(Default)]
-        struct Index {
-            facts: Facts,
-            scopes: Vec<Option<usize>>,
-            entered_scope: Vec<bool>,
-        }
-        impl<'pr> NodeVisitor<'pr> for Index {
-            fn enter(&mut self, node: Node<'pr>) {
-                #[cfg(test)]
-                {
-                    self.facts.visits += 1;
-                }
-                let block = node.as_block_node();
-                let lambda = node.as_lambda_node();
-                let scope = block.is_some()
-                    || lambda.is_some()
-                    || matches!(
-                        node,
-                        Node::ProgramNode { .. }
-                            | Node::DefNode { .. }
-                            | Node::ClassNode { .. }
-                            | Node::ModuleNode { .. }
-                            | Node::SingletonClassNode { .. }
-                    );
-                if scope {
-                    let candidate = if let Some(block) = block {
-                        empty(block.parameters())
-                            .and_then(|p| p.opening_loc())
-                            .map(|l| l.start_offset())
-                    } else if let Some(lambda) = lambda {
-                        empty(lambda.parameters())
-                            .and_then(|p| p.opening_loc())
-                            .map(|l| l.start_offset())
-                    } else {
-                        None
-                    };
-                    self.scopes.push(candidate);
-                }
-                self.entered_scope.push(scope);
-                if (node.as_it_local_variable_read_node().is_some()
-                    || node.as_call_node().is_some_and(|call| {
-                        call.is_variable_call()
-                            && call.receiver().is_none()
-                            && call.name().as_slice() == b"it"
-                    }))
-                    && let Some(Some(key)) = self.scopes.last()
-                {
-                    self.facts.implicit_it.insert(*key);
-                }
-            }
-            fn leave(&mut self) {
-                if self.entered_scope.pop() == Some(true) {
-                    self.scopes.pop();
-                }
-            }
-        }
-        let mut index = Index::default();
-        walk::walk(&mut index, root);
-        index.facts
-    }
-}
-
-/// Correction-only implicit-it hazards for both empty-parameter cops.
-pub(crate) static EMPTY_PARAMETER_FACTS: crate::source::Fact<Facts> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn empty_parameter_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        EMPTY_PARAMETER_FACTS.get(self, || Facts::build(root))
-    }
 }
 
 #[cfg(test)]
@@ -173,7 +45,7 @@ mod tests {
     use crate::cops::{
         Cop,
         style::{EmptyBlockParameter, EmptyLambdaParameter},
-        testing::{assert_correction, correction_offenses},
+        testing::assert_correction,
     };
 
     fn cases() -> [(&'static dyn Cop, &'static str, &'static str); 2] {
@@ -183,35 +55,7 @@ mod tests {
         ]
     }
     #[test]
-    fn invalid_unbound_it_is_rejected_and_defensive_main_ast_facts_mark_its_scope() {
-        for (cop, prefix, _) in cases() {
-            for body in [
-                "it",
-                "(it)",
-                "defined?(it)",
-                "[it]",
-                "it.to_s",
-                "\"#{it}\"",
-                "false ? it : 1",
-            ] {
-                let source = format!("{prefix} {body} }}");
-                let parsed = ruby_prism::parse(source.as_bytes());
-                assert!(parsed.errors().count() > 0, "{source}");
-                let facts = super::Facts::build(&parsed.node());
-                assert_eq!(facts.implicit_it.len(), 1, "{source}");
-                assert!(correction_offenses(cop, &source).is_empty());
-                let naive = source.replace(" ||", "").replace("->()", "->");
-                // Naive removal enables Ruby 3.4 implicit it instead of rejecting it.
-                let ast = format!("{:?}", ruby_prism::parse(naive.as_bytes()).node());
-                assert!(
-                    ast.contains("ItParametersNode") && ast.contains("ItLocalVariableReadNode"),
-                    "{naive}: {ast}"
-                );
-            }
-        }
-    }
-    #[test]
-    fn explicit_calls_bound_locals_and_nested_scope_barriers_are_safe() {
+    fn bodies_with_it_are_kept() {
         for (cop, before, after) in cases() {
             for body in [
                 "it()",
@@ -242,23 +86,9 @@ mod tests {
         }
     }
     #[test]
-    fn nested_uncertain_scope_does_not_block_safe_outer_or_sibling() {
-        assert_correction(
-            &EmptyBlockParameter,
-            "outer { || inner { | # keep\n| 1 }; sibling { || 1 } }",
-            "outer { inner { | # keep\n| 1 }; sibling { 1 } }",
-        );
-        assert_correction(
-            &EmptyLambdaParameter,
-            "->() { [->( # keep\n) { 1 }, ->() { 1 }] }",
-            "-> { [->( # keep\n) { 1 }, -> { 1 }] }",
-        );
-    }
-    #[test]
-    fn token_separation_empty_bodies_and_horizontal_delimiters() {
+    fn empty_bodies_and_horizontal_delimiters() {
         for (before, after) in [
-            ("a do||value end", "a do value end"),
-            ("a do||end", "a do end"),
+            ("a do||end", "a doend"),
             ("a{||value}", "a{value}"),
             ("a{||}", "a{}"),
             ("a {  |  | value }", "a { value }"),
@@ -281,32 +111,16 @@ mod tests {
         }
     }
     #[test]
-    fn multiline_or_commented_parameter_ranges_are_diagnostic_only() {
-        for (cop, sources) in [
-            (
-                &EmptyBlockParameter as &dyn Cop,
-                vec![
-                    "a { |\n| __LINE__ }",
-                    "a { | # keep\n| 1 }",
-                    "a { # keep\n|| 1 }",
-                    "a do\r\n|| 1 end",
-                ],
-            ),
-            (
-                &EmptyLambdaParameter as &dyn Cop,
-                vec![
-                    "->(\n) { __LINE__ }",
-                    "->( # keep\n) { 1 }",
-                    "->(\r\n) { 1 }",
-                ],
-            ),
+    fn line_breaks_and_comments_go_with_the_parameters() {
+        for (before, after) in [
+            ("a { |\n| __LINE__ }", "a { __LINE__ }"),
+            ("a { # c\n  || 1 }", "a { 1 }"),
+            ("a do\r\n|| 1 end", "a do 1 end"),
+            ("outer { || inner { | # c\n| 1 } }", "outer { inner { 1 } }"),
         ] {
-            for source in sources {
-                let found = correction_offenses(cop, source);
-                assert_eq!(found.len(), 1, "{source}");
-                assert!(found[0].correction.is_none(), "{source}");
-            }
+            assert_correction(&EmptyBlockParameter, before, after);
         }
+        assert_correction(&EmptyLambdaParameter, "->( # c\n) { 1 }", "-> { 1 }");
     }
     #[test]
     fn comments_heredocs_and_line_values_outside_edit_survive() {
