@@ -41,6 +41,10 @@ pub(crate) fn make_executable(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // `FileUtils.chmod` leaves the target of a symlink as it is.
+        if path.is_symlink() {
+            return Ok(());
+        }
         let mut permissions = std::fs::metadata(path)?.permissions();
         permissions.set_mode(permissions.mode() | 0o111);
         std::fs::set_permissions(path, permissions)?;

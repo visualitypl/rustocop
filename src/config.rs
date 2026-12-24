@@ -152,6 +152,8 @@ pub struct ResolvedConfig {
     /// RuboCop's error for a target Ruby that its parser engine does not
     /// parse, which it raises when it parses a Ruby file.
     pub parser_error: Option<String>,
+    /// `AllCops: DefaultFormatter`: the format of a run without `--format`.
+    pub default_formatter: crate::output::Format,
     /// `AllCops: DisplayCopNames`: messages start with the cop's name.
     pub display_cop_names: bool,
     /// `AllCops: ExtraDetails`: messages end with the cop's `Details`.
@@ -388,6 +390,7 @@ impl Default for ResolvedConfig {
             active_support_extensions: false,
             string_literals_frozen_by_default: None,
             parser_error: None,
+            default_formatter: crate::output::Format::Text,
             display_cop_names: true,
             extra_details: false,
             display_style_guide: false,
@@ -1080,6 +1083,7 @@ impl ResolvedConfig {
             active_support_extensions: false,
             string_literals_frozen_by_default: None,
             parser_error: None,
+            default_formatter: crate::output::Format::Text,
             display_cop_names: true,
             extra_details: false,
             display_style_guide: false,

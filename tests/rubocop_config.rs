@@ -1575,3 +1575,53 @@ fn a_rustocop_toml_checks_the_version_of_the_rubocop_yml_it_replaces() {
         "Ruby 3.4 (ruby_version 2.6 in ROOT/rustocop.toml)\n"
     );
 }
+
+#[test]
+fn text_the_erb_of_a_config_prints_is_not_part_of_the_config() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "<% puts 'hey'; warn 'you' %>Lint/Debugger:\n  Enabled: false\n",
+        ),
+        ("a.rb", SOURCE),
+    ]);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.args(["-f", "files"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.starts_with(b"hey\n"), "{out:?}");
+    assert_eq!(stderr(&out), "you\n");
+    let out = with_gems(dir.path()).unwrap().output().unwrap();
+    assert_eq!(count(&out, "Lint/Debugger"), 0, "{out:?}");
+}
+
+#[test]
+fn the_files_a_plugins_config_inherits_from_name_its_cops() {
+    let mut files: Vec<(String, String)> = vec![
+        (".rubocop.yml".into(), "require:\n  - rubocop-fake\n".into()),
+        ("a.rb".into(), SOURCE.into()),
+    ];
+    files.extend(gem(
+        "rubocop-fake",
+        &[
+            ("config/default.yml", "inherit_from:\n  - ./fake.yml\n"),
+            (
+                "config/fake.yml",
+                "Fake/Cop:\n  Enabled: true\nLint/Debugger:\n  Enabled: false\n",
+            ),
+        ],
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let dir = bare_project(&files);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.output().unwrap();
+    assert_eq!(stderr(&out), "");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(count(&out, "Lint/Debugger"), 0);
+}

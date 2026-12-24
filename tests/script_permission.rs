@@ -397,3 +397,14 @@ fn a_fix_run_adds_the_execute_permission_and_still_reports_the_offense() {
         checked(&dir.path().join("script.rb"), &before, SOURCE, fix);
     }
 }
+
+#[test]
+fn a_fix_run_does_not_change_the_file_a_symlink_names() {
+    let dir = project();
+    let before = fixture(dir.path(), "script.txt", SOURCE, 0o644);
+    symlink("script.txt", dir.path().join("alias.rb")).unwrap();
+    let out = cli(dir.path(), &["--only", COP, "--fix", "alias.rb"], None);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(findings(&out).len(), 1);
+    checked(&dir.path().join("script.txt"), &before, SOURCE, false);
+}

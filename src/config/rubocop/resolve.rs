@@ -516,6 +516,18 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
     // `active_support_extensions_enabled?` and
     // `string_literals_frozen_by_default?`: the values, read for truth.
     config.active_support_extensions = truthy(get(&all_cops, "ActiveSupportExtensionsEnabled"));
+    // RuboCop's own default, `progress`, does not take the place of `text`.
+    if let Some(Node::Map(own)) = get(&hash, "AllCops")
+        && let Some(name) = get(own, "DefaultFormatter").and_then(Node::as_str)
+    {
+        use clap::ValueEnum as _;
+        match crate::output::Format::from_str(name, false) {
+            Ok(format) if !format.unsupported() => config.default_formatter = format,
+            _ => config.warnings.push(format!(
+                "Warning: rustocop does not have the formatter {name} that `DefaultFormatter` names."
+            )),
+        }
+    }
     config.display_cop_names = truthy(get(&all_cops, "DisplayCopNames"));
     config.extra_details = truthy(get(&all_cops, "ExtraDetails"));
     config.display_style_guide = truthy(get(&all_cops, "DisplayStyleGuide"));

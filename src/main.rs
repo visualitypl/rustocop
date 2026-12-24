@@ -18,6 +18,8 @@ use rustocop::{baseline, config, cops::Registry, import, offense, output, pipeli
     after_help = "rustocop reads the .rubocop.yml that RuboCop would read, or a rustocop.toml when there is one.\nThe options in a .rubocop file, then those in RUBOCOP_OPTS, come before the ones given.",
     // As in RuboCop, the last of an option given twice counts.
     args_override_self = true,
+    // A long option may be cut short, as in Ruby's OptionParser.
+    infer_long_args = true,
     disable_version_flag = true,
     group = clap::ArgGroup::new("fixing").multiple(true)
 )]
@@ -336,7 +338,6 @@ fn real_main() -> i32 {
     }
     cli.fix |= cli.auto_correct || cli.safe_auto_correct;
     cli.autocorrect_all |= cli.auto_correct_all;
-    let outputs = outputs(&cli, &matches);
 
     let run = || -> anyhow::Result<i32> {
         if cli.import_rubocop_config {
@@ -446,6 +447,7 @@ fn real_main() -> i32 {
             None
         };
         config.pending_cops = pending_cops.or(config.pending_cops);
+        let outputs = outputs(&cli, &matches, config.default_formatter);
         config.editor_mode = cli.editor_mode;
         if let Some(level) = fail_level.filter(|level| *level != "autocorrect") {
             config.fail_level = offense::Severity::parse(level).expect("a severity's name");
@@ -579,7 +581,11 @@ fn real_main() -> i32 {
 /// Each format and the file it goes to, as RuboCop pairs them: an `--out`
 /// is for the `--format` before it, or for the default format when it comes
 /// first.
-fn outputs(cli: &Cli, matches: &clap::ArgMatches) -> Vec<(output::Format, Option<PathBuf>)> {
+fn outputs(
+    cli: &Cli,
+    matches: &clap::ArgMatches,
+    default: output::Format,
+) -> Vec<(output::Format, Option<PathBuf>)> {
     let formats: Vec<usize> = matches
         .indices_of("format")
         .map(Iterator::collect)
@@ -608,7 +614,7 @@ fn outputs(cli: &Cli, matches: &clap::ArgMatches) -> Vec<(output::Format, Option
             .map(|format| (*format, None)),
     );
     if outputs.is_empty() {
-        outputs.push((output::Format::Text, leading));
+        outputs.push((default, leading));
     }
     outputs
 }

@@ -71,6 +71,14 @@ pub enum Format {
 }
 
 impl Format {
+    /// Whether the format is one of RuboCop's that rustocop does not have.
+    pub fn unsupported(self) -> bool {
+        matches!(
+            self,
+            Format::Html | Format::Sarif | Format::Fuubar | Format::Pacman | Format::Autogenconf
+        )
+    }
+
     /// Whether the format shows the source lines of offenses.
     pub fn shows_source(self) -> bool {
         matches!(

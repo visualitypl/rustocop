@@ -465,3 +465,26 @@ fn file_errors_are_on_stderr_with_rubocops_formats() {
         );
     }
 }
+
+#[test]
+fn the_default_formatter_of_the_config_is_used_without_format() {
+    let dir = two_files();
+    let config = |formatter: &str| {
+        std::fs::write(
+            dir.path().join(".rubocop.yml"),
+            format!("{CONFIG}  DefaultFormatter: {formatter}\n"),
+        )
+        .unwrap();
+    };
+    config("files");
+    assert_eq!(run(dir.path(), &[]), ("ROOT/a.rb\n".to_owned(), Some(1)));
+    let (stdout, _) = run(dir.path(), &["--format", "emacs"]);
+    assert!(stdout.starts_with("ROOT/a.rb:3:6: C: "), "{stdout}");
+    config("pacman");
+    let (_, stderr, code) = run_stdin(dir.path(), &["a.rb"], b"");
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        stderr,
+        "Warning: rustocop does not have the formatter pacman that `DefaultFormatter` names.\n"
+    );
+}

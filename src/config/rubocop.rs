@@ -539,8 +539,11 @@ impl Loader<'_> {
     /// defaults, as `ConfigurationIntegrator` does: its `AllCops` lists join
     /// RuboCop's, and its sections merge into RuboCop's.
     fn integrate(&mut self, path: &Path) -> Result<()> {
-        let config = self.load_file_checked(path, false)?;
-        self.integrate_map(config);
+        // The files it inherits from name its cops too.
+        let open = std::mem::replace(&mut self.open_extensions, true);
+        let config = self.load_file_checked(path, false);
+        self.open_extensions = open;
+        self.integrate_map(config?);
         Ok(())
     }
 
@@ -968,18 +971,27 @@ fn erb(text: &str, dir: &Path) -> Result<String> {
     if !output.status.success() {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim_end());
     }
-    String::from_utf8(output.stdout).context("the ERB of a config gave text that is not UTF-8")
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout)
+        .context("the ERB of a config gave text that is not UTF-8")?;
+    let (printed, result) = text
+        .rsplit_once('\0')
+        .context("the ERB of a config ended ruby")?;
+    print!("{printed}");
+    Ok(result.to_owned())
 }
 
-/// Prints `ERB.new($stdin.read).result`, or the message of what it raises.
+/// Prints a NUL and `ERB.new($stdin.read).result` after what the ERB itself
+/// prints, or the message of what it raises.
 const ERB_RESULT: &str = r"
 begin
   require 'rubocop'
-rescue LoadError
+rescue StandardError, ScriptError
   nil
 end
 begin
-  print ERB.new($stdin.read).result
+  result = ERB.new($stdin.read).result
+  print 0.chr, result
 rescue StandardError, ScriptError => e
   abort e.message
 end
