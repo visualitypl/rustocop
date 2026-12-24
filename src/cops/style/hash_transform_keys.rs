@@ -1,4 +1,4 @@
-//! `Style/HashTransformKeys` — unsafe, detection-only hash transformation advice.
+//! `Style/HashTransformKeys` — unsafe hash transformation advice.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,
@@ -9,6 +9,9 @@ pub struct HashTransformKeys;
 impl Cop for HashTransformKeys {
     fn name(&self) -> &'static str {
         "Style/HashTransformKeys"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -71,7 +74,22 @@ mod tests {
                 o[0].message,
                 format!("Prefer `transform_keys` over `{desc}`.")
             );
-            assert!(o[0].correction.is_none());
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            (
+                "{a: 1}.each_with_object({}) { |(k, v), h| h[foo(k)] = v }",
+                "{a: 1}.transform_keys { |k| foo(k) }",
+            ),
+            (
+                "x.to_h&.to_h() do |k, v|\n  # c\n  [k.to_s, v] # d\nend",
+                "x.to_h&.transform_keys do |k|\n  # c\n  k.to_s # d\nend",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&super::HashTransformKeys, source, corrected);
         }
     }
 }

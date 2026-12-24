@@ -58,7 +58,7 @@ fn unchanged(root: &Path, bytes: &[u8], args: &[&str], status: Option<i32>) -> O
     out
 }
 #[test]
-fn pinned_main_source_original_bytes_and_safe_navigation_shapes_match_without_edits() {
+fn pinned_main_source_original_bytes_and_safe_navigation_shapes_match() {
     let registry = rustocop::cops::Registry::new();
     let config = rustocop::config::ResolvedConfig::default();
     let mut failures = Vec::new();
@@ -87,7 +87,6 @@ fn pinned_main_source_original_bytes_and_safe_navigation_shapes_match_without_ed
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })

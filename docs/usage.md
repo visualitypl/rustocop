@@ -192,9 +192,8 @@ only the report is printed.
 
 `-a` (also `--fix` or `--autocorrect`) applies the corrections that
 `rubocop -a` applies, the ones RuboCop marks safe. `-A` (`--autocorrect-all`)
-also applies the ones RuboCop marks unsafe, as `rubocop -A` does, for the cops
-whose unsafe corrections have been ported. Without one of these options, files
-are never written.
+also applies the ones RuboCop marks unsafe, as `rubocop -A` does. Without one
+of these options, files are never written.
 
 ```console
 $ rustocop -a app
@@ -224,7 +223,8 @@ validated version.
 **Writing.** Corrected source is parsed again, then written in place, as
 RuboCop writes it: the file keeps its permissions, owner, hard links and
 extended attributes, and a symlink is written through. As in RuboCop, the
-write is not atomic. A file the user may not write is reported as an error
+write is not atomic. The correction of `Lint/ScriptPermission` is `chmod +x`;
+its offense is still reported in that run, as RuboCop reports it. A file the user may not write is reported as an error
 and left as it is. If a pass fails validation, the
 corrections of the cops that broke it are left out of that pass, and the next
 pass tries them again. When they still break the file at the end, the error

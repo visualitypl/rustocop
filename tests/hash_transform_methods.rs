@@ -1,4 +1,4 @@
-//! unsafe hash suggestions never modify Ruby.
+//! The corrections of these cops are unsafe: `--fix` does not apply them.
 use crate::support::cli::project;
 use crate::support::stdin;
 use serde::Deserialize;

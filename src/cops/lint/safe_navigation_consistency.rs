@@ -1,8 +1,7 @@
 //! `Lint/SafeNavigationConsistency` — pinned boolean operand/receiver consistency.
-//! Unsafe upstream corrections are deliberately not exposed.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
@@ -59,6 +58,10 @@ fn boolean<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>, bool)> {
 impl Cop for SafeNavigationConsistency {
     fn name(&self) -> &'static str {
         "Lint/SafeNavigationConsistency"
+    }
+
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -225,7 +228,10 @@ impl Cop for SafeNavigationConsistency {
                         "Use `&.` for consistency with safe navigation."
                     }
                     .into(),
-                    correction: None,
+                    correction: (!operator).then(|| Correction {
+                        range: start..end,
+                        replacement: if mode == 0 { "." } else { "&." }.into(),
+                    }),
                 });
             }
         }
@@ -261,7 +267,6 @@ mod tests {
             let found = offenses(s);
             assert_eq!(found.len(), 1, "{s}");
             assert_eq!((found[0].line, found[0].col), (1, col), "{s}");
-            assert!(found[0].correction.is_none());
         }
     }
     #[test]
@@ -335,7 +340,6 @@ mod tests {
                 assert_eq!(found.len(), 1, "{source:?}");
                 assert_eq!((found[0].line, found[0].col, found[0].end_line), (5, 3, 5));
                 assert_eq!(found[0].message, message);
-                assert!(found[0].correction.is_none());
             }
         }
     }
@@ -379,5 +383,16 @@ mod tests {
             .len(),
             2000
         );
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("foo&.bar && foo&.baz", "foo&.bar && foo.baz"),
+            ("foo&.bar || foo.baz", "foo&.bar || foo&.baz"),
+            ("foo.bar || foo&.baz", "foo.bar || foo.baz"),
+        ] {
+            crate::cops::testing::assert_correction(&SafeNavigationConsistency, source, corrected);
+        }
     }
 }

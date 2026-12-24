@@ -1,8 +1,8 @@
-//! `Style/FileEmpty` — unsafe file emptiness idioms, detection-only (Ruby >= 2.4).
+//! `Style/FileEmpty` — file emptiness idioms (Ruby >= 2.4).
 use super::file_api::{argument, integer, no_arguments, send};
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -11,6 +11,9 @@ impl Cop for FileEmpty {
     fn name(&self) -> &'static str {
         "Style/FileEmpty"
     }
+    fn unsafe_fixes(&self) -> bool {
+        true
+    }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
@@ -18,9 +21,19 @@ impl Cop for FileEmpty {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some((constant, arg)) = offensive(node) else {
+        let Some((constant, arg, negated)) = offensive(node) else {
             return;
         };
+        let correction =
+            file.node_text(&constant)
+                .zip(file.node_text(&arg))
+                .map(|(constant, arg)| Correction {
+                    range: node.location().start_offset()..ast::source_end(node),
+                    replacement: format!(
+                        "{}{constant}.empty?({arg})",
+                        if negated { "!" } else { "" }
+                    ),
+                });
         let (line, col) = file.line_col(node.location().start_offset());
         out.push(Offense {
             cop: self.name(),
@@ -37,14 +50,15 @@ impl Cop for FileEmpty {
                     .saturating_sub(1)
                     .max(node.location().start_offset()),
             ),
-            correction: None,
+            correction,
         });
     }
 }
 
-fn offensive<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>)> {
-    // RuboCop visits the send below an enclosing literal block. Keep that
-    // detection (and its send-only range); this unsafe cop never fixes it.
+/// The constant, the path argument, and whether the correction negates.
+fn offensive<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>, bool)> {
+    // RuboCop visits the send below an enclosing literal block, and reports
+    // and replaces that send alone.
     let call = node.as_call_node().filter(|n| !n.is_safe_navigation())?;
     let name = call.name().as_slice();
     if name == b"zero?"
@@ -52,7 +66,7 @@ fn offensive<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>)> {
             .receiver()
             .filter(|n| ast::is_global_const(n, &["File", "FileTest"]))
     {
-        return Some((constant, argument(&call)?));
+        return Some((constant, argument(&call)?, false));
     }
     let receiver = call.receiver()?;
     let method: &[&[u8]] = match name {
@@ -75,6 +89,7 @@ fn offensive<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>)> {
         _ => return None,
     };
     let mut inner = send(&receiver)?;
+    let bang = inner.name().as_slice() == b"!";
     if matches!(name, b"==" | b">=" | b"!=")
         && inner.name().as_slice() == b"!"
         && no_arguments(&inner)
@@ -88,7 +103,12 @@ fn offensive<'pr>(node: &Node<'pr>) -> Option<(Node<'pr>, Node<'pr>)> {
     if !ast::is_global_const(&constant, &["File", "FileTest"]) {
         return None;
     }
-    Some((constant, argument(&inner)?))
+    let negated = match name {
+        b"==" => bang,
+        b">=" | b"!=" => !bang,
+        _ => false,
+    };
+    Some((constant, argument(&inner)?, negated))
 }
 
 #[cfg(test)]
@@ -99,7 +119,7 @@ mod tests {
     use crate::{cops::testing::correction_offenses, pipeline::lint_str};
 
     #[test]
-    fn pinned_diagnostics_are_always_detection_only() {
+    fn pinned_diagnostics() {
         for constant in ["File", "::File", "FileTest", "::FileTest"] {
             for tail in [
                 "zero?(path)",
@@ -127,7 +147,7 @@ mod tests {
                 assert!(
                     correction_offenses(&FileEmpty, &source)[0]
                         .correction
-                        .is_none()
+                        .is_some()
                 );
             }
         }
@@ -143,9 +163,8 @@ mod tests {
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!((found[0].line, found[0].col), (1, col));
             assert_eq!(found[0].message, "Use `File.empty?(path)` instead.");
-            assert!(found[0].correction.is_none());
+            assert!(found[0].correction.is_some());
         }
-        assert!(!FileEmpty.safe_fixes());
     }
 
     #[test]
@@ -158,7 +177,7 @@ mod tests {
         ] {
             let found = correction_offenses(&FileEmpty, source);
             assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none());
+            assert!(found[0].correction.is_some());
         }
     }
 
@@ -193,6 +212,21 @@ mod tests {
                 correction_offenses(&FileEmpty, source).is_empty(),
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("File.zero?(x) { 1 }", "File.empty?(x) { 1 }"),
+            ("File.size(x) >= 0", "!File.empty?(x)"),
+            ("!File.size(x) >= 0", "File.empty?(x)"),
+            ("!File.size(x) == 0", "!File.empty?(x)"),
+            (r##"!(File.read(x) != "")"##, "!(!File.empty?(x))"),
+            ("::FileTest.size(x).zero?", "::FileTest.empty?(x)"),
+            ("File.zero? x", "File.empty?(x)"),
+        ] {
+            crate::cops::testing::assert_correction(&FileEmpty, source, corrected);
         }
     }
 }

@@ -1,4 +1,4 @@
-//! unsafe HashSlice suggestions never rewrite Ruby.
+//! HashSlice's correction is unsafe: `--fix` does not apply it.
 use crate::support::cli::project;
 use crate::support::stdin;
 
@@ -29,7 +29,7 @@ fn unchanged(dir: &Path, s: &[u8], args: &[&str], code: i32) -> Output {
     o
 }
 #[test]
-fn registry_default_on_minimum_ruby_and_detection_only_pipeline() {
+fn registry_default_on_minimum_ruby_and_pipeline() {
     use rustocop::cops::policy::{DEFAULT_RUBY_VERSION, RubyVersion};
     let r = rustocop::cops::Registry::new();
     let c = r.cops().iter().find(|c| c.name() == COP).unwrap();
@@ -49,7 +49,7 @@ fn registry_default_on_minimum_ruby_and_detection_only_pipeline() {
     assert!(report.internal_errors.is_empty());
     assert!(report.errors.is_empty());
     assert_eq!(report.result.offenses.len(), 1);
-    assert!(report.result.offenses[0].correction.is_none());
+    assert!(report.result.offenses[0].correction.is_some());
     let d = project();
     let o = unchanged(d.path(), SOURCE.as_bytes(), &["a.rb"], 1);
     assert!(String::from_utf8_lossy(&o.stdout).contains(COP));
@@ -245,13 +245,6 @@ fn bounded_wide_and_nested_patterns_use_the_main_dispatch_only() {
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.internal_errors.is_empty());
     assert_eq!(report.result.offenses.len(), 6008);
-    assert!(
-        report
-            .result
-            .offenses
-            .iter()
-            .all(|o| o.correction.is_none())
-    );
 }
 #[test]
 fn controlled_runtime_explains_order_evaluation_defaults_keys_and_dispatch_risks() {

@@ -1,7 +1,7 @@
-//! `Style/BitwisePredicate` — prefer Integer bit predicates (detection only).
+//! `Style/BitwisePredicate` — prefer Integer bit predicates.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -9,6 +9,9 @@ pub struct BitwisePredicate;
 impl Cop for BitwisePredicate {
     fn name(&self) -> &'static str {
         "Style/BitwisePredicate"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_call_node().is_some()
@@ -59,7 +62,6 @@ impl Cop for BitwisePredicate {
             (b"zero?", 0, _) | (b"==", 1, Some(0)) => "nobits?",
             _ => return,
         };
-        // Match upstream's message orientation without emitting its unsafe edit.
         let (base, flags) =
             if method == "allbits?" && lhs.location().as_slice() == args[0].location().as_slice() {
                 (rhs, &lhs)
@@ -72,6 +74,13 @@ impl Cop for BitwisePredicate {
             method,
             file.reference_source(flags.location().as_slice())
         );
+        let correction = file
+            .node_text(base)
+            .zip(file.node_text(flags))
+            .map(|(base, flags)| Correction {
+                range: node.location().start_offset()..ast::source_end(node),
+                replacement: format!("{base}.{method}({flags})"),
+            });
         let (line, col) = file.line_col(node.location().start_offset());
         out.push(Offense {
             cop: self.name(),
@@ -80,7 +89,7 @@ impl Cop for BitwisePredicate {
             col,
             end_line: file.line_of(ast::source_end(node).saturating_sub(1)),
             message: format!("Replace with `{preferred}` for comparison with bit flags."),
-            correction: None,
+            correction,
         });
     }
 }
@@ -118,7 +127,6 @@ mod tests {
                 found[0].message,
                 format!("Replace with `{preferred}` for comparison with bit flags.")
             );
-            assert!(found[0].correction.is_none());
         }
     }
     #[test]
@@ -155,7 +163,7 @@ mod tests {
         assert!(offenses("(x & __LINE__) ==\n__LINE__").is_empty());
     }
     #[test]
-    fn equivalent_numeric_flags_are_detection_only() {
+    fn equivalent_numeric_flags() {
         for (left, right) in [
             ("1r", "1.0r"),
             ("0.01r", "0.010r"),
@@ -175,7 +183,6 @@ mod tests {
                     "Replace with `value.allbits?(flags({left}))` for comparison with bit flags."
                 )
             );
-            assert!(found[0].correction.is_none());
         }
         for s in [
             "(value & flags(1r)) == flags(1.0)",
@@ -223,6 +230,19 @@ mod tests {
             "(x & y) == -1",
         ] {
             assert!(offenses(s).is_empty(), "{s}");
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("(a & b).positive?", "a.anybits?(b)"),
+            ("(b & a) == b", "a.allbits?(b)"),
+            ("a & b == 0", "a.nobits?(b)"),
+            ("foo((a.x & b.y(1)) != 0)", "foo(a.x.anybits?(b.y(1)))"),
+            ("(a &\n  b) > 0", "a.anybits?(b)"),
+        ] {
+            crate::cops::testing::assert_correction(&BitwisePredicate, source, corrected);
         }
     }
 }

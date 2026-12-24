@@ -1,7 +1,7 @@
-//! `Style/SlicingWithRange` — fixed Ruby 3.4, unsafe suggestions only.
+//! `Style/SlicingWithRange` — fixed Ruby 3.4.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -9,6 +9,9 @@ pub struct SlicingWithRange;
 impl Cop for SlicingWithRange {
     fn name(&self) -> &'static str {
         "Style/SlicingWithRange"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -62,34 +65,45 @@ impl Cop for SlicingWithRange {
         let inclusive = !range.is_exclude_end();
         let useless = integer(&left, 0) && (nil_end || inclusive && integer(&right, -1));
         let current = String::from_utf8_lossy(&file.bytes[start..end]);
-        let message = if useless {
-            format!("Remove the useless `{current}`.")
+        let removed = |node: &Node<'_>| {
+            let location = node.location();
+            location.start_offset()..location.end_offset()
+        };
+        let (message, removal) = if useless {
+            (format!("Remove the useless `{current}`."), start..end)
         } else {
             if dotted && !parenthesized {
                 return;
             }
             let operator = String::from_utf8_lossy(range.operator_loc().as_slice());
-            let prefer = if nil_end || inclusive && integer(&right, -1) {
-                format!(
-                    "{}{operator}",
-                    String::from_utf8_lossy(left.location().as_slice())
+            let (prefer, removal) = if nil_end || inclusive && integer(&right, -1) {
+                (
+                    format!(
+                        "{}{operator}",
+                        String::from_utf8_lossy(left.location().as_slice())
+                    ),
+                    removed(&right),
                 )
             } else if inclusive && left.as_nil_node().is_some() {
-                format!(
-                    "{operator}{}",
-                    String::from_utf8_lossy(right.location().as_slice())
+                (
+                    format!(
+                        "{operator}{}",
+                        String::from_utf8_lossy(right.location().as_slice())
+                    ),
+                    removed(&left),
                 )
             } else {
                 return;
             };
-            if dotted {
+            let message = if dotted {
                 format!(
                     "Prefer `{prefer}` over `{}`.",
                     String::from_utf8_lossy(arg.location().as_slice())
                 )
             } else {
                 format!("Prefer `[{prefer}]` over `{current}`.")
-            }
+            };
+            (message, removal)
         };
         let (line, col) = file.line_col(start);
         out.push(Offense {
@@ -99,7 +113,10 @@ impl Cop for SlicingWithRange {
             line,
             col,
             end_line: file.line_of(end.saturating_sub(1)),
-            correction: None,
+            correction: Some(Correction {
+                range: removal,
+                replacement: String::new(),
+            }),
         });
     }
 }
@@ -134,7 +151,6 @@ mod tests {
             assert_eq!(o.len(), 1, "{s}");
             assert_eq!((o[0].line, o[0].col, o[0].end_line), (2, 6, 2));
             assert_eq!(o[0].message, msg);
-            assert!(o[0].correction.is_none());
         }
     }
     #[test]
@@ -159,7 +175,7 @@ mod tests {
         }
     }
     #[test]
-    fn unsafe_array_like_mutation_evaluation_and_compound_getters_never_edit() {
+    fn unknown_receivers_and_compound_getters_are_corrected() {
         for s in [
             "[][0..-1]",
             "%w[a b][1..nil]",
@@ -174,8 +190,23 @@ mod tests {
         ] {
             let o = crate::cops::testing::correction_offenses(&SlicingWithRange, s);
             assert_eq!(o.len(), 1, "{s}");
-            assert!(o[0].correction.is_none());
+            assert!(o[0].correction.is_some());
         }
-        assert!(!SlicingWithRange.safe_fixes());
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("ary[1..-1]", "ary[1..]"),
+            ("ary[0...nil].foo", "ary.foo"),
+            ("ary[ nil..42 ]", "ary[ ..42 ]"),
+            ("ary&.[](0..-1)", "ary"),
+            ("ary.[](1 .. nil)", "ary.[](1 .. )"),
+            ("ary[0..-1] += x", "ary += x"),
+            ("ary[1..-1] ||= x", "ary[1..] ||= x"),
+            ("ary[nil..nil]", "ary[nil..]"),
+        ] {
+            crate::cops::testing::assert_correction(&SlicingWithRange, source, corrected);
+        }
     }
 }

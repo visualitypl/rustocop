@@ -1,20 +1,15 @@
-//! `Security/YAMLLoad` — registered, but never reports.
-//!
-//! RuboCop's cop flags `YAML.load` (suggesting `YAML.safe_load`) only when
-//! `TargetRubyVersion` is 3.0 or older: since Ruby 3.1 (Psych 4)
-//! `YAML.load` is `safe_load`, and `YAML.unsafe_load` is the explicit opt-in.
-//! rustocop has no target-version setting and assumes modern Ruby
-//!, as RuboCop's own Prism parser engine does (it requires
-//! `TargetRubyVersion` 3.3 or newer). Flagging `YAML.load` would be a false
-//! positive on every supported Ruby, so the cop is inert, as RuboCop's is for
-//! these targets.
-//!
-//! It is registered so that configurations and `rubocop:disable` comments
-//! naming it stay valid.
-//! Its pinned maximum Ruby 3.0 bound also prevents dispatch at our fixed target;
-//! no legacy-version matcher or public version setting is introduced.
+//! `Security/YAMLLoad` — flags `YAML.load`, for which `YAML.safe_load` is
+//! suggested, up to Ruby 3.0: since Ruby 3.1 (Psych 4) `YAML.load` is
+//! `safe_load`. The version bound keeps the cop from running on the versions
+//! rustocop checks.
 
-use crate::cops::Cop;
+use ruby_prism::Node;
+
+use crate::{
+    cops::{Cop, NodeContext, ast},
+    offense::{Correction, Offense},
+    source::SourceFile,
+};
 
 /// The `Security/YAMLLoad` cop.
 pub struct YamlLoad;
@@ -22,6 +17,50 @@ pub struct YamlLoad;
 impl Cop for YamlLoad {
     fn name(&self) -> &'static str {
         "Security/YAMLLoad"
+    }
+
+    fn unsafe_fixes(&self) -> bool {
+        true
+    }
+
+    fn wants_node(&self, node: &Node<'_>) -> bool {
+        node.as_call_node().is_some()
+    }
+
+    fn check_node<'pr>(
+        &self,
+        node: &Node<'pr>,
+        _cx: &NodeContext<'_, 'pr>,
+        file: &SourceFile,
+        out: &mut Vec<Offense>,
+    ) {
+        let Some(call) = node.as_call_node() else {
+            return;
+        };
+        if call.name().as_slice() != b"load"
+            || call.is_safe_navigation()
+            || !call
+                .receiver()
+                .is_some_and(|receiver| ast::is_global_const(&receiver, &["YAML"]))
+        {
+            return;
+        }
+        let Some(selector) = call.message_loc() else {
+            return;
+        };
+        let (line, col) = file.line_col(selector.start_offset());
+        out.push(Offense {
+            correction: Some(Correction {
+                range: selector.start_offset()..selector.end_offset(),
+                replacement: "safe_load".into(),
+            }),
+            cop: self.name(),
+            severity: self.severity(),
+            message: "Prefer using `YAML.safe_load` over `YAML.load`.".into(),
+            line,
+            end_line: line,
+            col,
+        });
     }
 }
 
@@ -90,5 +129,21 @@ mod tests {
         let raw: RawConfig =
             toml::from_str("[cops.\"Security/YAMLLoad\"]\nenabled = false\n").unwrap();
         assert!(ResolvedConfig::resolve(raw, None, &registry).is_ok());
+    }
+
+    #[test]
+    fn the_call_is_replaced_by_safe_load() {
+        let source = "::YAML.load(x) { 1 }";
+        let parsed = crate::parser::parse(source.as_bytes());
+        let file = crate::source::SourceFile::new("example.rb".into(), source.into());
+        let mut out = vec![];
+        assert!(crate::cops::run_cops(&[&super::YamlLoad], &parsed, &file, &mut out).is_empty());
+        assert_eq!((out[0].line, out[0].col), (1, 8));
+        assert_eq!(
+            out[0].message,
+            "Prefer using `YAML.safe_load` over `YAML.load`."
+        );
+        let applied = crate::corrections::apply(source.as_bytes(), &out).unwrap();
+        assert_eq!(applied.bytes, b"::YAML.safe_load(x) { 1 }");
     }
 }

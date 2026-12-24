@@ -1,4 +1,4 @@
-//! `Style/HashTransformValues` — unsafe, detection-only hash transformation advice.
+//! `Style/HashTransformValues` — unsafe hash transformation advice.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,
@@ -9,6 +9,9 @@ pub struct HashTransformValues;
 impl Cop for HashTransformValues {
     fn name(&self) -> &'static str {
         "Style/HashTransformValues"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -66,7 +69,38 @@ mod tests {
                 o[0].message,
                 format!("Prefer `transform_values` over `{desc}`.")
             );
-            assert!(o[0].correction.is_none());
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            (
+                "{a: 1}.each_with_object({}) { |(k, v), h| h[k] = foo(v) }",
+                "{a: 1}.transform_values { |v| foo(v) }",
+            ),
+            (
+                "Hash[{a: 1}.map { |k, v| [k, v.to_s] }]",
+                "{a: 1}.transform_values { |v| v.to_s }",
+            ),
+            (
+                "{a: 1}.map { |k, v| [k, v.to_s] }.to_h { |a, b| [b, a] }",
+                "{a: 1}.transform_values { |v| v.to_s }.to_h { |a, b| [b, a] }",
+            ),
+            (
+                "{a: 1}.map { |k, v| [k, v.to_s] }\n  &.to_h()",
+                "{a: 1}.transform_values { |v| v.to_s }",
+            ),
+            (
+                "{a: 1}.to_h { |k, v| [k, a: v] }",
+                "{a: 1}.transform_values { |v| { a: v } }",
+            ),
+            (
+                "{a: 1}.to_h { |k, v| [k, <<~X] }\n  #{v}\nX\n",
+                "{a: 1}.transform_values { |v| <<~X }\n  #{v}\nX\n",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&super::HashTransformValues, source, corrected);
         }
     }
 }

@@ -1,7 +1,7 @@
-//! `Style/RedundantStructKeywordInit` — opt-in, Ruby >= 3.2; no unsafe edits.
+//! `Style/RedundantStructKeywordInit` — opt-in, Ruby >= 3.2.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -9,6 +9,9 @@ pub struct RedundantStructKeywordInit;
 impl Cop for RedundantStructKeywordInit {
     fn name(&self) -> &'static str {
         "Style/RedundantStructKeywordInit"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_call_node().is_some()
@@ -57,17 +60,49 @@ impl Cop for RedundantStructKeywordInit {
         {
             return;
         }
+        let redundant: Vec<_> = pairs
+            .iter()
+            .filter(|pair| matches!(pair.value(), Node::TrueNode { .. } | Node::NilNode { .. }))
+            .map(|pair| pair.location())
+            .collect();
+        let siblings: Vec<_> = elements.iter().collect();
+        // Only `keyword_init` pairs: the correction empties the hash.
+        let assocs = siblings.iter().filter(|n| n.as_assoc_node().is_some());
+        let emptied = redundant.len() == assocs.count();
         for pair in pairs {
             let value = pair.value();
             if !matches!(value, Node::TrueNode { .. } | Node::NilNode { .. }) {
                 continue;
             }
             let value_source = String::from_utf8_lossy(value.location().as_slice());
-            let (line, col) = file.line_col(pair.location().start_offset());
+            let (start, end) = (pair.location().start_offset(), pair.location().end_offset());
+            let index = siblings
+                .iter()
+                .position(|n| n.location().start_offset() == start)
+                .unwrap();
+            let end_of = |node: &Node<'_>| node.location().end_offset();
+            let range = if emptied {
+                // With the comma after the argument before the hash: one
+                // deletion for all of the pairs.
+                match arguments.iter().rev().nth(1) {
+                    Some(argument) => end_of(argument)..redundant.last().unwrap().end_offset(),
+                    None => start..end,
+                }
+            } else if index > 0 {
+                end_of(&siblings[index - 1])..end
+            } else if let Some(right) = siblings.get(1) {
+                start..right.location().start_offset()
+            } else {
+                start..end
+            };
+            let (line, col) = file.line_col(start);
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
-                correction: None,
+                correction: Some(Correction {
+                    range,
+                    replacement: String::new(),
+                }),
                 message: format!("Remove the redundant `keyword_init: {value_source}`."),
                 line,
                 col,
@@ -85,7 +120,7 @@ mod tests {
     use crate::cops::testing::correction_offenses;
 
     #[test]
-    fn pinned_keyword_pairs_and_locations_without_unsafe_corrections() {
+    fn pinned_keyword_pairs_and_locations() {
         for (source, expected) in [
             ("Struct.new(:foo, keyword_init: nil)", vec![(18, "nil")]),
             ("Struct.new(:foo, keyword_init: true)", vec![(18, "true")]),
@@ -122,7 +157,7 @@ mod tests {
                     o.message,
                     format!("Remove the redundant `keyword_init: {value}`.")
                 );
-                assert!(o.correction.is_none());
+                assert!(o.correction.is_some());
             }
         }
     }
@@ -170,5 +205,36 @@ mod tests {
             found[0].message,
             "Remove the redundant `keyword_init: true`."
         );
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("Struct.new(:foo, keyword_init: true)", "Struct.new(:foo)"),
+            ("Struct.new(keyword_init: true)", "Struct.new()"),
+            (
+                "Struct.new(:foo, keyword_init: nil, keyword_init: true)",
+                "Struct.new(:foo)",
+            ),
+            (
+                "Struct.new(a: 1, keyword_init: nil, b: 2)",
+                "Struct.new(a: 1, b: 2)",
+            ),
+            ("Struct.new(keyword_init: true, a: 1)", "Struct.new(a: 1)"),
+            (
+                "Struct.new(:foo, **opts, keyword_init: nil)",
+                "Struct.new(:foo)",
+            ),
+            (
+                "Struct.new(\n  :foo,\n  # c\n  keyword_init: true\n)",
+                "Struct.new(\n  :foo\n)",
+            ),
+            (
+                "Struct.new(:foo, { keyword_init: true, a: 1 })",
+                "Struct.new(:foo, { a: 1 })",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&RedundantStructKeywordInit, source, corrected);
+        }
     }
 }

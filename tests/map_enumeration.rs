@@ -1,4 +1,4 @@
-//! fixed-policy detection-only array mapping cops.
+//! Array mapping cops, whose corrections `--fix` does not apply.
 use crate::support::cli::project;
 use crate::support::stdin;
 use serde::Deserialize;

@@ -26,8 +26,8 @@ app/order.rb:8:17: C: Favor `format` over `String#%`. (Style/FormatString)
 
 - **RuboCop's cops.** All nine standard departments, 613 cops, tested
   against RuboCop's own spec examples.
-- **RuboCop's corrections.** `-a` applies what `rubocop -a` applies. `-A`
-  adds RuboCop's unsafe corrections, which are being ported cop by cop.
+- **RuboCop's corrections.** `-a` applies what `rubocop -a` applies, and
+  `-A` what `rubocop -A` applies.
 - **Fast.** Parses with [Prism](https://github.com/ruby/prism) and lints files
   in parallel on every core.
 - **No Ruby required.** One executable, without Ruby, Bundler or gems. A

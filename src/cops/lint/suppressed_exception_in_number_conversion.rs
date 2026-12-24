@@ -2,7 +2,7 @@
 
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -11,6 +11,10 @@ pub struct SuppressedExceptionInNumberConversion;
 impl Cop for SuppressedExceptionInNumberConversion {
     fn name(&self) -> &'static str {
         "Lint/SuppressedExceptionInNumberConversion"
+    }
+
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -40,23 +44,22 @@ impl Cop for SuppressedExceptionInNumberConversion {
         if args.iter().any(|arg| exception_pair(arg, file)) {
             return;
         }
-        let mut arguments = args
-            .iter()
-            .map(|n| source(n.location().as_slice(), file))
-            .collect::<Vec<_>>();
-        arguments.push("exception: false".into());
-        let mut prefer = format!(
-            "{}({})",
-            String::from_utf8_lossy(call.name().as_slice()),
-            arguments.join(", ")
-        );
-        if let Some(receiver) = call.receiver() {
-            prefer = format!(
-                "{}{}{prefer}",
-                source(receiver.location().as_slice(), file),
-                source(call.call_operator_loc().unwrap().as_slice(), file)
-            );
-        }
+        let replacement = |source: &dyn Fn(&[u8]) -> Option<String>| -> Option<String> {
+            let mut text = String::new();
+            if let Some(receiver) = call.receiver() {
+                text.push_str(&source(receiver.location().as_slice())?);
+                text.push_str(&source(call.call_operator_loc()?.as_slice())?);
+            }
+            text.push_str(&source(call.name().as_slice())?);
+            text.push('(');
+            for argument in &args {
+                text.push_str(&source(argument.location().as_slice())?);
+                text.push_str(", ");
+            }
+            text.push_str("exception: false)");
+            Some(text)
+        };
+        let prefer = replacement(&|bytes| Some(source(bytes, file))).unwrap_or_default();
         let (line, col) = file.reference_line_col(start);
         out.push(Offense {
             cop: self.name(),
@@ -65,7 +68,12 @@ impl Cop for SuppressedExceptionInNumberConversion {
             col,
             end_line: file.line_of(end.saturating_sub(1)),
             message: format!("Use `{prefer}` instead."),
-            correction: None,
+            correction: replacement(&|bytes| String::from_utf8(bytes.to_vec()).ok()).map(
+                |replacement| Correction {
+                    range: start..end,
+                    replacement,
+                },
+            ),
         });
     }
 }
@@ -258,8 +266,39 @@ mod tests {
                     found[0].message,
                     format!("Use `{receiver}{method}({args}, exception: false)` instead.")
                 );
-                assert!(found[0].correction.is_none());
             }
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            (
+                "a = Kernel::Float(x) rescue nil",
+                "a = Kernel::Float(x, exception: false)",
+            ),
+            (
+                "begin\n  Integer(x, 10)\nrescue ArgumentError, TypeError\nend",
+                "Integer(x, 10, exception: false)",
+            ),
+            (
+                "def x\n  Integer(y)\nrescue\n  nil\nensure\n  z\nend",
+                "def x\n  Integer(y, exception: false)\nensure\n  z\nend",
+            ),
+            (
+                "Integer(x,\n  10) rescue nil",
+                "Integer(x, 10, exception: false)",
+            ),
+            (
+                "Integer(<<~X) rescue nil\n  1\nX\n",
+                "Integer(<<~X, exception: false)\n  1\nX\n",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(
+                &super::SuppressedExceptionInNumberConversion,
+                source,
+                corrected,
+            );
         }
     }
 }

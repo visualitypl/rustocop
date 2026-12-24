@@ -1,11 +1,9 @@
 //! `Lint/RedundantDirGlobSort` — redundant sorting of a single Dir glob.
-//!
-//! Detection only: upstream's sort removal is explicitly unsafe.
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    cops::{Cop, NodeContext, ast, style::correction::blank_start},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 
@@ -14,6 +12,10 @@ pub struct RedundantDirGlobSort;
 impl Cop for RedundantDirGlobSort {
     fn name(&self) -> &'static str {
         "Lint/RedundantDirGlobSort"
+    }
+
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
 
     fn check_node<'pr>(
@@ -31,10 +33,14 @@ impl Cop for RedundantDirGlobSort {
                 if call.is_safe_navigation() || call.read_name().as_slice() != b"sort" {
                     return;
                 }
-                (call.receiver(), call.message_loc())
+                (
+                    call.receiver(),
+                    call.call_operator_loc(),
+                    call.message_loc(),
+                )
             }};
         }
-        let (receiver, selector) = match node {
+        let (receiver, dot, selector) = match node {
             Node::CallAndWriteNode { .. } => getter!(as_call_and_write_node),
             Node::CallOrWriteNode { .. } => getter!(as_call_or_write_node),
             Node::CallOperatorWriteNode { .. } => getter!(as_call_operator_write_node),
@@ -49,7 +55,11 @@ impl Cop for RedundantDirGlobSort {
                 {
                     return;
                 }
-                (sort.receiver(), sort.message_loc())
+                (
+                    sort.receiver(),
+                    sort.call_operator_loc(),
+                    sort.message_loc(),
+                )
             }
         };
         let Some(glob) = receiver.and_then(|receiver| receiver.as_call_node()) else {
@@ -81,7 +91,22 @@ impl Cop for RedundantDirGlobSort {
                 return;
             }
         }
-        let Some(selector) = selector else { return };
+        let (Some(dot), Some(selector)) = (dot, selector) else {
+            return;
+        };
+        let (start, end) = (selector.start_offset(), selector.end_offset());
+        let lines = file.line_of(dot.start_offset())..file.line_of(end - 1) + 1;
+        let edits = if file.has_comment_in_lines(lines) {
+            vec![
+                (dot.start_offset()..dot.end_offset(), String::new()),
+                (start..end, String::new()),
+            ]
+        } else {
+            vec![(
+                blank_start(&file.bytes, dot.start_offset())..end,
+                String::new(),
+            )]
+        };
         let (line, col) = file.reference_line_col(selector.start_offset());
         out.push(Offense {
             cop: self.name(),
@@ -90,7 +115,7 @@ impl Cop for RedundantDirGlobSort {
             line,
             col,
             end_line: line,
-            correction: None,
+            correction: Correction::from_edits(&file.bytes, edits),
         });
     }
 }
@@ -185,7 +210,6 @@ mod tests {
             let o = &found[0];
             assert_eq!((o.line, o.col, o.end_line), (line, col, line), "{source}");
             assert_eq!(o.message, "Remove redundant `sort`.");
-            assert!(o.correction.is_none());
         }
     }
 
@@ -207,7 +231,6 @@ mod tests {
             let found = offenses(source);
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!(found[0].message, "Remove redundant `sort`.");
-            assert!(found[0].correction.is_none());
         }
         for source in [
             "Dir.glob(pattern, sort: true).sort",
@@ -242,7 +265,6 @@ mod tests {
                 (1, source.rfind("sort").unwrap() as u32 + 1)
             );
             assert_eq!(found[0].message, "Remove redundant `sort`.");
-            assert!(found[0].correction.is_none());
         }
     }
 
@@ -297,6 +319,25 @@ mod tests {
             "sort.do_something",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("Dir.glob(x).sort.each { }", "Dir.glob(x).each { }"),
+            ("Dir[x]\n  .sort\n  .each { }", "Dir[x]\n  .each { }"),
+            (
+                "Dir[x]. # c\n  sort.\n  each { }",
+                "Dir[x] # c\n  .\n  each { }",
+            ),
+            ("Dir[x] . sort", "Dir[x]"),
+        ] {
+            crate::cops::testing::assert_correction(
+                &super::RedundantDirGlobSort,
+                source,
+                corrected,
+            );
         }
     }
 }

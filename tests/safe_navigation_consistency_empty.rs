@@ -66,7 +66,7 @@ fn pinned_lookalikes() {
     }
 }
 #[test]
-fn mixed_newline_source_fixed_policy_pipeline_positions_and_detection_only() {
+fn mixed_newline_source_fixed_policy_pipeline_positions() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!(
         "fixtures/safe_navigation_consistency_empty.json"
     ))
@@ -93,10 +93,7 @@ fn mixed_newline_source_fixed_policy_pipeline_positions_and_detection_only() {
             .result
             .offenses
             .iter()
-            .map(|o| {
-                assert!(o.correction.is_none(), "{row}");
-                (o.line, o.col, o.end_line, o.message.clone())
-            })
+            .map(|o| (o.line, o.col, o.end_line, o.message.clone()))
             .collect();
         let expected: Vec<(u32, u32, u32, String)> =
             crate::support::fixture::value(&row["findings"]);

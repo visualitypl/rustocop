@@ -394,6 +394,9 @@ fn real_main() -> i32 {
         let names = |names: &[String], cop: &str| {
             (names.iter()).any(|name| name == cop || cop.split_once('/').unwrap().1 == name)
         };
+        // `--only` adds Lint/Syntax to its cops, as in RuboCop; `-x` does not.
+        let hide_syntax_errors = except.iter().any(|name| name == "Lint")
+            || cli.fix_layout && !cli.lint && cli.only.is_none();
         if names(&only, "Lint/RedundantCopDisableDirective") {
             anyhow::bail!("Lint/RedundantCopDisableDirective cannot be used with --only.");
         }
@@ -466,9 +469,7 @@ fn real_main() -> i32 {
             fail_fast: cli.fail_fast && !cli.write_baseline,
             pending_cops,
             fail_on_correctable,
-            // `--only` adds Lint/Syntax to its cops, as in RuboCop; `-x` does not.
-            hide_syntax_errors: cli.except.iter().any(|name| name == "Lint")
-                || cli.fix_layout && !cli.lint && cli.only.is_empty(),
+            hide_syntax_errors,
             // A baseline silences every offense, shown or not.
             display: if cli.write_baseline {
                 pipeline::Display::All

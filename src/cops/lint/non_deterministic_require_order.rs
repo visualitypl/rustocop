@@ -6,7 +6,7 @@ use ruby_prism::{BlockNode, CallNode, Node};
 
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 
@@ -15,6 +15,10 @@ pub struct NonDeterministicRequireOrder;
 impl Cop for NonDeterministicRequireOrder {
     fn name(&self) -> &'static str {
         "Lint/NonDeterministicRequireOrder"
+    }
+
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -189,8 +193,46 @@ fn report(
         line,
         col,
         end_line: file.line_of(end.saturating_sub(1)),
-        correction: None, // Unsafe upstream, and version-inactive at fixed3.4.
+        correction: correction(call, start..end, file),
     });
+}
+
+/// Sort before iterating: `.sort.each` with the block, or with the method that
+/// `Dir.glob` was given as its block argument.
+fn correction(
+    call: &CallNode<'_>,
+    range: std::ops::Range<usize>,
+    file: &SourceFile,
+) -> Option<Correction> {
+    let pass = call.block().and_then(|b| b.as_block_argument_node());
+    let edits = match (pass, dir_call(call, true)) {
+        (None, true) => vec![(range.end..range.end, ".sort.each".to_owned())],
+        (None, false) => {
+            let receiver = call.receiver()?.location();
+            vec![(receiver.end_offset()..range.end, ".sort.each".to_owned())]
+        }
+        (Some(pass), true) => {
+            // RuboCop fails without an argument before the method.
+            let last = call.arguments()?.arguments().iter().last()?;
+            let pass = pass.location();
+            let method = file.text(pass.start_offset()..pass.end_offset())?;
+            vec![
+                (
+                    last.location().end_offset()..pass.end_offset(),
+                    String::new(),
+                ),
+                (range.end..range.end, format!(".sort.each({method})")),
+            ]
+        }
+        (Some(_), false) => {
+            let selector = call.message_loc()?;
+            vec![(
+                selector.start_offset()..selector.end_offset(),
+                "sort.each".to_owned(),
+            )]
+        }
+    };
+    Correction::from_edits(&file.bytes, edits)
 }
 
 #[cfg(test)]
@@ -211,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn real_legacy_require_loops_have_exact_positions_messages_and_no_edits() {
+    fn real_legacy_require_loops_have_exact_positions_and_messages() {
         for dir in ["Dir", "::Dir"] {
             for glob in ["['*.rb']", ".glob('*.rb', File::FNM_DOTMATCH)"] {
                 for require in ["require", "require_relative"] {
@@ -224,7 +266,7 @@ mod tests {
                         assert_eq!(out.len(), 1, "{source}");
                         assert_eq!((out[0].line, out[0].col, out[0].end_line), (2, 3, 2));
                         assert_eq!(out[0].message, "Sort files before requiring them.");
-                        assert!(out[0].correction.is_none());
+                        assert!(out[0].correction.is_some());
                     }
                 }
             }
@@ -244,7 +286,7 @@ mod tests {
             assert_eq!(out.len(), 1, "{source}");
             assert_eq!((out[0].line, out[0].col), (1, 1));
             assert_eq!(out[0].message, "Sort files before requiring them.");
-            assert!(out[0].correction.is_none());
+            assert!(out[0].correction.is_some());
         }
     }
 
@@ -258,7 +300,7 @@ mod tests {
             assert_eq!(out.len(), 1, "{source}");
             assert_eq!((out[0].line, out[0].col), (1, 1));
             assert_eq!(out[0].message, "Sort files before requiring them.");
-            assert!(out[0].correction.is_none());
+            assert!(out[0].correction.is_some());
         }
         for source in [
             "Dir.glob('*.rb') { work }.each { |file| require file }",
@@ -303,7 +345,7 @@ mod tests {
                         );
                         assert_eq!(offense.cop, "Lint/NonDeterministicRequireOrder");
                         assert_eq!(offense.message, "Sort files before requiring them.");
-                        assert!(offense.correction.is_none());
+                        assert!(offense.correction.is_some());
                     }
                 }
             }
@@ -320,7 +362,7 @@ mod tests {
             assert_eq!(out.len(), 2, "{source}");
             assert!(out.iter().all(|o| (o.line, o.col, o.end_line) == (1, 1, 3)));
             assert!(out.iter().all(
-                |o| o.message == "Sort files before requiring them." && o.correction.is_none()
+                |o| o.message == "Sort files before requiring them." && o.correction.is_some()
             ));
             for source in [
                 format!("Dir.glob('*.rb').each {{ |f| {require} f; {require} f }}"),
@@ -330,7 +372,7 @@ mod tests {
                 assert_eq!(out.len(), 1, "{source}");
                 assert_eq!((out[0].line, out[0].col, out[0].end_line), (1, 1, 1));
                 assert_eq!(out[0].message, "Sort files before requiring them.");
-                assert!(out[0].correction.is_none());
+                assert!(out[0].correction.is_some());
             }
         }
     }
@@ -463,7 +505,7 @@ mod tests {
                 row["legacy_messages"],
                 "{row}"
             );
-            assert!(out.iter().all(|o| o.correction.is_none()));
+            assert!(out.iter().all(|o| o.correction.is_some()));
         }
     }
 
@@ -492,6 +534,31 @@ mod tests {
                     .iter()
                     .all(|o| o.cop != "Lint/NonDeterministicRequireOrder")
             );
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            (
+                r##"Dir["*.rb"].each { |f| require f }"##,
+                r##"Dir["*.rb"].sort.each { |f| require f }"##,
+            ),
+            (
+                r##"Dir.glob("*.rb") { |f| require f }"##,
+                r##"Dir.glob("*.rb").sort.each { |f| require f }"##,
+            ),
+            (
+                "Dir[\"*.rb\"]\n  .each(&method(:require))",
+                "Dir[\"*.rb\"]\n  .sort.each(&method(:require))",
+            ),
+            (
+                "Dir.glob(\n  \"*.rb\",\n  &method(:require)\n)",
+                "Dir.glob(\n  \"*.rb\"\n).sort.each(&method(:require))",
+            ),
+        ] {
+            let applied = crate::corrections::apply(source.as_bytes(), &legacy(source)).unwrap();
+            assert_eq!(applied.bytes, corrected.as_bytes(), "{source}");
         }
     }
 }

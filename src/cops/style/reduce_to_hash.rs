@@ -4,7 +4,7 @@ use crate::{
         Cop, NodeContext, ast,
         walk::{NodeVisitor, walk},
     },
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
@@ -17,6 +17,9 @@ pub struct ReduceToHash;
 impl Cop for ReduceToHash {
     fn name(&self) -> &'static str {
         "Style/ReduceToHash"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_call_node().is_some()
@@ -52,12 +55,87 @@ impl Cop for ReduceToHash {
             line,
             col,
             end_line: file.last_line_of(selector),
-            correction: None,
+            correction: correction(node, &call, &shape, file),
         });
     }
 }
+/// `to_h` with the element parameter and a `[key, value]` body, in the
+/// block's own delimiters.
+fn correction(
+    node: &Node<'_>,
+    call: &CallNode<'_>,
+    shape: &Shape<'_>,
+    file: &SourceFile,
+) -> Option<Correction> {
+    let block = call.block()?.as_block_node()?;
+    let source = |node: &Node<'_>| -> Option<String> {
+        let source = element_source(node, file)?;
+        // `_2`, the element of a numbered `inject`, becomes `_1`.
+        Some(if shape.accumulator == b"_1" && shape.element.is_none() {
+            source.replace("_2", "_1")
+        } else {
+            source
+        })
+    };
+    let body = format!("[{}, {}]", source(&shape.key)?, source(&shape.value)?);
+    let parameter = match shape.element {
+        Some(name) => format!(" |{}|", std::str::from_utf8(name).ok()?),
+        None => String::new(),
+    };
+    let replacement = if block.opening_loc().as_slice() == b"{" {
+        format!("to_h {{{parameter} {body} }}")
+    } else {
+        let (_, column) = file.line_col(node.location().start_offset());
+        let indent = " ".repeat(column as usize - 1);
+        format!("to_h do{parameter}\n{indent}  {body}\n{indent}end")
+    };
+    Some(Correction {
+        range: call.message_loc()?.start_offset()..node.location().end_offset(),
+        replacement,
+    })
+}
+
+/// The source of a key or value as an array element.
+fn element_source(node: &Node<'_>, file: &SourceFile) -> Option<String> {
+    let source = file.node_text(node)?;
+    Some(
+        if command_call(node)
+            || ast::is_assignment(node)
+            || node
+                .as_call_node()
+                .is_some_and(|call| call.is_attribute_write())
+            || node.as_rescue_modifier_node().is_some()
+        {
+            format!("({source})")
+        } else if node
+            .as_array_node()
+            .is_some_and(|array| array.opening_loc().is_none())
+        {
+            format!("[{source}]")
+        } else {
+            source.to_owned()
+        },
+    )
+}
+
+/// A call, `super` or `yield` with arguments and no parentheses.
+fn command_call(node: &Node<'_>) -> bool {
+    if let Some(call) = node.as_call_node() {
+        return !ast::call_arguments(&call).is_empty()
+            && call.closing_loc().is_none_or(|l| l.as_slice() != b")")
+            && !ast::is_operator_method(call.name().as_slice())
+            && !call.is_attribute_write();
+    }
+    if let Some(call) = node.as_super_node() {
+        return call.lparen_loc().is_none();
+    }
+    node.as_yield_node()
+        .is_some_and(|call| call.arguments().is_some() && call.lparen_loc().is_none())
+}
 struct Shape<'pr> {
     accumulator: &'pr [u8],
+    /// The element parameter, `None` in a numbered block.
+    element: Option<&'pr [u8]>,
     key: Node<'pr>,
     value: Node<'pr>,
 }
@@ -85,15 +163,12 @@ fn shape<'pr>(call: &CallNode<'pr>) -> Option<Shape<'pr>> {
     }
     let block = call.block()?.as_block_node()?;
     let parameters = block.parameters()?;
-    let accumulator = if let Some(p) = parameters.as_numbered_parameters_node() {
+    let (accumulator, element) = if let Some(p) = parameters.as_numbered_parameters_node() {
         if p.maximum() != 2 {
             return None;
         }
-        if each {
-            b"_2".as_slice()
-        } else {
-            b"_1".as_slice()
-        }
+        let accumulator: &[u8] = if each { b"_2" } else { b"_1" };
+        (accumulator, None)
     } else {
         let p = parameters.as_block_parameters_node()?;
         if !p.locals().is_empty() {
@@ -117,7 +192,11 @@ fn shape<'pr>(call: &CallNode<'pr>) -> Option<Shape<'pr>> {
             .map(|n| n.as_required_parameter_node().map(|n| n.name().as_slice()));
         let first = names.next()??;
         let second = names.next()??;
-        if each { second } else { first }
+        if each {
+            (second, Some(first))
+        } else {
+            (first, Some(second))
+        }
     };
     let body = block.body()?.as_statements_node()?;
     if body.body().len() != if each { 1 } else { 2 } {
@@ -141,6 +220,7 @@ fn shape<'pr>(call: &CallNode<'pr>) -> Option<Shape<'pr>> {
     };
     Some(Shape {
         accumulator,
+        element,
         key,
         value,
     })
@@ -261,7 +341,6 @@ mod tests {
                         found[0].message,
                         format!("Use `to_h {{ ... }}` instead of `{method}`.")
                     );
-                    assert!(found[0].correction.is_none());
                 }
             }
         }
@@ -343,5 +422,45 @@ mod tests {
             offenses("xs.each_with_object({}) { |x,h| h[x]=(h=1) }").len(),
             1
         );
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            (
+                "a.inject({}) { |h, e| h[e.id] = e.name; h }",
+                "a.to_h { |e| [e.id, e.name] }",
+            ),
+            (
+                "a.reduce({}) { _1[_2.id] = foo _2; _1 }",
+                "a.to_h { [_1.id, (foo _1)] }",
+            ),
+            (
+                "x = a.reduce({}) do |h, e|\n  h[e] = 1, 2\n  h\nend",
+                "x = a.to_h do |e|\n      [e, [1, 2]]\n    end",
+            ),
+            (
+                "a.each_with_object({}) do\n  _2[_1] = b = _1\nend",
+                "a.to_h do\n  [_1, (b = _1)]\nend",
+            ),
+            (
+                "a.each_with_object({}) { |e, h| h[e] = foo e rescue nil }",
+                "a.to_h { |e| [e, (foo e rescue nil)] }",
+            ),
+            (
+                "a.each_with_object({}) { |e, h| h[e] = foo(e) { |x| x } }",
+                "a.to_h { |e| [e, foo(e) { |x| x }] }",
+            ),
+            (
+                "a.each_with_object({}) { |e, h| h[e] = e.x = 1 }",
+                "a.to_h { |e| [e, (e.x = 1)] }",
+            ),
+            (
+                "a.each_with_object({}) { |e, h| h[e] = e + 1 }",
+                "a.to_h { |e| [e, e + 1] }",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&ReduceToHash, source, corrected);
+        }
     }
 }

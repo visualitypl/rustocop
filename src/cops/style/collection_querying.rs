@@ -1,5 +1,5 @@
 //! `Style/CollectionQuerying` — `many?` only with ActiveSupportExtensionsEnabled.
-//! Unsafe/detection-only: predicates can short circuit, change equality, or be absent.
+//! The correction is unsafe: predicates can short circuit, change equality, or be absent.
 use crate::{
     cops::{Cop, NodeContext, ast},
     offense::{Correction, Offense, space_left},

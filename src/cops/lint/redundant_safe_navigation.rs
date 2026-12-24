@@ -1,7 +1,7 @@
-//! `Lint/RedundantSafeNavigation` — fixed-default, detection-only safe navigation advice.
+//! `Lint/RedundantSafeNavigation` — fixed-default safe navigation advice.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -10,6 +10,10 @@ pub struct RedundantSafeNavigation;
 impl Cop for RedundantSafeNavigation {
     fn name(&self) -> &'static str {
         "Lint/RedundantSafeNavigation"
+    }
+
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -28,7 +32,7 @@ impl Cop for RedundantSafeNavigation {
                     line,
                     col,
                     end_line: file.line_of(or.location().end_offset().saturating_sub(1)),
-                    correction: None,
+                    correction: default_correction(&or, &dot, file),
                 });
             }
             return;
@@ -89,9 +93,37 @@ impl Cop for RedundantSafeNavigation {
             line,
             col,
             end_line: line,
-            correction: None,
+            // On the left of an `|| default` that is reported too, both edits
+            // apply in one pass.
+            correction: cx
+                .parent()
+                .and_then(|parent| parent.as_or_node())
+                .filter(|or| or.location().start_offset() == node.location().start_offset())
+                .filter(|or| conversion_default(&or.left(), &or.right(), file).is_some())
+                .and_then(|or| default_correction(&or, &dot, file))
+                .or_else(|| {
+                    Some(Correction {
+                        range: dot.start_offset()..dot.end_offset(),
+                        replacement: ".".into(),
+                    })
+                }),
         });
     }
+}
+
+/// `.` for `&.`, without the `|| default`.
+fn default_correction(
+    or: &ruby_prism::OrNode<'_>,
+    dot: &ruby_prism::Location<'_>,
+    file: &SourceFile,
+) -> Option<Correction> {
+    Some(Correction {
+        range: dot.start_offset()..or.location().end_offset(),
+        replacement: format!(
+            ".{}",
+            file.text(dot.end_offset()..or.left().location().end_offset())?
+        ),
+    })
 }
 
 fn conversion_default<'pr>(
@@ -362,7 +394,6 @@ mod tests {
                         o.message,
                         "Redundant safe navigation detected, use `.` instead."
                     );
-                    assert!(o.correction.is_none());
                 }
             }
             for source in [
@@ -406,7 +437,6 @@ mod tests {
                 found[0].message,
                 "Redundant safe navigation detected, use `.` instead."
             );
-            assert!(found[0].correction.is_none());
         }
         for source in [
             "obj&.!(foo&.is_a?(X))",
@@ -459,7 +489,6 @@ mod tests {
                 found[0].message,
                 "Redundant safe navigation with default literal detected."
             );
-            assert!(found[0].correction.is_none());
         }
         for source in [
             "foo&.to_h || {a: 1}",
@@ -507,7 +536,6 @@ mod tests {
                 found[0].message,
                 "Redundant safe navigation detected, use `.` instead."
             );
-            assert!(found[0].correction.is_none());
         }
         for source in [
             "CONST&.example",
@@ -519,6 +547,24 @@ mod tests {
             "if foo; foo&.bar; end",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("Const&.foo", "Const.foo"),
+            (r##"self&.to_s || """##, "self.to_s"),
+            ("foo&.to_h { |x| x } || {}", "foo.to_h { |x| x }"),
+            ("x = foo&.to_i() || 0", "x = foo.to_i()"),
+            ("foo&.to_s ||\n  ''", "foo.to_s"),
+            ("foo.to_s&.bar&.baz", "foo.to_s.bar&.baz"),
+            ("[]&.to_a || [] || 1", "[].to_a || 1"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::RedundantSafeNavigation, source),
+                corrected
+            );
         }
     }
 }

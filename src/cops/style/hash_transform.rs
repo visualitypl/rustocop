@@ -1,11 +1,11 @@
-//! Shared pinned HashTransformMethod predicates. No corrections: dispatch,
-//! defaults and iteration semantics are not proven by the hash-producing hints.
+//! RuboCop's HashTransformMethod: the predicates and the correction that
+//! `Style/HashTransformKeys` and `Style/HashTransformValues` share.
 use crate::{
     cops::{
         Cop, NodeContext, ast,
         walk::{NodeVisitor, walk},
     },
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{BlockNode, CallNode, Node};
@@ -202,6 +202,50 @@ fn candidate<'pr>(
     } else {
         report.location().end_offset()
     };
+    // `Hash[` and `]`, or what follows the block: nothing when the outer
+    // `to_h` has a `block` in RuboCop's AST.
+    let start = report.location().start_offset();
+    let (leading, trailing) = match desc {
+        "Hash[_.map {...}]" => (start..start + "Hash[".len(), end - 1..end),
+        "map {...}.to_h"
+            if !report
+                .as_call_node()
+                .and_then(|to_h| to_h.block()?.as_block_node())
+                .is_some_and(|block| ast::plain_block_parameters(block.parameters())) =>
+        {
+            (start..start, call.location().end_offset()..end)
+        }
+        _ => (start..start, end..end),
+    };
+    let correction = || {
+        let selector = call.message_loc()?;
+        let mut source = file.node_text(&expr)?.to_owned();
+        if expr.as_keyword_hash_node().is_some() {
+            source = format!("{{ {source} }}");
+        }
+        let parameters = block.parameters()?.location();
+        let body = body.location();
+        let name = std::str::from_utf8(transformed).ok()?;
+        Correction::from_edits(
+            &file.bytes,
+            vec![
+                (leading, String::new()),
+                (
+                    selector.start_offset()
+                        ..call
+                            .closing_loc()
+                            .map_or(selector.end_offset(), |closing| closing.end_offset()),
+                    method.to_owned(),
+                ),
+                (
+                    parameters.start_offset()..parameters.end_offset(),
+                    format!("|{name}|"),
+                ),
+                (body.start_offset()..body.end_offset(), source),
+                (trailing, String::new()),
+            ],
+        )
+    };
     out.push(Offense {
         cop: cop.name(),
         severity: cop.severity(),
@@ -209,7 +253,7 @@ fn candidate<'pr>(
         line,
         col,
         end_line: file.line_of(end.saturating_sub(1)),
-        correction: None,
+        correction: correction(),
     });
 }
 fn local(node: &Node<'_>, name: &[u8]) -> bool {
@@ -664,7 +708,6 @@ mod tests {
                     }
                 )
             );
-            assert!(found[0].correction.is_none());
             for expr in [
                 format!("(/(?<h>.)/ =~ {arg}.to_s + h.to_s).to_s"),
                 format!("(h,z = {arg}).to_s"),
@@ -815,7 +858,6 @@ mod tests {
                 c.cop,
                 c.source
             );
-            assert!(found.iter().all(|o| o.correction.is_none()));
         }
     }
 }

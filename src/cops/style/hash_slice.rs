@@ -1,4 +1,4 @@
-//! `Style/HashSlice` — Ruby >= 2.5, unsafe detection only.
+//! `Style/HashSlice` — Ruby >= 2.5.
 use crate::{
     cops::{Cop, NodeContext},
     offense::Offense,
@@ -10,6 +10,9 @@ pub struct HashSlice;
 impl Cop for HashSlice {
     fn name(&self) -> &'static str {
         "Style/HashSlice"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -26,7 +29,6 @@ impl Cop for HashSlice {
 mod tests {
     //! Ported from RuboCop `spec/rubocop/cop/style/hash_slice_spec.rb` and
     //! HashSubset (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
-    //! Upstream unsafe edits are never applied.
     use crate::{offense::Offense, pipeline::lint_str};
     fn offenses(s: &str) -> Vec<Offense> {
         let parsed = crate::parser::parse(s.as_bytes());
@@ -45,7 +47,6 @@ mod tests {
             "{s}"
         );
         assert_eq!(o[0].message, format!("Use `slice({keys})` instead."), "{s}");
-        assert!(o[0].correction.is_none());
     }
     #[test]
     fn pinned_comparators_locations_and_navigation() {
@@ -319,6 +320,28 @@ mod tests {
                 crate::pipeline::lint_str_with(&active, "hash.select { |k,v| k == :bar }").len(),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("h.select { |k, v| k == :bar }", "h.slice(:bar)"),
+            (
+                "h.reject { |k, v| !%w[a b].include?(k) }",
+                "h.slice('a', 'b')",
+            ),
+            (
+                "h&.reject do |k, v|\n  k != \"x\"\nend",
+                r##"h&.slice("x")"##,
+            ),
+            ("h.select { |k, v| [a, *b].include?(k) }", "h.slice(a, *b)"),
+            (
+                "h.select { |k, v| foo.include?(k) }.map(&:x)",
+                "h.slice(*foo).map(&:x)",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&super::HashSlice, source, corrected);
         }
     }
 }

@@ -4,7 +4,7 @@ use ruby_prism::Node;
 
 use crate::{
     cops::{Cop, NodeContext},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 
@@ -13,6 +13,10 @@ pub struct RefinementImportMethods;
 impl Cop for RefinementImportMethods {
     fn name(&self) -> &'static str {
         "Lint/RefinementImportMethods"
+    }
+
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {
@@ -75,12 +79,14 @@ impl Cop for RefinementImportMethods {
             severity: self.severity(),
             line,
             col,
-            end_line: file.last_line_of(selector),
+            end_line: file.line_of(selector.end_offset() - 1),
             message: format!(
                 "Use `import_methods` instead of `{method}` because it was removed in Ruby 3.2."
             ),
-            // Snapshot imports are not equivalent to live include/prepend.
-            correction: None,
+            correction: Some(Correction {
+                range: selector.start_offset()..selector.end_offset(),
+                replacement: "import_methods".into(),
+            }),
         });
     }
 }
@@ -111,7 +117,6 @@ mod tests {
                     "Use `import_methods` instead of `{method}` because it was removed in Ruby 3.2."
                 )
             );
-            assert!(found[0].correction.is_none());
         }
     }
 
@@ -160,7 +165,6 @@ mod tests {
                     let found = offenses(&source);
                     assert_eq!(found.len(), 1, "{source}");
                     assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 3, 2));
-                    assert!(found[0].correction.is_none());
                 }
             }
         }
@@ -175,5 +179,14 @@ mod tests {
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        crate::cops::testing::assert_correction(
+            &super::RefinementImportMethods,
+            "refine(Foo) { prepend(Bar, Baz) }",
+            "refine(Foo) { import_methods(Bar, Baz) }",
+        );
     }
 }

@@ -1,9 +1,9 @@
-//! `Style/HashExcept` — Ruby >= 3.0, unsafe detection only.
+//! `Style/HashExcept` — Ruby >= 3.0.
 //! Matcher semantics ported from RuboCop's HashSubset (MIT License,
 //! Copyright (c) 2012-26 Bozhidar Batsov).
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{BlockNode, CallNode, Node};
@@ -11,6 +11,9 @@ pub struct HashExcept;
 impl Cop for HashExcept {
     fn name(&self) -> &'static str {
         "Style/HashExcept"
+    }
+    fn unsafe_fixes(&self) -> bool {
+        true
     }
     fn check_node<'pr>(
         &self,
@@ -115,7 +118,7 @@ pub(super) fn check_subset(
     {
         return;
     }
-    // Deliberately follow the pinned unsafe detector: negation affects
+    // Deliberately follow the pinned detector: negation affects
     // membership only, not comparator polarity.
     // `included?`: `exclude?` when negated, else `include?` or `in?`.
     let included = |negated: bool| {
@@ -136,15 +139,20 @@ pub(super) fn check_subset(
         _ => return,
     };
     let start = call.message_loc().unwrap().start_offset();
+    let preferred = format!("{preferred}({})", key_source(except_key));
     let (line, col) = file.line_col(start);
     out.push(Offense {
         cop: cop.name(),
         severity: cop.severity(),
-        message: format!("Use `{preferred}({})` instead.", key_source(except_key)),
+        message: format!("Use `{preferred}` instead."),
         line,
         col,
         end_line: file.last_line_of(block.location()),
-        correction: None,
+        // Not where the message shows U+FFFD for bytes that are not UTF-8.
+        correction: file.node_text(except_key).map(|_| Correction {
+            range: start..block.location().end_offset(),
+            replacement: preferred,
+        }),
     });
 }
 
@@ -259,7 +267,6 @@ mod tests {
             "{s}"
         );
         assert_eq!(o[0].message, format!("Use `except({key})` instead."), "{s}");
-        assert!(o[0].correction.is_none());
     }
     #[test]
     fn minimum_ruby_gate_precedes_force_selection_and_config() {
@@ -589,6 +596,28 @@ mod tests {
         ] {
             assert_eq!(found(source, &super::HashExcept), except_found, "{source}");
             assert_eq!(found(source, &slicer), slice_found, "{source}");
+        }
+    }
+
+    #[test]
+    fn rubocop_corrections() {
+        for (source, corrected) in [
+            ("h.reject { |k, v| k == :bar }", "h.except(:bar)"),
+            (
+                "h.select { |k, v| !%w[a b].include?(k) }",
+                "h.except('a', 'b')",
+            ),
+            (
+                "h&.select do |k, v|\n  k != \"x\"\nend",
+                r##"h&.except("x")"##,
+            ),
+            ("h.reject { |k, v| [a, *b].include?(k) }", "h.except(a, *b)"),
+            (
+                "h.reject { |k, v| foo.include?(k) }.map(&:x)",
+                "h.except(*foo).map(&:x)",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&super::HashExcept, source, corrected);
         }
     }
 }

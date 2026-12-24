@@ -685,7 +685,6 @@ mod tests {
                 assert!(crate::cops::run_cops(&legacy, &parsed, &file, &mut out).is_empty());
                 assert_eq!(out.len(), 1);
                 assert_eq!(out[0].cop, name);
-                assert!(out[0].correction.is_none());
                 assert!(
                     crate::cops::select_active_for_version(&registry, &config, &only, &only, max)
                         .is_empty()
