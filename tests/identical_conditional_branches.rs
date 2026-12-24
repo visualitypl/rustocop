@@ -332,7 +332,7 @@ fn stdin_reports_exact_positions_and_honors_exclusions() {
 fn detection_only_preserves_source_envelopes_and_errors() {
     let dir = project();
     for (source, count) in [
-        (b"\xef\xbb\xbf# encoding: UTF-8\r\nif test\r\n  work # first\r\nelse\r\n  work # second\r\nend\r\n__END__\r\npayload\xff\r\n".as_slice(), 2),
+        (b"\xef\xbb\xbf# encoding: UTF-8\r\nif test\r\n  work # first\r\nelse\r\n  work # second\r\nend\r\n__END__\r\npayload\xc3\xa9\r\n".as_slice(), 2),
         (b"# coding: ISO-8859-1\nif test; puts '\xe9'; else; puts '\xe9'; end\n".as_slice(), 2),
         (b"if test\n  __LINE__\nelse\n  __LINE__\nend\n".as_slice(), 0),
         (b"if test\n  <<~TEXT\n    hello\n  TEXT\nelse\n  <<~TEXT\n    hello\n  TEXT\nend\n".as_slice(), 2),

@@ -286,3 +286,35 @@ fn output_that_cannot_be_written_is_an_error() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_long_option_may_be_cut_short() {
+    let dir = bare_project(&[("a.rb", SOURCE)]);
+    let only = ["--onl", "Lint"];
+    assert_eq!(files(&dir, &only), result(0, "", ""));
+    assert_eq!(files(&dir, &["--autocorrect-a"]), result(0, "a.rb\n", ""));
+    let text = std::fs::read_to_string(dir.path().join("a.rb")).unwrap();
+    assert_eq!(text, CORRECTED);
+}
+
+#[test]
+fn editor_mode_leaves_the_parser_out_of_a_syntax_error() {
+    let dir = bare_project(&[
+        (".rubocop.yml", "AllCops:\n  TargetRubyVersion: 3.4\n"),
+        ("a.rb", "x = (\n"),
+    ]);
+    let message = "a.rb:1:6: F: Lint/Syntax: expected a matching `)`";
+    let (code, stdout, _) = outcome(
+        &dir,
+        &run_unforced(dir.path(), &["-f", "emacs", "--editor-mode"]),
+    );
+    assert_eq!(code, 1);
+    assert_eq!(stdout, format!("{message}\n"));
+    let (_, stdout, _) = outcome(&dir, &run_unforced(dir.path(), &["-f", "emacs"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "{message} (Using Ruby 3.4 parser; configure using `TargetRubyVersion` parameter, under `AllCops`)\n"
+        )
+    );
+}

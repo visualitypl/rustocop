@@ -89,7 +89,34 @@ pub fn command() -> Command {
 
 /// Run rustocop in `root` with `args`, stdin inherited.
 pub fn run(root: &Path, args: &[&str]) -> Output {
-    command().current_dir(root).args(args).output().unwrap()
+    let mut command = command();
+    keep_read_only(&mut command, root);
+    command.current_dir(root).args(args).output().unwrap()
+}
+
+/// Root may write a read-only file. When this is root and `root` holds one,
+/// run `command` as a user that may not.
+pub fn keep_read_only(command: &mut Command, root: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::{
+            fs::{MetadataExt, PermissionsExt},
+            process::CommandExt,
+        };
+        fn holds_read_only(dir: &Path) -> bool {
+            fs::read_dir(dir).unwrap().flatten().any(|entry| {
+                let file = entry.metadata().unwrap();
+                file.is_dir() && holds_read_only(&entry.path())
+                    || file.is_file() && file.mode() & 0o222 == 0
+            })
+        }
+        if fs::metadata(root).unwrap().uid() == 0 && holds_read_only(root) {
+            fs::set_permissions(root, fs::Permissions::from_mode(0o755)).unwrap();
+            command.uid(65534).gid(65534);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (command, root);
 }
 
 /// [`run`] without `--force-exclusion`, which takes only the Ruby files

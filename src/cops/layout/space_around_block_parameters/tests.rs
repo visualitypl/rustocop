@@ -391,7 +391,7 @@ fn every_parameter_kind_and_destructuring() {
         ),
         (
             "\u{feff}f { | a| }\n",
-            &[(1, 6, BEFORE)],
+            &[(1, 7, BEFORE)],
             "\u{feff}f { |a| }\n",
         ),
         (

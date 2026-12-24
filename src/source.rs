@@ -262,6 +262,12 @@ impl SourceFile {
             .unwrap_or(self.string_literals_frozen_by_default == Some(true))
     }
 
+    /// The value of the first `frozen_string_literal` comment among the
+    /// leading lines, false when it is neither `true` nor `false`.
+    pub(crate) fn frozen_string_setting(&self) -> Option<bool> {
+        self.mutable_constant_magic().frozen_strings
+    }
+
     /// The config's `StringLiteralsFrozenByDefault`, when set.
     pub fn string_literals_frozen_by_default(&self) -> Option<bool> {
         self.string_literals_frozen_by_default
@@ -478,10 +484,6 @@ impl SourceFile {
 
     pub(crate) fn binary_encoding(&self) -> bool {
         self.parsed_encoding().binary
-    }
-
-    pub(crate) fn frozen_string_setting(&self) -> Option<bool> {
-        self.parsed_encoding().frozen_strings
     }
 
     pub(crate) fn encoding(&self) -> SourceEncoding {
@@ -798,16 +800,13 @@ impl SourceFile {
     /// [`line_col`](Self::line_col) as RuboCop's reference buffer counts
     /// columns, for the cops whose positions follow it: characters of the
     /// [`match_pattern_source`](Self::match_pattern_source) projection (bytes
-    /// for a binary source), after a leading UTF-8 BOM. Composition,
+    /// for a binary source). A leading UTF-8 BOM is one. Composition,
     /// surrogate pairs and multi-scalar expansions can all change the count
     /// before the original offset.
-    pub(crate) fn buffer_line_col(&self, offset: usize) -> (u32, u32) {
+    pub(crate) fn reference_line_col(&self, offset: usize) -> (u32, u32) {
         let line = self.line_of(offset);
-        let start = if line == 1 && self.bytes.starts_with(b"\xef\xbb\xbf") {
-            3.min(offset)
-        } else {
-            self.line_start(line)
-        };
+        let bom = line == 1 && offset >= 3 && self.bytes.starts_with(b"\xef\xbb\xbf");
+        let start = self.line_start(line) + usize::from(bom) * 3;
         // One line's prefix holds no newline, so the reference buffer's CRLF
         // normalization cannot change its count.
         let prefix = self.match_pattern_source(&self.bytes[start..offset]);
@@ -819,41 +818,31 @@ impl SourceFile {
                 .map(|chunk| chunk.valid().chars().count() + chunk.invalid().len())
                 .sum()
         };
-        (line, columns as u32 + 1)
-    }
-
-    /// [`buffer_line_col`](Self::buffer_line_col), but a leading UTF-8 BOM
-    /// counts as one column of line 1, as most Lint, Bundler and Gemspec cops
-    /// report it.
-    pub(crate) fn reference_line_col(&self, offset: usize) -> (u32, u32) {
-        let (line, col) = self.buffer_line_col(offset);
-        let bom = line == 1 && self.bytes.starts_with(b"\xef\xbb\xbf");
-        (line, col + u32::from(bom))
+        (line, columns as u32 + 1 + u32::from(bom))
     }
 
     /// Map a byte offset to a 1-based (line, column) pair.
     ///
     /// Columns count characters in Ruby's declared source encoding (UTF-8 by
-    /// default), excluding a leading UTF-8 BOM. Offsets within that BOM map to
-    /// column 1. Invalid/incomplete characters in the prefix count one per byte.
-    /// Raw source offsets are never transcoded or adjusted.
+    /// default). A leading UTF-8 BOM is one, as in RuboCop. Invalid/incomplete
+    /// characters in the prefix count one per byte. Raw source offsets are never
+    /// transcoded or adjusted.
     pub fn line_col(&self, offset: usize) -> (u32, u32) {
         let offset = offset.min(self.bytes.len());
         let line_index = match self.line_starts.binary_search(&offset) {
             Ok(i) => i,
             Err(i) => i.saturating_sub(1),
         };
-        let line_start = if line_index == 0 && self.bytes.starts_with(b"\xef\xbb\xbf") {
-            // Keep raw offsets intact; only the displayed column ignores the BOM.
-            3.min(offset)
-        } else {
-            self.line_starts[line_index]
-        };
+        // The BOM is one column in every encoding.
+        let bom = line_index == 0 && offset >= 3 && self.bytes.starts_with(b"\xef\xbb\xbf");
+        let line_start = self.line_starts[line_index] + usize::from(bom) * 3;
         let encoding = *self.parsed_encoding();
         let columns = self
             .columns
             .get_or_init(|| columns::ColumnIndex::build(&self.bytes, &self.line_starts, encoding));
-        let col = columns.count_chars(&self.bytes, line_start, offset, encoding) as u32 + 1;
+        let col = columns.count_chars(&self.bytes, line_start, offset, encoding) as u32
+            + 1
+            + u32::from(bom);
         (line_index as u32 + 1, col)
     }
 
@@ -879,12 +868,14 @@ impl SourceFile {
         let mut cursor = 0;
         let mut line_end = 0;
         let mut characters = 0;
+        let mut bom = false;
         for (offset, index) in queries {
             let line = self.line_of(offset);
             if line != current_line {
                 current_line = line;
                 cursor = self.line_start(line);
-                if line == 1 && self.bytes.starts_with(b"\xef\xbb\xbf") {
+                bom = line == 1 && offset >= 3 && self.bytes.starts_with(b"\xef\xbb\xbf");
+                if bom {
                     cursor = 3;
                 }
                 line_end = self.line_start(line + 1);
@@ -900,14 +891,13 @@ impl SourceFile {
             }
             // A query can split a multibyte character. Count that incomplete
             // prefix exactly as the scalar mapper does, but keep the cursor at
-            // the full character boundary for subsequent queries. BOM bytes
-            // precede the cursor and always map to column 1.
+            // the full character boundary for subsequent queries.
             let partial = if cursor < offset {
                 encoding.count_chars(&self.bytes[cursor..offset])
             } else {
                 0
             };
-            positions[index] = (line, (characters + partial) as u32 + 1);
+            positions[index] = (line, (characters + partial) as u32 + 1 + u32::from(bom));
         }
         positions
     }
@@ -2398,14 +2388,11 @@ mod tests {
     fn prefix_position(f: &SourceFile, offset: usize) -> (u32, u32) {
         let offset = offset.min(f.bytes.len());
         let line = f.line_of(offset);
-        let start = if line == 1 && f.bytes.starts_with(b"\xef\xbb\xbf") {
-            3.min(offset)
-        } else {
-            f.line_start(line)
-        };
+        let bom = line == 1 && offset >= 3 && f.bytes.starts_with(b"\xef\xbb\xbf");
+        let start = f.line_start(line) + usize::from(bom) * 3;
         (
             line,
-            f.parsed_encoding().count_chars(&f.bytes[start..offset]) as u32 + 1,
+            f.parsed_encoding().count_chars(&f.bytes[start..offset]) as u32 + 1 + u32::from(bom),
         )
     }
 
@@ -2698,13 +2685,12 @@ mod tests {
     }
 
     #[test]
-    fn excludes_leading_utf8_bom_from_columns() {
+    fn a_leading_utf8_bom_is_a_column() {
         let f = file("\u{feff}éx\n  y\n".as_bytes());
-        for offset in 0..=3 {
-            assert_eq!(f.line_col(offset), (1, 1));
-        }
-        assert_eq!(f.line_col(5), (1, 2));
-        assert_eq!(f.line_col(6), (1, 3));
+        assert_eq!(f.line_col(0), (1, 1));
+        assert_eq!(f.line_col(3), (1, 2));
+        assert_eq!(f.line_col(5), (1, 3));
+        assert_eq!(f.line_col(6), (1, 4));
         assert_eq!(f.line_col(7), (2, 1));
         assert_eq!(f.line_col(9), (2, 3));
         assert_eq!(f.line_col(999), (3, 1));
@@ -2712,7 +2698,7 @@ mod tests {
         assert_eq!(f.line_start(1), 0);
         assert_eq!(f.line_start(2), 7);
         assert_eq!(f.line_text(1), "\u{feff}éx".as_bytes());
-        assert_eq!(file("\u{feff}".as_bytes()).line_col(999), (1, 1));
+        assert_eq!(file("\u{feff}".as_bytes()).line_col(999), (1, 2));
     }
 
     #[test]
@@ -2723,10 +2709,10 @@ mod tests {
     }
 
     #[test]
-    fn excludes_bom_from_invalid_utf8_column_fallback() {
+    fn a_bom_is_a_column_before_invalid_utf8() {
         let f = file(b"\xef\xbb\xbf\xffx");
-        assert_eq!(f.line_col(4), (1, 2));
-        assert_eq!(f.line_col(5), (1, 3));
+        assert_eq!(f.line_col(4), (1, 3));
+        assert_eq!(f.line_col(5), (1, 4));
         // An incomplete BOM is ordinary invalid UTF-8, not a signature.
         assert_eq!(file(b"\xef\xbbx").line_col(3), (1, 4));
     }

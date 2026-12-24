@@ -207,16 +207,12 @@ fn bom_crlf_headers_literals_line_and_data_bytes_are_preserved() {
     let source = "\u{feff}#!/usr/bin/env ruby\r\n# -*- encoding: UTF-8; frozen-string-literal: true -*-\r\np [__LINE__, \"é\".encoding, \"a\".frozen?]\r\ns = <<~H\r\n# encoding: utf-8\r\n# FROZEN-STRING-LITERAL: true\r\nH\r\n__END__\r\n# encoding: utf-8\r\n# frozen-string-literal: true\r\n";
     let after = source.replace(
         "# -*- encoding: UTF-8; frozen-string-literal: true -*-",
-        "# -*- frozen_string_literal: true -*-",
+        "# -*- encoding: UTF-8; frozen_string_literal: true -*-",
     );
     fs::write(&path, source).unwrap();
-    // Overlapping Encoding/Format edits resolve deterministically, one pass.
+    // Style/Encoding finds no encoding comment, as RuboCop skips only a
+    // `#!` at the very start of the file, before which the BOM comes.
     let only = "Style/Encoding,Style/MagicCommentFormat";
-    cli(
-        dir.path(),
-        &["--only", only, "--fix", "--fix-passes", "1", "lib/a.rb"],
-        1,
-    );
     cli(
         dir.path(),
         &["--only", only, "--fix", "--fix-passes", "1", "lib/a.rb"],
@@ -240,11 +236,11 @@ fn legacy_encoding_header_normalization_does_not_transcode_literal_bytes() {
         let mut source =
             format!("# EnCoDiNg: {encoding}\r\n# frozen-STRING-literal: true\r\nx = \"")
                 .into_bytes();
-        source.extend_from_slice(b"\x82\xa0\"\r\n__END__\r\n\xff\r\n");
+        source.extend_from_slice(b"\x82\xa0\"\r\n__END__\r\n\xc3\xa9\r\n");
         let mut after =
             format!("# encoding: {encoding}\r\n# frozen_string_literal: true\r\nx = \"")
                 .into_bytes();
-        after.extend_from_slice(b"\x82\xa0\"\r\n__END__\r\n\xff\r\n");
+        after.extend_from_slice(b"\x82\xa0\"\r\n__END__\r\n\xc3\xa9\r\n");
         fs::write(&path, &source).unwrap();
         cli(
             dir.path(),

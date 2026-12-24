@@ -249,7 +249,7 @@ fn shared_offense_safe_fix_does_not_apply_unsafe_false_rewrite() {
 fn source_envelopes_literals_lines_data_payload_and_legacy_bytes_are_preserved() {
     let dir = project();
     for (before, after) in [
-        (b"\xef\xbb\xbfdef f\r\n  return nil # keep\r\nend\r\np __LINE__\r\n__END__\r\nreturn nil\x82\r\n".as_slice(), b"\xef\xbb\xbfdef f\r\n  return # keep\r\nend\r\np __LINE__\r\n__END__\r\nreturn nil\x82\r\n".as_slice()),
+        (b"\xef\xbb\xbfdef f\r\n  return nil # keep\r\nend\r\np __LINE__\r\n__END__\r\nreturn nil\xc3\xa9\r\n".as_slice(), b"\xef\xbb\xbfdef f\r\n  return # keep\r\nend\r\np __LINE__\r\n__END__\r\nreturn nil\xc3\xa9\r\n".as_slice()),
         (b"# coding: Shift_JIS\n# \x82\xa0\ndef f\n  return nil\nend\n", b"# coding: Shift_JIS\n# \x82\xa0\ndef f\n  return\nend\n"),
         (b"def f\n  s = %q(return nil)\n  return nil if s\nend\n", b"def f\n  s = %q(return nil)\n  return if s\nend\n"),
     ] {

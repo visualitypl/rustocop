@@ -64,7 +64,7 @@ fn real_token_gaps_in_code_interpolation_and_heredoc_lines_are_reported() {
         ("foo  <<~EOS\n  x\nEOS\n", vec![(1, 4)]),
         ("x\t\t= 1\n", vec![(1, 2)]),
         ("x  = 1\r\ny = 2\r\n", vec![(1, 2)]),
-        ("\u{feff}é  = 1\n", vec![(1, 2)]),
+        ("\u{feff}é  = 1\n", vec![(1, 3)]),
         ("x = [1,   2]\n", vec![(1, 8)]),
         ("case x\nin {a:   1}\nend\n", vec![(2, 7)]),
         ("x = { a:   1 }\n", vec![(1, 9)]),

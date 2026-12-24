@@ -286,11 +286,8 @@ impl<'a> Alignment<'a> {
         }
         let columns: Vec<Vec<usize>> = (1..=count)
             .map(|line| {
-                let mut start = file.line_start(line as u32);
+                let start = file.line_start(line as u32);
                 let end = start + file.line_text(line as u32).len();
-                if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-                    start += 3;
-                }
                 file.character_offsets(start..end)
                     .chain(std::iter::once(end))
                     .collect()

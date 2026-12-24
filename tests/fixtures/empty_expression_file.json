@@ -2009,20 +2009,11 @@
     "findings": [
       [
         1,
-        1,
-        1,
-        "Avoid empty expressions."
-      ]
-    ],
-    "reference_findings": [
-      [
-        1,
         2,
         1,
         "Avoid empty expressions."
       ]
-    ],
-    "position_policy": "Inherited rustocop display columns exclude a leading BOM; byte offsets remain unchanged."
+    ]
   },
   {
     "cop": "Lint/EmptyExpression",

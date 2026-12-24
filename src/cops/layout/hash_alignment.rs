@@ -373,7 +373,7 @@ impl Element {
                     .then(|| value.location().start_offset()),
             }
         });
-        let col = |offset| super::alignment::effective_column(file, offset);
+        let col = |offset| super::alignment::column(file, offset);
         let last_line =
             |r: &std::ops::Range<usize>| file.line_of(r.end.saturating_sub(1).max(r.start));
         let key = pair.as_ref().map_or(range.clone(), |p| p.key.clone());

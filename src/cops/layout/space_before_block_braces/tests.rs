@@ -178,7 +178,7 @@ fn every_brace_block_and_lambda() {
             "x = [1].map {_1}.sum\n",
         ),
         ("é.map{ 1 }\n", &[(1, 6, MISSING)], "é.map { 1 }\n"),
-        ("\u{feff}a{}\n", &[(1, 2, MISSING)], "\u{feff}a {}\n"),
+        ("\u{feff}a{}\n", &[(1, 3, MISSING)], "\u{feff}a {}\n"),
         ("a{}\r\n", &[(1, 2, MISSING)], "a {}\r\n"),
     ] {
         assert_eq!(findings(source), expected, "{source:?}");

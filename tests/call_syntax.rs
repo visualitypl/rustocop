@@ -344,7 +344,7 @@ fn heredoc_scope_corrections_preserve_headers_directives_excludes_and_raw_bytes(
         "\u{feff}# encoding: UTF-8\r\n# café\r\n".as_bytes(),
         b"#!/usr/bin/env ruby\r\n# encoding: ISO-8859-1\r\n# caf\xe9\r\n".as_slice(),
     ] {
-        let suffix = b"p __LINE__\r\n__END__\r\nraw\xff\r\n";
+        let suffix = b"p __LINE__\r\n__END__\r\nraw\xc3\xa9\r\n";
         let body = body.replace('\n', "\r\n");
         let source = [prefix, body.as_bytes(), suffix].concat();
         let expected = [prefix, body.replace("safe()", "safe").as_bytes(), suffix].concat();

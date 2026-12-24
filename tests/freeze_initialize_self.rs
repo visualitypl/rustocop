@@ -212,10 +212,10 @@ fn stdin_is_report_only() {
 fn source_envelopes_preserve_encoding_bom_crlf_literals_line_and_data_bytes() {
     let d = project();
     for (cop,before,after) in [
-        (FREEZE,&b"\xef\xbb\xbf# frozen_string_literal: true\r\n\"a\\x82\".freeze\r\n__LINE__\r\n__END__\r\nraw\xff\x00.freeze\r\n"[..],&b"\xef\xbb\xbf# frozen_string_literal: true\r\n\"a\\x82\"\r\n__LINE__\r\n__END__\r\nraw\xff\x00.freeze\r\n"[..]),
+        (FREEZE,&b"\xef\xbb\xbf#\r\n# frozen_string_literal: true\r\n\"a\\x82\".freeze\r\n__LINE__\r\n__END__\r\nraw\xc3\xa9\x00.freeze\r\n"[..],&b"\xef\xbb\xbf#\r\n# frozen_string_literal: true\r\n\"a\\x82\"\r\n__LINE__\r\n__END__\r\nraw\xc3\xa9\x00.freeze\r\n"[..]),
         (FREEZE,&b"# coding: ISO-8859-1\n# frozen_string_literal: true\n'\xe9'.freeze\n"[..],&b"# coding: ISO-8859-1\n# frozen_string_literal: true\n'\xe9'\n"[..]),
         (FREEZE,&b"# frozen_string_literal: true\n<<~'TEXT'.freeze\n  literal \\x82\nTEXT\n__LINE__\n__END__\nraw\n"[..],&b"# frozen_string_literal: true\n<<~'TEXT'\n  literal \\x82\nTEXT\n__LINE__\n__END__\nraw\n"[..]),
-        (SELF,&b"\xef\xbb\xbfdef b; false; end\r\na = self.b\r\n__LINE__\r\n__END__\r\nself.b\xff\x00\r\n"[..],&b"\xef\xbb\xbfdef b; false; end\r\na = b\r\n__LINE__\r\n__END__\r\nself.b\xff\x00\r\n"[..]),
+        (SELF,&b"\xef\xbb\xbfdef b; false; end\r\na = self.b\r\n__LINE__\r\n__END__\r\nself.b\xc3\xa9\x00\r\n"[..],&b"\xef\xbb\xbfdef b; false; end\r\na = b\r\n__LINE__\r\n__END__\r\nself.b\xc3\xa9\x00\r\n"[..]),
     ] { fixed(d.path(),cop,before,after); }
 }
 #[test]

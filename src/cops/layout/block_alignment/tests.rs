@@ -879,7 +879,7 @@ fn ends_that_do_not_begin_their_line_or_are_in_literals() {
 #[test]
 fn bom_crlf_and_whitespace_preserve_every_other_byte() {
     for (before, after) in [
-        ("\u{feff}foo do\r\n  end\r\n", "\u{feff}foo do\r\nend\r\n"),
+        ("\u{feff}foo do\r\n  end\r\n", "\u{feff}foo do\r\n end\r\n"),
         ("é = foo do # 日本\r\n\t end", "é = foo do # 日本\r\nend"),
         ("  foo do\nend\n", "  foo do\n  end\n"),
         ("\tfoo do\n  end\n", "\tfoo do\n end\n"),

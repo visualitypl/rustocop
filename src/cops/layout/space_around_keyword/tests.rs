@@ -539,8 +539,13 @@ const AUTHORED: &[Authored] = &[
     ("x = 1;END{ }\n", &[(1, 7, 'a')], "x = 1;END { }\n"),
     (
         "\u{feff}x = 1if a\n",
-        &[(1, 6, 'b')],
+        &[(1, 7, 'b')],
         "\u{feff}x = 1 if a\n",
+    ),
+    (
+        "\u{feff}begin(1) end\n",
+        &[(1, 2, 'b')],
+        "\u{feff} begin(1) end\n",
     ),
     ("x = 1if a\r\n", &[(1, 6, 'b')], "x = 1 if a\r\n"),
     ("x = 'é'if a\n", &[(1, 8, 'b')], "x = 'é' if a\n"),

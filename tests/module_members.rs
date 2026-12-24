@@ -255,7 +255,7 @@ fn canonical_edits_preserve_bom_crlf_encodings_comments_line_values_and_data() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     for source in [
-        b"\xef\xbb\xbf# coding: utf-8\r\np ['caf\xc3\xa9', __LINE__, Array.instance_methods(true).include?(:size)] # keep\r\n__END__\r\nArray.instance_methods.include?(:size)\xff\r\n".to_vec(),
+        b"\xef\xbb\xbf# coding: utf-8\r\np ['caf\xc3\xa9', __LINE__, Array.instance_methods(true).include?(:size)] # keep\r\n__END__\r\nArray.instance_methods.include?(:size)\xc3\xa9\r\n".to_vec(),
         b"# coding: ISO-8859-1\r\np ['\xe9', __LINE__, Array.instance_methods(true).include?(:size)] # keep\r\n__END__\r\n\xe9.instance_methods\r\n".to_vec(),
     ] {
         fs::write(&path, &source).unwrap();

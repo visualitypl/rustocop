@@ -147,10 +147,10 @@ fn bom_crlf_legacy_literals_line_values_and_data_bytes_are_preserved() {
     let path = dir.path().join("a.rb");
     let mut before = b"\xef\xbb\xbf# encoding: UTF-8\r\n".to_vec();
     before.extend(BEFORE.replace('\n', "\r\n").bytes());
-    before.extend_from_slice(b"p __LINE__\r\n__END__\r\n\xff *args **kwargs &block\r\n");
+    before.extend_from_slice(b"p __LINE__\r\n__END__\r\n\xc3\xa9 *args **kwargs &block\r\n");
     let mut after = b"\xef\xbb\xbf# encoding: UTF-8\r\n".to_vec();
     after.extend(AFTER.replace('\n', "\r\n").bytes());
-    after.extend_from_slice(b"p __LINE__\r\n__END__\r\n\xff *args **kwargs &block\r\n");
+    after.extend_from_slice(b"p __LINE__\r\n__END__\r\n\xc3\xa9 *args **kwargs &block\r\n");
     fs::write(&path, &before).unwrap();
     fix(dir.path(), COP);
     assert_eq!(fs::read(&path).unwrap(), crate::support::lf::lf(&after));

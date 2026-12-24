@@ -2724,10 +2724,10 @@ fn separator_cops_preserve_eof_payload_bytes() {
             let mut expected = format!("{corrected}{marker}f(1 ,2);g\r\n").into_bytes();
             let dir = project(&[("x.rb", &source)]);
             let path = dir.path().join("x.rb");
-            // Ignored payload need not even be valid UTF-8.
+            // The payload is any text, but in the encoding of the source.
             let mut bytes = source.into_bytes();
-            bytes.extend_from_slice(b"\xff ,;payload\n");
-            expected.extend_from_slice(b"\xff ,;payload\n");
+            bytes.extend_from_slice(b"\xc3\xa9 ,;payload\n");
+            expected.extend_from_slice(b"\xc3\xa9 ,;payload\n");
             std::fs::write(&path, &bytes).unwrap();
             let plain = rustocop(dir.path(), &["--only", only, "x.rb"], "");
             assert_eq!(

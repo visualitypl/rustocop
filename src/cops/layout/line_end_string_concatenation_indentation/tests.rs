@@ -349,7 +349,7 @@ fn other_contexts_are_aligned() {
         (
             "\u{feff}x = 'a' \\\n  'b'\n",
             (2, 3),
-            "\u{feff}x = 'a' \\\n    'b'\n",
+            "\u{feff}x = 'a' \\\n     'b'\n",
         ),
         (
             "x = 'a' \\\r\n  'b'\r\n",

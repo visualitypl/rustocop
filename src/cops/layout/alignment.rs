@@ -14,19 +14,22 @@ mod display_width;
 
 pub(super) const INDENT: usize = 2;
 
+/// The text before `offset` on its line. A leading BOM is a character of it
+/// that is not blank, as in RuboCop.
 fn prefix(file: &SourceFile, offset: usize) -> &[u8] {
-    let start = file.line_start(file.line_of(offset));
-    let prefix = &file.bytes[start..offset];
-    if start == 0 {
-        prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix)
-    } else {
-        prefix
-    }
+    &file.bytes[file.line_start(file.line_of(offset))..offset]
 }
 
-pub(super) fn effective_column(file: &SourceFile, offset: usize) -> usize {
+/// The parser gem's `column`.
+pub(super) fn column(file: &SourceFile, offset: usize) -> usize {
     let projected = file.match_pattern_source(prefix(file, offset));
     std::str::from_utf8(&projected).map_or(projected.len(), |s| s.chars().count())
+}
+
+/// `RangeHelp#effective_column`: [`column`], without a leading BOM.
+pub(super) fn effective_column(file: &SourceFile, offset: usize) -> i64 {
+    let bom = file.line_of(offset) == 1 && file.bytes.starts_with(b"\xef\xbb\xbf");
+    column(file, offset) as i64 - i64::from(bom)
 }
 
 pub(super) fn display_column(file: &SourceFile, offset: usize) -> usize {
@@ -46,7 +49,7 @@ pub(super) fn starts_line(file: &SourceFile, offset: usize) -> bool {
 
 /// Port of `EndKeywordAlignment#check_end_kw_alignment` for one fixed style:
 /// `end` is aligned when it is on the anchor's first line or at the anchor's
-/// display column. Otherwise returns the upstream message, whose columns are
+/// effective column. Otherwise returns the upstream message, whose columns are
 /// 0-based characters.
 pub(super) fn misaligned_end(
     file: &SourceFile,
@@ -55,7 +58,7 @@ pub(super) fn misaligned_end(
 ) -> Option<String> {
     let (align_line, align_col) = file.line_col(anchor.start);
     let (line, col) = file.line_col(end);
-    if line == align_line || display_column(file, anchor.start) == display_column(file, end) {
+    if line == align_line || effective_column(file, anchor.start) == effective_column(file, end) {
         return None;
     }
     Some(format!(
@@ -70,14 +73,8 @@ pub(super) fn misaligned_end(
 /// first to its last non-whitespace character (Ruby's `\s`).
 pub(super) fn start_line_range(file: &SourceFile, offset: usize) -> Range<usize> {
     let line = file.line_of(offset);
-    let mut start = file.line_start(line);
-    let mut text = file.line_text(line);
-    if line == 1
-        && let Some(rest) = text.strip_prefix(b"\xef\xbb\xbf")
-    {
-        start += 3;
-        text = rest;
-    }
+    let start = file.line_start(line);
+    let text = file.line_text(line);
     let blank = |b: &u8| matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r');
     let first = text.iter().position(|b| !blank(b)).unwrap_or(0);
     let last = text
@@ -99,11 +96,7 @@ pub(super) fn align_end(file: &SourceFile, end: usize, indentation: &str) -> Cor
 /// The replacement of a keyword's `whitespace_range`, all that precedes it on
 /// its line, by `indentation`; `None` when there is code in it.
 pub(super) fn reindent(file: &SourceFile, end: usize, indentation: &str) -> Option<Correction> {
-    let line = file.line_of(end);
-    let mut start = file.line_start(line);
-    if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-        start = start.max(3);
-    }
+    let start = file.line_start(file.line_of(end));
     super::element_indentation::blank(&file.bytes[start..end]).then(|| Correction {
         range: start..end,
         replacement: indentation.to_owned(),

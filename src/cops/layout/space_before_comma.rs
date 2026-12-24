@@ -157,7 +157,7 @@ mod tests {
             assert_correction(&SpaceBeforeComma, before, after);
         }
         let found = offenses("\u{feff}f(\"é\" \t, 2)\r\n");
-        assert_eq!((found[0].line, found[0].col), (1, 6));
+        assert_eq!((found[0].line, found[0].col), (1, 7));
     }
 
     #[test]

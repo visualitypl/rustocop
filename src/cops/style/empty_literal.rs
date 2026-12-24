@@ -359,23 +359,23 @@ mod tests {
         );
     }
     #[test]
-    fn repeated_frozen_directives_use_the_last_applicable_parser_setting() {
+    fn the_first_frozen_directive_counts() {
         for (directives, frozen) in [
             (
                 "# frozen_string_literal: false\n# frozen_string_literal: true\n",
-                true,
+                false,
             ),
             (
                 "# frozen_string_literal: true\n# frozen_string_literal: false\n",
-                false,
-            ),
-            (
-                "# -*- frozen_string_literal: false; frozen_string_literal: true -*-\n",
                 true,
             ),
             (
-                "# -*- frozen_string_literal: true; frozen_string_literal: false -*-\n",
+                "# -*- frozen_string_literal: false; frozen_string_literal: true -*-\n",
                 false,
+            ),
+            (
+                "# -*- frozen_string_literal: true; frozen_string_literal: false -*-\n",
+                true,
             ),
             (
                 "# frozen_string_literal: false\n# frozen_string_literal: invalid\n",

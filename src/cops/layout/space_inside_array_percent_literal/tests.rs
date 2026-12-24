@@ -137,7 +137,11 @@ fn separator_runs_collapse_to_one_space() {
             &[(1, 7), (1, 17)],
             "p %w[a b], %i[c d]\n",
         ),
-        ("\u{feff}x = %w(a  b)\n", &[(1, 9)], "\u{feff}x = %w(a b)\n"),
+        (
+            "\u{feff}x = %w(a  b)\n",
+            &[(1, 10)],
+            "\u{feff}x = %w(a b)\n",
+        ),
         ("x = %w(a  b)\r\n", &[(1, 9)], "x = %w(a b)\r\n"),
     ] {
         assert_eq!(findings(source), expected, "{source:?}");

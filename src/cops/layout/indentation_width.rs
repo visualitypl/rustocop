@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 
 use ruby_prism::{Location, Node};
 
-use super::alignment::{Alignment, EndAlignWith, assignment_owner};
+use super::alignment::{Alignment, EndAlignWith, assignment_owner, effective_column};
 
 use crate::{
     cops::{Companions, Cop, NodeContext},
@@ -269,13 +269,7 @@ fn starts_with_access<'pr>(
 
 fn starts_line(file: &SourceFile, offset: usize) -> bool {
     let start = file.line_start(file.line_of(offset));
-    let prefix = &file.bytes[start..offset];
-    let prefix = if start == 0 {
-        prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix)
-    } else {
-        prefix
-    };
-    prefix
+    file.bytes[start..offset]
         .iter()
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\x0b' | b'\x0c'))
 }
@@ -306,8 +300,7 @@ fn checks<'pr>(
         {
             return;
         }
-        let indentation =
-            i64::from(file.line_col(expression.start).1) - i64::from(file.line_col(base).1);
+        let indentation = effective_column(file, expression.start) - effective_column(file, base);
         if indentation == 2 {
             return;
         }

@@ -58,7 +58,9 @@ fn dense_valid_cli_positions_exactly_match_short_line_reference_in_all_encodings
                 let row: usize = row.parse().unwrap();
                 let col: usize = col.parse().unwrap();
                 let dense_row = header_lines + 1;
-                let dense_col = (row - dense_row) * fragment_chars + col;
+                // A BOM is a column of the first line.
+                let bom = usize::from(header == b"\xef\xbb\xbf" && row > 1);
+                let dense_col = (row - dense_row) * fragment_chars + col + bom;
                 let (cop, data) = rest.split_once("::").unwrap();
                 let message = data.strip_prefix(&format!("x.rb:{row}:{col}: ")).unwrap();
                 expected.push_str(&format!("::error file=x.rb,line={dense_row},col={dense_col},title={cop}::x.rb:{dense_row}:{dense_col}: {message}\n"));
@@ -102,7 +104,7 @@ fn dense_unicode_corrections_keep_raw_byte_offsets_and_sorted_remaining_position
         .0
         .chars()
         .count()
-        + 1;
+        + 2;
     for index in 0..REPEATS {
         let col = first_col + index * fixed_fragment.chars().count();
         expected.push_str(&format!(

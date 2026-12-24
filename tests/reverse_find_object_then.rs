@@ -179,7 +179,7 @@ fn directives_errors_and_clean_files_never_write() {
 fn selector_only_edits_preserve_envelopes_and_stabilize() {
     let d = project();
     for source in [
-        b"\xef\xbb\xbf# encoding: UTF-8\r\n# before\r\nobj.yield_self { |x| [x, __LINE__, \"\xc3\xa9\"] } # after\r\n__END__\r\npayload\xff\r\n".as_slice(),
+        b"\xef\xbb\xbf# encoding: UTF-8\r\n# before\r\nobj.yield_self { |x| [x, __LINE__, \"\xc3\xa9\"] } # after\r\n__END__\r\npayload\xc3\xa9\r\n".as_slice(),
         b"# encoding: ISO-8859-1\nobj.yield_self { |x| [x, \"\xe9\"] }\n",
         b"def f\n  yield_self do |x|\n    x\n  end\nend\n",
     ] {

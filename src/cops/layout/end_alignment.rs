@@ -5,7 +5,7 @@
 
 use ruby_prism::{Location, Node};
 
-use super::alignment::{EndAlignWith, assignment_owner, start_line_range};
+use super::alignment::{EndAlignWith, assignment_owner, effective_column, start_line_range};
 use crate::{
     cops::{
         Cop, NodeContext, ast,
@@ -72,7 +72,9 @@ impl Cop for EndAlignment {
         };
         let (align_line, align_col) = file.line_col(anchor.start);
         let (line, col) = file.line_col(end.start_offset());
-        if line == align_line || col == align_col {
+        if line == align_line
+            || effective_column(file, anchor.start) == effective_column(file, end.start_offset())
+        {
             return;
         }
         let correction = cx.corrections_requested().then(|| {
@@ -417,9 +419,9 @@ mod tests {
         for (before, after, position, message) in [
             (
                 "\u{feff}class Test\r\n  end",
-                "\u{feff}class Test\r\nend",
+                "\u{feff}class Test\r\n end",
                 (2, 3),
-                "`end` at 2, 2 is not aligned with `class` at 1, 0.",
+                "`end` at 2, 2 is not aligned with `class` at 1, 1.",
             ),
             (
                 "é = if true\r\nend # 日本語\r\n",

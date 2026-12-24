@@ -487,7 +487,7 @@ fn upstream_pass_ordering_peers_are_not_declared() {
 #[test]
 fn crlf_and_bom_sources_report_character_positions() {
     assert_eq!(findings("test do foo\r\nend\r\n"), [(1, 9, MSG)]);
-    assert_eq!(findings("\u{feff}test do foo\nend\n"), [(1, 9, MSG)]);
+    assert_eq!(findings("\u{feff}test do foo\nend\n"), [(1, 10, MSG)]);
     assert_eq!(findings("é.test do foo\nend\n"), [(1, 11, MSG)]);
 }
 

@@ -298,7 +298,7 @@ fn the_pinned_gemspec_exclusion_holds_even_when_forced() {
 fn stdin_crlf_bom_data_and_legacy_encodings_keep_positions() {
     let d = project_with_lib();
     let crlf = source().replace('\n', "\r\n");
-    let bom = format!("\u{feff}{}", source());
+    let bom = format!("\u{feff}#\n{}", source());
     let data = format!("{}__END__\n{}", source(), lines(200, "  "));
     let mut latin = b"# coding: Windows-1252\n".to_vec();
     latin.extend(
@@ -309,7 +309,7 @@ fn stdin_crlf_bom_data_and_legacy_encodings_keep_positions() {
     );
     for (bytes, shift) in [
         (crlf.into_bytes(), 0),
-        (bom.into_bytes(), 0),
+        (bom.into_bytes(), 1),
         (data.into_bytes(), 0),
         (latin, 1),
     ] {

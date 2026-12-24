@@ -127,18 +127,19 @@ fn lint_never_writes_and_fix_writes_the_canonical_edit_once() {
             &["--only", "Layout", "--fix"],
             Some(0),
         );
-        // As in RuboCop, a corrected file gets LF line endings; a BOM stays.
+        // As in RuboCop, a corrected file gets LF line endings; a BOM stays,
+        // here on a line of its own as it is a column.
         let crlf = before.replace('\n', "\r\n");
         fs::write(&path, &crlf).unwrap();
         let out = run(dir.path(), &["--only", cop, "--fix", "example.rb"]);
         assert_eq!(out.status.code(), Some(0), "{cop}: {out:?}");
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
-        fs::write(&path, format!("\u{feff}{before}")).unwrap();
+        fs::write(&path, format!("\u{feff}#\n{before}")).unwrap();
         let out = run(dir.path(), &["--only", cop, "--fix", "example.rb"]);
         assert_eq!(out.status.code(), Some(0), "{cop}: {out:?}");
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            format!("\u{feff}{after}")
+            format!("\u{feff}#\n{after}")
         );
     }
 }

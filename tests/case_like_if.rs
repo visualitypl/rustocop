@@ -267,7 +267,7 @@ fn source_envelopes_control_flow_and_error_files_never_change() {
                 BAD.replace('\n', "\r\n")
             )
             .into_bytes(),
-            b"payload\0\xff\r\n".to_vec(),
+            b"payload\0\xc3\xa9\r\n".to_vec(),
         ]
         .concat(),
         format!("# encoding: ISO-8859-1\n# caf\u{e9}\n{BAD}").into_bytes(),

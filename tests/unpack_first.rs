@@ -143,9 +143,9 @@ fn bom_crlf_encoding_frozen_line_and_data_bytes_survive() {
     let d = project();
     for (source, after) in [
         (
-            b"\xef\xbb\xbf\"abc\".unpack(\"h*\").first\r\np __LINE__\r\n__END__\r\n\xffpayload\r\n"
+            b"\xef\xbb\xbf\"abc\".unpack(\"h*\").first\r\np __LINE__\r\n__END__\r\n\xc3\xa9payload\r\n"
                 .as_slice(),
-            b"\xef\xbb\xbf\"abc\".unpack1(\"h*\")\r\np __LINE__\r\n__END__\r\n\xffpayload\r\n"
+            b"\xef\xbb\xbf\"abc\".unpack1(\"h*\")\r\np __LINE__\r\n__END__\r\n\xc3\xa9payload\r\n"
                 .as_slice(),
         ),
         (

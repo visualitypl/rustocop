@@ -239,15 +239,15 @@ fn ruby_gem_inputs_keep_fatal_syntax_encoding_resource_and_status_contracts() {
 fn ruby_encoding_bom_crlf_data_directives_and_stdin_keep_existing_positions() {
     let d = project();
     for name in ["Gemfile", "ci.gemfile", "gems.rb", "pkg.gemspec"] {
-        for (bytes, line, expected) in [
-            (&b"binding.pry\n"[..], 1, 1),
-            (&b"\xef\xbb\xbfbinding.pry\r\n"[..], 1, 1),
+        for (bytes, position, expected) in [
+            (&b"binding.pry\n"[..], "1:1", 1),
+            (&b"\xef\xbb\xbfbinding.pry\r\n"[..], "1:2", 1),
             (
                 &b"# encoding: Windows-1252\r\n# \xe9\r\nbinding.pry\r\n"[..],
-                3,
+                "3:1",
                 1,
             ),
-            (&b"__END__\r\nbinding.pry\r\n\xff"[..], 0, 0),
+            (&b"__END__\r\nbinding.pry\r\n\xc3\xa9"[..], "", 0),
         ] {
             fs::write(d.path().join(name), bytes).unwrap();
             for stdin in [false, true] {
@@ -261,7 +261,7 @@ fn ruby_encoding_bom_crlf_data_directives_and_stdin_keep_existing_positions() {
                 if expected == 1 {
                     assert!(
                         String::from_utf8_lossy(&out.stdout)
-                            .contains(&format!("{name}:{line}:1: W:")),
+                            .contains(&format!("{name}:{position}: W:")),
                         "{out:?}"
                     );
                 }
@@ -461,7 +461,7 @@ fn native_ruby34_checks_supplied_ruby_bytes_as_syntax_only() {
         b"",
         b"\xef\xbb\xbfputs 1\r\n",
         b"# encoding: Windows-1252\r\n# \xe9\r\nputs 1\r\n",
-        b"__END__\n\xff",
+        b"__END__\n\xc3\xa9",
     ] {
         let mut child = Command::new("timeout")
             .args([

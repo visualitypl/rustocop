@@ -271,7 +271,7 @@ mod tests {
         let found = offenses("\u{feff}f( \"é\" )\r\n");
         assert_eq!(
             found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
-            [(1, 3), (1, 7)]
+            [(1, 4), (1, 8)]
         );
     }
 

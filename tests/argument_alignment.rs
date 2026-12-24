@@ -315,8 +315,8 @@ fn supplied_paths_stdin_fatal_resource_encoding_bom_crlf_and_opaque_data() {
     let path = d.path().join("input.arb");
     for (source, after) in [
         (
-            b"\xef\xbb\xbff(a,\r\nb)\r\n__END__\r\nraw\xff\0\r\n".as_slice(),
-            b"\xef\xbb\xbff(a,\r\n  b)\r\n__END__\r\nraw\xff\0\r\n".as_slice(),
+            b"\xef\xbb\xbff(a,\r\nb)\r\n__END__\r\nraw\xc3\xa9\0\r\n".as_slice(),
+            b"\xef\xbb\xbff(a,\r\n  b)\r\n__END__\r\nraw\xc3\xa9\0\r\n".as_slice(),
         ),
         (
             b"# coding: Windows-1252\r\nf('\xe9',\r\nb)\r\n",

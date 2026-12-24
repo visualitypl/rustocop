@@ -400,15 +400,16 @@ fn crlf_bom_and_wide_characters() {
         "a\r\n.b\r\n",
         "a\r\n  .b\r\n",
     );
-    let source = "\u{feff}a.b\n  .c\n";
+    // A leading BOM is a column.
+    let source = "\u{feff}a.b\n   .c\n";
     assert_eq!(
         findings(source),
-        [(2, 3, "Align `.c` with `.b` on line 1.".to_owned())]
+        [(2, 4, "Align `.c` with `.b` on line 1.".to_owned())]
     );
     assert_correction(
         &MultilineMethodCallIndentation::default(),
         source,
-        "\u{feff}a.b\n .c\n",
+        "\u{feff}a.b\n  .c\n",
     );
     // Parser columns are characters, not display columns.
     assert!(findings("'Ｒ'.b\n   .c\n").is_empty());

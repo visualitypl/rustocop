@@ -143,8 +143,8 @@ fn canonical_bytes_atomic_idempotence_and_encoding() {
             b"# coding: Shift_JIS\n# \x95\x5c\na.func(x)\n",
         ),
         (
-            b"a.func (x)\n__END__\nraw\xff\n",
-            b"a.func(x)\n__END__\nraw\xff\n",
+            b"a.func (x)\n__END__\nraw\xc3\xa9\n",
+            b"a.func(x)\n__END__\nraw\xc3\xa9\n",
         ),
     ] {
         unchanged(dir.path(), before, &["--only", COP, "lib/a.rb"], Some(1));

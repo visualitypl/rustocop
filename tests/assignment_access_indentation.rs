@@ -896,8 +896,8 @@ fn supplied_paths_stdin_bom_crlf_legacy_encoding_and_data_ranges() {
     let path = d.path().join("input.arb");
     for (source, after) in [
         (
-            b"\xef\xbb\xbf# comment\r\na =\r\n1\r\n__END__\r\nprivate\xff\0\r\n".as_slice(),
-            b"\xef\xbb\xbf# comment\r\na =\r\n  1\r\n__END__\r\nprivate\xff\0\r\n".as_slice(),
+            b"\xef\xbb\xbf# comment\r\na =\r\n1\r\n__END__\r\nprivate\xc3\xa9\0\r\n".as_slice(),
+            b"\xef\xbb\xbf# comment\r\na =\r\n  1\r\n__END__\r\nprivate\xc3\xa9\0\r\n".as_slice(),
         ),
         (
             b"# coding: Windows-1252\r\nmodule A\r\nprivate\r\n  '\xe9'\r\nend\r\n",

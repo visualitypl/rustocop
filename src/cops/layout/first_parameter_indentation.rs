@@ -42,11 +42,9 @@ impl Cop for FirstParameterIndentation {
         let indentation = file.bytes[line_start..paren.start_offset()]
             .iter()
             .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0b' | b'\x0c'))
-            .map_or(0, |i| {
-                super::alignment::effective_column(file, line_start + i)
-            });
+            .map_or(0, |i| super::alignment::column(file, line_start + i));
         let delta = (indentation + super::alignment::INDENT) as i64
-            - super::alignment::effective_column(file, loc.start_offset()) as i64;
+            - super::alignment::column(file, loc.start_offset()) as i64;
         if delta == 0 {
             return;
         }

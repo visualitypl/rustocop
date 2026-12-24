@@ -98,7 +98,7 @@ fn frozen_or_shareable(value: &Node<'_>, file: &SourceFile) -> bool {
     let loc = value.location();
     let magic = file.mutable_constant_magic();
     let last_line = file.line_of(loc.end_offset().saturating_sub(1));
-    magic.shareable_at(last_line) || (magic.frozen_strings && uninterpolated_string(value))
+    magic.shareable_at(last_line) || (file.frozen_string_literals() && uninterpolated_string(value))
 }
 
 /// `strict_check`: whether the value may be mutable, as RuboCop's strict
@@ -362,7 +362,7 @@ fn uninterpolated_string(node: &Node<'_>) -> bool {
 /// preceding lines per constant as upstream does.
 #[derive(Default)]
 pub(crate) struct MagicState {
-    frozen_strings: bool,
+    pub(crate) frozen_strings: Option<bool>,
     shareable: Vec<(u32, bool)>,
 }
 impl MagicState {
@@ -370,28 +370,21 @@ impl MagicState {
         use super::magic_comment::{MagicComment, leading_end};
         let first_code_line = file.line_of(leading_end(file).saturating_sub(1));
         let mut result = Self::default();
-        let mut frozen = None;
         for line in 1..=file.line_count() as u32 {
+            // A leading BOM is a part of its line, as in RuboCop.
             let text = file.line_text(line);
-            let text = if line == 1 {
-                text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text)
-            } else {
-                text
-            };
             let start = text
                 .iter()
                 .position(|b| !super::is_ruby_whitespace(*b))
                 .unwrap_or(text.len());
             let comment = MagicComment::parse(&text[start..]);
-            if line < first_code_line && frozen.is_none() {
-                frozen = comment.frozen_strings();
+            if line < first_code_line && result.frozen_strings.is_none() {
+                result.frozen_strings = comment.frozen_strings();
             }
             if let Some(enabled) = comment.shareable_constants() {
                 result.shareable.push((line, enabled));
             }
         }
-        result.frozen_strings =
-            frozen.unwrap_or(file.string_literals_frozen_by_default() == Some(true));
         result
     }
     fn shareable_at(&self, line: u32) -> bool {

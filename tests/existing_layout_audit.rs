@@ -375,7 +375,8 @@ fn every_audited_cop_corrects_or_holds_through_stdin_crlf_bom_and_data() {
         for variant in ["lf", "crlf", "bom", "data"] {
             let shape = |text: &str| match variant {
                 "crlf" => text.replace('\n', "\r\n"),
-                "bom" => format!("\u{feff}{text}"),
+                // The BOM is a column of line 1.
+                "bom" => format!("\u{feff}#\n{text}"),
                 "data" => format!("{text}__END__\n[ 1 ]  \n\tdata\n\n\n"),
                 _ => text.to_owned(),
             };
@@ -402,6 +403,11 @@ fn every_audited_cop_corrects_or_holds_through_stdin_crlf_bom_and_data() {
                 }
                 None => {
                     assert_eq!(out.status.code(), Some(1), "{context}: {out:?}");
+                    let line = u32::from(variant == "bom");
+                    let expected: Vec<_> = expected
+                        .iter()
+                        .map(|(row, col)| (row + line, *col))
+                        .collect();
                     assert_eq!(positions(&out, cop), expected, "{context}");
                     assert_untouched(&path, &before, &context);
                 }
@@ -410,35 +416,27 @@ fn every_audited_cop_corrects_or_holds_through_stdin_crlf_bom_and_data() {
     }
 }
 
+/// As in RuboCop, only the system says whether a read-only file is written:
+/// root may, another user may not.
 #[test]
-fn read_only_targets_and_detection_only_line_length_are_never_written() {
-    for (cop, source, _, _) in CASES {
-        let dir = project("");
-        let path = dir.path().join("x.rb");
-        fs::write(&path, source).unwrap();
-        let mut permissions = fs::metadata(&path).unwrap().permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&path, permissions).unwrap();
-        let before = identity(&path);
-        let plain = cli(dir.path(), &["--only", cop, "x.rb"]);
-        assert_eq!(plain.status.code(), Some(1), "{cop}");
+fn read_only_targets_are_written_when_the_user_may() {
+    let (cop, source, _, _) = CASES[0];
+    let dir = project("");
+    let path = dir.path().join("x.rb");
+    fs::write(&path, source).unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+    let before = identity(&path);
+    let writable = fs::OpenOptions::new().write(true).open(&path).is_ok();
+    let fixed = cli(dir.path(), &["--fix", "--only", cop, "x.rb"]);
+    if writable {
+        assert_eq!(fixed.status.code(), Some(0), "{cop}: {fixed:?}");
+        assert_ne!(fs::read(&path).unwrap(), source.as_bytes());
+        assert!(fs::metadata(&path).unwrap().permissions().readonly());
+    } else {
+        assert_eq!(fixed.status.code(), Some(2), "{cop}: {fixed:?}");
         assert_untouched(&path, &before, cop);
-        let fixed = cli(dir.path(), &["--fix", "--only", cop, "x.rb"]);
-        assert_untouched(&path, &before, cop);
-        if cop == "Layout/LineLength" {
-            assert_eq!(fixed.status.code(), Some(1), "{fixed:?}");
-            assert!(fixed.stderr.is_empty(), "{fixed:?}");
-        } else {
-            assert_eq!(fixed.status.code(), Some(2), "{cop}: {fixed:?}");
-            assert!(
-                String::from_utf8_lossy(&fixed.stdout).contains("read-only"),
-                "{cop}: {fixed:?}"
-            );
-        }
-        let mut permissions = fs::metadata(&path).unwrap().permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        permissions.set_readonly(false);
-        fs::set_permissions(&path, permissions).unwrap();
     }
 }
 

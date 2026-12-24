@@ -101,7 +101,7 @@ fn every_parenthesized_definition() {
         ("def f  (x); end\n", (1, 7), "def f (x); end\n"),
         (
             "\u{feff}def f (x); end\n",
-            (1, 6),
+            (1, 7),
             "\u{feff}def f(x); end\n",
         ),
         ("def f (x)\r\nend\r\n", (1, 6), "def f(x)\r\nend\r\n"),

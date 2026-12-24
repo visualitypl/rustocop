@@ -27,8 +27,9 @@ impl Cop for Syntax {
 }
 
 /// The offenses of a file that does not parse, none for one that does. An
-/// encoding error concerns the whole file.
-pub fn offenses(file: &SourceFile) -> (Vec<Offense>, Vec<GlobalOffense>) {
+/// encoding error concerns the whole file. `--editor-mode` leaves out the
+/// parser's version.
+pub fn offenses(file: &SourceFile, editor_mode: bool) -> (Vec<Offense>, Vec<GlobalOffense>) {
     if let Some(message) = &file.diagnostics().buffer_error {
         let offense = GlobalOffense {
             cop: NAME,
@@ -46,12 +47,16 @@ pub fn offenses(file: &SourceFile) -> (Vec<Offense>, Vec<GlobalOffense>) {
             correction: None,
             cop: NAME,
             severity: Severity::Fatal,
-            message: format!(
-                "{}\n(Using Ruby {} parser; configure using `TargetRubyVersion` parameter, \
-                 under `AllCops`)",
-                error.message,
-                file.ruby_version()
-            ),
+            message: if editor_mode {
+                error.message.clone()
+            } else {
+                format!(
+                    "{}\n(Using Ruby {} parser; configure using `TargetRubyVersion` parameter, \
+                     under `AllCops`)",
+                    error.message,
+                    file.ruby_version()
+                )
+            },
             line,
             // The line after a newline that the range ends with, as in RuboCop.
             end_line: file.line_col(error.range.end).0,
@@ -129,7 +134,7 @@ mod tests {
     /// The message of the encoding error of `source`.
     fn buffer_error(source: &[u8]) -> Option<String> {
         let file = SourceFile::new("test.rb".into(), source.to_vec());
-        let (located, global) = offenses(&file);
+        let (located, global) = offenses(&file, false);
         assert!(global.is_empty() || located.is_empty() && global.len() == 1);
         global.first().map(|offense| offense.message.clone())
     }
@@ -141,7 +146,7 @@ mod tests {
             ("foo(", 3..4, (1, 4)),
             ("é; foo(", 7..8, (1, 7)),
             ("foo( # é", 7..9, (1, 8)),
-            ("\u{feff}(", 3..4, (1, 1)),
+            ("\u{feff}(", 3..4, (1, 2)),
         ] {
             let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
             let raw = file.diagnostics().errors[0].range.clone();
@@ -357,7 +362,7 @@ mod tests {
             ("/a/xyz\n", &[(1, 1, 3, "unknown regexp options: xyz")]),
         ] {
             let file = SourceFile::new("test.rb".into(), source.into());
-            let (found, _) = offenses(&file);
+            let (found, _) = offenses(&file, false);
             let found: Vec<_> = found
                 .iter()
                 .map(|o| {
@@ -370,13 +375,12 @@ mod tests {
     }
 
     #[test]
-    fn only_actual_native_eof_payloads_are_opaque_not_literal_or_comment_markers() {
+    fn invalid_bytes_count_wherever_they_are() {
         for marker in [0, 4, 26] {
-            let opaque = [b"p 1\n".as_slice(), &[marker], b"\xff payload\n"].concat();
-            assert_eq!(buffer_error(&opaque), None);
+            let payload = [b"p 1\n".as_slice(), &[marker], b"\xff payload\n"].concat();
             let literal = [b"\"".as_slice(), &[marker], b"\"; # \xff\n"].concat();
             let comment = [b"# ".as_slice(), &[marker], b" \xff\n"].concat();
-            for source in [literal, comment] {
+            for source in [payload, literal, comment, b"p 1\n__END__\n\xff\n".to_vec()] {
                 assert_eq!(
                     buffer_error(&source).as_deref(),
                     Some("Invalid byte sequence in utf-8."),

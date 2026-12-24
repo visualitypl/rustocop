@@ -249,7 +249,7 @@ impl SpaceInsideBlockBraces {
         if !self.no_space {
             return;
         }
-        let col = |offset: usize| super::alignment::effective_column(file, offset) as i64;
+        let col = |offset: usize| super::alignment::column(file, offset) as i64;
         // The parser's block starts at its call.
         let start = match (node, cx.parent()) {
             (Node::BlockNode { .. }, Some(call)) => call.location().start_offset(),
@@ -469,7 +469,7 @@ mod tests {
         let found = offenses("\u{feff}f {é}\r\n");
         assert_eq!(
             found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
-            [(1, 4), (1, 5)]
+            [(1, 5), (1, 6)]
         );
         // Spacing after the closing parameter pipe belongs to a different cop.
         assert!(offenses("f { |x|x }").is_empty());

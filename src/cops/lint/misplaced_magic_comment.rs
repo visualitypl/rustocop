@@ -22,7 +22,7 @@ impl Cop for MisplacedMagicComment {
         let mut emit = |start: usize, end: usize, message: &str, correction| {
             // The reference source buffer composes UTF8-MAC before counting
             // columns; reuse the existing bounded buffer projection.
-            let (line, col) = file.buffer_line_col(start);
+            let (line, col) = file.reference_line_col(start);
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),

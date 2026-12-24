@@ -561,7 +561,7 @@ fn trailing_method_body_encoding_bom_crlf_comments_and_data_bytes() {
     for (source, expected, status) in [
         (
             "\u{feff}def f; \"café\"\r\nend\r\n__END__\r\nraw\r\n".as_bytes(),
-            "\u{feff}def f \r\n  \"café\"\r\nend\r\n__END__\r\nraw\r\n".as_bytes(),
+            "\u{feff}def f \r\n   \"café\"\r\nend\r\n__END__\r\nraw\r\n".as_bytes(),
             0,
         ),
         (

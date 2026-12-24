@@ -8269,9 +8269,6 @@
     "bytes": "﻿def foo(a,b,c,\n d,e,f)\nend\n",
     "origin": "encoded",
     "line": 30,
-    "project_findings": [
-      [1, 8, 2, "Avoid parameter lists longer than 5 parameters. [6/5]"]
-    ],
     "findings": [
       [1, 9, 2, "Avoid parameter lists longer than 5 parameters. [6/5]"]
     ]
@@ -8280,9 +8277,6 @@
     "bytes": "﻿def foo(a,b,c,\r\n d,e,f)\r\nend\r\n",
     "origin": "encoded",
     "line": 31,
-    "project_findings": [
-      [1, 8, 2, "Avoid parameter lists longer than 5 parameters. [6/5]"]
-    ],
     "findings": [
       [1, 9, 2, "Avoid parameter lists longer than 5 parameters. [6/5]"]
     ]
@@ -8313,9 +8307,6 @@
     "bytes": [100, 101, 102, 32, 102, 111, 111, 40, 97, 44, 98, 44, 99, 44, 100, 44, 101, 44, 102, 41, 59, 32, 101, 110, 100, 10, 95, 95, 69, 78, 68, 95, 95, 10, 111, 112, 97, 113, 117, 101, 255, 0, 10],
     "origin": "encoded",
     "line": 34,
-    "findings": [
-      [1, 8, 1, "Avoid parameter lists longer than 5 parameters. [6/5]"]
-    ],
-    "reference_buffer_rejection": "Pinned Source::Buffer rejects invalid UTF-8 in opaque DATA; fixed native policy parses only executable prefix."
+    "reference_buffer_rejection": "Pinned Source::Buffer rejects invalid UTF-8 in opaque DATA."
   }
 ]

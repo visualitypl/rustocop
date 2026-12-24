@@ -12,19 +12,9 @@ pub(super) fn ruby_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
 }
 
-/// The text of a 1-based line without its terminator (or a leading BOM).
-pub(super) fn line(file: &SourceFile, line: u32) -> &[u8] {
-    let text = file.line_text(line);
-    if line == 1 {
-        text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text)
-    } else {
-        text
-    }
-}
-
 /// `ProcessedSource#line_indentation`: the number of leading `\s` characters.
 pub(super) fn line_indentation(file: &SourceFile, number: u32) -> usize {
-    line(file, number)
+    file.line_text(number)
         .iter()
         .take_while(|b| ruby_space(**b))
         .count()
@@ -32,7 +22,7 @@ pub(super) fn line_indentation(file: &SourceFile, number: u32) -> usize {
 
 /// A parser `column`: the number of characters before `offset` on its line.
 pub(super) fn column(file: &SourceFile, offset: usize) -> usize {
-    super::alignment::effective_column(file, offset)
+    super::alignment::column(file, offset)
 }
 
 /// The Ruby core extension's `String#blank?` (`lstrip.empty?`; `lstrip`

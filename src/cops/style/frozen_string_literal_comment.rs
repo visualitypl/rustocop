@@ -67,15 +67,8 @@ impl Cop for FrozenStringLiteralComment {
         };
         // The `frozen_string_literal` values of the leading comment lines.
         let values: Vec<&[u8]> = (1..=leading_lines)
-            .filter_map(|line| {
-                let text = file.line_text(line);
-                let text = if line == 1 {
-                    text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text)
-                } else {
-                    text
-                };
-                frozen_string_literal_value(text)
-            })
+            // A leading BOM is a part of its line, as in RuboCop.
+            .filter_map(|line| frozen_string_literal_value(file.line_text(line)))
             .collect();
         // `frozen_string_literal_comment_exists?`
         let exists = values.iter().any(|value| {
@@ -235,13 +228,9 @@ fn insert_comment(file: &SourceFile) -> Option<Correction> {
             Correction::insert_after(file, line, "\n# frozen_string_literal: true")
         }
         None => {
-            let at = if bytes.starts_with(b"\xEF\xBB\xBF") {
-                3
-            } else {
-                0
-            };
-            let text = "# frozen_string_literal: true\n";
-            Correction::insert_before(file, at..bytes.len(), text)
+            let text = "# frozen_string_literal: true
+";
+            Correction::insert_before(file, 0..bytes.len(), text)
         }
     }
 }
@@ -526,7 +515,6 @@ mod tests {
             "# -*- frozen_string_literal: true -*-\nputs 1\n",
             "# -*- mode: ruby; frozen-string-literal : false -*-\nputs 1\n",
             "=begin\n=end\n# frozen_string_literal: true\nputs 1\n",
-            "\u{feff}# frozen_string_literal: true\nputs 1\n",
             "# frozen_string_literal: true\n",
             "# frozen_string_literal: true\n__END__\n",
         ] {
@@ -540,6 +528,8 @@ mod tests {
             // Comments after the first token do not count.
             "puts 1 # frozen_string_literal: true\n",
             "x = 1\n# frozen_string_literal: true\n",
+            // RuboCop sees no magic comment after a BOM.
+            "\u{feff}# frozen_string_literal: true\nputs 1\n",
             // Not a magic comment.
             "# frozen_string_literal: yes\nputs 1\n",
             "# frozen_string_literal: true, really\nputs 1\n",

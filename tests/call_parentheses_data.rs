@@ -68,7 +68,7 @@ fn no_data_and_inert_spellings_still_correct_exactly_and_stabilize() {
                         source.into_bytes()
                     };
                     if payload {
-                        bytes.extend_from_slice(b"\xff\x00raw");
+                        bytes.extend_from_slice(b"\xc3\xa9\x00raw");
                     }
                     bytes
                 };

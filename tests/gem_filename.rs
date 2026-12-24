@@ -285,7 +285,7 @@ fn stdin_valid_encoding_bom_crlf_data_and_opaque_binary_locks() {
         b"# comment\r\n",
         b"\xef\xbb\xbfprint 1\r\n",
         b"# encoding: Windows-1252\r\n# \xe9\r\n",
-        b"__END__\n\xff",
+        b"__END__\n\xc3\xa9",
     ] {
         let out = cli(
             d.path(),
@@ -479,7 +479,7 @@ fn native_syntax_only_and_supplied_ruby_is_never_executed() {
         b"",
         b"\xef\xbb\xbfputs 1\r\n",
         b"# encoding: Windows-1252\n# \xe9\n",
-        b"__END__\n\xff",
+        b"__END__\n\xc3\xa9",
     ] {
         let mut child = Command::new("timeout")
             .args([

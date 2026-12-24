@@ -36,11 +36,7 @@ fn inventory() -> Value {
     serde_json::from_str(include_str!("../tools/oracle/lint_reference.json")).unwrap()
 }
 fn cli(root: &Path, args: &[&str]) -> Output {
-    crate::support::cli::command()
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap()
+    crate::support::cli::run(root, args)
 }
 fn ordinary(out: &Output) {
     assert!(matches!(out.status.code(), Some(0 | 1)), "{out:?}");

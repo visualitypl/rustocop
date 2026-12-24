@@ -469,7 +469,7 @@ mod tests {
                 4,
             ),
             ("Hash.[](\n ary,\n &block\n)\n", 1, 1, 4),
-            ("\u{feff}\"é\"; ::Hash[ary]", 1, 6, 1),
+            ("\u{feff}\"é\"; ::Hash[ary]", 1, 7, 1),
             ("Hash[\n ary\n] ||= rhs\n", 1, 1, 3),
         ] {
             let o = offenses(s);

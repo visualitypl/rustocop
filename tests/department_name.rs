@@ -293,8 +293,8 @@ fn crlf_bom_legacy_encodings_and_data_keep_every_other_byte() {
     // A data section is not comments; without a DATA reader it is kept.
     fixed(
         d.path(),
-        b"# rubocop:disable Alias\nx = 1\n__END__\n# rubocop:disable Alias\n\xff\n",
-        b"# rubocop:disable Style/Alias\nx = 1\n__END__\n# rubocop:disable Alias\n\xff\n",
+        b"# rubocop:disable Alias\nx = 1\n__END__\n# rubocop:disable Alias\n\xc3\xa9\n",
+        b"# rubocop:disable Style/Alias\nx = 1\n__END__\n# rubocop:disable Alias\n\xc3\xa9\n",
     );
 }
 

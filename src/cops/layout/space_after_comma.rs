@@ -255,7 +255,7 @@ mod tests {
         let found = offenses(before);
         assert_eq!(
             found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
-            [(1, 6), (2, 4)]
+            [(1, 7), (2, 4)]
         );
         assert_correction(
             &SpaceAfterComma::default(),

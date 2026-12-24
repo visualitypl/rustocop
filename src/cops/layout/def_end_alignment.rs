@@ -5,7 +5,7 @@
 
 use ruby_prism::{CallNode, Node};
 
-use super::alignment::{effective_column, misaligned_end};
+use super::alignment::{column, misaligned_end};
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -96,7 +96,7 @@ impl Cop for DefEndAlignment {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                let indentation = " ".repeat(effective_column(file, target));
+                let indentation = " ".repeat(column(file, target));
                 super::alignment::align_end(file, end.start_offset(), &indentation)
             })
             // The `end` can be at the parent call's column already.

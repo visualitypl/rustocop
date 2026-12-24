@@ -127,7 +127,7 @@ mod tests {
             assert_correction(&SpaceAfterSemicolon::default(), before, after);
         }
         let found = offenses("\u{feff}p \"é\";p 2\r\n");
-        assert_eq!((found[0].line, found[0].col), (1, 6));
+        assert_eq!((found[0].line, found[0].col), (1, 7));
     }
 
     #[test]

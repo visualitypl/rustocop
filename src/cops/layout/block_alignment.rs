@@ -195,13 +195,7 @@ fn begins_its_line(file: &SourceFile, offset: usize) -> bool {
 }
 
 fn line_start(file: &SourceFile, offset: usize) -> usize {
-    let line = file.line_of(offset);
-    let start = file.line_start(line);
-    if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-        start.max(3)
-    } else {
-        start
-    }
+    file.line_start(file.line_of(offset))
 }
 
 /// The first non-whitespace byte on the line holding `offset`.

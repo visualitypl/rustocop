@@ -94,7 +94,7 @@ impl View {
         }
     }
     fn new(regexp: &crate::cops::style::regexp_literal::Regexp<'_>, file: &SourceFile) -> Self {
-        let position = file.buffer_line_col(regexp.opening.end_offset());
+        let position = file.reference_line_col(regexp.opening.end_offset());
         let mut view = Self::empty(position);
         let mut previous = regexp.opening.end_offset();
         let mut shifted = false;
@@ -336,7 +336,7 @@ pub(super) fn unescaped_brackets(
     let view = if let Some(regexp) = regexp {
         View::new(regexp, file)
     } else {
-        let mut view = View::empty(file.buffer_line_col(content.start));
+        let mut view = View::empty(file.reference_line_col(content.start));
         view.append(file, content, false);
         view
     };
@@ -400,9 +400,10 @@ pub(super) fn mixed_case_ranges(
         .unwrap()
         .into_iter()
         .map(|r| {
-            let (line, col) = view.positions[r.start];
-            let col = col + u32::from(line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf"));
-            (view.starts[r.start]..view.ends[r.end - 1], (line, col))
+            (
+                view.starts[r.start]..view.ends[r.end - 1],
+                view.positions[r.start],
+            )
         })
         .collect()
 }

@@ -247,9 +247,9 @@ mod tests {
             (
                 "\u{feff}é = 1 \t\r\n# 日本語 \n \t\r\nlast \t",
                 "\u{feff}é = 1\r\n# 日本語\n\r\nlast",
-                vec![(1, 6), (2, 6), (3, 1), (4, 5)],
+                vec![(1, 7), (2, 6), (3, 1), (4, 5)],
             ),
-            ("\u{feff} \t", "\u{feff}", vec![(1, 1)]),
+            ("\u{feff} \t", "\u{feff}", vec![(1, 2)]),
         ] {
             assert_eq!(
                 offenses(before)

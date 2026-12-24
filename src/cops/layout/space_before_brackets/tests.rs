@@ -193,7 +193,7 @@ fn every_undotted_index_send() {
             "[[1]].each { p _1[0] }\n",
         ),
         ("x = é; x [0]\n", &[(1, 9, MSG)], "x = é; x[0]\n"),
-        ("\u{feff}@a [0]\n", &[(1, 3, MSG)], "\u{feff}@a[0]\n"),
+        ("\u{feff}@a [0]\n", &[(1, 4, MSG)], "\u{feff}@a[0]\n"),
         ("@a [0]\r\n", &[(1, 3, MSG)], "@a[0]\r\n"),
     ] {
         assert_eq!(findings(source), expected, "{source:?}");

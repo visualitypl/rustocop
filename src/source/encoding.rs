@@ -75,8 +75,6 @@ pub(super) struct ParsedEncoding {
     pub binary: bool,
     /// Kelvin's canonical fold is not an uppercase mapping.
     inclusive_kelvin: &'static [u8],
-    /// Effective parser setting: None preserves Ruby 3.4's chilled default.
-    pub frozen_strings: Option<bool>,
     utf8_mac: bool,
     cesu8: bool,
     word_expansions: &'static [(&'static [u8], usize)],
@@ -125,16 +123,6 @@ impl ParsedEncoding {
     pub fn from_parse(result: &ParseResult<'_>) -> Self {
         let name = effective_name(result);
         let match_pattern_encoding = match_pattern_encoding(result.source());
-        let ruby_prism::Node::ProgramNode { parser, .. } = result.node() else {
-            unreachable!("parse root is a ProgramNode")
-        };
-        // SAFETY: result owns this live parser; copy only its scalar metadata.
-        // Prism resolves repeated/invalid/late directives, including emacs forms.
-        let frozen_strings = match unsafe { parser.as_ref().frozen_string_literal } {
-            1 => Some(true),
-            -1 => Some(false),
-            _ => None,
-        };
         Self {
             blanks: SourceEncoding::from_name(name),
             utf8: encoding_is(name, b"UTF-8"),
@@ -146,7 +134,6 @@ impl ParsedEncoding {
             } else {
                 b""
             },
-            frozen_strings,
             utf8_mac: encoding_is(name, b"UTF8-MAC"),
             cesu8: encoding_is(name, b"CESU-8"),
             word_expansions: word_expansions(name),
@@ -751,10 +738,8 @@ fn declared_encoding(source: &[u8]) -> Option<&[u8]> {
         .map(|name| name.as_bytes())
 }
 
-/// Validate source-buffer bytes beyond Prism's token-only acceptance, including
-/// comments. Keep the inherited native encoding policy and opaque DATA payload:
-/// Parser::Source::Buffer's different headers/whole-file transcoding must not
-/// invalidate accepted Ruby3.4 sources or disable existing guarded corrections.
+/// Validate all the bytes of the source, as Parser::Source::Buffer does: also
+/// those that Prism's tokens do not cover, in comments and after `__END__`.
 pub(super) fn source_buffer_error(result: &ParseResult<'_>) -> Option<String> {
     let source = result.source();
     // RuboCop's buffer does not know the declared encoding either.
@@ -768,26 +753,6 @@ pub(super) fn source_buffer_error(result: &ParseResult<'_>) -> Option<String> {
             String::from_utf8_lossy(name).to_ascii_lowercase()
         ));
     }
-    let ruby_prism::Node::ProgramNode { parser, .. } = result.node() else {
-        unreachable!("parse root is a ProgramNode")
-    };
-    // Read only main-lexer metadata, not the recovered AST. Literal/comment
-    // sentinel bytes do NOT stop validation: only the actual terminal EOF token
-    // marks opaque NUL/^D/^Z payload, just as data_loc marks __END__ payload.
-    // SAFETY: result owns this live parser; an EOF token end is within the same
-    // source allocation as parser.start. No pointer survives this main snapshot.
-    let eof = unsafe {
-        let parser = parser.as_ref();
-        if parser.current.type_ == ruby_prism_sys::PM_TOKEN_EOF {
-            parser.current.end.offset_from(parser.start) as usize
-        } else {
-            source.len()
-        }
-    };
-    let end = result
-        .data_loc()
-        .map_or(eof, |loc| eof.min(loc.start_offset()));
-    let source = &source[..end.min(source.len())];
     let name = effective_name(result);
     if name == b"ASCII-8BIT" || source.is_ascii() {
         return None;

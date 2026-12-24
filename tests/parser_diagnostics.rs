@@ -301,7 +301,7 @@ fn syntax_expanded_positions_keep_encoded_original_bytes_and_observers() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     for (prefix, column) in [
-        (b"\xef\xbb\xbf\"\xc3\xa9\"; ".as_slice(), 6),
+        (b"\xef\xbb\xbf\"\xc3\xa9\"; ".as_slice(), 7),
         (b"# coding: Shift_JIS\r\n\"\x82\xa0\"; ", 6),
         (b"# coding: ISO-8859-1\r\n\"\xe9\"; ", 6),
         (b"# coding: ascii-8bit\r\n\"\xc3\xa9\"; ", 7),

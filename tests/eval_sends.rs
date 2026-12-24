@@ -158,7 +158,7 @@ fn canonical_fixes_preserve_bom_headers_crlf_data_and_mixed_safe_fixes_stabilize
     let dir = project();
     let path = dir.path().join("a.rb");
     for (source, expected, selector) in [
-        (b"\xef\xbb\xbf# encoding: UTF-8\r\neval('42', binding)\r\n__END__\r\nraw\xff\r\n".as_slice(), b"\xef\xbb\xbf# encoding: UTF-8\r\neval('42', binding, __FILE__, __LINE__)\r\n__END__\r\nraw\xff\r\n".as_slice(), EVAL),
+        (b"\xef\xbb\xbf# encoding: UTF-8\r\neval('42', binding)\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice(), b"\xef\xbb\xbf# encoding: UTF-8\r\neval('42', binding, __FILE__, __LINE__)\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice(), EVAL),
         (b"# encoding: ISO-8859-1\r\neval('42', binding) # caf\xe9\r\n".as_slice(), b"# encoding: ISO-8859-1\r\neval('42', binding, __FILE__, __LINE__) # caf\xe9\r\n".as_slice(), EVAL),
         (b"Object.class_eval(<<~CODE)\r\n  42\r\nCODE\r\n".as_slice(), b"Object.class_eval(<<~CODE, __FILE__, __LINE__ + 1)\r\n  42\r\nCODE\r\n".as_slice(), EVAL),
         (b"eval('42',binding)\n".as_slice(), b"eval(\"42\", binding, __FILE__, __LINE__)\n".as_slice(), "Style/EvalWithLocation,Style/StringLiterals,Layout/SpaceAfterComma"),

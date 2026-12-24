@@ -168,7 +168,7 @@ fn unsafe_clean_and_error_files_keep_bytes_and_mtime_even_with_fix() {
         (SOURCE.as_bytes(), 1, 1),
         (b"array.any?(Integer)\n".as_slice(), 0, 0),
         (b"array.any? { |x|\n".as_slice(), 1, 0),
-        (b"\xef\xbb\xbf# coding: utf-8\r\n# caf\xc3\xa9\r\narray.any? { |x| x.is_a?(Integer) }\r\np __LINE__\r\n__END__\r\n\xffarray.any?\r\n".as_slice(), 1, 1),
+        (b"\xef\xbb\xbf# coding: utf-8\r\n# caf\xc3\xa9\r\narray.any? { |x| x.is_a?(Integer) }\r\np __LINE__\r\n__END__\r\n\xc3\xa9array.any?\r\n".as_slice(), 1, 1),
         (b"# coding: ISO-8859-1\r\n# \xe9\r\narray.any? { |x| x.is_a?(Integer) }\r\n__END__\r\n\xe9\r\n".as_slice(), 1, 1),
     ] {
         for args in [vec!["--only", COP, "lib/a.rb"], vec!["--only", COP, "--fix", "lib/a.rb"]] {

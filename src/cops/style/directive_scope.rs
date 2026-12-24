@@ -541,7 +541,7 @@ mod tests {
         let source = "\u{feff}\u{b}#\u{b}rustocop\u{b}:\u{b}todo\u{b}Metrics/AbcSize\r\nfoo\r\n# rustocop:enable Metrics/AbcSize\r\n";
         let found = offenses(source);
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].line, found[0].col), (1, 2));
+        assert_eq!((found[0].line, found[0].col), (1, 3));
     }
     #[test]
     fn self_suppression_and_comments_inside_literals_or_data() {

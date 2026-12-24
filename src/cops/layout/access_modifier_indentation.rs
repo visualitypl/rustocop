@@ -113,14 +113,13 @@ impl Cop for AccessModifierIndentation {
         }
         // RangeHelp uses effective character columns here, not display width
         // (notably a tab counts one). AssignmentIndentation uses display width.
-        let expected = super::alignment::effective_column(file, end.start_offset()) as i64
+        let expected = super::alignment::effective_column(file, end.start_offset())
             + if self.outdent {
                 0
             } else {
                 super::alignment::INDENT as i64
             };
-        let delta =
-            expected - super::alignment::effective_column(file, location.start_offset()) as i64;
+        let delta = expected - super::alignment::effective_column(file, location.start_offset());
         if delta == 0 {
             return;
         }

@@ -220,13 +220,14 @@ fn encoding_bom_crlf_data_and_non_utf8_spans_preserve_bytes() {
     for (name, before, after) in [
         (
             SINGLE,
-            b"\xef\xbb\xbfdef f; 1; 2; end\r\n__END__\r\n\xff\0raw\r\n".as_slice(),
-            b"\xef\xbb\xbfdef f; \r\n  1; \r\n  2; \r\nend\r\n__END__\r\n\xff\0raw\r\n".as_slice(),
+            b"\xef\xbb\xbfdef f; 1; 2; end\r\n__END__\r\n\xc3\xa9\0raw\r\n".as_slice(),
+            b"\xef\xbb\xbfdef f; \r\n   1; \r\n   2; \r\n end\r\n__END__\r\n\xc3\xa9\0raw\r\n"
+                .as_slice(),
         ),
         (
             MULTI,
-            b"\xef\xbb\xbfdef f(a,\r\n b)\r\nend\r\n__END__\r\n\xff\0raw\r\n",
-            b"\xef\xbb\xbfdef f(a, b)\r\nend\r\n__END__\r\n\xff\0raw\r\n",
+            b"\xef\xbb\xbfdef f(a,\r\n b)\r\nend\r\n__END__\r\n\xc3\xa9\0raw\r\n",
+            b"\xef\xbb\xbfdef f(a, b)\r\nend\r\n__END__\r\n\xc3\xa9\0raw\r\n",
         ),
         (
             SINGLE,
@@ -250,8 +251,8 @@ fn encoding_bom_crlf_data_and_non_utf8_spans_preserve_bytes() {
         ),
         (
             TOP,
-            b"\xef\xbb\xbfdef f; end\r\n__END__\r\n\xff\0raw\r\n",
-            b"\xef\xbb\xbfdef f; end\r\n__END__\r\n\xff\0raw\r\n",
+            b"\xef\xbb\xbfdef f; end\r\n__END__\r\n\xc3\xa9\0raw\r\n",
+            b"\xef\xbb\xbfdef f; end\r\n__END__\r\n\xc3\xa9\0raw\r\n",
         ),
     ] {
         fs::write(&path, before).unwrap();

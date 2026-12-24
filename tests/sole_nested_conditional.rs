@@ -391,10 +391,10 @@ fn bom_crlf_literal_and_end_payload_bytes_are_preserved_by_real_fix() {
     );
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
     let mut before = b"if a\n  if b\n    work\n  end\nend\n__END__\n".to_vec();
-    before.extend_from_slice(b"\xff\x00raw\r\n");
+    before.extend_from_slice(b"\xc3\xa9\x00raw\r\n");
     // As in RuboCop, the data section's CR LF becomes LF too.
     let mut after = b"if a && b\n    work\n  end\n__END__\n".to_vec();
-    after.extend_from_slice(b"\xff\x00raw\n");
+    after.extend_from_slice(b"\xc3\xa9\x00raw\n");
     fs::write(&path, before).unwrap();
     run(
         dir.path(),

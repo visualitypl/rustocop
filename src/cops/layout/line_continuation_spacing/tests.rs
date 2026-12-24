@@ -145,7 +145,7 @@ fn missing_and_extra_blanks_before_code_continuations() {
         ("é = 1\\\n  + 2\n", (1, 6), "é = 1 \\\n  + 2\n"),
         (
             "\u{feff}x = 1\\\n  + 2\n",
-            (1, 6),
+            (1, 7),
             "\u{feff}x = 1 \\\n  + 2\n",
         ),
         // A blank-only line before the backslash.

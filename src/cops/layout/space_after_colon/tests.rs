@@ -104,7 +104,7 @@ fn every_colon_pair_and_optional_keyword_parameter() {
         ("def self.m(a:1); end\n", (1, 13), "def self.m(a: 1); end\n"),
         ("f { |a:1| a }\n", (1, 7), "f { |a: 1| a }\n"),
         ("f = ->(a:1) { a }\n", (1, 9), "f = ->(a: 1) { a }\n"),
-        ("\u{feff}x = {a:1}\n", (1, 7), "\u{feff}x = {a: 1}\n"),
+        ("\u{feff}x = {a:1}\n", (1, 8), "\u{feff}x = {a: 1}\n"),
         ("x = {a:1}\r\n", (1, 7), "x = {a: 1}\r\n"),
     ] {
         assert_eq!(findings(source), [expected], "{source:?}");

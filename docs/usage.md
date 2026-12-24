@@ -36,7 +36,8 @@ As in RuboCop, the options in a file `.rubocop` in the current directory come
 first, then those in the environment variable `RUBOCOP_OPTS`, then those on
 the command line; both are split into words as a shell does. When an option is
 given more than once, the last one counts, also for `--only` and `--except`;
-`--format` and `--out` add up.
+`--format` and `--out` add up. A long option may be cut short while only one
+option starts so: `--autocorrect-a` is `--autocorrect-all`.
 
 `rustocop --help` lists every option. These are RuboCop's, and do what they do
 in RuboCop: `-f`/`--format` (repeatable), `-o`/`--out`, `--fail-level`,
@@ -57,7 +58,9 @@ work with RuboCop's notice; `-r`/`--require` and `--plugin` are accepted with a 
 they are not loaded (a config's `plugins` is). `--only` and `--except` are described in
 [cop selection](configuration.md#cop-selection); `--write-baseline` and
 `--import-rubocop-config` in the
-[migration guide](migrating-from-rubocop.md).
+[migration guide](migrating-from-rubocop.md). RuboCop's other options, such as
+`--auto-gen-config`, `--show-cops`, `--disable-uncorrectable`, `--diff`,
+`--ignore-disable-comments` and `--force-default-config`, are an error.
 
 ## Files
 
@@ -126,6 +129,8 @@ does not make the exit code 1.
 | `progress`, `clang`, `simple`, `quiet`, `emacs`, `files`, `tap`, `worst`, `markdown`, `junit` | RuboCop's formats of these names |
 
 The formats take RuboCop's short names too (`p`, `s`, `j`, `ju` and so on).
+Without `--format`, the `AllCops: DefaultFormatter` of a `.rubocop.yml` that
+sets it is used.
 `text`, `github` and `offenses` are rustocop's own, and differ from RuboCop's
 formats of the last two names. `--format` may be given more than once, and
 `--out FILE` writes the format before it to a file. RuboCop's `html`, `sarif`,
@@ -147,6 +152,8 @@ The JSON output differs from RuboCop's in these ways:
 - An offense records where it starts and not where it ends. Each `location`
   is the one character at the start, so an editor marks that character and
   not the whole expression.
+- An offense has no `correction`, where RuboCop lists the edits of a
+  correction.
 - `metadata` holds `rustocop_version` only, and the summary has an
   `error_count` when there are errors.
 - A syntax error is an offense of `Lint/Syntax` with the severity `fatal`, as
@@ -169,7 +176,8 @@ when you name it as the executable. It takes the `--force-exclusion` option
 that those plugins pass, so a file that the config excludes gets no offenses,
 and accepts `--server`, which changes nothing: there is no server. With
 `--editor-mode` the cops whose `AutoCorrect` is `contextual`, such as
-`Lint/UselessAssignment`, do not correct, as in RuboCop.
+`Lint/UselessAssignment`, do not correct, and syntax errors do not name the
+Ruby version of the parser, as in RuboCop.
 
 ```lua
 -- Neovim, nvim-lint
@@ -219,19 +227,25 @@ that restores an earlier version of the file, and a limit of 200 passes.
 Either one is reported as an error for that file, which keeps the last
 validated version.
 
+**Encodings.** A file with another `encoding` comment than UTF-8 keeps its
+encoding when it is corrected. RuboCop writes such a file as UTF-8 without
+changing the comment, which changes its strings. A correction that has to
+write bytes that are not UTF-8 is left out.
+
 **Writing.** Corrected source is parsed again, then written in place, as
 RuboCop writes it: the file keeps its permissions, owner, hard links and
 extended attributes, and a symlink is written through. As in RuboCop, the
-write is not atomic. The correction of `Lint/ScriptPermission` is `chmod +x`;
-its offense is still reported in that run, as RuboCop reports it. A file the user may not write is reported as an error
-and left as it is. If a pass fails validation, the
-corrections of the cops that broke it are left out of that pass, and the next
-pass tries them again. When they still break the file at the end, the error
-names those cops, and the other cops' corrections still apply. RuboCop
-writes such corrections even when they break the file, for example
-`Style/PerlBackrefs` in `alias $MATCH $&`. Path exclusions and files with syntax
-errors are never rewritten. An offense on a line where its cop is disabled
-is not corrected, but, as in RuboCop, an enabled offense's correction
-applies in full even where it reaches such a line. As in RuboCop too,
-`Style/BisectedAttrAccessor` combines a pair of accessors even where its
-offense is disabled, and does not mark its offenses as correctable.
+write is not atomic. The correction of `Lint/ScriptPermission` is `chmod +x`,
+but not through a symlink; the offense is still reported in that run, as
+RuboCop reports it. A file the user may not write is reported as an error and
+left as it is. If a pass fails validation, the corrections of the cops that
+broke it are left out of that pass, and the next pass tries them again. When
+they still break the file at the end, the error names those cops, and the
+other cops' corrections still apply. RuboCop writes such corrections even when
+they break the file, for example `Style/PerlBackrefs` in `alias $MATCH $&`.
+Path exclusions and files with syntax errors are never rewritten. An offense
+on a line where its cop is disabled is not corrected, but, as in RuboCop, an
+enabled offense's correction applies in full even where it reaches such a
+line. As in RuboCop too, `Style/BisectedAttrAccessor` combines a pair of
+accessors even where its offense is disabled, and does not mark its offenses
+as correctable.

@@ -106,7 +106,7 @@ fn every_range_shape_is_checked_and_corrected() {
         ("x = 0 .. # c\n  10\n", &[(1, 5)], "x = 0..# c\n  10\n"),
         ("x = 0 .. \\\n  10\n", &[(1, 5)], "x = 0..\\\n  10\n"),
         ("x = é .. 2\n", &[(1, 5)], "x = é..2\n"),
-        ("\u{feff}x = 1 .. 2\n", &[(1, 5)], "\u{feff}x = 1..2\n"),
+        ("\u{feff}x = 1 .. 2\n", &[(1, 6)], "\u{feff}x = 1..2\n"),
     ] {
         assert_eq!(findings(source), expected, "{source:?}");
         assert_correction(&SpaceInsideRangeLiteral, source, after);

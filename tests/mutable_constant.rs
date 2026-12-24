@@ -134,7 +134,7 @@ fn unsafe_clean_error_and_encoded_data_files_keep_bytes_and_metadata() {
         (b"A = [1, { a: [] }]\n".as_slice(), 1, 1),
         (b"A = [{ a: [] }].freeze\n", 0, 0),
         (b"A = [\n", 1, 0),
-        (b"\xef\xbb\xbf# coding: utf-8\r\nA = [\"caf\xc3\xa9\", __LINE__]\r\n__END__\r\nB = []\xff\r\n", 1, 1),
+        (b"\xef\xbb\xbf# coding: utf-8\r\nA = [\"caf\xc3\xa9\", __LINE__]\r\n__END__\r\nB = []\xc3\xa9\r\n", 1, 1),
         (b"# coding: ISO-8859-1\r\nA = '\xe9'\r\n__END__\r\nB = []\r\n", 1, 1),
     ] {
         fs::write(&path, source).unwrap();

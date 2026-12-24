@@ -115,7 +115,7 @@ fn only_real_semicolon_tokens_after_a_gap() {
         ("x = 1\t;\n", vec![(1, 6)]),
         ("p $; ;\n", vec![(1, 5)]),
         ("x = {} ; y = 2\n", vec![(1, 7)]),
-        ("\u{feff}é = 1 ;\r\n", vec![(1, 6)]),
+        ("\u{feff}é = 1 ;\r\n", vec![(1, 7)]),
         (
             "x = <<~A ; y = <<~B ;\n  a\nA\n  b\nB\n",
             vec![(1, 9), (1, 20)],

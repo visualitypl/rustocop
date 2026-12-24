@@ -51,7 +51,8 @@ fn complete_fixed_reference_bytes_match_pipeline_and_actual_cli_no_write() {
             &config,
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
-        let rejected = row.get("parser_rejection").is_some();
+        let rejected = row.get("parser_rejection").is_some()
+            || row.get("reference_buffer_rejection").is_some();
         assert_eq!(
             crate::support::only_syntax_errors(&report),
             rejected,

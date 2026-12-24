@@ -127,7 +127,7 @@ fn only_regular_unparenthesized_calls_on_their_first_line() {
         ("\"#{foo  x}\"\n", vec![(1, 7)]),
         ("foo  <<~EOS\n  x\nEOS\n", vec![(1, 4)]),
         ("foo  x do\nend\n", vec![(1, 4)]),
-        ("\u{feff}é.foo  x\r\n", vec![(1, 6)]),
+        ("\u{feff}é.foo  x\r\n", vec![(1, 7)]),
         ("puts:a\n", vec![(1, 5)]),
         ("foo@x\n", vec![(1, 4)]),
         ("foo->{}\n", vec![(1, 4)]),

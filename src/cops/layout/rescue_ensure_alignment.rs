@@ -1215,7 +1215,7 @@ mod tests {
             [(
                 3,
                 3,
-                "`rescue` at 3, 2 is not aligned with `begin` at 1, 0.".into()
+                "`rescue` at 3, 2 is not aligned with `\u{feff}begin` at 1, 0.".into()
             )]
         );
         assert_correction(

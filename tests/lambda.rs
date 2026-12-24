@@ -122,9 +122,9 @@ fn byte_fidelity_bom_crlf_legacy_heredocs_line_and_data() {
     let dir = project();
     for (before, after) in [
         (
-            b"\xef\xbb\xbff = lambda { |x| [x, __LINE__] }\r\np __LINE__\r\n__END__\r\nraw\xff\r\n"
+            b"\xef\xbb\xbff = lambda { |x| [x, __LINE__] }\r\np __LINE__\r\n__END__\r\nraw\xc3\xa9\r\n"
                 .as_slice(),
-            b"\xef\xbb\xbff = ->(x) { [x, __LINE__] }\r\np __LINE__\r\n__END__\r\nraw\xff\r\n"
+            b"\xef\xbb\xbff = ->(x) { [x, __LINE__] }\r\np __LINE__\r\n__END__\r\nraw\xc3\xa9\r\n"
                 .as_slice(),
         ),
         (

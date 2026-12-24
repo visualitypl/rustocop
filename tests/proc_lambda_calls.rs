@@ -144,8 +144,9 @@ fn byte_fidelity_for_bom_crlf_legacy_literals_and_data_payloads() {
     for (cop, before, after) in [
         (
             "Style/Proc",
-            b"\xef\xbb\xbff = Proc.new { |x| [x, __LINE__] }\r\n__END__\r\nraw\xff\r\n".as_slice(),
-            b"\xef\xbb\xbff = proc { |x| [x, __LINE__] }\r\n__END__\r\nraw\xff\r\n".as_slice(),
+            b"\xef\xbb\xbff = Proc.new { |x| [x, __LINE__] }\r\n__END__\r\nraw\xc3\xa9\r\n"
+                .as_slice(),
+            b"\xef\xbb\xbff = proc { |x| [x, __LINE__] }\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice(),
         ),
         (
             "Style/Proc",
@@ -154,8 +155,10 @@ fn byte_fidelity_for_bom_crlf_legacy_literals_and_data_payloads() {
         ),
         (
             "Style/StabbyLambdaParentheses",
-            b"\xef\xbb\xbff = ->a,\r\n b { [a,b,__LINE__] }\r\n__END__\r\nraw\xff\r\n".as_slice(),
-            b"\xef\xbb\xbff = ->(a,\r\n b) { [a,b,__LINE__] }\r\n__END__\r\nraw\xff\r\n".as_slice(),
+            b"\xef\xbb\xbff = ->a,\r\n b { [a,b,__LINE__] }\r\n__END__\r\nraw\xc3\xa9\r\n"
+                .as_slice(),
+            b"\xef\xbb\xbff = ->(a,\r\n b) { [a,b,__LINE__] }\r\n__END__\r\nraw\xc3\xa9\r\n"
+                .as_slice(),
         ),
         (
             "Style/StabbyLambdaParentheses",
@@ -164,8 +167,8 @@ fn byte_fidelity_for_bom_crlf_legacy_literals_and_data_payloads() {
         ),
         (
             "Style/LambdaCall",
-            b"\xef\xbb\xbfx.(\r\n __LINE__\r\n)\r\n__END__\r\nraw\xff\r\n".as_slice(),
-            b"\xef\xbb\xbfx.call(__LINE__)\r\n__END__\r\nraw\xff\r\n".as_slice(),
+            b"\xef\xbb\xbfx.(\r\n __LINE__\r\n)\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice(),
+            b"\xef\xbb\xbfx.call(__LINE__)\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice(),
         ),
         (
             "Style/LambdaCall",

@@ -68,7 +68,7 @@ fn delimiter_spaces_and_blank_bodies_are_removed() {
         ("x = %w( é )\n", &[(1, 8), (1, 10)], "x = %w(é)\n"),
         (
             "\u{feff}x = %w( a )\n",
-            &[(1, 8), (1, 10)],
+            &[(1, 9), (1, 11)],
             "\u{feff}x = %w(a)\n",
         ),
         ("x = %w( a )\r\n", &[(1, 8), (1, 10)], "x = %w(a)\r\n"),

@@ -175,7 +175,9 @@ const BOTH: &str = "Gemspec/AttributeAssignment,Gemspec/DuplicatedAssignment";
 const SOURCE: &str = "Gem::Specification.new do |spec|\n  spec.metadata = {}\n  spec.metadata[:x] = 1\n  spec.metadata[:x] = 2\nend\n";
 fn cli(root: &Path, args: &[&str], input: Option<&[u8]>) -> std::process::Output {
     use std::process::Stdio;
-    let mut child = crate::support::cli::command()
+    let mut command = crate::support::cli::command();
+    crate::support::cli::keep_read_only(&mut command, root);
+    let mut child = command
         .current_dir(root)
         .args(args)
         .stdin(Stdio::piped())

@@ -218,7 +218,7 @@ fn offenses_clean_errors_encodings_bom_crlf_and_data_keep_bytes_and_mtime() {
     let dir = project();
     let path = dir.path().join("a.rb");
     for (source, status, count) in [
-        (b"\xef\xbb\xbf# encoding: UTF-8\r\na do\r\n b\r\nend.c\r\n__END__\r\nraw\xff\r\n".as_slice(), 1, 1),
+        (b"\xef\xbb\xbf# encoding: UTF-8\r\na do\r\n b\r\nend.c\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice(), 1, 1),
         (b"# encoding: ISO-8859-1\r\na do b end.c # caf\xe9\r\n".as_slice(), 1, 1),
         (b"a do\n b(<<~TXT)\n end.c is literal content\nTXT\nend.c <<~OTHER\n#{__LINE__}\nOTHER\n".as_slice(), 1, 1),
         (b"a { b }.c\n".as_slice(), 0, 0),

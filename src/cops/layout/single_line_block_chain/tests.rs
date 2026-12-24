@@ -150,7 +150,7 @@ fn every_dotted_send_on_a_single_line_block_is_reported() {
         // The block's own call may span lines; only `{` and `}` count.
         ("a(\n  1\n) { }.b\n", (3, 6), "a(\n  1\n) { }\n.b\n"),
         ("é { }.b\n", (1, 6), "é { }\n.b\n"),
-        ("\u{feff}a { }.b\n", (1, 6), "\u{feff}a { }\n.b\n"),
+        ("\u{feff}a { }.b\n", (1, 7), "\u{feff}a { }\n.b\n"),
         ("a { }.b\r\n", (1, 6), "a { }\r\n.b\r\n"),
         (
             "x = a { }.b(<<~S)\n  t\nS\n",

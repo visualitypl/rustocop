@@ -109,8 +109,6 @@ impl Cop for CaseIndentation {
         } else {
             (case, "case")
         };
-        // Character columns, as the parser gem's `column`; a leading BOM is
-        // not a column.
         let base = file.line_col(anchor.start_offset()).1;
         for keyword in clauses {
             let (line, col) = file.line_col(keyword.start_offset());
@@ -419,15 +417,16 @@ mod tests {
     }
 
     #[test]
-    fn columns_are_characters_and_bom_is_not_a_column() {
+    fn columns_are_characters_and_the_bom_is_one() {
         for source in [
             "é = case x\n    when 1\n    end\n",
-            "\u{feff}case x\nwhen 1\nend\n",
             "x = case y\n    in [a, b] if a\n    in {k:}\n    end\n",
             "case\nwhen a\nend\n",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
+        let before = "\u{feff}case x\nwhen 1\nend\n";
+        assert_eq!(positions(before), at(&[(2, 1)], WHEN));
         let before = "é = case x\n  when 1\n  end\n";
         assert_eq!(positions(before), at(&[(2, 3)], WHEN));
         assert_correction(
@@ -440,7 +439,7 @@ mod tests {
         assert_correction(
             &CaseIndentation::default(),
             before,
-            "\u{feff}case x\r\nwhen 1\r\nend\r\n",
+            "\u{feff}case x\r\n when 1\r\nend\r\n",
         );
     }
 

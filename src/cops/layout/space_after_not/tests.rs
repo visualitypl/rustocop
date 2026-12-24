@@ -92,7 +92,7 @@ fn every_prefix_bang_with_a_gap() {
         ("x = ! a do\nend\n", (1, 5, 2), "x = !a do\nend\n"),
         ("x = ! é\n", (1, 5, 1), "x = !é\n"),
         ("if ! a then end\n", (1, 4, 1), "if !a then end\n"),
-        ("\u{feff}! a\n", (1, 1, 1), "\u{feff}!a\n"),
+        ("\u{feff}! a\n", (1, 2, 1), "\u{feff}!a\n"),
     ] {
         assert_eq!(findings(source), [expected], "{source:?}");
         assert_correction(&SpaceAfterNot, source, after);

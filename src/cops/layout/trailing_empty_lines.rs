@@ -170,7 +170,7 @@ mod tests {
         for (source, line, col) in [
             ("x = 0\r\n\r\n", 2, 1),
             ("é = 1", 1, 6),
-            ("\u{feff}é = 1", 1, 6),
+            ("\u{feff}é = 1", 1, 7),
         ] {
             let found = offenses(source);
             assert_eq!(found.len(), 1);

@@ -9,7 +9,6 @@ impl Cop for InlineComment {
         for comment in file.comments() {
             let line = file.line_of(comment.start);
             let prefix = &file.bytes[file.line_start(line)..comment.start];
-            let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix);
             let text = &file.bytes[comment.clone()];
             if text.starts_with(b"#") && prefix.iter().all(|b| super::is_ruby_whitespace(*b)) {
                 continue;
@@ -82,7 +81,6 @@ mod tests {
             "x # rustocop:todo Layout/ExtraSpacing\n",
             "# A standalone comment",
             "  # comment\n",
-            "\u{feff}# comment\n",
             "x = '# comment'\n",
             "x = <<~H\n# comment\nH\n",
             "__END__\nx # comment\n",
@@ -92,5 +90,8 @@ mod tests {
                 "{source}"
             );
         }
+        // A BOM is text before the comment to RuboCop.
+        let found = lint_str_with(&[&InlineComment], "\u{feff}# comment\n");
+        assert_eq!((found[0].line, found[0].col), (1, 2));
     }
 }

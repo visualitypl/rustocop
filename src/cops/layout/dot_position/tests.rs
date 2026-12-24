@@ -338,8 +338,8 @@ fn dot_only_lines_move_whole_and_other_lines_keep_their_bytes() {
 }
 
 #[test]
-fn columns_count_characters_and_skip_the_bom() {
-    assert_eq!(positions("\u{feff}a.\n  b\n"), [(1, 2)]);
+fn columns_count_characters_and_the_bom() {
+    assert_eq!(positions("\u{feff}a.\n  b\n"), [(1, 3)]);
     assert_eq!(positions("ｒｕｂｙ.\n  b\n"), [(1, 5)]);
     assert_eq!(positions("\tfoo.\n\tbar\n"), [(1, 5)]);
     assert_eq!(fixed("\u{feff}a.\n  b\n"), "\u{feff}a\n  .b\n");

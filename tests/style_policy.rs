@@ -1933,16 +1933,7 @@ fn ns09_all_fixed_policy_spec_adaptations_and_source_examples_are_no_write() {
         include_str!("fixtures/ns09_syntax.json"),
         include_str!("fixtures/ns09_paths.json"),
     ] {
-        let mut rows: Vec<serde_json::Value> = serde_json::from_str(fixture).unwrap();
-        for row in &mut rows {
-            if row["source"].as_str().unwrap().starts_with('\u{feff}') {
-                for p in row["positions"].as_array_mut().unwrap() {
-                    if p[0] == 1 {
-                        p[1] = serde_json::json!(p[1].as_u64().unwrap() - 1);
-                    }
-                }
-            }
-        }
+        let rows: Vec<serde_json::Value> = serde_json::from_str(fixture).unwrap();
         assert_ns02_calls_preserve_bytes_and_mtime(&rows);
     }
 }

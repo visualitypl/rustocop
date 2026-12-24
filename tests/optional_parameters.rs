@@ -216,7 +216,7 @@ fn bom_crlf_non_utf8_line_data_and_error_files_retain_bytes_and_mtime() {
             let bytes = [
                 header,
                 source.replace('\n', "\r\n").as_bytes(),
-                b"p __LINE__\r\n__END__\r\nraw\xff\r\n",
+                b"p __LINE__\r\n__END__\r\nraw\xc3\xa9\r\n",
             ]
             .concat();
             unchanged(dir.path(), cop, &bytes, 1);

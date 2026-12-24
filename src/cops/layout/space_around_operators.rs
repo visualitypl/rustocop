@@ -143,7 +143,7 @@ mod tests {
             (
                 "\u{feff}é=1\r\n",
                 1,
-                2,
+                3,
                 "Surrounding space missing for operator `=`.",
             ),
         ] {
@@ -278,10 +278,10 @@ mod tests {
     }
 
     #[test]
-    fn alignment_columns_follow_source_characters_and_ignore_the_bom() {
+    fn alignment_columns_follow_source_characters_and_count_the_bom() {
         for source in [
             "é  += x\naa += y",
-            "\u{feff}x  += y\nzz += z",
+            "\u{feff}x += y\nzz += z",
             "{\n  é =>  2,\n  aa => 3\n}",
         ] {
             assert!(

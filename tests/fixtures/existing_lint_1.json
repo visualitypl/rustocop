@@ -8420,9 +8420,6 @@
     "bytes": "﻿some_method a { |el| puts el }\n",
     "origin": "header",
     "line": 1,
-    "project_findings": [
-      [1, 1, 1, "Parenthesize the param `a { |el| puts el }` to make sure that the block will be associated with the `a` method call."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 2, 1, "Parenthesize the param `a { |el| puts el }` to make sure that the block will be associated with the `a` method call."]
@@ -8435,9 +8432,6 @@
     "bytes": "﻿some_method a { |el| puts el }\r\n",
     "origin": "header",
     "line": 2,
-    "project_findings": [
-      [1, 1, 1, "Parenthesize the param `a { |el| puts el }` to make sure that the block will be associated with the `a` method call."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 2, 1, "Parenthesize the param `a { |el| puts el }` to make sure that the block will be associated with the `a` method call."]
@@ -14014,9 +14008,6 @@
     "bytes": "﻿x || 1..2\n",
     "origin": "header",
     "line": 1,
-    "project_findings": [
-      [1, 1, 1, "Wrap complex range boundaries with parentheses to avoid ambiguity."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 2, 1, "Wrap complex range boundaries with parentheses to avoid ambiguity."]
@@ -14029,9 +14020,6 @@
     "bytes": "﻿x || 1..2\r\n",
     "origin": "header",
     "line": 2,
-    "project_findings": [
-      [1, 1, 1, "Wrap complex range boundaries with parentheses to avoid ambiguity."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 2, 1, "Wrap complex range boundaries with parentheses to avoid ambiguity."]
@@ -17841,9 +17829,6 @@
     "bytes": "﻿p /pattern/\n",
     "origin": "header",
     "line": 1,
-    "project_findings": [
-      [1, 3, 1, "Ambiguous regexp literal. Parenthesize the method arguments if it's surely a regexp literal, or add a whitespace to the right of the `/` if it should be a division."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 4, 1, "Ambiguous regexp literal. Parenthesize the method arguments if it's surely a regexp literal, or add a whitespace to the right of the `/` if it should be a division."]
@@ -17856,9 +17841,6 @@
     "bytes": "﻿p /pattern/\r\n",
     "origin": "header",
     "line": 2,
-    "project_findings": [
-      [1, 3, 1, "Ambiguous regexp literal. Parenthesize the method arguments if it's surely a regexp literal, or add a whitespace to the right of the `/` if it should be a division."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 4, 1, "Ambiguous regexp literal. Parenthesize the method arguments if it's surely a regexp literal, or add a whitespace to the right of the `/` if it should be a division."]
@@ -28918,9 +28900,6 @@
     "bytes": "﻿if test = 10\nend\n",
     "origin": "header",
     "line": 1,
-    "project_findings": [
-      [1, 9, 1, "Use `==` if you meant to do a comparison or wrap the expression in parentheses to indicate you meant to assign in a condition."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 10, 1, "Use `==` if you meant to do a comparison or wrap the expression in parentheses to indicate you meant to assign in a condition."]
@@ -28933,9 +28912,6 @@
     "bytes": "﻿if test = 10\r\nend\r\n",
     "origin": "header",
     "line": 2,
-    "project_findings": [
-      [1, 9, 1, "Use `==` if you meant to do a comparison or wrap the expression in parentheses to indicate you meant to assign in a condition."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 10, 1, "Use `==` if you meant to do a comparison or wrap the expression in parentheses to indicate you meant to assign in a condition."]
@@ -34862,9 +34838,6 @@
     "bytes": "﻿y = a.x(arg) == a.x(arg)\n",
     "origin": "header",
     "line": 1,
-    "project_findings": [
-      [1, 5, 1, "Binary operator `==` has identical operands."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 6, 1, "Binary operator `==` has identical operands."]
@@ -34877,9 +34850,6 @@
     "bytes": "﻿y = a.x(arg) == a.x(arg)\r\n",
     "origin": "header",
     "line": 2,
-    "project_findings": [
-      [1, 5, 1, "Binary operator `==` has identical operands."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 6, 1, "Binary operator `==` has identical operands."]
@@ -40853,9 +40823,6 @@
     "bytes": "﻿byebug\n",
     "origin": "header",
     "line": 1,
-    "project_findings": [
-      [1, 1, 1, "Remove debugger entry point `byebug`."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 2, 1, "Remove debugger entry point `byebug`."]
@@ -40868,9 +40835,6 @@
     "bytes": "﻿byebug\r\n",
     "origin": "header",
     "line": 2,
-    "project_findings": [
-      [1, 1, 1, "Remove debugger entry point `byebug`."]
-    ],
     "position_policy": "Preserved original scalars/BOM ignored; pinned source-buffer findings retained separately.",
     "findings": [
       [1, 2, 1, "Remove debugger entry point `byebug`."]

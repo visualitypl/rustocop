@@ -128,7 +128,7 @@ fn chunks_follow_consecutive_lines_and_character_columns() {
         ("#\n\n#\n", &[(1, 1), (3, 1)]),
         ("é #\nab # text\n", &[(1, 3)]),
         ("#  \t\n", &[(1, 1)]),
-        ("\u{feff}#\n#\n", &[(1, 1), (2, 1)]),
+        ("\u{feff}#\n#\n", &[(1, 2), (2, 1)]),
         ("x = 1\n__END__\n#\n", &[]),
     ] {
         assert_eq!(positions(source), at, "{source:?}");

@@ -240,7 +240,7 @@ fn matcher_boundaries() {
             "x = <<~H\n  #{y # a\n  }\nH\n",
             (2, 7),
         ),
-        ("\u{feff}#a\n", "\u{feff}# a\n", (1, 1)),
+        ("\u{feff}#a\n", "\u{feff}# a\n", (1, 2)),
     ] {
         assert_eq!(positions(before), [at], "{before:?}");
         assert_correction(&LeadingCommentSpace::default(), before, after);
@@ -251,7 +251,7 @@ fn matcher_boundaries() {
 type MagicComments = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// Prism's magic comments, the effective encoding and the frozen setting.
-fn magic(source: &str) -> (MagicComments, bool, Option<bool>) {
+fn magic(source: &str) -> (MagicComments, bool, bool) {
     let file = SourceFile::new("magic.rb".into(), source.as_bytes().to_vec());
     let result = crate::parser::parse(&file.bytes);
     file.record_encoding(&result);
@@ -262,7 +262,7 @@ fn magic(source: &str) -> (MagicComments, bool, Option<bool>) {
     (
         comments,
         file.binary_encoding(),
-        file.frozen_string_setting(),
+        result.frozen_string_literals(),
     )
 }
 
@@ -304,7 +304,7 @@ fn corrected_magic_comments_keep_their_meaning() {
         assert_eq!(old, new, "{before:?}");
     }
     assert!(magic("#encoding: ascii-8bit\n").1);
-    assert_eq!(magic("#frozen_string_literal: true\n").2, Some(true));
+    assert!(magic("#frozen_string_literal: true\n").2);
     // The line-1 shebang itself is never edited.
     assert!(correction_offenses(&LeadingCommentSpace::default(), "#!ruby -w\n").is_empty());
 }

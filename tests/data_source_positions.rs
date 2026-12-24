@@ -48,7 +48,7 @@ fn ordinary_payload_and_inert_data_spellings_still_correct_exactly() {
                 } else {
                     source.into_bytes()
                 };
-                bytes.extend_from_slice(b"\xff\x00raw");
+                bytes.extend_from_slice(b"\xc3\xa9\x00raw");
                 bytes
             };
             fs::write(&path, decorate(before)).unwrap();

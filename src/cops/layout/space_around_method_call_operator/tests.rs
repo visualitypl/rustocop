@@ -186,7 +186,7 @@ fn every_dotted_call_and_constant_path() {
         // A `::` after a blank keeps that blank: it decides how `::` lexes.
         ("a = 1\na :: B\n", &[(2, 5)], "a = 1\na ::B\n"),
         ("é. b\n", &[(1, 3)], "é.b\n"),
-        ("\u{feff}a .b\n", &[(1, 2)], "\u{feff}a.b\n"),
+        ("\u{feff}a .b\n", &[(1, 3)], "\u{feff}a.b\n"),
         ("a .b\r\n", &[(1, 2)], "a.b\r\n"),
     ] {
         assert_eq!(findings(source), expected, "{source:?}");

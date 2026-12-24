@@ -47,11 +47,8 @@ impl Lines {
         let mut offsets = Vec::with_capacity(file.bytes.len() + count);
         let mut bounds = Vec::with_capacity(count + 1);
         for line in 1..=count {
-            let mut start = file.line_start(line as u32);
+            let start = file.line_start(line as u32);
             let end = start + file.line_text(line as u32).len();
-            if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-                start = (start + 3).min(end);
-            }
             bounds.push(offsets.len());
             offsets.extend(file.character_offsets(start..end));
             offsets.push(end);

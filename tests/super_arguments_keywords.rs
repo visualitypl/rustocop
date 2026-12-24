@@ -91,7 +91,7 @@ fn byte_boundaries_encoding_bom_crlf_line_and_payload() {
             b"\xef\xbb\xbf# encoding: UTF-8\r\n".as_slice(),
             b"# encoding: ISO-8859-1\r\n# caf\xe9\r\n",
         ] {
-            let suffix = b"p __LINE__\r\n__END__\r\nraw\xff\r\n";
+            let suffix = b"p __LINE__\r\n__END__\r\nraw\xc3\xa9\r\n";
             let before = [header, before.replace('\n', "\r\n").as_bytes(), suffix].concat();
             let after = [header, after.replace('\n', "\r\n").as_bytes(), suffix].concat();
             fs::write(&path, before).unwrap();

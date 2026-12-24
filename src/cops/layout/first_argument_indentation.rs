@@ -328,7 +328,7 @@ fn previous_code_line(file: &SourceFile, mut number: u32) -> Option<usize> {
     let mut text: &[u8] = b"";
     while super::element_indentation::blank(text) || begins_with_comment(number) {
         number = number.checked_sub(1).filter(|n| *n > 0)?;
-        text = super::element_indentation::line(file, number);
+        text = file.line_text(number);
     }
     Some(super::element_indentation::line_indentation(file, number))
 }

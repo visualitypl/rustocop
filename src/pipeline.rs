@@ -1240,7 +1240,7 @@ fn lint_file(
     // input. Lint/Syntax and later warning consumers share this main parse.
     file.record_diagnostics(&result);
     (report.result.offenses, report.result.global_offenses) =
-        crate::cops::lint::syntax::offenses(&file);
+        crate::cops::lint::syntax::offenses(&file, config.editor_mode);
     if report.rejected() {
         // Parsed bounds teardown of recovered trees, even on early return.
         return report;
@@ -1806,16 +1806,11 @@ fn read_disk_input(path: &Path) -> std::io::Result<(Vec<u8>, Option<SuppliedInpu
     Ok((bytes, metadata))
 }
 
-/// Write a corrected file through [`replace_file`]. Lock files and files
-/// without any write bit are refused, even for root.
+/// Write a corrected file through [`replace_file`]. Lock files are refused.
 fn write_corrected(path: &Path, original: &[u8], corrected: &[u8]) -> Result<()> {
     anyhow::ensure!(
         !crate::discovery::is_filename_only(&fs::canonicalize(path)?),
         "opaque gem lock files cannot be source-corrected"
-    );
-    anyhow::ensure!(
-        !fs::metadata(path)?.permissions().readonly(),
-        "file is read-only"
     );
     replace_file(path, original, corrected)
 }
@@ -2533,7 +2528,7 @@ mod tests {
     }
 
     #[test]
-    fn utf8_bom_does_not_shift_offense_columns() {
+    fn a_utf8_bom_is_a_column_of_an_offense() {
         for (source, first_col) in [
             ("binding.pry\n  binding.pry\n", 1),
             ("é = 1; binding.pry\n  binding.pry\n", 8),
@@ -2553,7 +2548,7 @@ mod tests {
                     (
                         expected.line,
                         expected.end_line,
-                        expected.col,
+                        expected.col + u32::from(expected.line == 1),
                         &expected.message
                     ),
                     "{source:?}"
@@ -2563,7 +2558,7 @@ mod tests {
     }
 
     #[test]
-    fn utf8_bom_does_not_shift_syntax_error_columns() {
+    fn a_utf8_bom_is_a_column_of_a_syntax_error() {
         for (source, col) in [("foo(1, ]\n", 8), ("é = 1; foo(1, ]\n", 15)] {
             let registry = Registry::new();
             let plain = run_files(&registry, &[("x.rb", source)]);
@@ -2573,7 +2568,7 @@ mod tests {
             assert_eq!(bom.len(), plain.len());
             for (actual, expected) in bom.iter().zip(plain) {
                 assert_eq!((expected.line, expected.col), (1, col));
-                assert_eq!((actual.line, actual.col), (1, col), "{source:?}");
+                assert_eq!((actual.line, actual.col), (1, col + 1), "{source:?}");
                 assert_eq!(actual.message, expected.message);
             }
         }

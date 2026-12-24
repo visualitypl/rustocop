@@ -169,7 +169,7 @@ fn every_parameter_list_after_a_gap() {
         ),
         (
             "\u{feff}f = -> (a) {}\n",
-            &[(1, 7, MSG)],
+            &[(1, 8, MSG)],
             "\u{feff}f = ->(a) {}\n",
         ),
         ("f = -> (a) {}\r\n", &[(1, 7, MSG)], "f = ->(a) {}\r\n"),

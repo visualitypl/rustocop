@@ -206,14 +206,14 @@ fn bom_crlf_encoding_line_literals_and_data_bytes_survive() {
             "{bom}# coding: {encoding}\r\n# rubocop:disable Migration/Nonexistent\r\np __LINE__\r\nx = \"# rubocop:disable all\"\r\nx = <<~H\r\n# rustocop:disable all\r\nH\r\n# rubocop:enable Migration/Nonexistent\r\n__END__\r\n# rubocop:disable all\r\n"
         );
         let mut before = source.as_bytes().to_vec();
-        before.extend_from_slice(b"\xff\x82\xa0\r\n");
+        before.extend_from_slice(b"\xc3\xa9\r\n");
         fs::write(&path, &before).unwrap();
         cli(dir.path(), &["--only", BAN, "--fix", "lib/a.rb"], 0);
         let after = source
             .replace("# rubocop:disable Migration/Nonexistent", "")
             .replace("# rubocop:enable Migration/Nonexistent", "");
         let mut expected = after.into_bytes();
-        expected.extend_from_slice(b"\xff\x82\xa0\r\n");
+        expected.extend_from_slice(b"\xc3\xa9\r\n");
         assert_eq!(fs::read(&path).unwrap(), crate::support::lf::lf(&expected));
     }
 }

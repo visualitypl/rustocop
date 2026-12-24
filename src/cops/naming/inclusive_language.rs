@@ -358,17 +358,7 @@ mod tests {
                     .iter()
                     .map(|o| vec![o.line, o.col])
                     .collect();
-                let mut expected = row["positions"].clone();
-                // Shared rustocop columns exclude the BOM signature; the pin
-                // counts it as one character. Preserve the accepted convention.
-                if source.starts_with('\u{feff}') {
-                    for p in expected.as_array_mut().unwrap() {
-                        if p[0] == 1 {
-                            p[1] = serde_json::json!(p[1].as_u64().unwrap() - 1);
-                        }
-                    }
-                }
-                assert_eq!(serde_json::json!(positions), expected, "{row}");
+                assert_eq!(serde_json::json!(positions), row["positions"], "{row}");
                 let messages: Vec<_> = report
                     .result
                     .offenses

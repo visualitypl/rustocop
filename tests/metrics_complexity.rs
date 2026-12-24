@@ -399,7 +399,7 @@ fn both_directive_prefixes_disable_at_the_reported_line() {
 fn stdin_crlf_bom_data_and_legacy_encodings_keep_positions() {
     let d = project_with_lib();
     let crlf = COMPLEX.replace('\n', "\r\n");
-    let bom = format!("\u{feff}{COMPLEX}");
+    let bom = format!("\u{feff}#\n{COMPLEX}");
     let data = format!("{COMPLEX}__END__\n{COMPLEX}");
     let mut latin = b"# coding: Windows-1252\n".to_vec();
     latin.extend(
@@ -410,7 +410,7 @@ fn stdin_crlf_bom_data_and_legacy_encodings_keep_positions() {
     );
     for (bytes, line) in [
         (crlf.into_bytes(), 1),
-        (bom.into_bytes(), 1),
+        (bom.into_bytes(), 2),
         (data.into_bytes(), 1),
         (latin, 2),
     ] {

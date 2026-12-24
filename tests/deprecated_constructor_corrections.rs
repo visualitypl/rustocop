@@ -15,11 +15,7 @@ const BIG_AFTER: &str = "require 'bigdecimal'\ndef BigDecimal.new(value); ::Kern
 const ERB_SAFE: &str = "require 'erb'\n[defined?(ERB.new('task-literal', nil, '-'))]\n";
 const ERB_AFTER: &str = "require 'erb'\n[defined?(ERB.new('task-literal', trim_mode: '-'))]\n";
 fn cli(root: &Path, args: &[&str]) -> Output {
-    crate::support::cli::command()
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap()
+    crate::support::cli::run(root, args)
 }
 fn unchanged(root: &Path, source: &[u8], args: &[&str], code: i32) -> Output {
     let path = root.join("a.rb");

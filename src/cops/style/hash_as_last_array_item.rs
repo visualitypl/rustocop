@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn original_source_columns_include_bom_and_multibyte_prefixes() {
         for (s, line, col) in [
-            ("\u{feff}[a: 1]", 1, 2),
+            ("\u{feff}[a: 1]", 1, 3),
             ("\"é\"; [a: 1]", 1, 7),
             ("# header\r\n  [é: 1, a: 2]\r\n", 2, 4),
         ] {

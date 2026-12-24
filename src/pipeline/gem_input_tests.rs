@@ -172,7 +172,7 @@ fn valid_empty_and_comment_only_gemspecs_receive_global_lifecycle() {
         &b""[..],
         b"# comment\n",
         b"\xef\xbb\xbf# comment\r\n",
-        b"__END__\n# rubocop:disable all\n\xff",
+        b"__END__\n# rubocop:disable all\n",
     ] {
         let report = lint_one(
             Path::new("bar.gemspec"),

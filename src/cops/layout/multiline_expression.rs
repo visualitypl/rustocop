@@ -646,10 +646,10 @@ pub(super) fn part_of_assignment_rhs<'pr>(
 /// character on the node's first line.
 pub(super) fn line_indentation(file: &SourceFile, offset: usize) -> usize {
     let range = super::alignment::start_line_range(file, offset);
-    super::alignment::effective_column(file, range.start)
+    super::alignment::column(file, range.start)
 }
 
 /// The character column of an offset.
 pub(super) fn column(file: &SourceFile, offset: usize) -> usize {
-    super::alignment::effective_column(file, offset)
+    super::alignment::column(file, offset)
 }

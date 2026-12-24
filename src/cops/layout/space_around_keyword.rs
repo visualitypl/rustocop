@@ -42,7 +42,7 @@ use std::ops::Range;
 
 use ruby_prism::{Location, Node};
 
-use super::{space_after_colon::ruby_space, space_before_comment::bom_end};
+use super::space_after_colon::ruby_space;
 use crate::{
     cops::{Companions, Cop, NodeContext},
     offense::{Correction, Offense},
@@ -342,7 +342,7 @@ fn checks(
 
 /// Whether the character before `range` needs no blank.
 fn space_before_missing(file: &SourceFile, range: &Range<usize>) -> bool {
-    range.start > bom_end(file)
+    range.start > 0
         && !matches!(
             file.bytes[range.start - 1],
             b'(' | b'|' | b'{' | b'[' | b';' | b',' | b'*' | b'='

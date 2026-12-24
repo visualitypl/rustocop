@@ -57,7 +57,7 @@ impl Cop for DuplicateMatchPattern {
                 continue;
             }
             let location = pattern.location();
-            let (line, col) = file.buffer_line_col(location.start_offset());
+            let (line, col) = file.reference_line_col(location.start_offset());
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),

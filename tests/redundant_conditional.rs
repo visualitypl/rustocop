@@ -156,9 +156,10 @@ fn bom_encoding_crlf_and_raw_data_survive_atomic_canonical_corrections() {
     let path = dir.path().join("lib/a.rb");
     let mut before = b"# encoding: ASCII-8BIT\r\n# raw \xff\r\n".to_vec();
     before.extend_from_slice(BAD.replace('\n', "\r\n").as_bytes());
-    before.extend_from_slice(b"__END__\r\npayload\xff\r\n");
+    before.extend_from_slice(b"__END__\r\npayload\xc3\xa9\r\n");
     let mut after =
-        b"# encoding: ASCII-8BIT\r\n# raw \xff\r\n1 == 2\r\n__END__\r\npayload\xff\r\n".to_vec();
+        b"# encoding: ASCII-8BIT\r\n# raw \xff\r\n1 == 2\r\n__END__\r\npayload\xc3\xa9\r\n"
+            .to_vec();
     for bom in [false, true] {
         if bom {
             before = format!(

@@ -40,11 +40,7 @@ impl Cop for InitialIndentation {
         if blanks == 0 {
             return;
         }
-        let (line, mut col) = file.line_col(token);
-        // The parser gem's column counts a line-1 byte order mark.
-        if line == 1 && bytes.starts_with(BOM) {
-            col += 1;
-        }
+        let (line, col) = file.line_col(token);
         let correction = Some(Correction {
             range: token - blanks..token,
             replacement: String::new(),

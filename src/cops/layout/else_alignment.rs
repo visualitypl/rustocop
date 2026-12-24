@@ -9,7 +9,9 @@ use std::ops::Range;
 
 use ruby_prism::{Location, Node};
 
-use super::alignment::{Alignment, EndAlignWith, assignment_owner, start_line_range, starts_line};
+use super::alignment::{
+    Alignment, EndAlignWith, assignment_owner, effective_column, start_line_range, starts_line,
+};
 use crate::{
     cops::{Companions, Cop, NodeContext},
     offense::Offense,
@@ -155,7 +157,7 @@ impl ElseAlignment {
     }
 
     /// `check_alignment`: an `else`/`elsif` that begins its line must share
-    /// the base's character column (a line-1 BOM is not a column).
+    /// the base's effective column.
     fn misaligned<'pr>(
         &self,
         node: &Node<'pr>,
@@ -169,7 +171,7 @@ impl ElseAlignment {
             return None;
         }
         let (line, col) = file.line_col(start);
-        let delta = i64::from(file.line_col(base.start).1) - i64::from(col);
+        let delta = effective_column(file, base.start) - effective_column(file, start);
         if delta == 0 {
             return None;
         }

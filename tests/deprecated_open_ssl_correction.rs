@@ -5,11 +5,7 @@ const COP: &str = "Lint/DeprecatedOpenSSLConstant";
 const SAFE: &str = "require 'openssl'\n[OpenSSL::Digest::SHA256.digest('foo')]\n";
 const AFTER: &str = "require 'openssl'\n[OpenSSL::Digest.digest('SHA256', 'foo')]\n";
 fn cli(root: &Path, args: &[&str]) -> Output {
-    crate::support::cli::command()
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap()
+    crate::support::cli::run(root, args)
 }
 fn unchanged(root: &Path, source: &[u8], args: &[&str], code: i32) {
     let path = root.join("a.rb");

@@ -207,7 +207,7 @@ fn fix_never_changes_unsafe_clean_disabled_or_byte_sensitive_files() {
         [
             b"# encoding: ISO-8859-1\n# caf\xe9\n".as_slice(),
             SOURCE.as_bytes(),
-            b"__END__\n\xff\0\r\n",
+            b"__END__\n\xc3\xa9\0\r\n",
         ]
         .concat(),
     ] {

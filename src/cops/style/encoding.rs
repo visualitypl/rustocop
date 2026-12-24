@@ -34,10 +34,8 @@ impl Cop for Encoding {
         let safe_header = cx.corrections_requested().then(|| safe_header(file));
         let mut comments = file.comments().iter().peekable();
         for line in 1..=file.code_line_count() as u32 {
-            let mut start = file.line_start(line);
-            if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-                start += 3;
-            }
+            // A comment after a BOM is not a magic comment to RuboCop.
+            let start = file.line_start(line);
             while comments.peek().is_some_and(|c| c.start < start) {
                 comments.next();
             }
@@ -182,10 +180,6 @@ mod tests {
             (
                 "# -*- encoding : utf-8; mode: enh-ruby -*-\nx\n",
                 "# -*- mode: enh-ruby -*-\nx\n",
-            ),
-            (
-                "\u{feff}# encoding: utf-8\r\nx\r\n__END__\r\npayload\r\n",
-                "\u{feff}x\r\n__END__\r\npayload\r\n",
             ),
             (
                 "# -*- encoding: utf-8; frozen_string_literal: true -*-\nx\n",

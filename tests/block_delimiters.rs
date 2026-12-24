@@ -138,7 +138,7 @@ fn bytes_bom_crlf_encoding_literals_data_and_legacy_withholding() {
     let dir = project();
     let path = dir.path().join("x.rb");
     for (before, after) in [
-        (b"\xef\xbb\xbf# encoding: UTF-8\r\nitems.each do |x| next x end\r\np __LINE__\r\n__END__\r\nraw\xff\r\n".as_slice(), b"\xef\xbb\xbf# encoding: UTF-8\r\nitems.each { |x| next x }\r\np __LINE__\r\n__END__\r\nraw\xff\r\n".as_slice()),
+        (b"\xef\xbb\xbf# encoding: UTF-8\r\nitems.each do |x| next x end\r\np __LINE__\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice(), b"\xef\xbb\xbf# encoding: UTF-8\r\nitems.each { |x| next x }\r\np __LINE__\r\n__END__\r\nraw\xc3\xa9\r\n".as_slice()),
         (b"# encoding: ISO-8859-1\r\neach do 1 end # caf\xe9\r\n".as_slice(), b"# encoding: ISO-8859-1\r\neach { 1 } # caf\xe9\r\n".as_slice()),
         // The atomic replacement owns text: no lossy decoding of legacy body bytes.
         (b"# encoding: ISO-8859-1\r\neach do 'caf\xe9' end\r\n".as_slice(), b"# encoding: ISO-8859-1\r\neach do 'caf\xe9' end\r\n".as_slice()),

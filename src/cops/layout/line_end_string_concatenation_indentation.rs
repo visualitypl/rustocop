@@ -31,7 +31,7 @@ use std::ops::Range;
 
 use ruby_prism::Node;
 
-use super::alignment::{effective_column, shift_nodes};
+use super::alignment::{column, shift_nodes};
 use crate::{
     cops::{
         Cop, NodeContext,
@@ -116,7 +116,7 @@ impl Cop for LineEndStringConcatenationIndentation {
                 return;
             }
             parts.push(Part {
-                column: effective_column(file, range.start) as i64,
+                column: column(file, range.start) as i64,
                 range,
             });
         }
@@ -128,7 +128,7 @@ impl Cop for LineEndStringConcatenationIndentation {
             // `base_column`: a pair's column for a pair's value.
             let base = match cx.parent() {
                 Some(pair @ Node::AssocNode { .. }) => {
-                    effective_column(file, pair.location().start_offset()) as i64
+                    column(file, pair.location().start_offset()) as i64
                 }
                 _ => base_column(file, parts[0].range.start),
             };
@@ -195,16 +195,12 @@ fn check_aligned<'a>(
 /// `base_column`: the column of the first non-blank character (Ruby's `\S`)
 /// of the line holding `offset`.
 fn base_column(file: &SourceFile, offset: usize) -> i64 {
-    let line = file.line_of(offset);
-    let mut start = file.line_start(line);
-    if line == 1 && file.bytes.starts_with(b"\xef\xbb\xbf") {
-        start = 3;
-    }
+    let start = file.line_start(file.line_of(offset));
     let first = file.bytes[start..offset]
         .iter()
         .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\x0b' | b'\x0c'))
         .map_or(offset, |i| start + i);
-    effective_column(file, first) as i64
+    column(file, first) as i64
 }
 
 /// Whether the `dstr`'s parser parent is in `PARENT_TYPES_FOR_INDENTED`

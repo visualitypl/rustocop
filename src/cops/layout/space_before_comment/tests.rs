@@ -69,7 +69,7 @@ fn every_token_kind_touching_a_comment() {
         ("x = %q x #c\n", "x = %q x  #c\n", (1, 10)),
         ("x = \"é\"#c\n", "x = \"é\" #c\n", (1, 8)),
         ("x = 1#c\r\ny = 2\r\n", "x = 1 #c\r\ny = 2\r\n", (1, 6)),
-        ("\u{feff}x = 1#c\n", "\u{feff}x = 1 #c\n", (1, 6)),
+        ("\u{feff}x = 1#c\n", "\u{feff}x = 1 #c\n", (1, 7)),
         ("a#1\nb#2\n", "a #1\nb #2\n", (1, 2)),
     ] {
         assert_eq!(positions(before)[0], at, "{before:?}");
