@@ -620,7 +620,11 @@ pub fn run(
         }
         reports
     } else {
-        let mut reports: Vec<_> = groups.par_iter().flat_map_iter(lint_group).collect();
+        // One group at a time: a thread's share cannot be split once it has
+        // started, and slow files often sit next to each other.
+        let mut reports: Vec<_> = (groups.par_iter().with_max_len(1))
+            .flat_map_iter(lint_group)
+            .collect();
         for (_, report) in &mut reports {
             failed |= settle(report);
         }
