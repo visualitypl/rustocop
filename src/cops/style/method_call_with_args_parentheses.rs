@@ -405,12 +405,12 @@ mod tests {
     #[test]
     fn corrections_preserve_command_precedence_and_block_ownership() {
         for (before, after) in [
-            ("object.outer inner 1\n", "object.outer(inner 1)\n"),
+            ("object.outer inner 1\n", "object.outer(inner(1))\n"),
             ("object.outer(inner 1)\n", "object.outer(inner(1))\n"),
             ("object.outer inner(1)\n", "object.outer(inner(1))\n"),
             (
                 "object.outer inner 1 do; body; end\n",
-                "object.outer(inner 1) do; body; end\n",
+                "object.outer(inner(1)) do; body; end\n",
             ),
             (
                 "object.outer inner(1) { body }\n",

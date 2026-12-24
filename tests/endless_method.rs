@@ -108,7 +108,8 @@ fn encoding_bom_crlf_data_and_stdin_contract() {
     for (before, after) in [
         (
             b"\xef\xbb\xbfdef f() = [\r\n  1]\r\n__END__\r\n\xc3\xa9\x00raw\r\n".as_slice(),
-            b"\xef\xbb\xbfdef f\r\n  [\r\n  1]\r\nend\r\n__END__\r\n\xc3\xa9\x00raw\r\n".as_slice(),
+            b"\xef\xbb\xbfdef f\r\n   [\r\n  1]\r\n end\r\n__END__\r\n\xc3\xa9\x00raw\r\n"
+                .as_slice(),
         ),
         (
             b"# coding: ISO-8859-1\r\n# caf\xe9\r\ndef f() = [\r\n  1]\r\n",

@@ -368,18 +368,14 @@ fn explicit_fixed_34_full_fields_payload_encodings_flags_and_scopes_match() {
     }
 }
 #[test]
-fn nested_percent_candidates_defer_without_quadratic_envelopes_or_partial_edits() {
+fn nested_percent_candidates_are_corrected_together() {
     let dir = project();
     let source = b"%x(#{%x(no)})\n";
-    let first = fix(dir.path(), source, 1);
-    assert_eq!(first, b"`#{%x(no)}`\n");
-    assert_eq!(shape(source), shape(&first));
-    // The nested percent command becomes backticks; the outer raw-policy
-    // offense then remains uncorrectable, rather than oscillating.
-    let second = fix(dir.path(), &first, 1);
-    assert_eq!(second, b"`#{`no`}`\n");
-    assert_eq!(shape(source), shape(&second));
-    unchanged(dir.path(), &second, 1);
+    let fixed = fix(dir.path(), source, 1);
+    assert_eq!(fixed, b"`#{`no`}`\n");
+    assert_eq!(shape(source), shape(&fixed));
+    // The outer literal contains a backtick now, which is reported and left.
+    unchanged(dir.path(), &fixed, 1);
 }
 #[test]
 fn actual_defaults_and_original_style_peers_converge_within_six_passes() {

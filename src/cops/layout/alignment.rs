@@ -26,7 +26,7 @@ pub(super) fn column(file: &SourceFile, offset: usize) -> usize {
     std::str::from_utf8(&projected).map_or(projected.len(), |s| s.chars().count())
 }
 
-/// `RangeHelp#effective_column`: [`column`], without a leading BOM.
+/// `RangeHelp#effective_column`: [`column()`], without a leading BOM.
 pub(super) fn effective_column(file: &SourceFile, offset: usize) -> i64 {
     let bom = file.line_of(offset) == 1 && file.bytes.starts_with(b"\xef\xbb\xbf");
     column(file, offset) as i64 - i64::from(bom)

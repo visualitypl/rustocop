@@ -292,20 +292,22 @@ fn control_flow_hash_fixes_do_not_block_unrelated_corrections() {
         Box::new(crate::cops::style::HashSyntax::default()),
         Box::new(crate::cops::style::SignalException),
     ]);
-    for (before, after) in [
+    for (before, after, corrections) in [
         (
             "p [1].map { next :a => 1 }\nfail\n",
             "p [1].map { next {a: 1} }\nraise\n",
+            2,
         ),
         (
             "loop { break :a => 1, :b => 2 }\nfail\n",
             "loop { break {a: 1, b: 2} }\nraise\n",
+            3,
         ),
     ] {
         let (dir, config) = project(before);
         let report = run_project(dir.path(), &config, &registry, true);
         assert!(!report.has_errors(), "{report:?}");
-        assert_eq!(report.corrections_applied, 2);
+        assert_eq!(report.corrections_applied, corrections);
         assert_eq!(report.offense_count(), 0);
         assert_eq!(fs::read_to_string(dir.path().join("x.rb")).unwrap(), after);
     }

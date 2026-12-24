@@ -93,6 +93,7 @@ pub(super) fn check_body<'pr>(
     let highlight_offset = inner
         .as_ref()
         .map_or(offset, |n| n.location().start_offset());
+    let end = super::trailing_method_end_statement::body_end_offset(highlight, file);
     let (line, col) = file.line_col(highlight_offset);
     out.push(Offense {
         cop: cop.name(),
@@ -109,13 +110,10 @@ pub(super) fn check_body<'pr>(
         ),
         line,
         col,
-        end_line: file.line_of(
-            super::trailing_method_end_statement::body_end_offset(highlight, file)
-                .saturating_sub(1),
-        ),
+        end_line: file.line_of(end.saturating_sub(1)),
         correction: cx
             .corrections_requested()
-            .then(|| rewrite(node, offset, highlight, file))
+            .then(|| rewrite(node, offset, highlight_offset..end, file))
             .flatten(),
     });
 }
@@ -125,15 +123,16 @@ pub(super) fn check_body<'pr>(
 fn rewrite(
     node: &Node<'_>,
     offset: usize,
-    highlight: &Node<'_>,
+    highlight: std::ops::Range<usize>,
     file: &SourceFile,
 ) -> Option<Correction> {
     let start = node.location().start_offset();
     let (line, col) = file.line_col(start);
     let indent = col as usize - 1;
-    let first = highlight.location().start_offset()
-        ..super::trailing_method_end_statement::body_end_offset(highlight, file);
-    let mut edits = vec![Edit::Before(first, format!("\n{}", " ".repeat(indent + 2)))];
+    let mut edits = vec![Edit::Before(
+        highlight,
+        format!("\n{}", " ".repeat(indent + 2)),
+    )];
     let comments = file.comments();
     let comment = comments.partition_point(|c| c.start < file.line_start(line));
     if let Some(comment) = comments

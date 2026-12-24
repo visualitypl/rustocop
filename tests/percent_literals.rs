@@ -446,3 +446,16 @@ fn curated_percent_and_existing_default_style_layout_composition_converges() {
         );
     }
 }
+
+#[test]
+fn clean_and_error_files_are_not_rewritten() {
+    let dir = project();
+    unchanged(dir.path(), &format!("{DELIM},{Q}"), b"p [%Q(), %s[]]\n", 0);
+    for (source, status) in [
+        ("p %(hi); p %q(hi); p %w[hi]; p %r{hi}\n", 0),
+        ("p %q!a\\!b!\n", 0),
+        ("p %Q(\n", 1),
+    ] {
+        unchanged(dir.path(), ALL, source.as_bytes(), status);
+    }
+}

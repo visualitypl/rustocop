@@ -255,3 +255,14 @@ fn strict_config_and_stdin_never_write() {
         );
     }
 }
+
+#[test]
+fn an_index_assignment_as_condition_is_parenthesized() {
+    let d = project();
+    let path = d.path().join("a.rb");
+    fs::write(&path, "p(if a[0] = b then :yes else :no end)\n").unwrap();
+    let o = cli(d.path(), &["--only", ONE, "--fix", "a.rb"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let fixed = fs::read_to_string(&path).unwrap();
+    assert_eq!(fixed, "p((a[0] = b) ? :yes : :no)\n");
+}
