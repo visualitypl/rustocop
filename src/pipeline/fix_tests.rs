@@ -271,6 +271,22 @@ fn corrections_that_exhaust_parser_budgets_are_not_written() {
 }
 
 #[test]
+fn the_first_cop_to_replace_a_percent_literal_opening_wins() {
+    // `Style/RedundantPercentQ` would make it a double-quoted string.
+    let registry = Registry::from_cops(vec![
+        Box::new(crate::cops::style::BarePercentLiterals::default()),
+        Box::new(crate::cops::style::PercentLiteralDelimiters::default()),
+        Box::new(crate::cops::style::RedundantPercentQ),
+    ]);
+    let (dir, config) = project("a %Q[-> #{b}]\n");
+    run_project(dir.path(), &config, &registry, true);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("x.rb")).unwrap(),
+        "a %(-> #{b})\n"
+    );
+}
+
+#[test]
 fn control_flow_hash_fixes_do_not_block_unrelated_corrections() {
     let registry = Registry::from_cops(vec![
         Box::new(crate::cops::style::HashSyntax::default()),

@@ -100,11 +100,11 @@ impl Cop for StringConcatenation {
         }
     }
 }
-/// Upstream's `replacement(parts)` for the topmost plus, unless a part is
-/// multiline, a heredoc or contains a block.
 /// The last corrected concatenation.
 static CORRECTED: super::correction::IgnoredNode = super::correction::IgnoredNode::new();
 
+/// Upstream's `replacement(parts)` for the topmost plus, unless a part is
+/// multiline, a heredoc or contains a block.
 fn correction(
     root: &CallNode<'_>,
     range: std::ops::Range<usize>,
