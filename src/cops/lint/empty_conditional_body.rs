@@ -153,6 +153,7 @@ fn flip_orphaned_else(
     // `empty_if_branch?`, with parser's view of the parent.
     let parent = cx
         .ancestors()
+        .filter(|n| n.as_else_node().is_none())
         .find(|n| !n.as_statements_node().is_some_and(|s| s.body().len() == 1));
     let empty_if_branch = match parent {
         None | Some(Node::ProgramNode { .. }) => false,
@@ -317,6 +318,14 @@ mod tests {
         )
     }
 
+    #[test]
+    fn an_empty_branch_in_an_else_keeps_the_indentation_of_its_else() {
+        crate::cops::testing::assert_correction(
+            &EmptyConditionalBody,
+            "if a\n  b\nelse\n  unless c\n  else d\n  end\nend\n",
+            "if a\n  b\nelse\n    if c d\n  end\nend\n",
+        );
+    }
     #[test]
     fn reference_ranges_and_parenthesized_comment_window() {
         let result = offenses("if foo(\n  x\n)\nelse\n  y\nend\n");

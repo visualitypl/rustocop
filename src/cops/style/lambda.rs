@@ -52,24 +52,35 @@ impl Cop for Lambda {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let (selector, closing, literal) = if let Some(lambda) = node.as_lambda_node() {
+        let (selector, opening, closing, literal) = if let Some(lambda) = node.as_lambda_node() {
             if in_pattern(node, cx)
                 || (command_argument(node, cx) && implicit_rescue(lambda.body()))
             {
                 return;
             }
-            (lambda.operator_loc(), lambda.closing_loc(), true)
+            (
+                lambda.operator_loc(),
+                lambda.opening_loc(),
+                lambda.closing_loc(),
+                true,
+            )
         } else if let Some(call) = node.as_call_node() {
             if !lambda_call(node) {
                 return;
             }
             let block = call.block().and_then(|b| b.as_block_node()).unwrap();
-            (call.message_loc().unwrap(), block.closing_loc(), false)
+            (
+                call.message_loc().unwrap(),
+                block.opening_loc(),
+                block.closing_loc(),
+                false,
+            )
         } else {
             return;
         };
+        // `BlockNode#multiline?` compares the lines of the delimiters.
         let multiline =
-            file.line_of(selector.start_offset()) != file.line_of(closing.end_offset() - 1);
+            file.line_of(opening.start_offset()) != file.line_of(closing.start_offset());
         // `OFFENDING_SELECTORS`: the literal is reported in the `lambda`
         // style and over several lines; the method in the `literal` style
         // and on one line.
@@ -346,6 +357,11 @@ mod tests {
             .into_iter()
             .filter(|o| o.cop == "Style/Lambda")
             .collect()
+    }
+    #[test]
+    fn only_the_lines_of_the_block_count() {
+        assert!(offenses("f = ->(a,\n       b) { a }\n").is_empty());
+        assert_eq!(offenses("f = ->(a) {\n  a\n}\n").len(), 1);
     }
     #[test]
     fn exact_fixed_policy_positions_and_messages() {

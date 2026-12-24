@@ -121,6 +121,10 @@ impl Cop for SlicingWithRange {
     }
 }
 fn integer(node: &Node<'_>, value: i32) -> bool {
+    // The parser gem reads `- 1` as a literal too.
+    if let Some(literal) = ast::negated_numeric_literal(node) {
+        return integer(&literal, -value);
+    }
     node.as_integer_node().is_some_and(|n| {
         let actual: Result<i32, _> = n.value().try_into();
         actual.ok() == Some(value)
@@ -135,6 +139,11 @@ mod tests {
             .into_iter()
             .filter(|o| o.cop == SlicingWithRange.name())
             .collect()
+    }
+    #[test]
+    fn a_minus_apart_from_its_digits_is_part_of_the_literal() {
+        crate::cops::testing::assert_correction(&SlicingWithRange, "a[1..- 1]\n", "a[1..]\n");
+        assert!(offenses("a[1..- 2]\n").is_empty());
     }
     #[test]
     fn pinned_exact_diagnostics() {

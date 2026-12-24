@@ -243,6 +243,11 @@ fn command(call: &ruby_prism::CallNode<'_>) -> bool {
             call.name().as_slice(),
             b"+" | b"-" | b"*" | b"/" | b"%" | b"**" | b"[]" | b"[]="
         )
+        // Parser's `match_with_lvasgn` is not a call.
+        && !(call.name().as_slice() == b"=~"
+            && call
+                .receiver()
+                .is_some_and(|r| r.as_regular_expression_node().is_some()))
 }
 fn lower(n: &Node<'_>) -> bool {
     matches!(
@@ -384,6 +389,20 @@ thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell
 mod tests {
     //! RuboCop spec examples (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
+    #[test]
+    fn a_match_with_a_regexp_literal_gets_no_parentheses() {
+        use crate::cops::testing::assert_correction;
+        assert_correction(
+            &IfWithSemicolon,
+            "if // =~ $_; end\n",
+            "// =~ $_ ? nil : nil\n",
+        );
+        assert_correction(
+            &IfWithSemicolon,
+            "if a =~ b; end\n",
+            "a =~(b) ? nil : nil\n",
+        );
+    }
     #[test]
     fn lookalikes_and_direct_conditional_children_are_ignored() {
         for s in [

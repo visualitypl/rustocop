@@ -82,12 +82,23 @@ fn correction(node: &ruby_prism::ForNode<'_>) -> Option<Correction> {
     } else {
         "."
     };
+    // Parser's targets do not reach the trailing comma of `for x, in y`.
+    let index = node.index();
+    let mut argument = text(&index);
+    if let Some(rest) = index
+        .as_multi_target_node()
+        .filter(|n| n.lparen_loc().is_none())
+        .and_then(|n| n.rest())
+        .filter(|rest| rest.as_implicit_rest_node().is_some())
+    {
+        argument.truncate(rest.location().start_offset() - index.location().start_offset());
+    }
     let end = node
         .do_keyword_loc()
         .map_or(collection.location().end_offset(), |d| d.end_offset());
     Some(Correction {
         range: node.for_keyword_loc().start_offset()..end,
-        replacement: format!("{source}{dot}each do |{}|", text(&node.index())),
+        replacement: format!("{source}{dot}each do |{argument}|"),
     })
 }
 
@@ -156,6 +167,15 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn the_trailing_comma_of_the_targets_is_dropped() {
+        for (before, after) in [
+            ("for x, in foo\nend\n", "foo.each do |x|\nend\n"),
+            ("for x,y, in foo do\nend\n", "foo.each do |x,y|\nend\n"),
+        ] {
+            crate::cops::testing::assert_correction(&super::For, before, after);
+        }
+    }
     #[test]
     fn every_applicable_pinned_call_has_exact_diagnostics() {
         #[derive(serde::Deserialize)]

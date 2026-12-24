@@ -150,15 +150,9 @@ impl Cop for AccessorGrouping {
                                 replacement: grouped.clone(),
                             };
                         }
-                        let mut start = loc.start_offset();
-                        while start > 0 && matches!(file.bytes[start - 1], b' ' | b'\t') {
-                            start -= 1;
-                        }
-                        while start > 0 && file.bytes[start - 1] == b'\n' {
-                            start -= 1;
-                        }
                         crate::offense::Correction {
-                            range: start..loc.end_offset(),
+                            range: super::correction::blank_start(&file.bytes, loc.start_offset())
+                                ..loc.end_offset(),
                             replacement: String::new(),
                         }
                     }),

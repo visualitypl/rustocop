@@ -279,16 +279,16 @@ fn correction(
             .and_then(|p| p.as_def_node())
             .is_some_and(|d| d.equal_loc().is_some())
         {
-            let space = |b: &u8| matches!(b, b' ' | b'\t' | b'\n');
-            range.start -= file.bytes[..range.start]
-                .iter()
-                .rev()
-                .take_while(|b| space(b))
-                .count();
-            range.end += file.bytes[range.end..]
-                .iter()
-                .take_while(|b| space(b))
-                .count();
+            // Spaces and tabs, then line breaks: the indentation of the next
+            // line stays.
+            let after = |end: usize, blank: [u8; 2]| {
+                end + file.bytes[end..]
+                    .iter()
+                    .take_while(|b| blank.contains(b))
+                    .count()
+            };
+            range = super::correction::blank_start(&file.bytes, range.start)
+                ..after(after(range.end, *b" \t"), *b"\r\n");
         }
         edits.push(edit(range, String::new()));
     }
@@ -392,6 +392,14 @@ mod tests {
     //! Pinned examples ported from RuboCop's style/redundant_begin_spec.rb
     //! (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
+    #[test]
+    fn an_endless_method_body_keeps_its_indentation() {
+        crate::cops::testing::assert_correction(
+            &RedundantBegin::default(),
+            "class A\n  def m = begin\n    foo\n  end\n\n  def n = 1\nend\n",
+            "class A\n  def m =    foo\n  \n\n  def n = 1\nend\n",
+        );
+    }
     #[test]
     fn canonical_token_removals_and_single_line_values() {
         use crate::cops::testing::assert_correction;
