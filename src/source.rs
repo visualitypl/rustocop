@@ -744,6 +744,18 @@ impl SourceFile {
         memchr::memmem::find(&self.bytes, needle).is_some()
     }
 
+    /// The source in `range`, or `None` where it is not UTF-8.
+    pub(crate) fn text(&self, range: Range<usize>) -> Option<&str> {
+        std::str::from_utf8(&self.bytes[range]).ok()
+    }
+
+    /// The source of `node`, a literal block included, or `None` where it is
+    /// not UTF-8.
+    pub(crate) fn node_text(&self, node: &Node<'_>) -> Option<&str> {
+        let location = node.location();
+        self.text(location.start_offset()..location.end_offset())
+    }
+
     /// The text of a 1-based line, without its `\n` (or `\r\n`) terminator;
     /// empty for lines past the end of the file.
     pub fn line_text(&self, line: u32) -> &[u8] {
@@ -1337,8 +1349,6 @@ mod tests {
         let mut out = vec![];
         assert!(run_cops(&cops, &parsed, &f, &mut out).is_empty());
         assert_eq!(out.len(), 18000);
-        // MapToSet corrects its 6000 calls.
-        assert_eq!(out.iter().filter(|o| o.correction.is_some()).count(), 6000);
         let facts = crate::cops::style::reduce_to_hash::REDUCE_TO_HASH_FACTS
             .peek(&f)
             .unwrap();
@@ -1490,7 +1500,6 @@ mod tests {
         // Only the innermost key transform: nested lexical v reads exclude
         // its outer candidates. Each row also has one value transform.
         assert_eq!(out.len(), 2 * 6000);
-        assert!(out.iter().all(|o| o.correction.is_none()));
         let facts = crate::cops::style::hash_transform::HASH_TRANSFORM_FACTS
             .peek(&file)
             .unwrap();

@@ -110,21 +110,19 @@ fn later_line_directives_overlap_exact_reports_not_enclosing_calls() {
     for prefix in ["rubocop", "rustocop"] {
         // As in RuboCop, the enabled offense's correction reaches the
         // disabled closing line.
-        let path = d.path().join("lib/a.rb");
-        fs::write(
-            &path,
-            format!("foo *[\nx\n] # {prefix}:disable Lint/AmbiguousOperator\n"),
-        )
-        .unwrap();
-        let out = run(
-            d.path(),
-            &["--only", "Lint/AmbiguousOperator", "--fix", "lib/a.rb"],
-        );
-        assert_eq!(out.status.code(), Some(0), "{out:?}");
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("foo(*[\nx\n]) # {prefix}:disable Lint/AmbiguousOperator\n")
-        );
+        for (cop, source, corrected) in [
+            ("Lint/AmbiguousOperator", "foo *[\nx\n]", "foo(*[\nx\n])"),
+            ("Lint/AmbiguousRegexpLiteral", "p /x\ny/", "p(/x\ny/)"),
+        ] {
+            let path = d.path().join("lib/a.rb");
+            fs::write(&path, format!("{source} # {prefix}:disable {cop}\n")).unwrap();
+            let out = run(d.path(), &["--only", cop, "--fix", "lib/a.rb"]);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{corrected} # {prefix}:disable {cop}\n")
+            );
+        }
         for (cop, source, expected) in [
             (
                 "Lint/AmbiguousBlockAssociation",
@@ -135,11 +133,6 @@ fn later_line_directives_overlap_exact_reports_not_enclosing_calls() {
                 "Lint/AmbiguousRange",
                 "x || foo(\nx\n)..2 # PREFIX:disable COP\n",
                 0,
-            ),
-            (
-                "Lint/AmbiguousRegexpLiteral",
-                "p /x\ny/ # PREFIX:disable COP\n",
-                1,
             ),
             (
                 "Lint/AssignmentInCondition",

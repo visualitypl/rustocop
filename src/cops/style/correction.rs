@@ -1,6 +1,6 @@
 //! Atomic corrections assembled from several edits to one source snapshot.
 
-use crate::{offense::Correction, source::SourceFile};
+use crate::{cops::ast, offense::Correction, source::SourceFile};
 
 /// The start of the spaces and tabs, then line breaks, before `start`
 /// (`range_with_surrounding_space(side: :left)`); `\r\n` is one break, as in
@@ -17,6 +17,42 @@ pub(crate) fn blank_start(bytes: &[u8], start: usize) -> usize {
         }
     }
     pos
+}
+
+/// RuboCop's `Util#add_parentheses` for a call, `super` or `yield`: `()`
+/// after one without arguments, or else `(` in place of the character after
+/// the selector and `)` at the end.
+pub(crate) fn add_parentheses(
+    call: &ruby_prism::Node<'_>,
+    file: &SourceFile,
+) -> Option<Correction> {
+    let mut arguments = true;
+    let (selector_end, end) = if let Some(c) = call.as_call_node() {
+        arguments = !ast::call_arguments(&c).is_empty();
+        (c.message_loc()?.end_offset(), ast::source_end(call))
+    } else if let Some(s) = call.as_super_node() {
+        let end = s
+            .arguments()
+            .map_or(s.keyword_loc().end_offset(), |a| a.location().end_offset());
+        let end = s
+            .block()
+            .filter(|b| b.as_block_argument_node().is_some())
+            .map_or(end, |b| b.location().end_offset().max(end));
+        (s.keyword_loc().end_offset(), end)
+    } else {
+        let y = call.as_yield_node()?;
+        (y.keyword_loc().end_offset(), y.location().end_offset())
+    };
+    if !arguments {
+        return Some(Correction {
+            range: end..end,
+            replacement: "()".into(),
+        });
+    }
+    Some(Correction {
+        range: selector_end..end,
+        replacement: format!("({})", file.text(selector_end + 1..end)?),
+    })
 }
 
 /// Comment rewrites must not activate, deactivate or change a magic header.
