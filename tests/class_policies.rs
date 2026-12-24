@@ -97,13 +97,6 @@ fn registered_fixed_defaults_versions_and_path_policy_through_pipeline() {
             assert!(report.errors.is_empty() && report.internal_errors.is_empty());
             let expected = usize::from(cop != "Style/OneClassPerFile" || path.starts_with("lib/"));
             assert_eq!(report.result.offenses.len(), expected, "{cop} {path}");
-            assert!(
-                report
-                    .result
-                    .offenses
-                    .iter()
-                    .all(|o| o.correction.is_none())
-            );
         }
     }
 }

@@ -151,27 +151,22 @@ fn bytes_bom_crlf_encoding_literals_data_and_legacy_withholding() {
 }
 
 #[test]
-fn current_incompatible_and_style_layout_peers_remain_atomic_single_pass() {
+fn incompatible_and_style_layout_peers_correct_in_registry_order() {
     let dir = project();
     let path = dir.path().join("x.rb");
-    let mut names = vec![
+    let only = [
         COP,
         "Layout/SpaceInsideBlockBraces",
         "Style/MethodCallWithArgsParentheses",
         "Style/StringLiterals",
         "Style/RedundantReturn",
         "Layout/SpaceAroundOperators",
-    ];
-    // These upstream incompatible peers are not yet registered. Exercise them
-    // automatically when implemented; never force a planned selector today.
-    let registry = rustocop::cops::Registry::new();
-    for peer in ["Layout/SpaceBeforeBlockBraces", "Style/RedundantBegin"] {
-        if registry.cops().iter().any(|cop| cop.name() == peer) {
-            names.push(peer);
-        }
-    }
-    names.extend(["Style/HashSyntax", "Style/SignalException"]);
-    let only = names.join(",");
+        "Layout/SpaceBeforeBlockBraces",
+        "Style/RedundantBegin",
+        "Style/HashSyntax",
+        "Style/SignalException",
+    ]
+    .join(",");
     let source = "def f; each{ |x|\n return x+'a'\n}; send 1 do |x| x end; end\n";
     fs::write(&path, source).unwrap();
     cli(
@@ -181,10 +176,10 @@ fn current_incompatible_and_style_layout_peers_remain_atomic_single_pass() {
     let first = fs::read_to_string(&path).unwrap();
     assert_eq!(
         first,
-        "def f; each do |x|\n return x+'a'\nend; send(1) do |x| x end; end\n"
+        "def f; each { |x|\n return x + \"a\"\n}; send(1) do |x| x end; end\n"
     );
-    // Inner overlapping fixes and the formerly command-argument block defer to
-    // the next explicit invocation; the CLI does not run an automatic fix loop.
+    // BlockDelimiters is incompatible with SpaceBeforeBlockBraces, which
+    // corrected before it.
     cli(
         dir.path(),
         &["--only", &only, "--fix", "--fix-passes", "1", "x.rb"],

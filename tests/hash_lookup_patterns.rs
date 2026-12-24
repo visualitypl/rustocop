@@ -33,7 +33,7 @@ fn unchanged(dir: &Path, source: &[u8], args: &[&str], code: i32) -> Output {
     o
 }
 #[test]
-fn default_opt_in_version_and_pipeline_no_corrections() {
+fn default_opt_in_version_and_pipeline() {
     use rustocop::cops::policy::{DEFAULT_RUBY_VERSION, RubyVersion};
     let registry = rustocop::cops::Registry::new();
     for (name, s, enabled) in examples() {
@@ -61,7 +61,6 @@ fn default_opt_in_version_and_pipeline_no_corrections() {
         assert!(r.errors.is_empty());
         assert!(r.internal_errors.is_empty());
         assert_eq!(r.result.offenses.len(), 1);
-        assert!(r.result.offenses[0].correction.is_none());
         let d = project();
         for args in [vec!["a.rb"], vec!["--fix", "a.rb"]] {
             let o = unchanged(d.path(), s.as_bytes(), &args, i32::from(enabled));

@@ -62,7 +62,6 @@ fn registry_defaults_gates_and_real_pipeline_positions() {
         (o[0].line, o[0].col, o[0].message.as_str()),
         (1, 5, "Prefer `then` over `yield_self`.")
     );
-    assert!(o[0].correction.is_none());
 }
 #[test]
 fn selectors_enabling_excludes_and_version_inactivity() {

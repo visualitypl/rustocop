@@ -301,8 +301,8 @@ fn spacing_edits_keep_meaning() {
     }
 }
 
-/// Joint corrections with the default set converge, and the incompatible
-/// companion holds the spacing edit.
+/// Joint corrections with the default set and with the incompatible
+/// companions converge.
 #[test]
 fn composition_with_companions() {
     let dir = project();
@@ -317,10 +317,7 @@ fn composition_with_companions() {
         assert!(out.status.code().is_some(), "{out:?}");
         assert_eq!(String::from_utf8_lossy(&after), fixed, "{out:?}");
     }
-    // Upstream's autocorrect_incompatible_with of ExtraSpacing only orders
-    // RuboCop's rounds and is not declared: with the default-on
-    // Style/SelfAssignment selected both edits apply, and the result keeps
-    // its value.
+    // Style/SelfAssignment corrects in the pass after ExtraSpacing's.
     let selection = format!("{EXTRA},Style/SelfAssignment");
     let source = "x = 1\nx  = x + 1\nyy  = 2\np x, yy\n";
     fs::write(dir.path().join("example.rb"), source).unwrap();
@@ -333,9 +330,8 @@ fn composition_with_companions() {
         "{out:?}"
     );
     assert_eq!(ruby(dir.path()), before);
-    // SpaceBeforeFirstArg holds its edits while the opt-in
-    // Style/MethodCallWithArgsParentheses is selected (upstream's declared
-    // incompatibility); that cop's own rewrite still applies and converges.
+    // `p` and `puts` are macros to Style/MethodCallWithArgsParentheses, so
+    // the space before `'x'` is SpaceBeforeFirstArg's.
     let selection = format!("{FIRST},Style/MethodCallWithArgsParentheses");
     let source = "def foo(*a) = a\np foo  1\nputs'x'\n";
     fs::write(dir.path().join("example.rb"), source).unwrap();
@@ -351,9 +347,7 @@ fn composition_with_companions() {
     }
     assert_eq!(
         String::from_utf8_lossy(&after),
-        // `p`/`puts` are macros to the fixed IgnoreMacros, so `puts'x'`
-        // keeps SpaceBeforeFirstArg's held finding.
-        "def foo(*a) = a\np foo(1)\nputs'x'\n"
+        "def foo(*a) = a\np foo(1)\nputs 'x'\n"
     );
     assert_eq!(ruby(dir.path()), before);
 }

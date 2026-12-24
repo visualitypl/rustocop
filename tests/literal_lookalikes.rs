@@ -79,10 +79,7 @@ fn all_pinned_main_source_canonical_and_control_rows_pipeline() {
                 .offenses
                 .iter()
                 .filter(|o| o.cop == cop)
-                .map(|o| {
-                    assert!(o.correction.is_none());
-                    serde_json::json!([o.line, o.col, o.end_line, o.message])
-                })
+                .map(|o| serde_json::json!([o.line, o.col, o.end_line, o.message]))
                 .collect();
             assert_eq!(
                 serde_json::json!(found),

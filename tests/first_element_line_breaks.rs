@@ -350,17 +350,16 @@ fn layout_and_default_selections_converge_without_oscillation() {
 #[test]
 fn compositions_with_the_parentheses_style_cops() {
     let dir = project();
-    // The opt-in Style/MethodCallWithArgsParentheses holds the argument
-    // edit (upstream's declared incompatibility); the finding stays.
+    // The opt-in Style/MethodCallWithArgsParentheses is incompatible with
+    // the argument cop, but has nothing to correct here.
     let selection = format!("{ARGUMENT},Style/MethodCallWithArgsParentheses");
     let source = "def foo(*a) = a\np foo(1,\n  2)\n";
-    let out = unchanged(
-        dir.path(),
-        source.as_bytes(),
-        &["--only", &selection, "--fix"],
-        Some(1),
+    let (out, after) = fix(dir.path(), source.as_bytes(), &["--only", &selection]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&after),
+        "def foo(*a) = a\np foo(\n1,\n  2)\n"
     );
-    assert_eq!(count(&out, ARGUMENT), 1, "{out:?}");
     // The default-on Style/MethodDefParentheses adds the parentheses that
     // the parameter cop then breaks after; both converge.
     let selection = format!("{PARAMETER},Style/MethodDefParentheses");

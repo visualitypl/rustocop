@@ -350,9 +350,7 @@ fn style_layout_and_forwarding_peer_stabilize_within_four_explicit_passes() {
         0,
     );
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    // The smaller parentheses replacement wins the overlap on pass one.
-    // Forwarding's atomic signature+uses replacement follows on pass two;
-    // neither pass may leave a named use with an anonymous signature.
+    // ArgumentsForwarding comes first and adds the parentheses itself.
     fs::write(
         &path,
         "def f *args, **kwargs, &block\n  g(*args, **kwargs, &block)\nend\n",
@@ -366,12 +364,6 @@ fn style_layout_and_forwarding_peer_stabilize_within_four_explicit_passes() {
         "1",
         "lib/a.rb",
     ];
-    let out = cli(dir.path(), &args, 1);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("Style/ArgumentsForwarding"));
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "def f(*args, **kwargs, &block)\n  g(*args, **kwargs, &block)\nend\n"
-    );
     cli(dir.path(), &args, 0);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),

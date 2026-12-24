@@ -397,11 +397,9 @@ fn corrections_keep_tokens_ast_comments_values_and_warnings() {
 }
 
 #[test]
-fn string_literals_ordering_edge_composes_by_overlap_selection() {
-    // Upstream's autocorrect_incompatible_with keeps Style/StringLiterals
-    // from re-quoting a part from the original source in the same round as
-    // the move. Here the two edits of the same parts overlap, one pass
-    // applies one of them and the next pass the other.
+fn string_literals_corrects_in_the_next_pass() {
+    // Style/StringLiterals is incompatible with this cop, which corrects
+    // first.
     let dir = project();
     let selection = format!("{LEADING},Style/StringLiterals");
     let source = "x = 'a' \\\n  ' b'\np x\n";
@@ -409,10 +407,7 @@ fn string_literals_ordering_edge_composes_by_overlap_selection() {
     let before = ruby(dir.path());
     let (out, first) = fix(dir.path(), source.as_bytes(), &["--only", &selection]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&first),
-        "x = \"a\" \\\n  \" b\"\np x\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&first), "x = 'a ' \\\n  'b'\np x\n");
     let (out, second) = fix(dir.path(), &first, &["--only", &selection]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(

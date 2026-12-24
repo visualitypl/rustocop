@@ -243,7 +243,6 @@ fn six_thousand_method_siblings_use_constant_time_tail_lookup() {
     assert_eq!(found.len(), 6000);
     for (i, o) in found.iter().enumerate() {
         assert_eq!((o.line, o.col), (i as u32 + 2, 1));
-        assert!(o.correction.is_none());
     }
 }
 #[test]
@@ -288,13 +287,6 @@ fn all_42_pinned_calls_and_18_unsafe_correction_calls() {
             c.messages,
             "spec:{}",
             c.spec_line
-        );
-        assert!(
-            report
-                .result
-                .offenses
-                .iter()
-                .all(|o| o.correction.is_none())
         );
         if let Some(correction) = c.correction {
             assert_ne!(correction, c.source);

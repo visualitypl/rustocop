@@ -54,7 +54,7 @@ fn unchanged(root: &Path, source: &[u8], args: &[&str], status: Option<i32>) -> 
     out
 }
 #[test]
-fn all_original_bytes_exact_pipeline_findings_ranges_messages_and_no_detection_edits() {
+fn all_original_bytes_exact_pipeline_findings_ranges_messages() {
     let registry = rustocop::cops::Registry::new();
     let config = rustocop::config::ResolvedConfig::default();
     let active = rustocop::cops::select_active(&registry, &config, &[COP.into()], &[]);
@@ -82,7 +82,6 @@ fn all_original_bytes_exact_pipeline_findings_ranges_messages_and_no_detection_e
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })

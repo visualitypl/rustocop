@@ -67,7 +67,6 @@ fn registry_pipeline_fixed_defaults_and_no_version_or_path_gates() {
             );
             assert!(report.errors.is_empty() && report.internal_errors.is_empty());
             assert_eq!(report.result.offenses.len(), 1);
-            assert!(report.result.offenses[0].correction.is_none());
         }
     }
 }

@@ -78,27 +78,6 @@ mod tests {
     }
 
     #[test]
-    fn incompatible_selected_peers_withhold_only_edits_not_detection() {
-        let before = "begin; nil; rescue => Error; end";
-        let cop = ConstantOverwrittenInRescue;
-        for peer in [
-            &crate::cops::naming::RescuedExceptionsVariableName as &dyn Cop,
-            &crate::cops::style::RescueStandardError::default() as &dyn Cop,
-        ] {
-            for active in [vec![&cop as &dyn Cop, peer], vec![peer, &cop as &dyn Cop]] {
-                let found = crate::pipeline::lint_str_with_corrections(&active, before);
-                let offense = found.iter().find(|o| o.cop == cop.name()).unwrap();
-                assert!(offense.correction.is_none(), "{}", peer.name());
-            }
-        }
-        assert!(
-            crate::cops::testing::correction_offenses(&cop, before)[0]
-                .correction
-                .is_some()
-        );
-    }
-
-    #[test]
     fn comments_line_values_bom_crlf_and_unobserved_data_are_preserved() {
         for before in [
             "\u{feff}begin\r\n  nil # protected\r\nrescue => Error # binding\r\n # empty\r\nend\r\np __LINE__\r\n__END__\r\npayload",

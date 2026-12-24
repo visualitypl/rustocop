@@ -12,7 +12,7 @@
 use super::*;
 use crate::{
     cops::testing::{assert_correction, correction_offenses},
-    pipeline::{lint_str_with, lint_str_with_corrections},
+    pipeline::lint_str_with,
 };
 
 const COP: &str = "Layout/MultilineMethodCallBraceLayout";
@@ -514,22 +514,4 @@ fn upstream_holds_keep_the_finding_without_an_edit() {
         "{found:?}"
     );
     assert_eq!(fixed(source), "x&.foo(a, bar(b,) # c\n)\n");
-}
-
-#[test]
-fn the_incompatible_style_peer_holds_the_edits() {
-    let peer = crate::cops::style::MethodCallWithArgsParentheses::default();
-    for source in ["foo(a,\n  b\n)\n", "foo(\n  a,\n  b)\n"] {
-        let alone = correction_offenses(&MultilineMethodCallBraceLayout, source);
-        assert!(alone.iter().all(|o| o.correction.is_some()), "{source:?}");
-        for selected in [
-            [&MultilineMethodCallBraceLayout as &dyn Cop, &peer],
-            [&peer, &MultilineMethodCallBraceLayout],
-        ] {
-            let both = lint_str_with_corrections(&selected, source);
-            let own: Vec<_> = both.iter().filter(|o| o.cop == COP).collect();
-            assert_eq!(own.len(), 1, "{source:?}");
-            assert!(own[0].correction.is_none(), "{source:?}");
-        }
-    }
 }

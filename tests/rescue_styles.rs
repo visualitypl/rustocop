@@ -204,21 +204,23 @@ fn fixed_options_are_rejected_and_disabled_fixes_keep_bytes() {
     unchanged(dir.path(), &["--fix", "a.rb"], SOURCE.as_bytes(), 0, [0, 0]);
 }
 #[test]
-fn explicit_passes_stabilize_and_incompatible_companion_defers_atomically() {
+fn explicit_passes_stabilize_with_an_incompatible_companion() {
     let dir = project();
-    unchanged(
+    fs::write(dir.path().join("a.rb"), "1 rescue nil\n").unwrap();
+    run(
         dir.path(),
         &[
             "--only",
             "Style/RescueModifier,Style/MethodCallWithArgsParentheses",
             "--fix",
-            "--fix-passes",
-            "1",
             "a.rb",
         ],
-        b"1 rescue nil\n",
-        1,
-        [1, 0],
+        0,
+        [0, 0],
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.rb")).unwrap(),
+        "begin\n  1\nrescue\n  nil\nend\n"
     );
     fs::write(dir.path().join("a.rb"), "1 rescue nil\n").unwrap();
     run(

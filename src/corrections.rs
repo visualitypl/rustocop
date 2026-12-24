@@ -182,20 +182,146 @@ mod tests {
         assert_eq!(applied.count, 3);
     }
 
-    #[test]
-    fn resolves_overlaps_by_range_then_cop_independent_of_input_order() {
-        let mut offenses = vec![
-            offense("Style/Z", 1..4, "z"),
-            offense("Style/A", 1..4, "a"),
-            offense("Style/B", 2..3, "b"),
-            offense("Style/C", 4..5, "c"),
-        ];
-        let applied = apply(b"123456", &offenses).unwrap();
+    /// The corrected `source` and the number of edits, whatever the order of
+    /// `edits`.
+    fn corrected(source: &str, edits: &[(&'static str, Range<usize>, &str)]) -> (String, usize) {
+        let mut offenses: Vec<_> = edits
+            .iter()
+            .map(|(cop, range, text)| offense(cop, range.clone(), text))
+            .collect();
+        let applied = apply(source.as_bytes(), &offenses).unwrap();
         offenses.reverse();
-        let reversed = apply(b"123456", &offenses).unwrap();
-        assert_eq!(applied.bytes, b"1ac6");
-        assert_eq!(applied.count, 2);
-        assert_eq!(reversed.bytes, applied.bytes);
+        let reversed = apply(source.as_bytes(), &offenses).unwrap();
+        assert_eq!(applied.bytes, reversed.bytes);
+        assert_eq!(applied.count, reversed.count);
+        (String::from_utf8(applied.bytes).unwrap(), applied.count)
+    }
+
+    #[test]
+    fn cops_correct_in_the_order_of_rubocops_registry() {
+        // The later name and the later range, but first in the registry.
+        assert_eq!(
+            corrected(
+                "abcdef",
+                &[
+                    ("Style/MapCompactWithConditionalBlock", 1..3, "x"),
+                    ("Style/StaticClass", 2..4, "y"),
+                ]
+            ),
+            ("abyef".into(), 1)
+        );
+        assert_eq!(
+            corrected(
+                "abcdef",
+                &[
+                    ("Lint/Debugger", 1..3, "x"),
+                    ("Layout/ExtraSpacing", 1..4, "y"),
+                ]
+            ),
+            ("ayef".into(), 1)
+        );
+    }
+
+    #[test]
+    fn a_cop_with_one_clashing_edit_makes_none() {
+        assert_eq!(
+            corrected(
+                "abcdef",
+                &[
+                    ("Layout/ExtraSpacing", 0..1, "x"),
+                    ("Lint/Debugger", 0..2, "y"),
+                    ("Lint/Debugger", 4..5, "y"),
+                    ("Style/NumericLiterals", 2..3, "z"),
+                ]
+            ),
+            ("xbzdef".into(), 2)
+        );
+        // Of a cop's own edits, only the ones that overlap an earlier one are
+        // left out.
+        assert_eq!(
+            corrected(
+                "abcdef",
+                &[
+                    ("Lint/Debugger", 0..2, "x"),
+                    ("Lint/Debugger", 1..3, "y"),
+                    ("Lint/Debugger", 4..5, "z"),
+                ]
+            ),
+            ("xcdzf".into(), 2)
+        );
+    }
+
+    #[test]
+    fn an_incompatible_cop_waits_only_for_one_that_corrected() {
+        const COLON: &str = "Style/ColonMethodCall";
+        const REDUNDANT_SELF: &str = "Style/RedundantSelf";
+        assert_eq!(
+            corrected("abcdef", &[(COLON, 0..1, "x"), (REDUNDANT_SELF, 4..5, "y")]),
+            ("xbcdef".into(), 1)
+        );
+        // An offense without a correction holds nothing back.
+        let mut uncorrected = offense(COLON, 0..1, "x");
+        uncorrected.correction = None;
+        let applied = apply(
+            b"abcdef",
+            &[uncorrected, offense(REDUNDANT_SELF, 4..5, "y")],
+        )
+        .unwrap();
+        assert_eq!(applied.bytes, b"abcdyf");
+        // Corrections that clashed do.
+        assert_eq!(
+            corrected(
+                "abcdef",
+                &[
+                    ("Layout/ExtraSpacing", 0..2, "w"),
+                    (COLON, 0..1, "x"),
+                    (REDUNDANT_SELF, 4..5, "y"),
+                ]
+            ),
+            ("wcdef".into(), 1)
+        );
+    }
+
+    #[test]
+    fn overlapping_deletions_merge() {
+        assert_eq!(
+            corrected(
+                "abcdefg",
+                &[
+                    ("Layout/ExtraSpacing", 1..4, ""),
+                    ("Style/Semicolon", 3..6, ""),
+                    ("Lint/Debugger", 2..3, ""),
+                ]
+            ),
+            ("ag".into(), 1)
+        );
+    }
+
+    #[test]
+    fn a_replacement_swallows_a_deletion_inside_it() {
+        for (replacing, deleting) in [
+            ("Layout/ExtraSpacing", "Style/Semicolon"),
+            ("Style/Semicolon", "Layout/ExtraSpacing"),
+        ] {
+            assert_eq!(
+                corrected("abcdef", &[(replacing, 1..5, "x"), (deleting, 2..3, "")]),
+                ("axf".into(), 1)
+            );
+        }
+        // But one that only overlaps the deletion clashes, as does an
+        // insertion inside a deletion.
+        for (range, text) in [(2..5, "x"), (2..2, "x")] {
+            assert_eq!(
+                corrected(
+                    "abcdef",
+                    &[
+                        ("Layout/ExtraSpacing", 1..4, ""),
+                        ("Style/Semicolon", range, text),
+                    ]
+                ),
+                ("aef".into(), 1)
+            );
+        }
     }
 
     #[test]

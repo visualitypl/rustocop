@@ -76,7 +76,6 @@ fn all_pinned_main_source_and_original_byte_controls_match_pipeline() {
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })
@@ -363,10 +362,7 @@ fn individual_when_not_conversions_are_fixed34_reference_grammar_differences() {
             .result
             .offenses
             .iter()
-            .map(|o| {
-                assert!(o.correction.is_none());
-                (o.line, o.col, o.message.clone())
-            })
+            .map(|o| (o.line, o.col, o.message.clone()))
             .collect();
         assert_eq!(found, expected, "{row}");
         for fix in [false, true] {

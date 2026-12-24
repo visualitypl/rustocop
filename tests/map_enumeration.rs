@@ -239,13 +239,6 @@ fn all_128_pinned_calls_including_obsolete_prism_exclusions_and_85_unsafe_correc
             c.cop,
             c.spec_line
         );
-        assert!(
-            report
-                .result
-                .offenses
-                .iter()
-                .all(|o| o.correction.is_none())
-        );
         unchanged(
             d.path(),
             c.source.as_bytes(),

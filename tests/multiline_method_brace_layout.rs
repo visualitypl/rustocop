@@ -361,14 +361,15 @@ fn nested_and_incompatible_peer_edits_never_interleave() {
     // Each edit is one contiguous replacement starting at the last child's
     // last character, so a nested brace edit (which ends there) overlaps it:
     // one pass keeps one, and repeated runs converge to stable, valid Ruby
-    // with the same runtime result. The opt-in Style peers that upstream
-    // declares incompatible hold this family's edits while selected.
+    // with the same runtime result. Of several cops, the first in RuboCop's
+    // registry corrects: arrays, method calls, method definitions, then the
+    // Style peers.
     let dir = project();
     for (selection, source, once, result) in [
         (
             ALL,
             "x = [p(1,\n  2\n)\n]\n",
-            "x = [p(1,\n  2)\n]\n",
+            "x = [p(1,\n  2\n)]\n",
             "x = [p(1,\n  2)]\n",
         ),
         (
@@ -406,13 +407,13 @@ fn nested_and_incompatible_peer_edits_never_interleave() {
             "x = [1]\ny = x&.push(p(1,\n  2) # c\n)\np y\n",
             "x = [1]\ny = x&.push(p(1,\n  2)) # c\np y\n",
         ),
-        // Style/MethodCallWithArgsParentheses (opt-in, `require_parentheses`)
-        // holds the call edits while selected.
+        // Style/MethodCallWithArgsParentheses has nothing to correct in a
+        // call with parentheses.
         (
             "Layout/MultilineMethodCallBraceLayout,Style/MethodCallWithArgsParentheses",
             "p(1,\n  2\n)\n",
-            "p(1,\n  2\n)\n",
-            "p(1,\n  2\n)\n",
+            "p(1,\n  2)\n",
+            "p(1,\n  2)\n",
         ),
         (
             "Layout/MultilineMethodCallBraceLayout,Style/MethodCallWithArgsParentheses",
@@ -420,12 +421,12 @@ fn nested_and_incompatible_peer_edits_never_interleave() {
             "x = [1].push(2,\n  [3,\n    4])\np x\n",
             "x = [1].push(2,\n  [3,\n    4])\np x\n",
         ),
-        // Style/MultilineMethodSignature (opt-in) holds the definition edits
-        // while selected and collapses the signature itself.
+        // Style/MultilineMethodSignature (opt-in) collapses the signature in
+        // the next pass.
         (
             "Layout/MultilineMethodDefinitionBraceLayout,Style/MultilineMethodSignature",
             "def f(a,\n  b\n)\n  a + b\nend\np f(1, 2)\n",
-            "def f(a, b)\n  a + b\nend\np f(1, 2)\n",
+            "def f(a,\n  b)\n  a + b\nend\np f(1, 2)\n",
             "def f(a, b)\n  a + b\nend\np f(1, 2)\n",
         ),
     ] {

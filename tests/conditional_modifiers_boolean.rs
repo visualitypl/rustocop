@@ -151,7 +151,7 @@ fn excludes_and_both_directive_prefixes_prevent_edits() {
     );
 }
 #[test]
-fn canonical_fix_is_single_pass_and_incompatible_peer_withholds_only_edits() {
+fn canonical_fix_is_single_pass_with_an_incompatible_peer_and_by_default() {
     let d = project();
     fs::write(d.path().join("a.rb"), BAD).unwrap();
     let o = cli(d.path(), &["--only", MODIFIER, "--fix", "a.rb"]);
@@ -166,22 +166,15 @@ fn canonical_fix_is_single_pass_and_incompatible_peer_withholds_only_edits() {
         Some(0),
     );
     let selected = format!("{MODIFIER},Style/SoleNestedConditional");
-    unchanged(
-        d.path(),
-        MODIFIER,
-        BAD.as_bytes(),
-        &["--only", &selected, "--fix", "a.rb"],
-        1,
-        Some(1),
-    );
-    unchanged(
-        d.path(),
-        MODIFIER,
-        BAD.as_bytes(),
-        &["--fix", "a.rb"],
-        1,
-        None,
-    );
+    for (args, after) in [
+        (vec!["--only", &selected, "--fix", "a.rb"], GOOD),
+        (vec!["--fix", "a.rb"], "if ready\n  a ? b : c\nend\n"),
+    ] {
+        fs::write(d.path().join("a.rb"), BAD).unwrap();
+        let o = cli(d.path(), &args);
+        assert_eq!(o.status.code(), Some(0), "{o:?}");
+        assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), after);
+    }
 }
 #[test]
 fn unsafe_pinned_corrections_are_all_byte_and_mtime_holds() {

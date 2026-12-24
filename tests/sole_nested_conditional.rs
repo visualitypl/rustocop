@@ -281,7 +281,14 @@ fn safe_fixes_obey_enablement_and_reenabled_directive_spans() {
     for (config, args) in [
         (
             format!("[cops.\"{COP}\"]\nenabled = false\n"),
-            vec!["--fix", "--fix-passes", "1", "lib/a.rb"],
+            vec![
+                "--except",
+                "Style/IfUnlessModifier",
+                "--fix",
+                "--fix-passes",
+                "1",
+                "lib/a.rb",
+            ],
         ),
         (
             String::new(),
@@ -336,27 +343,27 @@ fn safe_fixes_obey_enablement_and_reenabled_directive_spans() {
 }
 
 #[test]
-fn real_incompatible_peers_withhold_only_the_declaring_cop() {
+fn incompatible_peers_correct_in_registry_order() {
     let dir = project();
-    let source = "if !true\n  if second\n    work\n  end\nend\n";
+    // Style/NegatedIf also reports the outer condition, but is later in
+    // RuboCop's registry than this cop.
     for peer in ["Style/NegatedIf", "Style/NegatedUnless"] {
-        let selected = format!("{COP},{peer}");
-        let after = if peer == "Style/NegatedIf" {
-            source.replacen("if !true", "unless true", 1)
-        } else {
-            source.into()
-        };
-        fix(dir.path(), source, &after, &selected);
+        fix(
+            dir.path(),
+            "if !true\n  if second\n    work\n  end\nend\n",
+            "if !true && second\n    work\n  end\n",
+            &format!("{COP},{peer}"),
+        );
     }
-    // Both negated peers are default-on: full defaults retain diagnostics but
-    // do not quietly select an incompatible correction combination.
+    // By default, Style/IfUnlessModifier corrects the inner conditional first.
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, BAD).unwrap();
-    let time = fs::metadata(&path).unwrap().modified().unwrap();
-    run(dir.path(), &["--fix", "lib/a.rb"], Some(1), 1);
-    assert_eq!(fs::read_to_string(&path).unwrap(), BAD);
-    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
-    // Reverse declarations: these modifier cops defer to SoleNestedConditional.
+    run(dir.path(), &["--fix", "lib/a.rb"], Some(0), 0);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "work if first && second\n"
+    );
+    // The modifier cops are incompatible with this one when it corrects.
     for peer in ["Style/IfUnlessModifier", "Style/IfUnlessModifierOfIfUnless"] {
         let selected = format!("{COP},{peer}");
         fix(

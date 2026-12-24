@@ -236,7 +236,6 @@ fn all_99_applicable_pinned_calls_and_61_unsafe_correction_calls() {
             c.cop,
             c.spec_line
         );
-        assert!(found.iter().all(|o| o.correction.is_none()));
         unchanged(
             d.path(),
             c.source.as_bytes(),
@@ -377,7 +376,6 @@ fn lazy_side_effecting_receivers_control_flow_and_captured_bindings_are_unedited
     let both = COPS.join(",");
     let found = lint(&both, source);
     assert_eq!(found.len(), 4);
-    assert!(found.iter().all(|o| o.correction.is_none()));
     let d = project();
     unchanged(
         d.path(),
@@ -394,7 +392,6 @@ fn bounded_six_thousand_siblings_use_the_main_ast_only() {
     let source = SOURCES.join("").repeat(3000);
     let found = lint(&COPS.join(","), &source);
     assert_eq!(found.len(), 6000);
-    assert!(found.iter().all(|o| o.correction.is_none()));
     assert_eq!(found.last().unwrap().line, 6000);
 }
 #[test]

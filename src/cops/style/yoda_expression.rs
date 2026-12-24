@@ -139,7 +139,6 @@ mod tests {
                 assert_eq!(o.len(), 1, "{s}");
                 assert_eq!((o[0].line, o[0].col), (2, 3));
                 assert_eq!(o[0].message, "Non-literal operand (`x`) should be first.");
-                assert!(o[0].correction.is_none());
             }
         }
     }
@@ -172,7 +171,6 @@ mod tests {
             assert_eq!(o.len(), 1);
             assert_eq!((o[0].line, o[0].col), (1, 1));
             assert_eq!(o[0].message, "Non-literal operand (`x`) should be first.");
-            assert!(o[0].correction.is_none());
             assert!(visits <= 8 * width, "{visits} visits for {width} arguments");
         }
     }

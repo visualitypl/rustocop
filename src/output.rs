@@ -546,7 +546,7 @@ fn plural(n: usize) -> &'static str {
 mod tests {
     use super::*;
     use crate::isolation::CaughtPanic;
-    use crate::offense::{GlobalOffense, Offense, Severity};
+    use crate::offense::{Correction, GlobalOffense, Offense, Severity};
     use crate::pipeline::{FileResult, InternalError, LintError};
     use serde_json::{Value, json};
     use std::path::PathBuf;
@@ -656,6 +656,10 @@ mod tests {
         });
         report.results[0].offenses[0].end_line = 9;
         let second = Offense {
+            correction: Some(Correction {
+                range: 0..1,
+                replacement: "\"".to_string(),
+            }),
             cop: "Style/StringLiterals",
             severity: Severity::Convention,
             message: "Prefer double quotes.".to_string(),

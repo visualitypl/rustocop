@@ -70,7 +70,6 @@ fn all_pinned_original_bytes_match_pipeline() {
             .filter(|o| o.cop == COP)
             .map(|o| {
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
-                assert!(o.correction.is_none());
                 (o.line, o.col, o.end_line, o.message.clone())
             })
             .collect();

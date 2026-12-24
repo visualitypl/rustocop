@@ -379,7 +379,6 @@ fn all_original_byte_reference_rows_match_pipeline_and_canonical_edits() {
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })

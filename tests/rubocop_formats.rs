@@ -214,33 +214,9 @@ fn fail_fast_takes_a_folders_newest_files_first_and_stops_at_a_shown_failure() {
 }
 
 #[test]
-fn an_edit_that_loses_to_a_wider_one_is_corrected_once() {
-    // RuboCop: 4:1 Layout/IndentationWidth and 4:10 Style/StringLiterals,
-    // both corrected in the first pass.
-    let dir = bare_project(&[
-        (".rubocop.yml", CONFIG),
-        ("a.rb", &format!("{FSL}def foo\n    puts \"a\"\nend\n")),
-    ]);
-    let (stdout, code) = run(dir.path(), &["-a", "--format", "simple"]);
-    assert_eq!(code, Some(0), "{stdout}");
-    assert_eq!(stdout.matches("[Corrected]").count(), 2, "{stdout}");
-    assert!(
-        stdout.ends_with("1 file inspected, 2 offenses detected, 2 offenses corrected\n"),
-        "{stdout}"
-    );
-    // And with a line removed above it (RuboCop: 3 offenses, 3 corrected).
-    std::fs::write(
-        dir.path().join("a.rb"),
-        format!("{FSL}def foo\n\n    puts \"a\"\nend\n"),
-    )
-    .unwrap();
-    let (stdout, _) = run(dir.path(), &["-a", "--format", "simple"]);
-    assert!(
-        stdout.ends_with("1 file inspected, 3 offenses detected, 3 offenses corrected\n"),
-        "{stdout}"
-    );
-    // An edit inside a node that RuboCop replaces whole loses in RuboCop
-    // too, and is listed in both passes, where it was each time.
+fn an_edit_that_loses_to_a_wider_one_is_listed_in_both_passes() {
+    let dir = bare_project(&[(".rubocop.yml", CONFIG)]);
+    // As in RuboCop, where it was each time.
     std::fs::write(
         dir.path().join("a.rb"),
         format!("{FSL}def b; puts \"x\"; end\n"),

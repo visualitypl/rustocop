@@ -396,32 +396,6 @@ mod tests {
     }
 
     #[test]
-    fn incompatible_safe_navigation_selection_keeps_diagnostics_without_edits() {
-        use crate::{
-            cops::{Cop, run_cops},
-            source::SourceFile,
-        };
-        struct SafeNavigation;
-        impl Cop for SafeNavigation {
-            fn name(&self) -> &'static str {
-                "Style/SafeNavigation"
-            }
-        }
-        let source = "each do\n if c\n  a\n  b\n  c\n end\nend\n";
-        let file = SourceFile::new("x.rb".into(), source.as_bytes().to_vec());
-        let parsed = ruby_prism::parse(source.as_bytes());
-        for cops in [
-            vec![&super::Next as &dyn Cop, &SafeNavigation],
-            vec![&SafeNavigation as &dyn Cop, &super::Next],
-        ] {
-            let mut found = Vec::new();
-            assert!(run_cops(&cops, &parsed, &file, &mut found).is_empty());
-            assert_eq!(found.len(), 1);
-            assert!(found[0].correction.is_none());
-        }
-    }
-
-    #[test]
     fn canonical_guard_correction() {
         let before = "[].map do |x|\n  if ready?(x)\n    first(x)\n    second(x)\n    result(x)\n  end\nend\n";
         let found = crate::cops::testing::correction_offenses(&super::Next, before);

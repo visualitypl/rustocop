@@ -47,7 +47,7 @@ fn cli_default_selectors_and_config_correct_only_when_requested() {
         ),
         (
             format!("[cops.\"{COP}\"]\nenabled = false\n"),
-            vec!["--fix", "a.rb"],
+            vec!["--except", "Naming/BlockForwarding", "--fix", "a.rb"],
             false,
         ),
         (
@@ -232,7 +232,7 @@ fn uncovered_anonymous_splats_preserve_the_method_without_blocking_safe_siblings
 }
 
 #[test]
-fn incompatible_peers_and_style_layout_are_deterministic_single_passes() {
+fn peers_and_style_layout_are_deterministic_single_passes() {
     let dir = project();
     let path = dir.path().join("a.rb");
     for only in [
@@ -245,11 +245,6 @@ fn incompatible_peers_and_style_layout_are_deterministic_single_passes() {
         )
         .unwrap();
         fix(dir.path(), only);
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            "def foo(*args, **kwargs, &block)\n  bar(*args, **kwargs, &block)\nend\n"
-        );
-        fix(dir.path(), only);
         assert_eq!(fs::read_to_string(&path).unwrap(), AFTER);
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         fix(dir.path(), only);
@@ -260,19 +255,23 @@ fn incompatible_peers_and_style_layout_are_deterministic_single_passes() {
     fix(dir.path(), only);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "def foo(*args)\n  bar(*args)\nend\n"
+        "def foo(*) =\n  bar(*)\n"
     );
     fix(dir.path(), only);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "def foo(*)\n  bar(*)\nend\n"
     );
-    // The BlockForwarding peer is now real; full argument forwarding wins atomically.
+    // Naming/BlockForwarding corrects first, and ArgumentsForwarding, which
+    // is incompatible with it, in the next pass.
+    let only = "Style/ArgumentsForwarding,Naming/BlockForwarding";
     fs::write(&path, BEFORE).unwrap();
-    fix(
-        dir.path(),
-        "Style/ArgumentsForwarding,Naming/BlockForwarding",
+    fix(dir.path(), only);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "def foo(*args, **kwargs, &)\n  bar(*args, **kwargs, &)\nend\n"
     );
+    fix(dir.path(), only);
     assert_eq!(fs::read_to_string(&path).unwrap(), AFTER);
 }
 

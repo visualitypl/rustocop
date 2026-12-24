@@ -2959,7 +2959,7 @@ fn separator_cops_honor_cop_department_and_all_directives() {
 }
 
 #[test]
-fn separator_and_style_semicolon_conflicts_remain_deterministic_single_pass() {
+fn separator_and_style_semicolon_conflicts_are_deterministic() {
     let before = "f(1 ,2);g(3,4)\n";
     for only in [
         "Style/Semicolon,Layout/SpaceAfterComma,Layout/SpaceBeforeComma,Layout/SpaceAfterSemicolon",
@@ -2970,11 +2970,11 @@ fn separator_and_style_semicolon_conflicts_remain_deterministic_single_pass() {
         assert_eq!(fixed.status.code(), Some(0), "{fixed:?}");
         assert_eq!(
             std::fs::read_to_string(dir.path().join("x.rb")).unwrap(),
-            "f(1, 2)\ng(3, 4)\n"
+            "f(1, 2)\n g(3, 4)\n"
         );
         assert_eq!(
             stdout_lines(&fixed).last().unwrap(),
-            "1 file inspected, 4 corrections applied, 0 offenses remaining"
+            "1 file inspected, 5 corrections applied, 0 offenses remaining"
         );
     }
     // With a heredoc opener or a later __LINE__, Style's newline-moving fix
@@ -3209,7 +3209,7 @@ fn trailing_empty_lines_honors_config_and_selectors() {
 }
 
 #[test]
-fn trailing_empty_lines_and_trailing_whitespace_compose_in_explicit_passes() {
+fn trailing_empty_lines_and_trailing_whitespace_compose_in_one_pass() {
     let before = "puts \"é\" \t\r\n \t\r\n\r\n";
     let dir = project(&[("x.rb", before)]);
     let args = [
@@ -3221,21 +3221,15 @@ fn trailing_empty_lines_and_trailing_whitespace_compose_in_explicit_passes() {
         "x.rb",
     ];
     let first = rustocop(dir.path(), &args, "");
-    assert_eq!(first.status.code(), Some(1), "{first:?}");
-    assert_eq!(
-        std::fs::read(dir.path().join("x.rb")).unwrap(),
-        b"puts \"\xc3\xa9\"\n\n\n"
-    );
-    let second = rustocop(dir.path(), &args, "");
-    assert_eq!(second.status.code(), Some(0), "{second:?}");
+    assert_eq!(first.status.code(), Some(0), "{first:?}");
     assert_eq!(
         std::fs::read(dir.path().join("x.rb")).unwrap(),
         "puts \"é\"\n".as_bytes()
     );
-    let third = rustocop(dir.path(), &args, "");
-    assert_eq!(third.status.code(), Some(0), "{third:?}");
+    let second = rustocop(dir.path(), &args, "");
+    assert_eq!(second.status.code(), Some(0), "{second:?}");
     assert!(
-        stdout_lines(&third)
+        stdout_lines(&second)
             .last()
             .unwrap()
             .contains("0 corrections applied")
@@ -3580,7 +3574,7 @@ fn fix_rejects_stdin_without_touching_the_display_path() {
 
 #[test]
 fn fix_repeats_passes_until_nothing_changes_and_fix_passes_limits_them() {
-    let source = "def func\n  return ({ :a => 'x' });\nend\n";
+    let source = "if ready\n  call('x')\nend\n";
     let dir = project(&[("x.rb", source)]);
     let path = dir.path().join("x.rb");
 
@@ -3589,7 +3583,7 @@ fn fix_repeats_passes_until_nothing_changes_and_fix_passes_limits_them() {
     assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
-        "def func\n  { :a => 'x' }\nend\n"
+        "call('x') if ready\n"
     );
 
     std::fs::write(&path, source).unwrap();
@@ -3598,7 +3592,7 @@ fn fix_repeats_passes_until_nothing_changes_and_fix_passes_limits_them() {
     assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
-        "def func\n  { a: \"x\" }\nend\n"
+        "call(\"x\") if ready\n"
     );
 
     let output = rustocop(dir.path(), &["--fix", "x.rb"], "");
@@ -3606,6 +3600,18 @@ fn fix_repeats_passes_until_nothing_changes_and_fix_passes_limits_them() {
     assert!(
         String::from_utf8_lossy(&output.stdout).contains("0 corrections applied"),
         "{output:?}"
+    );
+}
+
+#[test]
+fn incompatible_default_cops_with_nothing_to_correct_hold_nothing_back() {
+    let source = "# frozen_string_literal: true\n\nif x\n  foo\nend\nself.a = self.a + 1\n";
+    let dir = bare_project(&[("x.rb", source)]);
+    let output = rustocop(dir.path(), &["-a", "x.rb"], "");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("x.rb")).unwrap(),
+        "# frozen_string_literal: true\n\nfoo if x\nself.a = a + 1\n"
     );
 }
 

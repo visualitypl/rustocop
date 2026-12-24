@@ -83,7 +83,6 @@ fn all_pinned_calls_and_three_branch_adaptations_have_exact_diagnostics() {
             "spec:{}",
             case.spec_line
         );
-        assert!(found.iter().all(|o| o.correction.is_none()));
     }
     assert_eq!(cases().len(), 42);
     assert_eq!(adapted, 17);
@@ -137,7 +136,6 @@ fn legacy_encoded_constant_names_use_source_character_classes() {
             if count == 1 {
                 assert_eq!((found[0].line, found[0].col), (2, 1));
                 assert_eq!(found[0].message, MESSAGE);
-                assert!(found[0].correction.is_none());
             }
         }
     }

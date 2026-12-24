@@ -254,7 +254,7 @@ fn stdin_reports_positions_and_parse_errors_report_nothing() {
 }
 
 #[test]
-fn heredoc_argument_closing_parenthesis_is_opt_in_and_yields_to_its_incompatible_peer() {
+fn heredoc_argument_closing_parenthesis_is_opt_in_and_precedes_its_incompatible_peer() {
     const COP: &str = "Layout/HeredocArgumentClosingParenthesis";
     let before = "foo(<<~A, 1,\n  x\nA\n)\n";
     let after = "foo(<<~A, 1)\n  x\nA\n";
@@ -301,17 +301,12 @@ fn heredoc_argument_closing_parenthesis_is_opt_in_and_yields_to_its_incompatible
     let out = run(dir.path(), &["--only", COP, "--fix", "example.rb"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(fs::read_to_string(&path).unwrap(), after);
-    // With the incompatible peer selected, only the peer's edit is applied
-    // and this finding stays.
+    // This cop corrects before the incompatible peer, and removes the comma.
     let peer = format!("{COP},Style/TrailingCommaInArguments");
     fs::write(&path, before).unwrap();
     let out = run(dir.path(), &["--only", &peer, "--fix", "example.rb"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert_eq!(count(&out, COP), 1, "{out:?}");
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "foo(<<~A, 1\n  x\nA\n)\n"
-    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), after);
     // Directives, stdin and invalid input.
     for prefix in ["rubocop", "rustocop"] {
         let source = format!("# {prefix}:disable {COP}\n{before}");

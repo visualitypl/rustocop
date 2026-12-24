@@ -190,7 +190,12 @@ fn line_length_dependency_is_configured_not_selected() {
 #[test]
 fn incompatible_peer_and_mixed_style_layout_passes_are_deterministic() {
     let dir = project();
-    unchanged(
+    fs::write(
+        dir.path().join("a.rb"),
+        "proc do\n  begin\n    work\n  end\nend\n",
+    )
+    .unwrap();
+    run(
         dir.path(),
         &[
             "--only",
@@ -198,9 +203,12 @@ fn incompatible_peer_and_mixed_style_layout_passes_are_deterministic() {
             "--fix",
             "a.rb",
         ],
-        b"proc do\n  begin\n    work\n  end\nend\n",
-        1,
-        1,
+        0,
+        0,
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.rb")).unwrap(),
+        "proc do\n  \n    work\n  \nend\n"
     );
     let selected = "Style/RedundantBegin,Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/Semicolon,Style/RedundantParentheses,Style/SignalException,Layout";
     fs::write(

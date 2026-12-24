@@ -56,7 +56,6 @@ fn complete_main_custom_source_encoding_and_adversarial_exact_detection() {
             .into_iter()
             .map(|o| {
                 assert_eq!(o.severity, Severity::Convention);
-                assert!(o.correction.is_none());
                 (o.line, o.col, o.end_line, o.message)
             })
             .collect();

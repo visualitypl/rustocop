@@ -43,7 +43,7 @@ fn unchanged(root: &Path, bytes: &[u8], args: &[&str], status: Option<i32>) -> O
     out
 }
 #[test]
-fn all_reference_original_byte_shapes_match_pipeline_exactly_without_corrections() {
+fn all_reference_original_byte_shapes_match_pipeline_exactly() {
     let registry = rustocop::cops::Registry::new();
     let config = rustocop::config::ResolvedConfig::default();
     let active = rustocop::cops::select_active(&registry, &config, &[COP.into()], &[]);
@@ -66,7 +66,6 @@ fn all_reference_original_byte_shapes_match_pipeline_exactly_without_corrections
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })

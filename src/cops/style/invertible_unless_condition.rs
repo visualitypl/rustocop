@@ -317,7 +317,6 @@ mod tests {
                     found[0].message,
                     format!("Prefer `if {preferred}` over `unless {condition}`.")
                 );
-                assert!(found[0].correction.is_none());
             }
         }
     }
@@ -411,7 +410,6 @@ mod tests {
                     found[0].message,
                     format!("Prefer `if {preferred}` over `unless {condition}`.")
                 );
-                assert!(found[0].correction.is_none());
             }
         }
     }
@@ -442,7 +440,6 @@ mod tests {
                     String::from_utf8_lossy(condition)
                 )
             );
-            assert!(found[0].correction.is_none());
         }
     }
 

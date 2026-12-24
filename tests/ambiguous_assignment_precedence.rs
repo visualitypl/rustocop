@@ -379,21 +379,18 @@ fn native_comments_encoding_heredoc_lines_and_nonlocal_flow() {
 }
 
 #[test]
-fn lint_style_layout_composition_has_no_default_redundant_parens_cycle() {
+fn lint_style_layout_composition_has_no_redundant_parens_cycle() {
     let dir = project_with_lib();
     let before = "def f(a, b, c)\n  a+b*c\nend\n";
     fs::write(dir.path().join("lib/a.rb"), before).unwrap();
     let selected =
         "Lint/AmbiguousOperatorPrecedence,Style/RedundantParentheses,Layout/SpaceAroundOperators";
-    let first = run(dir.path(), &["--only", selected, "--fix", "lib/a.rb"]);
-    assert_ne!(first.status.code(), Some(2));
-    let second = run(dir.path(), &["--only", selected, "--fix", "lib/a.rb"]);
-    assert_eq!(second.status.code(), Some(1), "{second:?}");
-    assert_eq!(findings(&second, PREC), 1);
-    let stable = fs::read(dir.path().join("lib/a.rb")).unwrap();
-    let third = run(dir.path(), &["--only", selected, "--fix", "lib/a.rb"]);
-    assert_eq!(third.status.code(), Some(1));
-    assert_eq!(findings(&third, PREC), 1);
-    assert_eq!(stable, fs::read(dir.path().join("lib/a.rb")).unwrap());
-    assert_eq!(stable, b"def f(a, b, c)\n  a + b * c\nend\n");
+    for _ in 0..2 {
+        let out = run(dir.path(), &["--only", selected, "--fix", "lib/a.rb"]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("lib/a.rb")).unwrap(),
+            "def f(a, b, c)\n  a + (b * c)\nend\n"
+        );
+    }
 }

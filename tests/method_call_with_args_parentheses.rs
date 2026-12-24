@@ -286,54 +286,44 @@ def other(value); $events << [:other, value]; end
 }
 
 #[test]
-fn incompatible_peers_defer_atomically_without_silently_disabling_either_cop() {
+fn incompatible_peers_converge() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
-    let registry = rustocop::cops::Registry::new();
-    for (peer, source) in [
-        ("Style/RedundantParentheses", "object.test ((1))\n"),
-        ("Style/NestedParenthesizedCalls", "object.test(inner 1)\n"),
-        ("Style/RescueModifier", "object.test (a rescue b)\n"),
-        ("Style/TernaryParentheses", "object.test ((a) ? b : c)\n"),
-        ("Style/TrailingCommaInArguments", "object.test inner(1,)\n"),
+    for (peer, source, after) in [
+        (
+            "Style/RedundantParentheses",
+            "object.test ((1))\n",
+            "object.test(1)\n",
+        ),
+        (
+            "Style/NestedParenthesizedCalls",
+            "object.test(inner 1)\n",
+            "object.test(inner(1))\n",
+        ),
+        (
+            "Style/RescueModifier",
+            "object.test (a rescue b)\n",
+            "object.test(begin\n              a\n            rescue\n              b\n            end)\n",
+        ),
+        (
+            "Style/TernaryParentheses",
+            "object.test ((a) ? b : c)\n",
+            "object.test(a ? b : c)\n",
+        ),
+        (
+            "Style/TrailingCommaInArguments",
+            "object.test inner(1,)\n",
+            "object.test(inner(1))\n",
+        ),
     ] {
-        if !registry.has_cop(peer) {
-            eprintln!("{peer} overlap awaits its implementation; {COP} remains enabled");
-            continue;
-        }
         fs::write(&path, source).unwrap();
         let only = format!("{COP},{peer}");
         let output = cli(dir.path(), &["--only", &only, "lib/a.rb"], 1);
         let report = String::from_utf8_lossy(&output.stdout);
         assert!(report.contains(COP));
         assert!(report.contains(peer));
-        for _ in 0..4 {
-            let output = crate::support::cli::command()
-                .current_dir(dir.path())
-                .args(["--only", &only, "--fix", "lib/a.rb"])
-                .output()
-                .unwrap();
-            assert_ne!(output.status.code(), Some(2), "{output:?}");
-        }
-        let fixed = fs::read_to_string(&path).unwrap();
-        if peer == "Style/RedundantParentheses" {
-            assert_eq!(fixed, "object.test(1)\n");
-        }
-        // RescueModifier retains dynamic/backtrace-sensitive
-        // offenses rather than expanding them onto different physical lines.
-        // The call-parentheses fix can settle while that offense remains.
-        let remaining = i32::from(peer == "Style/RescueModifier");
-        let output = cli(
-            dir.path(),
-            &["--only", &only, "--fix", "lib/a.rb"],
-            remaining,
-        );
-        if remaining == 1 {
-            let report = String::from_utf8_lossy(&output.stdout);
-            assert!(report.contains(peer));
-            assert!(!report.contains(&format!("({COP})")));
-        }
-        assert_eq!(fs::read_to_string(&path).unwrap(), fixed);
+        cli(dir.path(), &["--only", &only, "--fix", "lib/a.rb"], 0);
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
     }
 }
 

@@ -54,7 +54,7 @@ fn lint(cop: &str, source: &str) -> Vec<rustocop::offense::Offense> {
     r.result.offenses
 }
 #[test]
-fn all_applicable_pinned_calls_have_exact_positions_messages_and_no_edits() {
+fn all_applicable_pinned_calls_have_exact_positions_messages() {
     let mut counts = [0; 3];
     for c in cases() {
         counts[COPS.iter().position(|&cop| cop == c.cop).unwrap()] += 1;
@@ -74,7 +74,6 @@ fn all_applicable_pinned_calls_have_exact_positions_messages_and_no_edits() {
             c.cop,
             c.spec_line
         );
-        assert!(o.iter().all(|o| o.correction.is_none()));
     }
     assert_eq!(counts, [20, 39, 14]);
 }
@@ -353,7 +352,6 @@ fn many_siblings_have_bounded_predicate_operand_and_ancestor_work() {
         let s = source.repeat(6000);
         let o = lint(cop, &s);
         assert_eq!(o.len(), 6000);
-        assert!(o.iter().all(|o| o.correction.is_none()));
         assert_eq!(o.last().unwrap().line, 6000);
     }
 }

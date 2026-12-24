@@ -38,7 +38,7 @@ fn selectors_exclusions_and_disables_keep_exact_counts_bytes_and_exit_codes() {
             "",
             "Lint",
             AFTER,
-            "1 file inspected, 2 corrections applied, 1 offense remaining",
+            "1 file inspected, 3 corrections applied, 1 offense remaining",
         ),
         (
             "",
@@ -86,7 +86,7 @@ fn selectors_exclusions_and_disables_keep_exact_counts_bytes_and_exit_codes() {
     let fixed = cli(d.path(), &["--fix", "--only", ONLY, "x.rb"], 1);
     summary(
         &fixed,
-        "1 file inspected, 2 corrections applied, 1 offense remaining",
+        "1 file inspected, 3 corrections applied, 1 offense remaining",
     );
     assert_eq!(fs::read(d.path().join("x.rb")).unwrap(), AFTER);
 }
@@ -130,7 +130,7 @@ fn disabled_spans_and_error_uncorrectable_and_clean_files_are_not_written() {
     let out = cli(d.path(), &["--fix", "--only", ONLY, "."], 2);
     summary(
         &out,
-        "4 files inspected, 2 corrections applied, 2 offenses remaining, 3 errors",
+        "4 files inspected, 3 corrections applied, 2 offenses remaining, 3 errors",
     );
     assert_eq!(fs::read(d.path().join("x.rb")).unwrap(), AFTER);
     for (name, (bytes, time)) in paths.iter().zip(before) {
@@ -160,7 +160,7 @@ fn expanded_style_fixes_atomically_replace_preserve_permissions_and_leave_no_tem
     let fixed = cli(d.path(), &["--fix", "--only", ONLY, "x.rb", "alias.rb"], 1);
     summary(
         &fixed,
-        "2 files inspected, 2 corrections applied, 2 offenses remaining",
+        "2 files inspected, 3 corrections applied, 2 offenses remaining",
     );
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(

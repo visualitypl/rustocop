@@ -701,39 +701,6 @@ mod tests {
     }
 
     #[test]
-    fn incompatible_missing_else_selection_withholds_only_guard_corrections() {
-        use crate::{
-            cops::{Cop, run_cops},
-            source::SourceFile,
-        };
-        struct MissingElse;
-        impl Cop for MissingElse {
-            fn name(&self) -> &'static str {
-                "Style/MissingElse"
-            }
-            fn safe_fixes(&self) -> bool {
-                true
-            }
-        }
-        let cop = super::GuardClause::default();
-        let source = "def f\n if ready?\n  work\n end\nend\n";
-        let parsed = ruby_prism::parse(source.as_bytes());
-        let file = SourceFile::new("x.rb".into(), source.as_bytes().to_vec());
-        for cops in [
-            vec![&cop as &dyn Cop, &MissingElse],
-            vec![&MissingElse as &dyn Cop, &cop],
-        ] {
-            let mut out = Vec::new();
-            assert!(run_cops(&cops, &parsed, &file, &mut out).is_empty());
-            assert_eq!(out.len(), 1);
-            assert!(out[0].correction.is_none());
-        }
-        let mut out = Vec::new();
-        assert!(run_cops(&[&cop], &parsed, &file, &mut out).is_empty());
-        assert!(out[0].correction.is_some());
-    }
-
-    #[test]
     fn ordinary_comments_then_and_long_block_guards_have_exact_edits() {
         use crate::cops::testing::assert_correction;
         let cop = super::GuardClause::default();

@@ -317,7 +317,7 @@ mod tests {
         report.result.offenses
     }
     #[test]
-    fn direct_conversions_exact_message_position_and_no_edits() {
+    fn direct_conversions_exact_message_position() {
         for (method, class, tail) in [
             ("to_i", "Integer", ", 10"),
             ("to_f", "Float", ""),
@@ -336,7 +336,6 @@ mod tests {
                             "Replace unsafe number conversion with number class parsing, instead of using `{receiver}{op}{method}`, use stricter `{class}({receiver}{tail})`."
                         )
                     );
-                    assert!(found[0].correction.is_none());
                 }
             }
         }

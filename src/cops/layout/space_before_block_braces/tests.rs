@@ -210,46 +210,6 @@ fn lookalikes_are_accepted() {
     }
 }
 
-/// This cop's edit with the given companion also running.
-fn brace_edit(companion: &dyn crate::cops::Cop, source: &str) -> bool {
-    let found = crate::pipeline::lint_str_with_corrections(
-        &[&SpaceBeforeBlockBraces::default(), companion],
-        source,
-    );
-    let own: Vec<_> = found.iter().filter(|o| o.cop == COP).collect();
-    assert_eq!(own.len(), 1, "{source:?}");
-    let companion_edits = found
-        .iter()
-        .any(|o| o.cop == companion.name() && o.correction.is_some());
-    assert!(!(companion_edits && own[0].correction.is_some()));
-    own[0].correction.is_some()
-}
-
-#[test]
-fn upstream_incompatible_companions_take_precedence_only_when_they_edit() {
-    use crate::cops::style::{BlockDelimiters, SymbolProc};
-    // Style/BlockDelimiters turns the multi-line braces into `do ... end`:
-    // the blank before `{` waits for the next pass, as upstream's Team.
-    assert!(!brace_edit(
-        &BlockDelimiters::default(),
-        "a.map{ |x|\n  x\n}\n"
-    ));
-    // A merely active companion, or one whose edit a directive disables,
-    // defers nothing.
-    assert!(brace_edit(&BlockDelimiters::default(), "a.map{ |x| x }\n"));
-    assert!(brace_edit(
-        &BlockDelimiters::default(),
-        "# rubocop:disable Style/BlockDelimiters\na.map{ |x|\n  x\n}\n"
-    ));
-    // SymbolProc's edits are unsafe: a safe pass (this seam) does not apply
-    // them, so they defer nothing.
-    let found = crate::pipeline::lint_str_with_corrections(
-        &[&SpaceBeforeBlockBraces::default(), &SymbolProc::default()],
-        "a.map{ |x| x.to_s }\n",
-    );
-    assert!(found.iter().any(|o| o.cop == COP && o.correction.is_some()));
-}
-
 #[test]
 fn no_space_styles() {
     let found = |cop: &SpaceBeforeBlockBraces, source: &str| -> Vec<(u32, u32, String)> {

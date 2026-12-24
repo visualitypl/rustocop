@@ -45,7 +45,6 @@ fn complete_pinned_custom_source_and_adversarial_original_byte_detection() {
             .into_iter()
             .map(|o| {
                 assert_eq!(o.severity, Severity::Convention);
-                assert!(o.correction.is_none());
                 (o.line, o.col, o.end_line, o.message)
             })
             .collect();

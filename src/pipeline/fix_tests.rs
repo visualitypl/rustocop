@@ -467,22 +467,22 @@ fn production_corrections_reach_disabled_interior_lines_as_in_rubocop() {
 
 #[test]
 fn production_overlaps_defer_whole_corrections_and_converge() {
-    let (dir, config) = project("def func\n  return ({ :a => 'x' });\nend\n");
+    let (dir, config) = project("if ready\n  call('x')\nend\n");
     let registry = Registry::new();
     let first = run_single_pass(dir.path(), &config, &registry);
     assert!(!first.has_errors(), "{first:?}");
     assert_eq!(
         fs::read_to_string(dir.path().join("x.rb")).unwrap(),
-        "def func\n  { :a => 'x' }\nend\n"
+        "call('x') if ready\n"
     );
-    assert_eq!(first.offense_count(), 2);
+    assert_eq!(first.offense_count(), 1);
     for _ in 0..2 {
         let report = run_single_pass(dir.path(), &config, &registry);
         assert!(!report.has_errors(), "{report:?}");
     }
     assert_eq!(
         fs::read_to_string(dir.path().join("x.rb")).unwrap(),
-        "def func\n  { a: \"x\" }\nend\n"
+        "call(\"x\") if ready\n"
     );
     let final_report = run_single_pass(dir.path(), &config, &registry);
     assert_eq!(final_report.corrections_applied, 0);

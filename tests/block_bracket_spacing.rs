@@ -506,7 +506,7 @@ fn many_offenses_stay_linear() {
 }
 
 #[test]
-fn upstream_incompatible_companions_take_precedence_for_one_pass() {
+fn block_delimiters_corrects_in_the_pass_after_the_space() {
     let dir = project();
     // Neither companion edits a one-line block: the brace edit applies with
     // both selected and in the default run.
@@ -523,8 +523,8 @@ fn upstream_incompatible_companions_take_precedence_for_one_pass() {
         assert_eq!(out.status.code(), Some(0), "{selectors:?} {out:?}");
         assert_eq!(fixed, b"x = [1].map { 2 }\np x\n", "{selectors:?}");
     }
-    // Style/BlockDelimiters edits this file: every brace edit waits for the
-    // next explicit pass, as upstream's Team skips the corrector.
+    // Style/BlockDelimiters is later in RuboCop's registry and incompatible
+    // with this cop: its edit waits for the next pass.
     let only = [
         "--only",
         "Layout/SpaceBeforeBlockBraces,Style/BlockDelimiters",
@@ -534,16 +534,15 @@ fn upstream_incompatible_companions_take_precedence_for_one_pass() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(
         first,
-        b"x = [1].map do |v|\n  v\nend\ny = [2].map{ 3 }\np x, y\n"
+        b"x = [1].map { |v|\n  v\n}\ny = [2].map { 3 }\np x, y\n"
     );
-    assert_eq!(count(&out, BRACES), 1, "{out:?}");
+    assert_eq!(count(&out, "Style/BlockDelimiters"), 1, "{out:?}");
     let (out, second) = fix(dir.path(), &first, &only);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         second,
         b"x = [1].map do |v|\n  v\nend\ny = [2].map { 3 }\np x, y\n"
     );
-    // A directive-disabled companion edit defers nothing.
     let disabled = b"# rubocop:disable Style/BlockDelimiters\nx = [1].map{ |v|\n  v\n}\np x\n";
     let (out, fixed) = fix(dir.path(), disabled, &only);
     assert_eq!(out.status.code(), Some(0), "{out:?}");

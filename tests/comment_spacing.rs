@@ -184,12 +184,7 @@ fn magic_comments_shebangs_and_directives_keep_their_meaning() {
 #[test]
 fn default_selection_converges() {
     let dir = project();
-    // SpaceBeforeComment's insertion wins the first pass; the next pass
-    // removes the empty comment.
     let (out, after) = fix(dir.path(), "def foo#\n  1\nend\n", &[]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert_eq!(after, "def foo #\n  1\nend\n");
-    let (out, after) = fix(dir.path(), &after, &[]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(after, "def foo\n  1\nend\n");
     unchanged(

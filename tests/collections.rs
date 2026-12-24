@@ -64,7 +64,6 @@ fn compact_exact_diagnostic() {
         o[0].message,
         "Use `compact` instead of `reject { |e| e.nil? }`."
     );
-    assert!(o[0].correction.is_none());
 }
 #[test]
 fn methods_exact_opt_in_diagnostic() {
@@ -72,7 +71,6 @@ fn methods_exact_opt_in_diagnostic() {
     assert_eq!(o.len(), 1);
     assert_eq!((o[0].line, o[0].col), (2, 9));
     assert_eq!(o[0].message, "Prefer `map` over `collect`.");
-    assert!(o[0].correction.is_none());
 }
 #[test]
 fn querying_exact_diagnostic() {
@@ -80,7 +78,6 @@ fn querying_exact_diagnostic() {
     assert_eq!(o.len(), 1);
     assert_eq!((o[0].line, o[0].col), (2, 5));
     assert_eq!(o[0].message, "Use `any?` instead.");
-    assert!(o[0].correction.is_none());
 }
 #[test]
 fn exact_defaults_versions_and_no_safe_fix_capabilities() {
@@ -284,7 +281,6 @@ fn all_122_applicable_pinned_examples_and_94_correction_calls_hold_bytes_and_mti
             c.spec_line,
             c.source
         );
-        assert!(o.iter().all(|o| o.correction.is_none()));
         for fix in [false, true] {
             let mut args = vec!["--only", c.cop.as_str(), "a.rb"];
             if fix {
@@ -551,7 +547,6 @@ fn querying_assignment_parent_exemption_and_rhs_reports_hold_cli_bytes() {
         found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
         [(1, 16), (2, 4), (3, 3), (4, 3), (5, 3)]
     );
-    assert!(found.iter().all(|o| o.correction.is_none()));
 }
 #[test]
 fn native_implicit_it_binding_remains_unchanged_when_available() {

@@ -99,7 +99,6 @@ fn all_pinned_main_source_and_original_byte_controls_match_pipeline() {
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })

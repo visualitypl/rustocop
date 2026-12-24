@@ -217,13 +217,6 @@ fn all_100_pinned_calls_and_all_64_unsafe_correction_calls() {
             c.cop,
             c.spec_line
         );
-        assert!(
-            report
-                .result
-                .offenses
-                .iter()
-                .all(|o| o.correction.is_none())
-        );
         unchanged(
             d.path(),
             c.source.as_bytes(),

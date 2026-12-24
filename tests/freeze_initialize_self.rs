@@ -220,18 +220,16 @@ fn source_envelopes_preserve_encoding_bom_crlf_literals_line_and_data_bytes() {
     ] { fixed(d.path(),cop,before,after); }
 }
 #[test]
-fn incompatible_colon_and_layout_peers_hold_self_edits_without_hiding_offenses() {
+fn colon_and_layout_peers_compose_with_the_edits() {
     let d = project();
-    {
-        let only = format!("{SELF},Style/ColonMethodCall");
-        let out = unchanged(
-            d.path(),
-            b"self.object_id\n",
-            &["--only", &only, "--fix", "a.rb"],
-            1,
-        );
-        assert!(String::from_utf8_lossy(&out.stdout).contains(SELF));
-    }
+    // Style/ColonMethodCall is incompatible, but has nothing to correct.
+    fs::write(d.path().join("a.rb"), "self.object_id\n").unwrap();
+    let only = format!("{SELF},Style/ColonMethodCall");
+    cli(d.path(), &["--only", &only, "--fix", "a.rb"], 0);
+    assert_eq!(
+        fs::read_to_string(d.path().join("a.rb")).unwrap(),
+        "object_id\n"
+    );
     fixed(d.path(), FREEZE, b"(1+2).freeze\n", b"(1+2)\n");
     fs::write(d.path().join("a.rb"), "(1+2).freeze\n").unwrap();
     cli(

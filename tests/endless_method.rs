@@ -155,7 +155,7 @@ fn encoding_bom_crlf_data_and_stdin_contract() {
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }
 #[test]
-fn incompatible_peers_and_layout_use_deterministic_atomic_single_pass_edits() {
+fn peers_and_layout_correct_in_registry_order() {
     let only = [
         COP,
         "Style/GuardClause",
@@ -170,7 +170,7 @@ fn incompatible_peers_and_layout_use_deterministic_atomic_single_pass_edits() {
     let before =
         "def f() = if ready\n    consume 'x', {:key => 1};  \n  end\ndef g arg; return arg; end\n";
     let first =
-        "def f\n  if ready\n    consume 'x', {:key => 1};  \n  end\nend\ndef g(arg); arg; end\n";
+        "def f\n  if ready\n    consume 'x', {:key => 1};  \n  end\nend\ndef g arg; arg; end\n";
     assert_eq!(fix(before, &only), first.as_bytes());
     let mut reverse = only;
     reverse.reverse();

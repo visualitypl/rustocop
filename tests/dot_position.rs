@@ -124,10 +124,9 @@ fn default_selection_converges_without_oscillation() {
 }
 
 #[test]
-fn selected_dot_position_holds_redundant_self_corrections() {
-    // Style/RedundantSelf's accepted contract: it is
-    // autocorrect-incompatible with this cop, and a selected DotPosition
-    // withholds its edits without disabling either cop's detection.
+fn redundant_self_corrects_in_the_pass_after_dot_position() {
+    // The two cops are incompatible, and DotPosition is first in RuboCop's
+    // registry.
     let dir = project();
     let (out, after) = fix(
         dir.path(),
@@ -147,14 +146,9 @@ fn selected_dot_position_holds_redundant_self_corrections() {
         );
         assert_eq!(out.status.code(), Some(1), "{selection} {out:?}");
         assert_eq!(after, "self.object_id\na\n  .b\n", "{selection}");
-        let out = unchanged(
-            dir.path(),
-            after.as_bytes(),
-            &["--only", selection, "--fix"],
-            Some(1),
-        );
-        assert_eq!(count(&out, "Style/RedundantSelf"), 1, "{out:?}");
-        assert_eq!(count(&out, COP), 0, "{out:?}");
+        let (out, after) = fix(dir.path(), &after, &["--only", selection]);
+        assert_eq!(out.status.code(), Some(0), "{selection} {out:?}");
+        assert_eq!(after, "object_id\na\n  .b\n", "{selection}");
     }
 }
 

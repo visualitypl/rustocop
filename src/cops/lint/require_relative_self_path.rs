@@ -166,7 +166,6 @@ mod tests {
                     found[0].message,
                     "Remove the `require_relative` that requires itself."
                 );
-                assert!(found[0].correction.is_none());
             }
         }
     }

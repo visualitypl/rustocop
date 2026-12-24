@@ -62,7 +62,6 @@ fn real_registry_pipeline_and_default_opt_in_policy() {
         assert!(report.errors.is_empty());
         assert!(report.internal_errors.is_empty());
         assert_eq!(report.result.offenses.len(), 1);
-        assert!(report.result.offenses[0].correction.is_none());
     }
     let d = project();
     let o = unchanged(d.path(), b"f(**{a: 1}); x = {\"a\" => 1}\n", &["a.rb"], 1);

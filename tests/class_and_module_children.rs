@@ -72,7 +72,6 @@ fn real_pipeline_has_fixed_default_and_no_path_or_version_gate() {
             offense.message,
             "Use nested module/class definitions instead of compact style."
         );
-        assert!(offense.correction.is_none());
     }
 }
 

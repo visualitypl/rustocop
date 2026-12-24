@@ -86,31 +86,25 @@ fn default_selectors_config_excludes_and_detection_only_fix_are_real_cli_behavio
     }
 }
 #[test]
-fn real_next_incompatibility_preserves_its_offense_without_applying_edits() {
+fn next_corrects_when_the_incompatible_safe_navigation_does_not() {
     let d = project();
     let source = "[].each do\n  if ready?\n    a\n    b\n    c\n  end\nend\n";
     for only in [
         "Style/Next,Style/SafeNavigation",
         "Style/SafeNavigation,Style/Next",
     ] {
-        let out = unchanged(
-            d.path(),
-            source.as_bytes(),
-            &["--only", only, "--fix", "a.rb"],
-            1,
+        fs::write(d.path().join("a.rb"), source).unwrap();
+        let out = crate::support::cli::command()
+            .current_dir(d.path())
+            .args(["--only", only, "--fix", "a.rb"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(d.path().join("a.rb")).unwrap(),
+            "[].each do\n  next unless ready?\n  a\n  b\n  c\nend\n"
         );
-        assert!(String::from_utf8_lossy(&out.stdout).contains("Style/Next"));
     }
-    let out = crate::support::cli::command()
-        .current_dir(d.path())
-        .args(["--only", "Style/Next", "--fix", "a.rb"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert_eq!(
-        fs::read_to_string(d.path().join("a.rb")).unwrap(),
-        "[].each do\n  next unless ready?\n  a\n  b\n  c\nend\n"
-    );
 }
 #[test]
 fn fixed_options_are_not_exposed_as_new_configuration() {

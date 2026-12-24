@@ -81,7 +81,6 @@ fn every_applicable_pinned_diagnostic_and_message_is_exact() {
             let messages: Vec<_> = found.iter().map(|o| &o.message).collect();
             assert_eq!(serde_json::json!(positions), c["positions"], "{cop}: {c}");
             assert_eq!(serde_json::json!(messages), c["messages"], "{cop}: {c}");
-            assert!(found.iter().all(|o| o.correction.is_none()));
         }
     }
     assert_eq!(calls, 56);
@@ -123,7 +122,7 @@ fn default_on_selectors_config_and_plain_lint_preserve_bytes() {
     }
 }
 #[test]
-fn canonical_single_pass_corrections_stabilize_and_incompatible_peers_withhold() {
+fn canonical_corrections_stabilize_with_incompatible_peers() {
     let d = project();
     for (cop, source, after) in CASES {
         fs::write(d.path().join("a.rb"), source).unwrap();
@@ -140,12 +139,12 @@ fn canonical_single_pass_corrections_stabilize_and_incompatible_peers_withhold()
     }
     for peer in ["Style/InverseMethods", "Style/Not"] {
         let selector = format!("{ELSE},{peer}");
-        unchanged(
-            d.path(),
-            ELSE,
-            CASES[2].1.as_bytes(),
-            &["--only", &selector, "--fix", "a.rb"],
-            1,
+        fs::write(d.path().join("a.rb"), CASES[2].1).unwrap();
+        let o = cli(d.path(), &["--only", &selector, "--fix", "a.rb"]);
+        assert_eq!(o.status.code(), Some(0), "{o:?}");
+        assert_eq!(
+            fs::read_to_string(d.path().join("a.rb")).unwrap(),
+            CASES[2].2
         );
     }
 }

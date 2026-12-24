@@ -151,7 +151,7 @@ fn every_pinned_call_and_canonical_correction_through_cli() {
     }
 }
 #[test]
-fn actual_missing_else_configuration_and_selection_are_both_honored() {
+fn only_an_enabled_missing_else_withholds_the_correction() {
     let d = project();
     for cfg in [
         "[cops.\"Style/MissingElse\"]\nenabled = true\n",
@@ -182,16 +182,15 @@ fn actual_missing_else_configuration_and_selection_are_both_honored() {
         crate::support::cli::TEST_CONFIG,
     )
     .unwrap();
+    // --only runs MissingElse but does not enable it in the config.
     for selected in [
         "Style/EmptyElse,Style/MissingElse",
         "Style/MissingElse,Style/EmptyElse",
     ] {
-        unchanged(
-            d.path(),
-            BAD.as_bytes(),
-            &["--only", selected, "--fix", "a.rb"],
-            1,
-        );
+        fs::write(d.path().join("a.rb"), BAD).unwrap();
+        let o = cli(d.path(), &["--only", selected, "--fix", "a.rb"]);
+        assert_eq!(count(&o), 0);
+        assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), GOOD);
     }
     // As in RuboCop, the department's `enabled = true` leaves the opt-in
     // MissingElse off, so EmptyElse corrects.

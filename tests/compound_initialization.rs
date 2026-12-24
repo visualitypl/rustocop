@@ -441,10 +441,7 @@ fn every_pinned_spec_documentation_and_control_has_exact_pipeline_diagnostics() 
             .result
             .offenses
             .iter()
-            .map(|o| {
-                assert!(o.correction.is_none());
-                serde_json::json!([o.line, o.col, o.end_line, o.message])
-            })
+            .map(|o| serde_json::json!([o.line, o.col, o.end_line, o.message]))
             .collect();
         assert_eq!(serde_json::json!(actual), row["findings"], "{row}");
         for fix in [false, true] {

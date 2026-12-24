@@ -13,7 +13,7 @@
 use super::*;
 use crate::{
     cops::testing::{assert_correction, correction_offenses},
-    pipeline::{lint_str_with, lint_str_with_corrections},
+    pipeline::lint_str_with,
 };
 
 const COP: &str = "Layout/MultilineMethodDefinitionBraceLayout";
@@ -370,23 +370,5 @@ fn canonical_edits() {
         ),
     ] {
         assert_correction(&MultilineMethodDefinitionBraceLayout, source, after);
-    }
-}
-
-#[test]
-fn the_incompatible_style_peer_holds_the_edits() {
-    let peer = crate::cops::style::MultilineMethodSignature::default();
-    for source in ["def foo(a,\n  b\n)\nend\n", "def foo(\n  a,\n  b)\nend\n"] {
-        let alone = correction_offenses(&MultilineMethodDefinitionBraceLayout, source);
-        assert!(alone.iter().all(|o| o.correction.is_some()), "{source:?}");
-        for selected in [
-            [&MultilineMethodDefinitionBraceLayout as &dyn Cop, &peer],
-            [&peer, &MultilineMethodDefinitionBraceLayout],
-        ] {
-            let both = lint_str_with_corrections(&selected, source);
-            let own: Vec<_> = both.iter().filter(|o| o.cop == COP).collect();
-            assert_eq!(own.len(), 1, "{source:?}");
-            assert!(own[0].correction.is_none(), "{source:?}");
-        }
     }
 }

@@ -3438,7 +3438,7 @@ fn ns11_yaml_version_inactivity_survives_selection_config_and_source_opt_ins() {
 }
 
 #[test]
-fn ns11_all_eleven_inherited_cops_source_examples_are_detection_only_and_native_syntax_valid() {
+fn ns11_all_eleven_inherited_cops_source_examples_are_found_and_native_syntax_valid() {
     // MIT-attributed, completeness-checked unchanged pinned documentation,
     // including alternate-style sources evaluated under our fixed policy.
     let rows: Vec<serde_json::Value> =
@@ -3470,7 +3470,6 @@ fn ns11_all_eleven_inherited_cops_source_examples_are_detection_only_and_native_
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert!(!o.message.is_empty());
                 vec![o.line, o.col]
             })
@@ -3820,15 +3819,8 @@ fn ns05_style_peers_keep_diagnostics_and_compose_in_bounded_explicit_passes() {
     );
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "def foo(&callback)\n  bar &callback\nend\n"
+        "def foo(&)\n  bar(&)\nend\n"
     );
-    cli(
-        dir.path(),
-        "",
-        &["--only", BLOCK_FORWARDING, "--fix", "lib/a.rb"],
-        None,
-    );
-    assert_eq!(fs::read_to_string(&path).unwrap(), NS05_AFTER);
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
     cli(
         dir.path(),

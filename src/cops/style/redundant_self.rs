@@ -460,21 +460,6 @@ mod tests {
         }
     }
     #[test]
-    fn incompatible_dot_position_contract_is_enforced_even_before_layout_cop_exists() {
-        struct DotPosition;
-        impl Cop for DotPosition {
-            fn name(&self) -> &'static str {
-                "Layout/DotPosition"
-            }
-        }
-        let found = crate::pipeline::lint_str_with_corrections(
-            &[&RedundantSelf, &DotPosition],
-            "self.object_id\n",
-        );
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
-    }
-    #[test]
     fn all_pinned_diagnostics_and_messages() {
         let cases: serde_json::Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/redundant_self_pinned.json"

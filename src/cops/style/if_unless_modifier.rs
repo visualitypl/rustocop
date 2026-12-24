@@ -1115,21 +1115,6 @@ mod tests {
         assert!(with_limit(before, Some(after.trim_end().len() - 1)).is_empty());
         assert_eq!(with_limit(before, Some(after.trim_end().len())).len(), 1);
     }
-    #[test]
-    fn incompatible_peers_keep_findings_and_withhold_only_modifier_edits() {
-        use crate::{
-            cops::style::{next::Next, sole_nested_conditional::SoleNestedConditional},
-            pipeline::lint_str_with_corrections,
-        };
-        let cop = IfUnlessModifier::default();
-        for peer in [&Next as &dyn Cop, &SoleNestedConditional::default()] {
-            let source = "if ready\n work\nend\n";
-            let found = lint_str_with_corrections(&[&cop, peer], source);
-            let found: Vec<_> = found.iter().filter(|o| o.cop == cop.name()).collect();
-            assert_eq!(found.len(), 1);
-            assert!(found[0].correction.is_none());
-        }
-    }
     fn message(keyword: &str, parens: bool) -> String {
         format!(
             "Favor modifier `{keyword}` usage when having a single-line body. {}",

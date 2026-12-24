@@ -40,7 +40,7 @@ fn unchanged(root: &Path, source: &[u8], args: &[&str], status: i32) {
     );
 }
 #[test]
-fn defaults_opt_in_config_selectors_and_incompatibilities() {
+fn defaults_config_selectors_and_incompatible_peers() {
     let d = project();
     unchanged(d.path(), BEFORE.as_bytes(), &["--only", COP, "a.rb"], 1);
     unchanged(
@@ -49,29 +49,18 @@ fn defaults_opt_in_config_selectors_and_incompatibilities() {
         &["--only", COP, "--except", COP, "--fix", "a.rb"],
         0,
     );
-    // Default selections include both declared incompatible peers; no findings
-    // are hidden, and no implicit multipass or unsafe correction is attempted.
-    unchanged(d.path(), BEFORE.as_bytes(), &["--fix", "a.rb"], 1);
+    // The incompatible peers, on by default, have nothing to correct here.
+    fs::write(d.path().join("a.rb"), BEFORE).unwrap();
+    cli(d.path(), &["--fix", "a.rb"], 0);
+    assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), AFTER);
     for peer in ["Style/Next", "Style/SoleNestedConditional"] {
-        unchanged(
+        correct(
             d.path(),
             BEFORE.as_bytes(),
-            &["--only", &format!("{COP},{peer}"), "--fix", "a.rb"],
-            1,
+            AFTER.as_bytes(),
+            &format!("{COP},{peer}"),
         );
     }
-    fs::write(d.path().join("a.rb"), BEFORE).unwrap();
-    cli(
-        d.path(),
-        &[
-            "--except",
-            "Style/Next,Style/SoleNestedConditional",
-            "--fix",
-            "a.rb",
-        ],
-        0,
-    );
-    assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), AFTER);
     for config in [
         format!(
             "[cops.Style]\nenabled=false\n[cops.Layout]\nenabled=false\n[cops.\"{COP}\"]\nenabled=false\n"
@@ -96,12 +85,12 @@ fn mixed_style_layout_edits_are_atomic_deterministic_single_passes() {
     let d = project();
     let selected = "Style/IfUnlessModifier,Style/StringLiterals,Style/HashSyntax,Style/RedundantReturn,Style/Semicolon,Style/RedundantParentheses,Style/SignalException,Layout/IndentationWidth,Layout/SpaceAroundOperators";
     let before = "if ready\n  call({ :key => 'value' })\nend\nx=1\n";
-    let first = "call({ :key => 'value' }) if ready\nx = 1\n";
+    let first = "if ready\n  call({ key: \"value\" })\nend\nx = 1\n";
     correct(d.path(), before.as_bytes(), first.as_bytes(), selected);
     let reversed = selected.split(',').rev().collect::<Vec<_>>().join(",");
     correct(d.path(), before.as_bytes(), first.as_bytes(), &reversed);
-    // The whole conditional owns the overlapping literal/hash edits, so they
-    // wait for a later explicitly requested pass rather than a hidden reparse.
+    // Style/HashSyntax is before IfUnlessModifier in RuboCop's registry, so
+    // the edit of the whole conditional waits for the next pass.
     let mut previous = fs::read(d.path().join("a.rb")).unwrap();
     let mut stable = false;
     for _ in 0..6 {

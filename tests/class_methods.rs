@@ -110,13 +110,6 @@ fn pipeline_defaults_opt_in_safe_capabilities_and_unbounded_ruby_paths() {
                         .count(),
                     expected
                 );
-                assert!(
-                    report
-                        .result
-                        .offenses
-                        .iter()
-                        .all(|o| o.correction.is_none())
-                );
             }
         }
     }

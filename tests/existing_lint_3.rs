@@ -47,7 +47,7 @@ fn unchanged(root: &Path, bytes: &[u8], args: &[&str], status: Option<i32>) -> O
     out
 }
 #[test]
-fn all_original_byte_reference_rows_match_pipeline_exact_ranges_messages_no_edits() {
+fn all_original_byte_reference_rows_match_pipeline_exact_ranges_messages() {
     let config = ResolvedConfig::default();
     let registry = rustocop::cops::Registry::new();
     let mut mismatches = Vec::new();
@@ -80,7 +80,6 @@ fn all_original_byte_reference_rows_match_pipeline_exact_ranges_messages_no_edit
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })

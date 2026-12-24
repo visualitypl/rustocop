@@ -321,7 +321,7 @@ fn existing_style_layout_fixes_compose_without_signature_rewrites() {
     cli(dir.path(), &["--only", &selection, "--fix", "x.rb"], 1);
     assert_eq!(fs::read_to_string(&path).unwrap(), fixed);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    // The default Style/Layout pipeline must also retain both unsafe reports.
+    // The defaults rename the unused arguments, and keep both unsafe reports.
     let out = cli(dir.path(), &["--fix", "x.rb"], 1);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -331,7 +331,7 @@ fn existing_style_layout_fixes_compose_without_signature_rewrites() {
     assert!(!text.contains(CASES[2].0));
     let fixed = fs::read_to_string(&path).unwrap();
     assert!(
-        fixed.contains("(a = 1, b)")
+        fixed.contains("(_a = 1, _b)")
             && fixed.contains("(flag = false)")
             && fixed.contains("(options = {})"),
         "{fixed}"

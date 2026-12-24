@@ -152,11 +152,9 @@ fn corrections_keep_one_blank_and_the_ast() {
 }
 
 #[test]
-fn upstream_pass_ordering_companions_do_not_withhold_the_edit() {
-    // Upstream's autocorrect_incompatible_with only orders RuboCop's
-    // correction rounds; overlapping edits are resolved by
-    // corrections::apply, so the default-on Style/SelfAssignment must not
-    // disable these edits.
+fn the_edits_come_before_those_of_self_assignment() {
+    // Style/SelfAssignment is later in RuboCop's registry, and its edit
+    // clashes with one of these: it waits for the next pass.
     let registry = crate::cops::Registry::new();
     let other = registry
         .cops()
@@ -171,7 +169,7 @@ fn upstream_pass_ordering_companions_do_not_withhold_the_edit() {
     let applied = crate::corrections::apply(source.as_bytes(), &found).unwrap();
     assert_eq!(
         String::from_utf8(applied.bytes).unwrap(),
-        "x = 1\nx += 1\nyy = 2\n"
+        "x = 1\nx = x + 1\nyy = 2\n"
     );
 }
 

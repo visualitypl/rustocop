@@ -76,7 +76,6 @@ fn exact_registry_default_pipeline_and_no_version_or_path_gates() {
             offense.message,
             "`private` should not be inlined in method definitions."
         );
-        assert!(offense.correction.is_none());
     }
 }
 

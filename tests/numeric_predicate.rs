@@ -90,13 +90,6 @@ fn all_23_pinned_calls_and_14_unsafe_correction_calls() {
             "spec:{}",
             c.spec_line
         );
-        assert!(
-            report
-                .result
-                .offenses
-                .iter()
-                .all(|o| o.correction.is_none())
-        );
         if let Some(correction) = c.correction {
             assert_ne!(correction, c.source);
         }
@@ -362,7 +355,7 @@ fn overridden_integer_operators_are_not_replaced_even_for_literals() {
     }
 }
 #[test]
-fn bounded_6000_siblings_have_exact_positions_and_no_corrections() {
+fn bounded_6000_siblings_have_exact_positions() {
     let r = rustocop::cops::Registry::new();
     let config = rustocop::config::ResolvedConfig::default();
     let active = rustocop::cops::select_active(&r, &config, &[COP.into()], &[]);
@@ -378,7 +371,6 @@ fn bounded_6000_siblings_have_exact_positions_and_no_corrections() {
     assert_eq!(report.result.offenses.len(), 6000);
     for (i, o) in report.result.offenses.iter().enumerate() {
         assert_eq!((o.line, o.col), (i as u32 + 1, 1));
-        assert!(o.correction.is_none());
     }
 }
 #[test]

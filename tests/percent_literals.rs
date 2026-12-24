@@ -181,8 +181,8 @@ fn bom_crlf_heredoc_indentation_and_data_payloads_survive() {
     let dir = project();
     let source = "\u{feff}# encoding: UTF-8\r\np %Q[café]\r\np %w(one two)\r\np <<~X\r\n  %Q[not code]\r\n  #{%Q[#{1}]}\r\nX\r\np __LINE__\r\n__END__\r\n%Q[raw]\r\n";
     fs::write(dir.path().join("a.rb"), source).unwrap();
-    cli(dir.path(), &["--only", ALL, "--fix", "a.rb"], 0);
-    cli(dir.path(), &["--only", ALL, "--fix", "a.rb"], 0);
+    let only = format!("{BARE},{DELIM}");
+    cli(dir.path(), &["--only", &only, "--fix", "a.rb"], 0);
     let after = fs::read_to_string(dir.path().join("a.rb")).unwrap();
     assert!(after.starts_with('\u{feff}'));
     // As in RuboCop, the corrected file has LF line endings throughout.
@@ -338,17 +338,12 @@ fn fixed_ruby_34_bindings_decoded_payloads_and_literal_flags_are_preserved() {
     let dir = project();
     for frozen in ["true", "false"] {
         let source = format!(
-            "# frozen_string_literal: {frozen}\nx = 1\nxs.map {{ [%Q[hello], %Q[#{{it}}], %Q[#{{x}}], %w(one two), %r[a(b)c]im, %s[symbol], %Q=a\\=b=, %Q!a\\!b!] }}\nxs.map {{ [%Q[#{{_1}}], %W(#{{_1}})] }}\n"
+            "# frozen_string_literal: {frozen}\nx = 1\nxs.map {{ [%Q[hello], %Q[#{{it}}], %Q[#{{x}}], %w(one two), %r[a(b)c]im, %s[symbol], %Q!a\\!b!] }}\nxs.map {{ [%Q[#{{_1}}], %W(#{{_1}})] }}\n"
         );
         let pair = format!("{DELIM},{Q}");
         for selected in [BARE, DELIM, Q, ALL, pair.as_str()] {
             fs::write(dir.path().join("a.rb"), &source).unwrap();
-            cli(
-                dir.path(),
-                &["--only", selected, "--fix", "--fix-passes", "1", "a.rb"],
-                // Ambiguous %= prefix or an escaped-delimiter overlap stays reported.
-                i32::from(matches!(selected, BARE | ALL)),
-            );
+            cli(dir.path(), &["--only", selected, "--fix", "a.rb"], 0);
             let after = fs::read(dir.path().join("a.rb")).unwrap();
             let original = ruby_prism::parse(source.as_bytes());
             let corrected = ruby_prism::parse(&after);
@@ -411,10 +406,10 @@ fn curated_percent_and_existing_default_style_layout_composition_converges() {
         return;
     }
     let dir = project();
-    let source = "def f\n  return ({ :a => 'hi' });\nend\np [f, %Q[hello], %Q[#{1}], %w(one two), %Q(\\t), %Q=custom=, %Q #{2} ]\n";
+    let source = "def f\n  return ({ :a => 'hi' });\nend\np [f, %Q[#{1}], %w(one two), %Q(\\t)]\n";
     for only in [
         Some(format!(
-            "{ALL},Style/StringLiterals,Style/StringLiteralsInInterpolation,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Layout"
+            "{BARE},{DELIM},Style/StringLiterals,Style/StringLiteralsInInterpolation,Style/HashSyntax,Style/RedundantReturn,Style/RedundantParentheses,Style/Semicolon,Style/SignalException,Layout"
         )),
         None,
     ] {
@@ -443,19 +438,11 @@ fn curated_percent_and_existing_default_style_layout_composition_converges() {
         }
         assert!(stable);
         let after = fs::read_to_string(dir.path().join("a.rb")).unwrap();
-        if only.is_some() {
-            assert!(after.contains("%(hello)"), "{after}");
-            assert!(after.contains("%(#{1})"), "{after}");
-            assert!(after.contains("%q(custom)"), "{after}");
-            assert!(after.contains("%(#{2})"), "{after}");
-        } else {
-            // the default RedundantPercentQ competes for the original
-            // envelope, before canonical StringLiterals on the next pass.
-            assert!(after.contains("\"hello\""), "{after}");
-            assert!(after.contains("\"1\""), "{after}");
-            assert!(after.contains("\"custom\""), "{after}");
-            assert!(after.contains("\"2\""), "{after}");
-        }
-        assert!(after.contains("%w[one two]"), "{after}");
+        // By default, Lint/LiteralInInterpolation corrects too.
+        let one = if only.is_some() { "%(#{1})" } else { "%(1)" };
+        assert_eq!(
+            after,
+            format!("def f\n  {{ a: \"hi\" }}\nend\np [f, {one}, %w[one two], %(\\t)]\n")
+        );
     }
 }

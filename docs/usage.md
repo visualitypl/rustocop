@@ -188,8 +188,10 @@ a program reads from its own `DATA` section.
 
 **Passes.** Corrections are applied in passes. Each pass applies its edits to
 the source, then lints the result again, so the next pass sees accurate
-positions and any corrections the last one made possible. Overlapping edits
-are resolved deterministically; the losing edit waits for the next pass. The
+positions and any corrections the last one made possible. In a pass, the cops
+correct in the order of RuboCop's registry. A cop makes all of its corrections
+or none: it waits for the next pass when one of its edits clashes with those of
+a cop before it, or when it is incompatible with a cop that corrected. The
 passes repeat in memory until one changes nothing, and the file is written
 once. `--fix-passes N` stops after N passes; `--fix-passes 1` applies exactly
 one.

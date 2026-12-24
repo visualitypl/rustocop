@@ -186,11 +186,7 @@ fn token_edits_preserve_bom_crlf_encoding_literals_data_and_line_numbers() {
 }
 
 #[test]
-fn upstream_incompatible_redundant_self_pair_when_registered() {
-    if !rustocop::cops::Registry::new().has_cop("Style/RedundantSelf") {
-        eprintln!("RedundantSelf pair pending its implementation; ColonMethodCall remains enabled");
-        return;
-    }
+fn the_incompatible_redundant_self_corrects_in_the_next_pass() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     let source = "class C\n  def value; 1; end\n  def run; self::value; end\nend\np C.new.run\n";
@@ -200,36 +196,16 @@ fn upstream_incompatible_redundant_self_pair_when_registered() {
     let report = String::from_utf8_lossy(&out.stdout);
     assert!(report.contains(COP));
     assert!(report.contains("Style/RedundantSelf"));
-    for _ in 0..3 {
-        let output = crate::support::cli::command()
-            .current_dir(dir.path())
-            .args(["--only", only, "--fix", "lib/a.rb"])
-            .output()
-            .unwrap();
-        assert_ne!(output.status.code(), Some(2), "{output:?}");
-    }
+    let args = ["--only", only, "--fix", "--fix-passes", "1", "lib/a.rb"];
+    cli(dir.path(), &args, 1);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         source.replace("self::value", "self.value")
     );
-    // The selected incompatible peer withholds receiver removal, even once
-    // ColonMethodCall is clean. The class-body call also lacks the stronger
-    // main-object dispatch proof required by RedundantSelf's safe edits.
-    cli(dir.path(), &["--only", only, "--fix", "lib/a.rb"], 1);
-    fs::write(&path, "def value; 1; end\nself::value\n").unwrap();
-    cli(dir.path(), &["--only", only, "--fix", "lib/a.rb"], 1);
+    cli(dir.path(), &args, 0);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "def value; 1; end\nself.value\n"
-    );
-    cli(
-        dir.path(),
-        &["--only", "Style/RedundantSelf", "--fix", "lib/a.rb"],
-        0,
-    );
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        "def value; 1; end\nvalue\n"
+        source.replace("self::value", "value")
     );
 }
 

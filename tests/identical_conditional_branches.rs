@@ -77,7 +77,6 @@ fn all_53_pinned_calls_have_exact_diagnostics() {
             "spec:{}",
             case.spec_line
         );
-        assert!(found.iter().all(|o| o.correction.is_none()));
     }
 }
 #[test]

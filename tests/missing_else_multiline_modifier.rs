@@ -73,23 +73,24 @@ fn default_opt_in_selectors_config_and_no_write_contract() {
     }
 }
 #[test]
-fn actual_guard_clause_companion_incompatibility_and_configured_exemptions() {
+fn guard_clause_companion_and_configured_exemptions() {
     let d = project();
     let source = b"def f\n  if ready\n    work\n  end\nend\n";
     for selected in [
         "Style/MissingElse,Style/GuardClause",
         "Style/GuardClause,Style/MissingElse",
     ] {
-        let o = unchanged(
-            d.path(),
-            MISSING,
-            source,
-            &["--only", selected, "--fix", "a.rb"],
-            1,
-        );
+        let o = unchanged(d.path(), MISSING, source, &["--only", selected, "a.rb"], 1);
         assert!(
             String::from_utf8_lossy(&o.stdout).contains("(Style/GuardClause)"),
             "{o:?}"
+        );
+        // MissingElse has no correction, so GuardClause makes its own.
+        let o = cli(d.path(), &["--only", selected, "--fix", "a.rb"]);
+        assert_eq!(o.status.code(), Some(0), "{o:?}");
+        assert_eq!(
+            fs::read_to_string(d.path().join("a.rb")).unwrap(),
+            "def f\n  return unless ready\n    work\n  \nend\n"
         );
     }
     for (config, source, count) in [

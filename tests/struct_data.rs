@@ -62,7 +62,7 @@ fn unchanged(dir: &Path, cop: &str, source: &[u8], args: &[&str], count: usize, 
 }
 
 #[test]
-fn pipeline_registration_defaults_gates_and_detection_only_contract() {
+fn pipeline_registration_defaults_gates() {
     let registry = Registry::new();
     // The pending cops run, as they do with `new_cops = "enable"`.
     let raw = RawConfig {
@@ -100,7 +100,6 @@ fn pipeline_registration_defaults_gates_and_detection_only_contract() {
                 .filter(|o| o.cop == cop)
                 .collect();
             assert_eq!(offenses.len(), usize::from(default || !only.is_empty()));
-            assert!(offenses.iter().all(|o| o.correction.is_none()));
         }
     }
 }

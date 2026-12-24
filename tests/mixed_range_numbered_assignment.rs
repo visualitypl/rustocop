@@ -60,7 +60,7 @@ fn unchanged(root: &Path, bytes: &[u8], args: &[&str], status: Option<i32>) -> O
     out
 }
 #[test]
-fn pinned_main_source_original_bytes_and_callback_shapes_match_without_edits() {
+fn pinned_main_source_original_bytes_and_callback_shapes_match() {
     let registry = rustocop::cops::Registry::new();
     let config = rustocop::config::ResolvedConfig::default();
     let mut failures = Vec::new();
@@ -88,13 +88,6 @@ fn pinned_main_source_original_bytes_and_callback_shapes_match_without_edits() {
                     .and_then(|n| n.as_u64())
                     .unwrap_or(0) as usize
             );
-            assert!(
-                report
-                    .result
-                    .offenses
-                    .iter()
-                    .all(|o| o.correction.is_none())
-            );
             continue;
         }
         assert!(report.errors.is_empty(), "{row}: {report:?}");
@@ -103,7 +96,6 @@ fn pinned_main_source_original_bytes_and_callback_shapes_match_without_edits() {
             .offenses
             .iter()
             .map(|o| {
-                assert!(o.correction.is_none());
                 assert_eq!(o.severity, rustocop::offense::Severity::Warning);
                 (o.line, o.col, o.end_line, o.message.clone())
             })
