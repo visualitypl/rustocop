@@ -18,16 +18,15 @@ class EscapeEncodingMatrixTest < Minitest::Test
       assert_equal 149, report.fetch('explicit_parser_aliases').length
       assert_equal 177, report.fetch('headers').length
       assert_equal 0, report.fetch('summary').fetch('mismatches')
-      assert_equal 0, report.fetch('summary').fetch('write_failures')
-      assert_equal 0, report.fetch('summary').fetch('canonical_failures')
+      assert_equal 0, report.fetch('summary').fetch('fix_failures')
       report.fetch('profiles').each do |profile|
-        assert report.fetch('headers').any? { |h| h.fetch('name') == profile.fetch('name') && h.fetch('production') != 2 }, profile.inspect
+        assert report.fetch('headers').any? { |h| h.fetch('name') == profile.fetch('name') && !h.fetch('production_rejects') }, profile.inspect
       end
       %w[UTF8-MAC UTF8-DoCoMo CESU-8].each do |name|
         %w[cjk-letter unicode15-letter].each do |control|
           row = report.fetch('rows').find { |r| r.fetch('name') == name && r.fetch('control') == control }
           assert_equal [], row.fetch('expected')
-          assert row.fetch('match') && row.fetch('no_write')
+          assert row.fetch('match') && row.fetch('fix')
         end
       end
       # No new baseline or generic skip of encodings: every exclusion carries

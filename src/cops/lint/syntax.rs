@@ -13,7 +13,7 @@ use crate::{
 pub const NAME: &str = "Lint/Syntax";
 
 /// The cop runs on every file, whatever the selection, configuration and
-/// directives say, so it is no part of the ordinary dispatch: see [`offenses`].
+/// directives say, so it is no part of the ordinary dispatch: see `offenses`.
 pub struct Syntax;
 
 impl Cop for Syntax {

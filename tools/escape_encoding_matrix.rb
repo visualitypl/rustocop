@@ -53,7 +53,7 @@ Dir.mktmpdir('escape-encoding-matrix-') do |dir|
   names.each do |name|
     header = "# encoding: #{name}\n"
     File.binwrite(path, header + "p nil\n")
-    out, err, status = Open3.capture3(binary, '--only', cop_class.cop_name, path, chdir: dir)
+    out, err = Open3.capture3(binary, '--only', cop_class.cop_name, path, chdir: dir)
     begin
       processed = RuboCop::ProcessedSource.new(header + "p nil\n", 3.4, path, parser_engine: :parser_prism)
       ref_error = processed.valid_syntax? ? nil : processed.diagnostics.map(&:message).join('; ')
@@ -61,9 +61,9 @@ Dir.mktmpdir('escape-encoding-matrix-') do |dir|
     rescue StandardError => e
       ref_error = "#{e.class}: #{e.message}"
     end
-    headers << { name: name, production: status.exitstatus, production_error: err.empty? ? out : err,
+    rejected = out.include?('(Lint/Syntax)')
+    headers << { name: name, production_rejects: rejected, production_error: err.empty? ? out : err,
                  reference_error: ref_error }
-    # Keep process/header result immutable; later probes have separate statuses.
     # Exhaust every high byte of single-byte profiles, not only Latin letters.
     # Also attempt raw characters where the host has a decoder but no encoder;
     # genuine decoder absence is a separately recorded reference exclusion.
@@ -102,7 +102,7 @@ Dir.mktmpdir('escape-encoding-matrix-') do |dir|
     controls.merge(raw_controls).each do |control, character|
       row = { name: name, control: control }
       # Distinguish name rejection from missing non-ASCII codec support.
-      if status.exitstatus == 2 || ref_error
+      if rejected || ref_error
         row[:exclusion] = 'header/parser'; rows << row; next
       end
       begin
@@ -133,31 +133,28 @@ Dir.mktmpdir('escape-encoding-matrix-') do |dir|
         report = team.investigate(processed)
         expected = report.offenses.map { |o| [o.line, o.column + 1] }
         File.binwrite(path, source)
-        out, err, result = Open3.capture3(binary, '--only', cop_class.cop_name, path, chdir: dir)
-        if result.exitstatus == 2
-          row[:exclusion] = 'production/parser'; row[:detail] = err.empty? ? out : err
+        out, = Open3.capture3(binary, '--only', cop_class.cop_name, path, chdir: dir)
+        if out.include?('(Lint/Syntax)')
+          row[:exclusion] = 'production/parser'; row[:detail] = out
         else
           actual = out.scan(/a\.rb:(\d+):(\d+):.*Style\/RedundantStringEscape/).map { |a| a.map(&:to_i) }
           row[:expected] = expected; row[:actual] = actual
           row[:match] = expected == actual
-          # Even clean/uncorrectable encodings must retain bytes and metadata.
-          if control == 'ascii-punctuation'
-            expected_fix = source.sub('\\!', '!')
-            _, _, fixed = Open3.capture3(binary, '--only', cop_class.cop_name, '--fix', path, chdir: dir)
-            row[:canonical_fix] = fixed.exitstatus == 0 && File.binread(path) == expected_fix
-            time = File.mtime(path)
-            _, _, stable = Open3.capture3(binary, '--only', cop_class.cop_name, '--fix', path, chdir: dir)
-            row[:canonical_fix] &&= stable.exitstatus == 0 && File.binread(path) == expected_fix && File.mtime(path) == time
-          else
-            time = File.mtime(path)
-            _, fix_err, fix_status = Open3.capture3(binary, '--only', cop_class.cop_name, '--fix', path, chdir: dir)
-            row[:no_write] = File.binread(path) == source && File.mtime(path) == time && fix_status.exitstatus == result.exitstatus
-            unless row[:no_write]
-              row[:fix_status] = fix_status.exitstatus
-              row[:lint_status] = result.exitstatus
-              row[:fixed_hex] = File.binread(path).unpack1('H*')
-              row[:fix_error] = fix_err
-            end
+          # The correction removes the backslash and keeps every other byte;
+          # a file without an offense is not written.
+          expected_fix = expected.empty? ? source : source.sub('\\'.b, ''.b)
+          time = File.mtime(path)
+          2.times do
+            _, fix_err, fixed = Open3.capture3(binary, '--only', cop_class.cop_name, '--fix', path, chdir: dir)
+            written = File.binread(path)
+            row[:fix] = fixed.exitstatus == 0 && written == expected_fix &&
+                        (written != source || File.mtime(path) == time)
+            next if row[:fix]
+
+            row[:fix_status] = fixed.exitstatus
+            row[:fixed_hex] = written.unpack1('H*')
+            row[:fix_error] = fix_err
+            break
           end
         end
       rescue EncodingError, ArgumentError, NotImplementedError => e
@@ -175,9 +172,8 @@ report = { host: RUBY_DESCRIPTION, unicode: RbConfig::CONFIG['UNICODE_VERSION'],
            summary: { names: names.length, profiles: profiles.length, cases: rows.length,
                       comparable: rows.count { |r| r.key?(:match) },
                       mismatches: rows.count { |r| r[:match] == false },
-                      write_failures: rows.count { |r| r[:no_write] == false },
-                      canonical_failures: rows.count { |r| r[:canonical_fix] == false },
+                      fix_failures: rows.count { |r| r[:fix] == false },
                       exclusions: rows.group_by { |r| r[:exclusion] }.reject { |k, _| k.nil? }.transform_values(&:length) } }
 File.write(ARGV.fetch(0), JSON.pretty_generate(report) + "\n")
 puts JSON.pretty_generate(report[:summary])
-exit(report[:summary].values_at(:mismatches, :write_failures, :canonical_failures).all?(&:zero?) ? 0 : 1)
+exit(report[:summary].values_at(:mismatches, :fix_failures).all?(&:zero?) ? 0 : 1)
