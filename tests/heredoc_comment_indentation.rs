@@ -68,7 +68,6 @@ fn metadata_defaults_selectors_and_strict_toml() {
         assert!(found.default_enabled() && found.safe_fixes(), "{cop}");
         assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
         assert!(found.path_policy().is_none() && found.max_setting().is_none());
-        assert!(found.autocorrect_incompatible_with().is_empty());
         let dir = project();
         for (config, selectors, n) in [
             (String::new(), vec![], 1),
@@ -262,10 +261,6 @@ fn heredoc_argument_closing_parenthesis_is_opt_in_and_yields_to_its_incompatible
     let registry = rustocop::cops::Registry::new();
     let found = registry.cops().iter().find(|c| c.name() == COP).unwrap();
     assert!(!found.default_enabled() && found.safe_fixes());
-    assert_eq!(
-        found.autocorrect_incompatible_with(),
-        &["Style/TrailingCommaInArguments"]
-    );
     let dir = project();
     let path = dir.path().join("example.rb");
     // Off by default; `--only` and `enabled = true` select it.

@@ -15,7 +15,7 @@ use crate::{
     cops::{Registry, run_cops_with_corrections, select_active},
     discovery::collect_files,
     isolation::{CaughtPanic, QuietPanics, catch},
-    offense::{Correction, GlobalOffense, Offense, Severity},
+    offense::{GlobalOffense, Offense, Severity},
     source::{SourceFile, SuppliedInputMetadata},
 };
 
@@ -536,19 +536,18 @@ pub fn run(
     };
     // RuboCop's `considered_failure?` and `offense_displayed?`: a file keeps
     // the offenses shown, and fails the run with one that fails it.
-    let correctable = crate::output::correctable_cops(registry, config);
-    let fails = |cop: &str, severity: Severity, corrected: bool| {
-        options.fail_on_correctable && correctable.contains(cop)
-            || !corrected && severity >= config.fail_level
+    let fails = |correctable: bool, severity: Severity, corrected: bool| {
+        options.fail_on_correctable && correctable || !corrected && severity >= config.fail_level
     };
-    let displayed = |cop: &str, severity: Severity, corrected: bool| match options.display {
-        Display::All => true,
-        Display::FailLevel => fails(cop, severity, corrected),
-        Display::SafeCorrectable => {
-            correctable.contains(cop) && registry.cop(cop).is_some_and(|cop| cop.safe_fixes())
-        }
-        Display::Correctable => correctable.contains(cop),
-    };
+    let displayed =
+        |cop: &str, correctable: bool, severity: Severity, corrected: bool| match options.display {
+            Display::All => true,
+            Display::FailLevel => fails(correctable, severity, corrected),
+            Display::SafeCorrectable => {
+                correctable && registry.cop(cop).is_some_and(|cop| cop.safe_fixes())
+            }
+            Display::Correctable => correctable,
+        };
     let settle = |report: &mut FileReport| {
         // A syntax error is RuboCop's Lint/Syntax offense, which has no
         // correction.
@@ -559,29 +558,19 @@ pub fn run(
             report.errors.retain(|error| error.position.is_none());
         }
         let result = &mut report.result;
+        // RuboCop's whole-file cops do not correct.
         result
             .offenses
-            .retain(|o| displayed(o.cop, o.severity, false));
+            .retain(|o| displayed(o.cop, o.correction.is_some(), o.severity, false));
         result
             .global_offenses
-            .retain(|o| displayed(o.cop, o.severity, false));
+            .retain(|o| displayed(o.cop, false, o.severity, false));
         result
             .corrected
-            .retain(|(o, _)| displayed(o.cop, o.severity, true));
-        (result.offenses.iter().map(|o| (o.cop, o.severity, false)))
-            .chain(
-                result
-                    .global_offenses
-                    .iter()
-                    .map(|o| (o.cop, o.severity, false)),
-            )
-            .chain(
-                result
-                    .corrected
-                    .iter()
-                    .map(|(o, _)| (o.cop, o.severity, true)),
-            )
-            .any(|(cop, severity, corrected)| fails(cop, severity, corrected))
+            .retain(|(o, _)| displayed(o.cop, true, o.severity, true));
+        (result.offenses.iter()).any(|o| fails(o.correction.is_some(), o.severity, false))
+            || (result.global_offenses.iter()).any(|o| fails(false, o.severity, false))
+            || (result.corrected.iter()).any(|(o, _)| fails(true, o.severity, true))
     };
     // Each file's report with the index of its config: 0 for the run's,
     // then the folders'.
@@ -975,7 +964,7 @@ fn lint_one_with_fix(
         bytes.into(),
         active,
         config,
-        passes.map_or(CorrectionMode::None, CorrectionMode::Apply),
+        passes.map_or(CorrectionMode::Collect, CorrectionMode::Apply),
     )
 }
 
@@ -1353,36 +1342,6 @@ fn lint_file(
     });
     // As in RuboCop, an enabled offense's correction applies in full, even
     // where it reaches lines on which its cop is disabled.
-    // Per-pass precedence of upstream-incompatible companions
-    // (`Cop::autocorrect_deferred_to`): only companions' surviving edits defer.
-    // A companion's unsafe edits count only when `-A` applies them.
-    let applies = |name: &str| {
-        running.iter().any(|cop| {
-            cop.name() == name
-                && (config.safe_autocorrect(*cop)
-                    || matches!(mode, CorrectionMode::Apply(p) if p.unsafe_fixes)
-                        && (cop.safe_fixes() || cop.unsafe_fixes()))
-        })
-    };
-    let deferring: Vec<&str> = running
-        .iter()
-        .filter(|cop| {
-            cop.autocorrect_deferred_to().iter().any(|peer| {
-                applies(peer)
-                    && offenses
-                        .iter()
-                        .any(|o| o.cop == *peer && o.correction.is_some())
-            })
-        })
-        .map(|cop| cop.name())
-        .collect();
-    if !deferring.is_empty() {
-        for offense in &mut offenses {
-            if deferring.contains(&offense.cop) {
-                offense.correction = None;
-            }
-        }
-    }
     report.result.offenses = offenses;
     let CorrectionMode::Apply(passes) = mode else {
         return report;
@@ -1521,11 +1480,6 @@ fn correct_files(
             }
             break;
         }
-        let relint_mode = if passes.explicit && done + 1 == max_passes {
-            CorrectionMode::None
-        } else {
-            CorrectionMode::Collect
-        };
         if max_passes > 1 && !seen.insert(content_key(&bytes)) {
             stopped = Some(
                 "corrections restored an earlier version of the file; later passes were skipped"
@@ -1546,7 +1500,7 @@ fn correct_files(
                         SourceInput::DiskSnapshot(bytes, metadata),
                         active,
                         config,
-                        relint_mode,
+                        CorrectionMode::Collect,
                     )
                 })
                 .collect()
@@ -1568,146 +1522,21 @@ fn correct_files(
         total += applied.count;
         done += 1;
         warn(&next);
-        // RuboCop's offense is corrected when its cop corrects it, even where
-        // its edits clash with those of a cop before it in RuboCop's
-        // registry, and is listed again when it comes back. RuboCop's edits
-        // are mostly narrower than rustocop's single ranges, and clash where
-        // rustocop's do not: an edit that lost here is corrected in a later
-        // pass if its cop reports it again. But a cop that RuboCop corrects
-        // by replacing the whole node clashes in RuboCop too: an edit that
-        // lost to one before it in the registry, or a deletion that it
-        // swallows, is corrected in this pass when no edit of a cop before
-        // it clashes with it, and so is such a cop's edit that lost to an
-        // insertion of a cop before it. An edit that another cop made too
-        // was made.
+        // As in RuboCop, every offense with a correction counts as corrected,
+        // even where its cop's corrections were left to the next pass, and is
+        // listed again when it comes back.
         let lines: Vec<&[u8]> = source.split(|&b| b == b'\n').collect();
-        let applied_set: HashSet<usize> = applied.applied.iter().copied().collect();
-        let applied_edits: Vec<(&str, &Correction)> = (applied.applied.iter())
-            .filter_map(|&index| Some((safe[index].cop, safe[index].correction.as_ref()?)))
-            .collect();
-        let made: HashSet<(usize, usize, &str)> = (applied_edits.iter())
-            .map(|(_, edit)| (edit.range.start, edit.range.end, edit.replacement.as_str()))
-            .collect();
-        // Whether an edit inserts text, rather than delete it or only take
-        // out spaces, as RuboCop's dedenting `AlignmentCorrector` does.
-        let inserts = |edit: &Correction| {
-            let (old, new) = (&source[edit.range.clone()], edit.replacement.as_bytes());
-            if new.is_empty() || new.len() >= old.len() {
-                return !new.is_empty();
-            }
-            let mut kept = 0;
-            for &b in old {
-                if new.get(kept) == Some(&b) {
-                    kept += 1;
-                } else if b != b' ' && b != b'\t' {
-                    return true;
-                }
-            }
-            kept != new.len()
-        };
-        let applied_inserts: Vec<bool> = applied_edits
-            .iter()
-            .map(|(_, edit)| inserts(edit))
-            .collect();
-        let lost_edits: Vec<(&str, &Correction)> = (safe.iter().enumerate())
-            .filter(|(index, _)| !applied_set.contains(index))
-            .filter_map(|(_, offense)| Some((offense.cop, offense.correction.as_ref()?)))
-            .filter(|(_, edit)| inserts(edit))
-            .collect();
-        // Whether RuboCop keeps the whole-node edit at `index`, once each.
-        let survived: Vec<std::cell::OnceCell<bool>> = applied_edits
-            .iter()
-            .map(|_| std::cell::OnceCell::new())
-            .collect();
-        let survives = |index: usize| {
-            *survived[index].get_or_init(|| {
-                let (won_cop, won) = applied_edits[index];
-                let rank = registry_rank(won_cop);
-                !lost_edits.iter().any(|(cop, edit)| {
-                    overlap(&won.range, &edit.range) && registry_rank(cop) < rank
-                })
-            })
-        };
-        let wins_in_rubocop = |cop: &str, edit: &Correction| {
-            if made.contains(&(edit.range.start, edit.range.end, edit.replacement.as_str())) {
-                return false;
-            }
-            let from = applied_edits
-                .partition_point(|(_, won)| won.range.start <= edit.range.start)
-                .saturating_sub(1);
-            let replaces_node = REPLACE_NODE.contains(&cop);
-            let deletes = !inserts(edit);
-            let rank = registry_rank(cop);
-            (from..applied_edits.len())
-                .take_while(|&index| applied_edits[index].1.range.start <= edit.range.end)
-                .filter(|&index| overlap(&applied_edits[index].1.range, &edit.range))
-                .all(|index| {
-                    let (won_cop, _) = applied_edits[index];
-                    let before = registry_rank(won_cop) < rank;
-                    !(replaces_node && before && applied_inserts[index])
-                        && !(REPLACE_NODE.contains(&won_cop)
-                            && (before || deletes)
-                            && survives(index))
-                })
-        };
-        // The lines that the applied edits before an offset add.
-        let newlines = |bytes: &[u8]| bytes.iter().filter(|&&b| b == b'\n').count() as i64;
-        let mut added = vec![0];
-        for (_, edit) in &applied_edits {
-            let more =
-                newlines(edit.replacement.as_bytes()) - newlines(&source[edit.range.clone()]);
-            added.push(added.last().copied().unwrap_or(0) + more);
-        }
-        let again: HashSet<(&str, &str, i64)> = (next.iter())
-            .flat_map(|report| &report.result.offenses)
-            .map(|o| (o.cop, o.message.as_str(), i64::from(o.line)))
-            .collect();
-        let line_starts: Vec<usize> = std::iter::once(0)
-            .chain(memchr::memchr_iter(b'\n', source).map(|at| at + 1))
-            .collect();
-        // The offense on its line as the edits moved it, which an applied
-        // edit around it may have moved by up to the lines it adds or takes.
-        let reported_again = |offense: &Offense, edit: &Correction| {
-            let at =
-                (line_starts.get(offense.line as usize - 1)).map_or(edit.range.start, |&start| {
-                    // The column counts characters.
-                    let line = &source[start..];
-                    let chars = line
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, b)| (**b & 0xC0) != 0x80);
-                    (chars.map(|(at, _)| start + at))
-                        .nth(offense.col as usize - 1)
-                        .unwrap_or(source.len())
-                });
-            let before = applied_edits.partition_point(|(_, won)| won.range.end <= at);
-            let line = i64::from(offense.line) + added[before];
-            let moved = applied_edits
-                .get(before)
-                .filter(|(_, won)| won.range.start <= at && at < won.range.end)
-                .map_or(0, |_| added[before + 1] - added[before]);
-            (line + moved.min(0)..=line + moved.max(0))
-                .any(|line| again.contains(&(offense.cop, offense.message.as_str(), line)))
-        };
-        let deferred = |offense: &Offense, edit: &Correction| {
-            wins_in_rubocop(offense.cop, edit) && reported_again(offense, edit)
-        };
         fixed.extend(
-            safe.iter()
-                .enumerate()
-                .filter(|(index, offense)| {
-                    offense
-                        .correction
-                        .as_ref()
-                        .is_some_and(|edit| applied_set.contains(index) || !deferred(offense, edit))
-                })
-                .map(|(_, offense)| {
+            safe.into_iter()
+                .filter(|offense| offense.correction.is_some())
+                .map(|offense| {
                     let line = lines
                         .get(offense.line as usize - 1)
                         .copied()
                         .unwrap_or_default();
                     let line = line.strip_suffix(b"\r").unwrap_or(line);
-                    (offense.clone(), String::from_utf8_lossy(line).into_owned())
+                    let line = String::from_utf8_lossy(line).into_owned();
+                    (offense, line)
                 }),
         );
         accepted = Some((bytes, next));
@@ -1748,42 +1577,6 @@ fn correct_files(
     corrected[0].internal_errors.append(&mut withheld_panics);
     corrected[0].warnings = warnings;
     corrected
-}
-
-/// Cops whose RuboCop correction replaces a whole node, and so clashes
-/// with any edit inside it.
-const REPLACE_NODE: &[&str] = &[
-    "Layout/HeredocIndentation",
-    "Style/ConditionalAssignment",
-    "Style/EmptyMethod",
-    "Style/IfUnlessModifier",
-    "Style/IfWithSemicolon",
-    "Style/MultilineIfModifier",
-    "Style/MultilineTernaryOperator",
-    "Style/NegatedIfElseCondition",
-    "Style/OneLineConditional",
-    "Style/RedundantCondition",
-    "Style/SingleLineMethods",
-    "Style/WhileUntilModifier",
-];
-
-/// Whether two edits clash, as [`crate::corrections::apply`] decides.
-fn overlap(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
-    a.start < b.end && b.start < a.end
-        || (a.start == b.end || b.start == a.end) && (a.is_empty() || b.is_empty())
-}
-
-/// The cop's place in RuboCop's registry, the order in which RuboCop
-/// merges the cops' corrections.
-fn registry_rank(cop: &str) -> usize {
-    static RANKS: std::sync::LazyLock<HashMap<&'static str, usize>> =
-        std::sync::LazyLock::new(|| {
-            (crate::source::registry_order::REGISTRY_ORDER.iter())
-                .enumerate()
-                .map(|(rank, name)| (*name, rank))
-                .collect()
-        });
-    RANKS.get(cop).copied().unwrap_or(usize::MAX)
 }
 
 /// RuboCop's Parser buffer reads `\r\n` as `\n`, so a corrected file has

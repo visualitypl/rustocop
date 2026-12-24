@@ -70,11 +70,6 @@ impl Cop for SymbolProc {
     fn unsafe_fixes(&self) -> bool {
         true
     }
-    /// Upstream's Style/InverseMethods lists this cop as
-    /// autocorrect-incompatible and runs first.
-    fn autocorrect_deferred_to(&self) -> &'static [&'static str] {
-        &["Style/InverseMethods"]
-    }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

@@ -32,9 +32,6 @@ impl Cop for IfUnlessModifier {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/Next", "Style/SoleNestedConditional"]
-    }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max: companions.line_length_limit,
@@ -1125,10 +1122,6 @@ mod tests {
             pipeline::lint_str_with_corrections,
         };
         let cop = IfUnlessModifier::default();
-        assert_eq!(
-            cop.autocorrect_incompatible_with(),
-            &["Style/Next", "Style/SoleNestedConditional"]
-        );
         for peer in [&Next as &dyn Cop, &SoleNestedConditional::default()] {
             let source = "if ready\n work\nend\n";
             let found = lint_str_with_corrections(&[&cop, peer], source);

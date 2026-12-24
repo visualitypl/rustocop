@@ -45,7 +45,6 @@ fn metadata_selectors_strict_toml_department_precedence_and_exclusions() {
     );
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     let dir = project();
     for (config, selectors, expected) in [
         (String::new(), vec![], 1),

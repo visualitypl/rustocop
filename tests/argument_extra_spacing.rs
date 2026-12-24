@@ -44,14 +44,6 @@ const WITNESSES: &[(&str, &str, &str, [&str; 2])] = &[
     ),
 ];
 
-/// Each cop's upstream `autocorrect_incompatible_with`.
-fn incompatible(cop: &str) -> &'static [&'static str] {
-    match cop {
-        FIRST => &["Style/MethodCallWithArgsParentheses"],
-        _ => &[],
-    }
-}
-
 /// Run `args` on `example.rb` holding `source`; the file must keep its bytes,
 /// mtime, permissions and inode.
 fn unchanged(root: &Path, source: &[u8], args: &[&str], code: Option<i32>) -> Output {
@@ -107,7 +99,6 @@ fn metadata_defaults_selectors_and_strict_toml() {
         assert!(found.default_enabled() && found.safe_fixes(), "{cop}");
         assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
         assert!(found.path_policy().is_none() && found.max_setting().is_none());
-        assert_eq!(found.autocorrect_incompatible_with(), incompatible(cop));
         assert_eq!(found.ruby_versions(), Default::default());
         for (config, selectors, n) in [
             (String::new(), vec![], 2),

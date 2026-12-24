@@ -109,11 +109,6 @@ fn defaults_selectors_strict_toml_department_precedence_and_path_stdin_provenanc
     let rule = registry.cops().iter().find(|c| c.name() == COP).unwrap();
     assert!(rule.default_enabled() && rule.safe_fixes());
     assert_eq!(rule.ruby_versions(), Default::default());
-    assert!(
-        rule.path_policy().is_none()
-            && rule.max_setting().is_none()
-            && rule.autocorrect_incompatible_with().is_empty()
-    );
     let d = project_with_lib();
     for (config, select, want) in [
         (String::new(), vec![], 1),

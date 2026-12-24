@@ -283,10 +283,6 @@ fn metadata_is_fixed_and_default_on() {
     assert_eq!(MultilineMethodCallBraceLayout.name(), COP);
     assert!(MultilineMethodCallBraceLayout.default_enabled());
     assert!(MultilineMethodCallBraceLayout.safe_fixes());
-    assert_eq!(
-        MultilineMethodCallBraceLayout.autocorrect_incompatible_with(),
-        ["Style/MethodCallWithArgsParentheses"]
-    );
     let (same, _) = PINNED_MESSAGES;
     assert!(crate::pipeline::lint_str(same).iter().any(|o| o.cop == COP));
 }

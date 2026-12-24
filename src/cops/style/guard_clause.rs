@@ -42,10 +42,6 @@ impl Cop for GuardClause {
         true
     }
 
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/MissingElse"]
-    }
-
     fn settings(&self) -> &'static [Setting] {
         const MIN_BODY_LENGTH: Setting = Setting {
             name: "min_body_length",
@@ -720,7 +716,6 @@ mod tests {
             }
         }
         let cop = super::GuardClause::default();
-        assert_eq!(cop.autocorrect_incompatible_with(), &["Style/MissingElse"]);
         let source = "def f\n if ready?\n  work\n end\nend\n";
         let parsed = ruby_prism::parse(source.as_bytes());
         let file = SourceFile::new("x.rb".into(), source.as_bytes().to_vec());

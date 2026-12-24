@@ -45,10 +45,6 @@ impl Cop for SoleNestedConditional {
         true
     }
 
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/NegatedIf", "Style/NegatedUnless"]
-    }
-
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

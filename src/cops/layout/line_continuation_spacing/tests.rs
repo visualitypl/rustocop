@@ -136,11 +136,6 @@ fn pinned_examples_match_the_fixed_replay() {
 fn metadata() {
     assert!(LineContinuationSpacing.default_enabled());
     assert!(LineContinuationSpacing.safe_fixes());
-    assert!(
-        LineContinuationSpacing
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
 }
 
 #[test]

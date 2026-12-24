@@ -132,7 +132,6 @@ fn default_on_metadata_selectors_and_strict_toml() {
         assert!(found.safe_fixes(), "{cop}");
         assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
         assert!(found.path_policy().is_none() && found.max_setting().is_none());
-        assert!(found.autocorrect_incompatible_with().is_empty(), "{cop}");
     }
     let dir = project();
     for &(cop, before, _, position) in CASES {

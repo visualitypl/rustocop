@@ -49,11 +49,6 @@ impl Cop for ReturnNilInPredicateMethodDefinition {
     fn unsafe_fixes(&self) -> bool {
         true
     }
-    /// Upstream's Style/AndOr lists this cop as autocorrect-incompatible
-    /// and runs first.
-    fn autocorrect_deferred_to(&self) -> &'static [&'static str] {
-        &["Style/AndOr"]
-    }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

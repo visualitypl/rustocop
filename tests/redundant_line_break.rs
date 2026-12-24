@@ -128,7 +128,6 @@ fn opt_in_metadata_selectors_and_strict_toml() {
     assert!(found.path_policy().is_none() && found.max_setting().is_none());
     // Upstream's pass-ordering peer (Style/CombinableLoops lists this cop)
     // is not declared, and this cop declares none.
-    assert!(found.autocorrect_incompatible_with().is_empty());
     let dir = project();
     for (before, _, position) in CASES {
         for (config, selectors, n) in [

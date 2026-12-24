@@ -63,25 +63,6 @@ pub trait Cop: Send + Sync {
         false
     }
 
-    /// Selected companions that must not correct in the same pass as this cop.
-    /// Keep detection and capability metadata intact, but withhold this cop's
-    /// edits whenever a named companion is active (independent of input order).
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &[]
-    }
-
-    /// Companions whose edits take precedence over this cop's within one
-    /// pass, as upstream's Team skips a cop's corrector once an
-    /// autocorrect-incompatible cop's corrections were applied. This cop's
-    /// edits in a file are withheld for the pass only when a named companion
-    /// still has an edit there after every safety and directive filter; a
-    /// merely active companion withholds nothing (unlike
-    /// [`Cop::autocorrect_incompatible_with`]), so runs with default-on
-    /// companions converge over explicit passes.
-    fn autocorrect_deferred_to(&self) -> &'static [&'static str] {
-        &[]
-    }
-
     /// Fixed enable policy. Explicit upstream-disabled Style alternatives are
     /// opt-in; pending cops are enabled. This never registers a planned cop.
     fn default_enabled(&self) -> bool {
@@ -1539,30 +1520,12 @@ pub(crate) fn run_cops_with_corrections(
     };
     walk::walk(&mut walker, &result.node());
     let panics = walker.panics;
-    guard_corrections(cops, &mut out[first_offense..], corrections_requested);
+    guard_corrections(&mut out[first_offense..], corrections_requested);
     panics
 }
 
-/// What ordinary and post-investigation batches share: the corrections that
-/// incompatible cops withhold. As `rubocop -a` does, an edit is applied
-/// whatever the program could observe of it.
-fn guard_corrections(cops: &[&dyn Cop], emitted: &mut [Offense], corrections_requested: bool) {
-    if corrections_requested {
-        for cop in cops {
-            if cop
-                .autocorrect_incompatible_with()
-                .iter()
-                .any(|name| cops.iter().any(|other| other.name() == *name))
-            {
-                for offense in emitted
-                    .iter_mut()
-                    .filter(|offense| offense.cop == cop.name())
-                {
-                    offense.correction = None;
-                }
-            }
-        }
-    }
+/// Drops the corrections of a run that does not ask for them.
+fn guard_corrections(emitted: &mut [Offense], corrections_requested: bool) {
     if !corrections_requested {
         for offense in emitted {
             offense.correction = None;
@@ -1593,7 +1556,7 @@ pub(crate) fn run_post_investigation(
             });
         }
     }
-    guard_corrections(cops, &mut out[first..], cx.corrections_requested);
+    guard_corrections(&mut out[first..], cx.corrections_requested);
     panics
 }
 

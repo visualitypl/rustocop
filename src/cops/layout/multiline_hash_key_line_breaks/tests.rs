@@ -115,11 +115,6 @@ fn metadata_is_fixed_and_opt_in() {
     assert!(!MultilineHashKeyLineBreaks::default().default_enabled());
     assert!(MultilineHashKeyLineBreaks::default().safe_fixes());
     assert!(
-        MultilineHashKeyLineBreaks::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
-    assert!(
         crate::pipeline::lint_str("{foo: 1,\n  baz: 3, bar: \"2\"}\n")
             .iter()
             .all(|o| o.cop != COP)

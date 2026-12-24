@@ -15,13 +15,6 @@ impl Cop for ConstantOverwrittenInRescue {
         true
     }
 
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &[
-            "Naming/RescuedExceptionsVariableName",
-            "Style/RescueStandardError",
-        ]
-    }
-
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_rescue_node().is_some()
     }

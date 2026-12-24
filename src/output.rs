@@ -1,15 +1,11 @@
 //! Output rendering: human text, GitHub Actions annotations, a per-cop
 //! offense count and RuboCop's JSON.
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    fmt::Write as _,
-    path::Path,
-};
+use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
 use serde::Serialize;
 
-use crate::{config::ResolvedConfig, cops::Registry, offense::Severity, pipeline::RunReport};
+use crate::{config::ResolvedConfig, offense::Severity, pipeline::RunReport};
 
 pub mod rubocop;
 
@@ -88,15 +84,12 @@ impl Format {
 pub fn render(
     format: Format,
     report: &RunReport,
-    registry: &Registry,
     config: &ResolvedConfig,
     display_cop_names: bool,
     annotations: (bool, bool),
     display_only_failed: bool,
 ) -> anyhow::Result<String> {
-    let correctable = correctable_cops(registry, config);
-    let correctable = |cop: &str| correctable.contains(cop);
-    let mut cx = rubocop::Context::new(report, &correctable, config);
+    let mut cx = rubocop::Context::new(report, config);
     cx.display_cop_names = display_cop_names;
     cx.extra_details = annotations.0;
     cx.display_style_guide = annotations.1;
@@ -105,7 +98,7 @@ pub fn render(
         Format::Text => render_text(report),
         Format::Github => render_github(report),
         Format::Offenses => render_offenses(report),
-        Format::Json => render_json(report, registry, config, display_cop_names, annotations),
+        Format::Json => render_json(report, config, display_cop_names, annotations),
         Format::Progress => rubocop::progress(&cx),
         Format::Clang => rubocop::clang(&cx),
         Format::Simple => rubocop::simple(&cx, false),
@@ -123,24 +116,6 @@ pub fn render(
             anyhow::bail!("rustocop does not have RuboCop's {name} formatter")
         }
     })
-}
-
-/// The cops whose offenses are `correctable` for `config`: they have
-/// corrections, safe or not, and the config keeps them.
-pub fn correctable_cops(registry: &Registry, config: &ResolvedConfig) -> HashSet<&'static str> {
-    // A folder config may load a plugin that the run's registry lacks.
-    let plugin_cops = crate::cops::performance::cops();
-    registry
-        .cops()
-        .iter()
-        .chain(
-            plugin_cops
-                .iter()
-                .filter(|cop| registry.cop(cop.name()).is_none()),
-        )
-        .filter(|cop| (cop.safe_fixes() || cop.unsafe_fixes()) && config.autocorrects(cop.name()))
-        .map(|cop| cop.name())
-        .collect()
 }
 
 /// Render the report in RuboCop-inspired text format:
@@ -230,15 +205,14 @@ pub fn render_offenses(report: &RunReport) -> String {
 ///   location is the one character at the start.
 /// - A whole-file finding is at line 1, column 1, where RuboCop reports the
 ///   same cops.
-/// - `correctable` says that the cop has corrections, safe or unsafe, not
-///   that this offense has one; never for a cop with `autocorrect = false`.
+/// - `correctable` says that this offense has a correction, safe or unsafe;
+///   never for a cop with `autocorrect = false`.
 /// - A syntax error is an offense of `Lint/Syntax` with the severity
 ///   `fatal`, as in RuboCop. Any other file error, and each internal error,
 ///   is a string in the `errors` of its file and counts in `error_count` of
 ///   the summary. Both keys are absent when there are no such errors.
 pub fn render_json(
     report: &RunReport,
-    registry: &Registry,
     config: &ResolvedConfig,
     display_cop_names: bool,
     annotations: (bool, bool),
@@ -291,10 +265,9 @@ pub fn render_json(
         start_line: u32,
     }
 
-    let correctable = correctable_cops(registry, config);
     let offense = |severity, message, cop, (line, column): (u32, u32)| JsonOffense {
         cop_name: cop,
-        correctable: correctable.contains(cop),
+        correctable: false,
         corrected: false,
         location: Location {
             column,
@@ -311,8 +284,7 @@ pub fn render_json(
 
     // Every file inspected, in the order of the run, with its offenses:
     // the corrected ones and the rest, as RuboCop lists them.
-    let correctable_cop = |cop: &str| correctable.contains(cop);
-    let mut cx = rubocop::Context::new(report, &correctable_cop, config);
+    let mut cx = rubocop::Context::new(report, config);
     cx.display_cop_names = display_cop_names;
     cx.extra_details = annotations.0;
     cx.display_style_guide = annotations.1;
@@ -713,13 +685,7 @@ mod tests {
                 "corrected": false, "correctable": correctable, "location": location,
             })
         };
-        let rendered = render_json(
-            &report,
-            &Registry::new(),
-            &ResolvedConfig::default(),
-            false,
-            (false, false),
-        );
+        let rendered = render_json(&report, &ResolvedConfig::default(), false, (false, false));
         assert!(rendered.ends_with("}\n") && rendered.lines().count() == 1);
         let internal = report.internal_errors[0].to_string();
         assert_eq!(
@@ -774,7 +740,6 @@ mod tests {
 
         let clean = render_json(
             &RunReport::default(),
-            &Registry::new(),
             &ResolvedConfig::default(),
             false,
             (false, false),

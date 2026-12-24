@@ -495,7 +495,6 @@ fn defaults_metadata_selectors_strict_toml_precedence_and_excludes() {
     assert!(cop.default_enabled() && !cop.safe_fixes());
     assert!(cop.ruby_versions().minimum.is_none() && cop.ruby_versions().maximum.is_none());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     let dir = project_with_lib();
     for (config, selectors, n) in [
         (String::new(), vec![], 1),

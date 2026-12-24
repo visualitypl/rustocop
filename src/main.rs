@@ -373,7 +373,6 @@ fn real_main() -> i32 {
             let rendered = output::render(
                 *format,
                 &report,
-                &registry,
                 &config,
                 display_cop_names,
                 annotations,

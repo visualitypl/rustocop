@@ -233,7 +233,6 @@ fn metadata_is_fixed() {
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.severity(), Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
-    assert!(cop.max_setting().is_none() && cop.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

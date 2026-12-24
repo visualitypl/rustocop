@@ -15,9 +15,6 @@ impl Cop for Next {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/SafeNavigation"]
-    }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

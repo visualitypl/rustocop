@@ -133,7 +133,6 @@ fn opt_in_metadata_selectors_and_strict_toml() {
     assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
     assert!(found.path_policy().is_none() && found.max_setting().is_none());
     // Upstream's pass-ordering peers are default-on and not declared.
-    assert!(found.autocorrect_incompatible_with().is_empty());
     let dir = project();
     for (before, _, _, position) in CASES {
         for (config, selectors, n) in [

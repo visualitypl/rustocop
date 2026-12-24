@@ -43,7 +43,6 @@ fn metadata_selectors_toml_department_precedence_and_exclusions() {
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     assert!(registry.has_cop("Lint/UnusedPrivateMethod"));
     let dir = project_with_lib();
     for (config, selectors, expected) in [

@@ -3789,46 +3789,6 @@ fn ns05_source_comments_encoding_bom_crlf_line_and_data_envelopes() {
 }
 
 #[test]
-fn ns05_each_of_the_five_pinned_incompatible_peers_withholds_only_edits() {
-    use rustocop::cops::Cop;
-    let peers = rustocop::cops::naming::BlockForwarding::default().autocorrect_incompatible_with();
-    assert_eq!(
-        peers,
-        [
-            "Lint/AmbiguousOperator",
-            "Style/ArgumentsForwarding",
-            "Style/EndlessMethod",
-            "Style/ExplicitBlockArgument",
-            "Style/MethodDefParentheses"
-        ]
-    );
-    let dir = project_with_lib();
-    let path = dir.path().join("lib/a.rb");
-    for peer in peers {
-        for only in [
-            format!("{BLOCK_FORWARDING},{peer}"),
-            format!("{peer},{BLOCK_FORWARDING}"),
-        ] {
-            fs::write(&path, BLOCK_FORWARDING_BEFORE).unwrap();
-            let mtime = fs::metadata(&path).unwrap().modified().unwrap();
-            let run = cli(
-                dir.path(),
-                "",
-                &["--only", &only, "--fix", "lib/a.rb"],
-                None,
-            );
-            assert_eq!(run.status.code(), Some(1), "{only}: {run:?}");
-            assert!(
-                String::from_utf8_lossy(&run.stdout).contains(BLOCK_FORWARDING),
-                "{run:?}"
-            );
-            assert_eq!(fs::read(&path).unwrap(), BLOCK_FORWARDING_BEFORE.as_bytes());
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
-        }
-    }
-}
-
-#[test]
 fn ns05_style_peers_keep_diagnostics_and_compose_in_bounded_explicit_passes() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");

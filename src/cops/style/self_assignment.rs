@@ -13,9 +13,6 @@ impl Cop for SelfAssignment {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Layout/SpaceAroundOperators"]
-    }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

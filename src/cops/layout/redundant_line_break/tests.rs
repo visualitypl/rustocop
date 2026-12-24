@@ -1201,7 +1201,6 @@ fn opt_in_metadata() {
     let cop = RedundantLineBreak::default();
     assert!(!cop.default_enabled());
     assert!(cop.safe_fixes());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     assert_eq!(cop.max_line_length, Some(120));
     assert!(!cop.single_line_block_chain);
 }

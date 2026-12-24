@@ -80,11 +80,6 @@ fn pinned_examples_match_the_fixed_replay() {
 fn metadata() {
     assert!(SpaceAfterMethodName.default_enabled());
     assert!(SpaceAfterMethodName.safe_fixes());
-    assert!(
-        SpaceAfterMethodName
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
 }
 
 #[test]

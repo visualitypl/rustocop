@@ -145,13 +145,6 @@ fn default_on_metadata_selectors_and_strict_toml() {
         assert!(found.path_policy().is_none() && found.max_setting().is_none());
         assert!(found.ruby_versions().minimum.is_none());
         assert!(found.ruby_versions().maximum.is_none());
-        assert!(found.autocorrect_incompatible_with().is_empty(), "{cop}");
-        let deferred: &[&str] = if *cop == BRACES {
-            &["Style/BlockDelimiters", "Style/SymbolProc"]
-        } else {
-            &[]
-        };
-        assert_eq!(found.autocorrect_deferred_to(), deferred);
     }
     let dir = project();
     for &(cop, before, _, position) in CASES {

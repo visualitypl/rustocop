@@ -44,11 +44,6 @@ fn metadata_is_fixed_and_opt_in() {
     assert!(!FirstArrayElementLineBreak::default().default_enabled());
     assert!(FirstArrayElementLineBreak::default().safe_fixes());
     assert!(
-        FirstArrayElementLineBreak::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
-    assert!(
         crate::pipeline::lint_str("a = [:a,\n     :b]\n")
             .iter()
             .all(|o| o.cop != COP)

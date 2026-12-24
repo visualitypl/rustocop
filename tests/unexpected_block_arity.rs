@@ -169,7 +169,6 @@ fn defaults_selectors_strict_toml_department_and_exclusion_precedence() {
         }
     );
     assert!(detector.path_policy().is_none() && detector.max_setting().is_none());
-    assert!(detector.autocorrect_incompatible_with().is_empty());
     let dir = project_with_lib();
     for (config, mut args, n) in [
         (String::new(), vec![], 1),

@@ -55,7 +55,6 @@ fn opt_in_by_exact_name_only_with_strict_toml() {
     assert!(!found.default_enabled() && !found.safe_fixes());
     assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
     assert!(found.path_policy().is_none() && found.max_setting().is_none());
-    assert!(found.autocorrect_incompatible_with().is_empty());
     assert_eq!(found.ruby_versions(), Default::default());
     let dir = project();
     let enabled = format!("[cops.\"{COP}\"]\nenabled = true\n");

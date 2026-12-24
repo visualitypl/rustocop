@@ -94,7 +94,6 @@ fn registry_metadata_default_on_safe_and_no_knobs() {
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none());
     assert!(cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     assert_eq!(
         registry
             .cops()

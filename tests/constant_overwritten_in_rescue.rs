@@ -41,13 +41,6 @@ fn metadata_and_current_only_admission_preserve_fixed_policy() {
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert_eq!(
-        cop.autocorrect_incompatible_with(),
-        [
-            "Naming/RescuedExceptionsVariableName",
-            "Style/RescueStandardError"
-        ]
-    );
     assert!(registry.has_cop("Lint/UnusedPrivateMethod"));
 }
 #[test]

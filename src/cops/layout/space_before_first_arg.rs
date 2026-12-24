@@ -38,10 +38,6 @@ impl Cop for SpaceBeforeFirstArg {
         true
     }
 
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/MethodCallWithArgsParentheses"]
-    }
-
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_call_node().is_some()
     }

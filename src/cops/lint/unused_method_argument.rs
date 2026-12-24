@@ -69,9 +69,6 @@ impl Cop for UnusedMethodArgument {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/ExplicitBlockArgument"]
-    }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_program_node().is_some()
     }

@@ -31,11 +31,6 @@ impl Cop for HashAsLastArrayItem {
                 .map_or(self.no_braces, |style| style == "no_braces"),
         }))
     }
-    /// Upstream's Style/MutableConstant lists this cop as
-    /// autocorrect-incompatible and runs first.
-    fn autocorrect_deferred_to(&self) -> &'static [&'static str] {
-        &["Style/MutableConstant"]
-    }
     fn safe_fixes(&self) -> bool {
         true
     }

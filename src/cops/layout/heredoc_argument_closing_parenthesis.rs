@@ -28,10 +28,6 @@ impl Cop for HeredocArgumentClosingParenthesis {
         true
     }
 
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/TrailingCommaInArguments"]
-    }
-
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

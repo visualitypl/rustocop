@@ -101,7 +101,6 @@ fn registry_metadata_is_on_by_default_and_detection_only() {
         let one = &rustocop::cops::settings::Values::default()
             .with("max", rustocop::cops::settings::Value::Count(1));
         assert_eq!(cop.configure(one).is_some(), limited, "{name}");
-        assert!(cop.autocorrect_incompatible_with().is_empty());
     }
     assert!(!registry.has_cop("Metrics/Future"));
 }

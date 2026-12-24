@@ -153,7 +153,6 @@ fn metadata() {
     let cop = SpaceAroundMethodCallOperator;
     assert!(cop.default_enabled());
     assert!(cop.safe_fixes());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

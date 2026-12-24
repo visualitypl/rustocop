@@ -232,7 +232,6 @@ fn metadata_is_fixed() {
     assert_eq!(DotPosition.name(), COP);
     assert!(DotPosition.default_enabled());
     assert!(DotPosition.safe_fixes());
-    assert!(DotPosition.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

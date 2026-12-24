@@ -50,7 +50,6 @@ fn fixed_metadata_and_actual_current_admission() {
     assert!(c.safe_fixes() && c.default_enabled());
     assert_eq!(c.ruby_versions(), Default::default());
     assert!(c.path_policy().is_none() && c.max_setting().is_none());
-    assert!(c.autocorrect_incompatible_with().is_empty());
     assert!(registry.has_cop("Lint/UnusedPrivateMethod"));
 }
 #[test]

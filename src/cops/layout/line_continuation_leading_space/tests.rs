@@ -185,11 +185,6 @@ fn metadata() {
     assert!(LineContinuationLeadingSpace.safe_fixes());
     // The upstream Style/StringLiterals ordering edge is resolved by overlap
     // selection, not declared (see the module documentation).
-    assert!(
-        LineContinuationLeadingSpace
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
 }
 
 #[test]

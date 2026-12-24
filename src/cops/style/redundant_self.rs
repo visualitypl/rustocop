@@ -27,9 +27,6 @@ impl Cop for RedundantSelf {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/ColonMethodCall", "Layout/DotPosition"]
-    }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_call_node().is_some()
     }
@@ -476,10 +473,6 @@ mod tests {
         );
         assert_eq!(found.len(), 1);
         assert!(found[0].correction.is_none());
-        assert_eq!(
-            RedundantSelf.autocorrect_incompatible_with(),
-            &["Style/ColonMethodCall", "Layout/DotPosition"]
-        );
     }
     #[test]
     fn all_pinned_diagnostics_and_messages() {

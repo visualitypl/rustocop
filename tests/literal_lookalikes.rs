@@ -181,11 +181,6 @@ fn metadata_defaults_selectors_strict_toml_and_department_precedence() {
         let c = registry.cops().iter().find(|c| c.name() == cop).unwrap();
         assert!(c.default_enabled() && !c.safe_fixes());
         assert_eq!(c.ruby_versions(), Default::default());
-        assert!(
-            c.path_policy().is_none()
-                && c.max_setting().is_none()
-                && c.autocorrect_incompatible_with().is_empty()
-        );
         let dir = project_with_lib();
         for (config, selectors, n) in [
             (String::new(), vec![], 1),

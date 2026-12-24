@@ -140,11 +140,6 @@ fn metadata_is_fixed_and_opt_in() {
     assert!(!MultilineMethodParameterLineBreaks::default().default_enabled());
     assert!(MultilineMethodParameterLineBreaks::default().safe_fixes());
     assert!(
-        MultilineMethodParameterLineBreaks::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
-    assert!(
         crate::pipeline::lint_str("def f(a, b,\n  c)\nend\n")
             .iter()
             .all(|o| o.cop != COP)

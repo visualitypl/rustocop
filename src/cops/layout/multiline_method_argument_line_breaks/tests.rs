@@ -166,11 +166,6 @@ fn metadata_is_fixed_and_opt_in() {
     assert!(!MultilineMethodArgumentLineBreaks::default().default_enabled());
     assert!(MultilineMethodArgumentLineBreaks::default().safe_fixes());
     assert!(
-        MultilineMethodArgumentLineBreaks::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
-    assert!(
         crate::pipeline::lint_str("foo(1, 2,\n  3)\n")
             .iter()
             .all(|o| o.cop != COP)

@@ -77,7 +77,6 @@ fn pinned_examples_match_the_fixed_replay() {
 fn metadata() {
     assert!(SpaceAfterColon.default_enabled());
     assert!(SpaceAfterColon.safe_fixes());
-    assert!(SpaceAfterColon.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

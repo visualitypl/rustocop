@@ -473,11 +473,6 @@ fn corrections_keep_bodies_and_parameters_exact() {
 
 #[test]
 fn upstream_pass_ordering_peers_are_not_declared() {
-    assert!(
-        MultilineBlockLayout::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
     for peer in [
         "Style/HashEachMethods",
         "Style/ItBlockParameter",

@@ -66,12 +66,6 @@ impl Cop for EmptyElse {
             ..*self
         }))
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        // Avoid creating a finding when CLI force-selects the opt-in companion
-        // without enabling it in configuration, too.
-        &["Style/MissingElse"]
-    }
-
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_else_node().is_some()
     }

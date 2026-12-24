@@ -43,7 +43,6 @@ fn defaults_metadata_selectors_strict_config_and_department_precedence() {
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     let dir = project_with_lib();
     for (config, selectors, n) in [
         (String::new(), vec![], 1),

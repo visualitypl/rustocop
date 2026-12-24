@@ -104,14 +104,6 @@ fn metadata_defaults_selectors_and_strict_toml() {
         assert!(found.safe_fixes(), "{cop}");
         assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
         assert!(found.path_policy().is_none() && found.max_setting().is_none());
-        // Upstream's MethodCallWithArgsParentheses incompatibility is kept
-        // (that cop is opt-in); MethodDefParentheses' is not declared.
-        let incompatible: &[&str] = if cop == ARGUMENT {
-            &["Style/MethodCallWithArgsParentheses"]
-        } else {
-            &[]
-        };
-        assert_eq!(found.autocorrect_incompatible_with(), incompatible);
         let dir = project();
         for (config, selectors, n) in [
             (String::new(), vec![], 0),

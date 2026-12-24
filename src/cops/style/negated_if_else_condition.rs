@@ -14,9 +14,6 @@ impl Cop for NegatedIfElseCondition {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/InverseMethods", "Style/Not"]
-    }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

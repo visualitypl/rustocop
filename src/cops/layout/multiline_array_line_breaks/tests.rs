@@ -91,11 +91,6 @@ fn metadata_is_fixed_and_opt_in() {
     assert!(!MultilineArrayLineBreaks::default().default_enabled());
     assert!(MultilineArrayLineBreaks::default().safe_fixes());
     assert!(
-        MultilineArrayLineBreaks::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
-    assert!(
         crate::pipeline::lint_str("[1,\n  2, 4]\n")
             .iter()
             .all(|o| o.cop != COP)

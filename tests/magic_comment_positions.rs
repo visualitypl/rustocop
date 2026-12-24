@@ -92,7 +92,6 @@ fn actual_metadata_defaults_selectors_and_strict_toml_precedence() {
         assert!(detector.default_enabled() && !detector.safe_fixes());
         assert_eq!(detector.ruby_versions(), Default::default());
         assert!(detector.path_policy().is_none() && detector.max_setting().is_none());
-        assert!(detector.autocorrect_incompatible_with().is_empty());
         let dir = project_with_lib();
         for (config, selectors, n) in [
             (String::new(), vec![], 1),

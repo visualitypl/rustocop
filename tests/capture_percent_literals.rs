@@ -151,11 +151,6 @@ fn registry_fixed_defaults_selectors_strict_toml_department_precedence_and_exclu
         let c = registry.cops().iter().find(|c| c.name() == cop).unwrap();
         assert!(c.default_enabled() && !c.safe_fixes());
         assert_eq!(c.ruby_versions(), Default::default());
-        assert!(
-            c.path_policy().is_none()
-                && c.max_setting().is_none()
-                && c.autocorrect_incompatible_with().is_empty()
-        );
         let dir = project_with_lib();
         for (cfg, args, n) in [
             (String::new(), vec![], 1),

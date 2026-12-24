@@ -328,7 +328,6 @@ fn metadata_is_fixed() {
     assert_eq!(cop.name(), COP);
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
-    assert!(cop.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

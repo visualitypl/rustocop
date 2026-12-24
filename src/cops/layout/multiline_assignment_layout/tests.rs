@@ -176,11 +176,6 @@ fn metadata_is_fixed_and_opt_in() {
     assert_eq!(MultilineAssignmentLayout.name(), COP);
     assert!(!MultilineAssignmentLayout.default_enabled());
     assert!(MultilineAssignmentLayout.safe_fixes());
-    assert!(
-        MultilineAssignmentLayout
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
     // Not run by the default selection.
     assert!(
         crate::pipeline::lint_str("x = if a\n  b\nend\n")

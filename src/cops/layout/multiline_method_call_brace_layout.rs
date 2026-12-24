@@ -60,10 +60,6 @@ impl Cop for MultilineMethodCallBraceLayout {
         true
     }
 
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/MethodCallWithArgsParentheses"]
-    }
-
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

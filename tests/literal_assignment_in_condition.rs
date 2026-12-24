@@ -150,7 +150,6 @@ fn defaults_selectors_strict_toml_department_and_path_precedence() {
     assert!(!cop.safe_fixes());
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     let dir = project_with_lib();
     for (config, mut args, expected) in [
         (String::new(), vec![], 1),

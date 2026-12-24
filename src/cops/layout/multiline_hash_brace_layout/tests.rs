@@ -279,11 +279,6 @@ fn metadata_is_fixed_and_default_on() {
     assert_eq!(MultilineHashBraceLayout.name(), COP);
     assert!(MultilineHashBraceLayout.default_enabled());
     assert!(MultilineHashBraceLayout.safe_fixes());
-    assert!(
-        MultilineHashBraceLayout
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
     let (same, _) = PINNED_MESSAGES;
     assert!(crate::pipeline::lint_str(same).iter().any(|o| o.cop == COP));
 }

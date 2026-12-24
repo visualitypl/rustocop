@@ -187,7 +187,6 @@ fn defaults_selectors_toml_department_and_path_precedence() {
         assert!(!detector.safe_fixes());
         assert_eq!(detector.ruby_versions(), Default::default());
         assert!(detector.path_policy().is_none() && detector.max_setting().is_none());
-        assert!(detector.autocorrect_incompatible_with().is_empty());
         assert_eq!(
             rustocop::offense::department_of(cop),
             rustocop::offense::Department::Lint

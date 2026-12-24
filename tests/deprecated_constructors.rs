@@ -158,7 +158,6 @@ fn actual_defaults_bounds_selectors_toml_precedence_and_strict_keys() {
         );
         assert_eq!(cop.ruby_versions(), versions);
         assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-        assert!(cop.autocorrect_incompatible_with().is_empty());
     }
     let dir = project_with_lib();
     for name in [BIG, ERB] {

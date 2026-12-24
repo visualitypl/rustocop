@@ -277,8 +277,6 @@ fn audited_identities_match_the_inventory_registry_and_fixed_policies() {
             (name == "Layout/LineLength").then_some("max"),
             "{name}"
         );
-        assert!(cop.autocorrect_incompatible_with().is_empty(), "{name}");
-        assert!(cop.autocorrect_deferred_to().is_empty(), "{name}");
         assert!(cop.path_policy().is_none(), "{name}");
         assert_eq!(record["path_policy"]["include"], serde_json::json!([]));
         assert!(record["minimum_ruby"].is_null() && record["maximum_ruby"].is_null());

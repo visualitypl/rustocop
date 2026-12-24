@@ -417,10 +417,6 @@ fn metadata_is_opt_in_and_incompatible_with_trailing_comma_in_arguments() {
     assert!(!cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.severity(), Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
-    assert_eq!(
-        cop.autocorrect_incompatible_with(),
-        &["Style/TrailingCommaInArguments"]
-    );
     // Not run by default.
     let source = "foo(<<~A\n  x\nA\n)\n";
     assert!(

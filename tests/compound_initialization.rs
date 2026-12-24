@@ -26,7 +26,6 @@ fn live_metadata_is_default_on_ruby34_ungated_and_detection_only() {
         assert!(cop.default_enabled() && !cop.safe_fixes());
         assert_eq!(cop.ruby_versions(), Default::default());
         assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-        assert!(cop.autocorrect_incompatible_with().is_empty());
     }
     assert!(registry.has_cop("Lint/UnusedPrivateMethod"));
 }

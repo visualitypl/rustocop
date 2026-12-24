@@ -189,7 +189,6 @@ fn defaults_metadata_selectors_strict_toml_and_department_precedence() {
             }
         );
         assert!(detector.path_policy().is_none() && detector.max_setting().is_none());
-        assert!(detector.autocorrect_incompatible_with().is_empty());
         for (config, mut args, n) in [
             (String::new(), vec![], 1),
             (String::new(), vec!["--only", cop], 1),

@@ -13,9 +13,6 @@ impl Cop for RescueModifier {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/MethodCallWithArgsParentheses"]
-    }
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_rescue_modifier_node().is_some()
     }

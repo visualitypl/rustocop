@@ -164,7 +164,6 @@ fn default_metadata_selectors_strict_toml_and_department_precedence() {
     assert!(!detector.safe_fixes());
     assert_eq!(detector.ruby_versions(), Default::default());
     assert!(detector.path_policy().is_none() && detector.max_setting().is_none());
-    assert!(detector.autocorrect_incompatible_with().is_empty());
     let dir = project_with_lib();
     for (config, mut args, n) in [
         (String::new(), vec![], 1),

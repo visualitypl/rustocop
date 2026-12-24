@@ -17,7 +17,6 @@ fn defaults_selectors_strict_config_paths_and_supplied_provenance() {
     let cop = registry.cops().iter().find(|c| c.name() == COP).unwrap();
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     assert_eq!(
         cop.ruby_versions(),
         rustocop::cops::policy::RubyVersions {

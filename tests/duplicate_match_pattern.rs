@@ -169,7 +169,6 @@ fn defaults_metadata_selectors_version_gate_strict_toml_and_precedence() {
     assert_eq!(cop.ruby_versions().minimum, Some(RubyVersion(2, 7)));
     assert!(cop.ruby_versions().maximum.is_none());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     let dir = project_with_lib();
     for (config, selectors, n) in [
         (String::new(), vec![], 1),

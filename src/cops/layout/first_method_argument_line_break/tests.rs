@@ -137,10 +137,6 @@ fn metadata_is_fixed_and_opt_in() {
     assert_eq!(FirstMethodArgumentLineBreak::default().name(), COP);
     assert!(!FirstMethodArgumentLineBreak::default().default_enabled());
     assert!(FirstMethodArgumentLineBreak::default().safe_fixes());
-    assert_eq!(
-        FirstMethodArgumentLineBreak::default().autocorrect_incompatible_with(),
-        ["Style/MethodCallWithArgsParentheses"]
-    );
     assert!(
         crate::pipeline::lint_str("foo(bar,\n  baz)\n")
             .iter()

@@ -157,11 +157,6 @@ fn upstream_pass_ordering_companions_do_not_withhold_the_edit() {
     // correction rounds; overlapping edits are resolved by
     // corrections::apply, so the default-on Style/SelfAssignment must not
     // disable these edits.
-    assert!(
-        ExtraSpacing::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
     let registry = crate::cops::Registry::new();
     let other = registry
         .cops()

@@ -158,7 +158,6 @@ fn defaults_selectors_strict_toml_department_exclusions_and_version_policy() {
             }
         );
         assert!(detector.path_policy().is_none() && detector.max_setting().is_none());
-        assert!(detector.autocorrect_incompatible_with().is_empty());
         for (config, mut args, n) in [
             (String::new(), vec![], 1),
             (String::new(), vec!["--only", cop], 1),

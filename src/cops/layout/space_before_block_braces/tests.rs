@@ -133,11 +133,6 @@ fn metadata() {
     let cop = SpaceBeforeBlockBraces::default();
     assert!(cop.default_enabled());
     assert!(cop.safe_fixes());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
-    assert_eq!(
-        cop.autocorrect_deferred_to(),
-        ["Style/BlockDelimiters", "Style/SymbolProc"]
-    );
     assert!(cop.max_setting().is_none() && cop.path_policy().is_none());
 }
 

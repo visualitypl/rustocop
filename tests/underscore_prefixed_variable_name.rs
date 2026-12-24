@@ -171,7 +171,6 @@ fn defaults_selectors_toml_department_and_path_precedence() {
             }
         );
         assert!(detector.path_policy().is_none() && detector.max_setting().is_none());
-        assert!(detector.autocorrect_incompatible_with().is_empty());
         assert_eq!(
             rustocop::offense::department_of(cop),
             rustocop::offense::Department::Lint

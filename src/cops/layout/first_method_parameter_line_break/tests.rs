@@ -122,11 +122,6 @@ fn metadata_is_fixed_and_opt_in() {
     // Style/MethodDefParentheses is not declared (it would withhold every
     // edit in the default selection); the two never edit the same list.
     assert!(
-        FirstMethodParameterLineBreak::default()
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
-    assert!(
         crate::pipeline::lint_str("def foo(bar,\n  baz)\nend\n")
             .iter()
             .all(|o| o.cop != COP)

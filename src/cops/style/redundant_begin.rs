@@ -29,14 +29,6 @@ impl Cop for RedundantBegin {
     fn safe_fixes(&self) -> bool {
         true
     }
-    /// Upstream's Style/For lists this cop as autocorrect-incompatible and
-    /// runs first.
-    fn autocorrect_deferred_to(&self) -> &'static [&'static str] {
-        &["Style/For"]
-    }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/BlockDelimiters"]
-    }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max: companions.line_length_limit,

@@ -203,11 +203,6 @@ fn defaults_selectors_strict_toml_department_precedence_and_path_excludes() {
         assert!(implementation.default_enabled());
         assert!(!implementation.safe_fixes());
         assert_eq!(implementation.ruby_versions(), Default::default());
-        assert!(
-            implementation.path_policy().is_none()
-                && implementation.max_setting().is_none()
-                && implementation.autocorrect_incompatible_with().is_empty()
-        );
         for (conf, mut args, n) in [
             (String::new(), vec![], 1),
             (String::new(), vec!["--only", cop], 1),

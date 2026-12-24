@@ -496,7 +496,6 @@ fn metadata_is_fixed() {
         cop.ruby_versions().minimum,
         Some(crate::cops::policy::RubyVersion(2, 3))
     );
-    assert!(cop.max_setting().is_none() && cop.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

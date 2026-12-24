@@ -164,7 +164,6 @@ fn metadata_is_fixed() {
     assert_eq!(ConditionPosition.name(), COP);
     assert!(ConditionPosition.default_enabled());
     assert!(ConditionPosition.safe_fixes());
-    assert!(ConditionPosition.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

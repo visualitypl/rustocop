@@ -19,13 +19,7 @@
 //! same call with or without a blank before it (native Prism gives the same
 //! tokens and AST for `a{}`/`a {}` with a local `a`, `foo a{}`, `A{}`,
 //! `A::B{}`, `f!{}`, `super{}`, `a&.b{}`, `->{}` and `->(a){}`). It is
-//! withheld for the listed source observers. Upstream declares
-//! `Style/BlockDelimiters` and `Style/SymbolProc` autocorrect-incompatible
-//! and its Team skips this cop's corrector in a pass where one of them
-//! already corrected; [`Cop::autocorrect_deferred_to`] does the same per
-//! file and pass (a converted `{` becomes `do`), so default runs, where both
-//! are active, still converge. `autocorrect_incompatible_with` stays empty:
-//! it would withhold the edit whenever either companion is merely active.
+//! withheld for the listed source observers.
 use ruby_prism::Node;
 
 use crate::{
@@ -78,10 +72,6 @@ impl Cop for SpaceBeforeBlockBraces {
 
     fn safe_fixes(&self) -> bool {
         true
-    }
-
-    fn autocorrect_deferred_to(&self) -> &'static [&'static str] {
-        &["Style/BlockDelimiters", "Style/SymbolProc"]
     }
 
     fn check_node<'pr>(

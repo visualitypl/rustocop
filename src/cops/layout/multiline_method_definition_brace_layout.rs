@@ -62,10 +62,6 @@ impl Cop for MultilineMethodDefinitionBraceLayout {
         true
     }
 
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/MultilineMethodSignature"]
-    }
-
     fn wants_node(&self, node: &Node<'_>) -> bool {
         node.as_def_node().is_some()
     }

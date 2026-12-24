@@ -585,7 +585,6 @@ fn metadata_is_default_on_and_safe() {
     assert_eq!(cop.severity(), crate::offense::Severity::Convention);
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
 }
 
 #[test]

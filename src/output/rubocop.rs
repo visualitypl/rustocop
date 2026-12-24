@@ -21,9 +21,6 @@ pub struct Context<'a> {
     pub report: &'a RunReport,
     /// The run's config, for `-E` and `-S`.
     pub config: &'a crate::config::ResolvedConfig,
-    /// Whether a cop has corrections that the config keeps: RuboCop's
-    /// `correctable?` of its offenses.
-    pub correctable: &'a dyn Fn(&str) -> bool,
     /// `-a` without `-A`: the summary counts what `-A` would correct.
     pub safe_autocorrect: bool,
     /// RuboCop's `display_cop_names?`: messages start with the cop's name.
@@ -42,15 +39,10 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-    pub fn new(
-        report: &'a RunReport,
-        correctable: &'a dyn Fn(&str) -> bool,
-        config: &'a crate::config::ResolvedConfig,
-    ) -> Self {
+    pub fn new(report: &'a RunReport, config: &'a crate::config::ResolvedConfig) -> Self {
         Context {
             report,
             config,
-            correctable,
             safe_autocorrect: report.fix && !report.fix_unsafe,
             display_cop_names: true,
             extra_details: false,
@@ -190,13 +182,6 @@ pub(crate) fn files<'a>(cx: &Context<'a>) -> Vec<File<'a>> {
         }
         text
     };
-    let status = |cop: &str| {
-        if (cx.correctable)(cop) {
-            Status::Correctable
-        } else {
-            Status::Uncorrected
-        }
-    };
     let mut seen = std::collections::HashSet::new();
     let mut files = Vec::new();
     for shown in &report.inspected {
@@ -225,7 +210,7 @@ pub(crate) fn files<'a>(cx: &Context<'a>) -> Vec<File<'a>> {
                     severity: offense.severity,
                     cop: offense.cop,
                     message: message(offense.cop, &offense.message),
-                    status: status(offense.cop),
+                    status: Status::Uncorrected,
                     source: None,
                 });
             }
@@ -237,7 +222,11 @@ pub(crate) fn files<'a>(cx: &Context<'a>) -> Vec<File<'a>> {
                     severity: offense.severity,
                     cop: offense.cop,
                     message: message(offense.cop, &offense.message),
-                    status: status(offense.cop),
+                    status: if offense.correction.is_some() {
+                        Status::Correctable
+                    } else {
+                        Status::Uncorrected
+                    },
                     source: None,
                 });
             }

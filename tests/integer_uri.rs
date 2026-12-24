@@ -102,7 +102,6 @@ fn metadata_defaults_selectors_toml_department_precedence_and_strict_settings() 
         assert_eq!(cop.safe_fixes(), name == INTEGER);
         assert_eq!(cop.ruby_versions(), Default::default());
         assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-        assert!(cop.autocorrect_incompatible_with().is_empty());
         let dir = project_with_lib();
         for (config, selectors, n) in [
             (String::new(), vec![], 1),

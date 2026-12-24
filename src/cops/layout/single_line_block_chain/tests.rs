@@ -126,11 +126,6 @@ fn opt_in_metadata() {
     assert!(!SingleLineBlockChain.default_enabled());
     assert!(SingleLineBlockChain.safe_fixes());
     // Upstream's pass-ordering peers are default-on and not declared.
-    assert!(
-        SingleLineBlockChain
-            .autocorrect_incompatible_with()
-            .is_empty()
-    );
 }
 
 #[test]

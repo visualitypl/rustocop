@@ -76,7 +76,6 @@ fn metadata_defaults_selectors_and_strict_toml() {
         assert!(found.default_enabled() && found.safe_fixes(), "{cop}");
         assert_eq!(found.severity(), rustocop::offense::Severity::Convention);
         assert!(found.path_policy().is_none() && found.max_setting().is_none());
-        assert!(found.autocorrect_incompatible_with().is_empty());
         for (config, selectors, n) in [
             (String::new(), vec![], 1),
             (String::new(), vec!["--only", cop], 1),

@@ -183,7 +183,6 @@ fn defaults_selectors_strict_toml_and_supplied_paths() {
     assert!(cop.default_enabled() && cop.safe_fixes());
     assert_eq!(cop.ruby_versions(), Default::default());
     assert!(cop.path_policy().is_none() && cop.max_setting().is_none());
-    assert!(cop.autocorrect_incompatible_with().is_empty());
     for (config, mut args, n) in [
         (String::new(), vec![], 1),
         (String::new(), vec!["--only", COP], 1),

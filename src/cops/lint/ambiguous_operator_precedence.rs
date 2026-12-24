@@ -13,13 +13,6 @@ impl Cop for AmbiguousOperatorPrecedence {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        // Explicit operator arguments, e.g. a.+(b * c), need grouping
-        // according to this cop, but RedundantParentheses removes that same
-        // grouping. Use the existing selected-peer guard to prevent cycles,
-        // retaining both diagnostics and standalone canonical corrections.
-        &["Style/RedundantParentheses"]
-    }
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,

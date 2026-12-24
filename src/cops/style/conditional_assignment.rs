@@ -36,9 +36,6 @@ impl Cop for ConditionalAssignment {
     fn safe_fixes(&self) -> bool {
         true
     }
-    fn autocorrect_incompatible_with(&self) -> &'static [&'static str] {
-        &["Style/MethodCallWithArgsParentheses"]
-    }
     fn with_companions(&self, companions: &Companions) -> Option<Box<dyn Cop>> {
         Some(Box::new(Self {
             max_line_length: companions.line_length_limit,
