@@ -1,4 +1,4 @@
-//! `Lint/ScriptPermission` — read-only execute-permission checks for supplied files.
+//! `Lint/ScriptPermission` — execute-permission checks for supplied files.
 use crate::{cops::Cop, offense::Offense, source::SourceFile};
 
 pub struct ScriptPermission;
@@ -6,6 +6,10 @@ pub struct ScriptPermission;
 impl Cop for ScriptPermission {
     fn name(&self) -> &'static str {
         "Lint/ScriptPermission"
+    }
+
+    fn safe_fixes(&self) -> bool {
+        true
     }
 
     fn check_source(&self, file: &SourceFile, out: &mut Vec<Offense>) {
@@ -25,11 +29,25 @@ impl Cop for ScriptPermission {
             col: 1,
             end_line: 1,
             message: format!("Script file {basename} doesn't have execute permission."),
-            // Upstream's only correction is chmod, not a source edit. The fixed policy
-            // explicitly excludes it; keep the finding even under --fix.
+            // The correction is `make_executable`, not an edit: as in RuboCop, the
+            // offense is reported as one that cannot be corrected.
             correction: None,
         });
     }
+}
+
+/// `chmod +x`, which a fix run applies to the file of an offense.
+pub(crate) fn make_executable(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_mode(permissions.mode() | 0o111);
+        std::fs::set_permissions(path, permissions)?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -111,7 +129,6 @@ mod tests {
                 }
             }
         }
-        assert!(!ScriptPermission.safe_fixes());
         assert!(ScriptPermission.default_enabled());
         assert!(ScriptPermission.path_policy().is_none());
     }

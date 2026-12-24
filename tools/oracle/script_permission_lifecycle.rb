@@ -43,8 +43,9 @@ module Oracle
             actual ||= found
             if before
               after = File.stat(path)
+              mode = before.mode | (flags.include?('--fix') && wanted.any? ? 0o111 : 0)
               raise 'ScriptPermission wrote to input' unless File.binread(path) == e.source &&
-                [after.dev, after.ino, after.mode, after.mtime] == [before.dev, before.ino, before.mode, before.mtime]
+                [after.dev, after.ino, after.mode, after.mtime] == [before.dev, before.ino, mode, before.mtime]
             end
           end
           result[:cases] << Case.new(id: Oracle.case_id(COP, e, {}), expectation: e,
@@ -117,11 +118,11 @@ module Oracle
         @stat, @requests = stat, requests
       end
       def to(matcher)
-        # The original first example expects the chmod side effect. Account for
-        # its actual +x request, explicitly withheld by policy, not a skip.
+        # The original first example expects the chmod side effect: its +x
+        # request is recorded here, and `check` runs it on the binary.
         raise 'missing dry-run +x request' unless @requests == 1
         raise 'reference mutated permissions' if matcher.call(@stat)
-        ScriptPermissionLifecycle.permission_assertions << :non_source_chmod_withheld
+        ScriptPermissionLifecycle.permission_assertions << :chmod_requested
       end
       def not_to(matcher)
         raise 'unexpected chmod request' unless @requests.zero?

@@ -66,10 +66,16 @@ fn findings(out: &Output) -> Vec<String> {
 }
 
 fn unchanged(path: &Path, before: &fs::Metadata, source: &[u8]) {
+    checked(path, before, source, false);
+}
+
+/// The file as it was, but executable when a fix run corrected an offense.
+fn checked(path: &Path, before: &fs::Metadata, source: &[u8], corrected: bool) {
     let after = fs::metadata(path).unwrap();
     assert_eq!(fs::read(path).unwrap(), source);
     assert_eq!(after.modified().unwrap(), before.modified().unwrap());
-    assert_eq!(after.mode(), before.mode());
+    let added = if corrected { 0o111 } else { 0 };
+    assert_eq!(after.mode(), before.mode() | added);
     assert_eq!((after.dev(), after.ino()), (before.dev(), before.ino()));
 }
 
@@ -125,8 +131,10 @@ fn defaults_selectors_and_strict_toml_keep_metadata_and_source_policy_separate()
                 expected,
                 "{config} {args:?}"
             );
-            unchanged(&dir.path().join("script.rb"), &before, SOURCE);
+            let corrected = fix && expected > 0;
+            checked(&dir.path().join("script.rb"), &before, SOURCE, corrected);
         }
+        fs::set_permissions(dir.path().join("script.rb"), before.permissions()).unwrap();
     }
     for key in [
         "max = 1",
@@ -201,12 +209,13 @@ fn executable_empty_noninitial_and_encoded_sources_obey_first_byte_gate() {
                     if fix {
                         args.push("--fix");
                     }
+                    let offense = expected && mode == 0o644;
                     assert_eq!(
                         findings(&unforced(dir.path(), &args)).len(),
-                        usize::from(expected && mode == 0o644),
+                        usize::from(offense),
                         "{name} {mode:o} {source:?}"
                     );
-                    unchanged(&dir.path().join(name), &before, source);
+                    checked(&dir.path().join(name), &before, source, fix && offense);
                 }
             }
         }
@@ -255,7 +264,12 @@ fn directive_scopes_do_not_retroactively_disable_the_header() {
                     expected,
                     "{source}"
                 );
-                unchanged(&dir.path().join("script.rb"), &before, source.as_bytes());
+                checked(
+                    &dir.path().join("script.rb"),
+                    &before,
+                    source.as_bytes(),
+                    fix && expected > 0,
+                );
             }
         }
         fs::write(
@@ -281,7 +295,7 @@ fn directive_scopes_do_not_retroactively_disable_the_header() {
 }
 
 #[test]
-fn aliases_report_their_supplied_basename_but_never_change_identity_or_mode() {
+fn aliases_report_their_supplied_basename_and_keep_their_identity() {
     let dir = project();
     let before = fixture(dir.path(), "script.rb", SOURCE, 0o644);
     symlink("script.rb", dir.path().join("alias.rb")).unwrap();
@@ -298,7 +312,7 @@ fn aliases_report_their_supplied_basename_but_never_change_identity_or_mode() {
                 == &format!(
                     "{name}:1:1: W: Script file {name} doesn't have execute permission. ({COP})"
                 )));
-            unchanged(&dir.path().join(name), &before, SOURCE);
+            checked(&dir.path().join(name), &before, SOURCE, fix);
         }
         assert!(
             fs::symlink_metadata(dir.path().join("alias.rb"))
@@ -324,7 +338,7 @@ fn fatal_inputs_and_read_errors_never_turn_into_permission_diagnostics() {
 }
 
 #[test]
-fn source_atomic_correction_composes_without_a_permission_correction() {
+fn permission_correction_composes_with_a_source_correction() {
     let dir = project();
     let source = b"#!/usr/bin/ruby\nx=1\n";
     let before = fixture(dir.path(), "script.rb", source, 0o644);
@@ -340,14 +354,15 @@ fn source_atomic_correction_composes_without_a_permission_correction() {
         ],
         None,
     );
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert_eq!(findings(&out).len(), 2);
+    // The pass after the source correction finds the file executable.
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(findings(&out).is_empty());
     let after = fs::metadata(dir.path().join("script.rb")).unwrap();
     assert_eq!(
         fs::read(dir.path().join("script.rb")).unwrap(),
         b"#!/usr/bin/ruby\nx = 1\n"
     );
-    assert_eq!(after.mode(), before.mode());
+    assert_eq!(after.mode(), before.mode() | 0o111);
     assert_eq!(after.ino(), before.ino());
     assert!(
         fs::symlink_metadata(dir.path().join("alias.rb"))
@@ -357,7 +372,7 @@ fn source_atomic_correction_composes_without_a_permission_correction() {
 }
 
 #[test]
-fn actual_nonexecutable_shebang_reports_exact_error_and_never_chmods() {
+fn a_fix_run_adds_the_execute_permission_and_still_reports_the_offense() {
     let dir = project();
     let before = fixture(dir.path(), "script.rb", SOURCE, 0o644);
     for fix in [false, true] {
@@ -373,6 +388,6 @@ fn actual_nonexecutable_shebang_reports_exact_error_and_never_chmods() {
                 "script.rb:1:1: W: Script file script.rb doesn't have execute permission. (Lint/ScriptPermission)"
             ]
         );
-        unchanged(&dir.path().join("script.rb"), &before, SOURCE);
+        checked(&dir.path().join("script.rb"), &before, SOURCE, fix);
     }
 }

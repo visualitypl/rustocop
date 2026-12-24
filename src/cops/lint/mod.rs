@@ -113,7 +113,7 @@ mod regexp_as_condition;
 mod require_parentheses;
 mod rescue_exception;
 mod return_in_void_context;
-mod script_permission;
+pub(crate) mod script_permission;
 mod self_assignment;
 mod shared_mutable_default;
 mod struct_new_override;

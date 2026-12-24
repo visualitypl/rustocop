@@ -519,7 +519,7 @@ fn multiline_next_push_toml_exclusions_and_force_precedence() {
 
 #[test]
 #[cfg(unix)]
-fn script_permission_has_no_chmod_and_fatal_encoding_never_fixes() {
+fn script_permission_is_corrected_and_fatal_encoding_never_fixes() {
     use std::os::unix::fs::PermissionsExt;
     let d = project();
     let path = d.path().join("test.rb");
@@ -534,7 +534,7 @@ fn script_permission_has_no_chmod_and_fatal_encoding_never_fixes() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(fs::read(&path).unwrap(), before);
     let new = fs::metadata(&path).unwrap();
-    assert_eq!(new.permissions(), old.permissions());
+    assert_eq!(new.permissions().mode(), old.permissions().mode() | 0o111);
     assert_eq!(new.modified().unwrap(), old.modified().unwrap());
     let before = b"# encoding: UTF-8\n'\xff'\nalpha + beta * gamma\n";
     fs::write(&path, before).unwrap();

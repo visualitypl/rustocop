@@ -1471,9 +1471,11 @@ fn correct_files(
     {
         return reports;
     }
-    let original = match input {
+    let from_disk = matches!(input, SourceInput::DiskSnapshot(..));
+    let (original, mut metadata) = match input {
         SourceInput::Disk => unreachable!("corrections start from the bytes linted"),
-        SourceInput::DiskSnapshot(bytes, _) | SourceInput::Memory(bytes) => bytes,
+        SourceInput::DiskSnapshot(bytes, metadata) => (bytes, metadata),
+        SourceInput::Memory(bytes) => (bytes, None),
     };
     let shown = reports[0].result.shown.clone();
     let max_passes = passes.max;
@@ -1486,6 +1488,7 @@ fn correct_files(
     // edits of another cop: their corrections wait for the next pass.
     let mut withheld: Vec<&'static str> = Vec::new();
     let mut withheld_panics = Vec::new();
+    let mut chmod: Option<LintError> = None;
     // The config warnings of every pass, as RuboCop warns in each.
     let mut warnings: Vec<String> = Vec::new();
     let mut warn = |reports: &[FileReport]| {
@@ -1505,17 +1508,37 @@ fn correct_files(
             .map_or((original, &reports), |(bytes, pending)| {
                 (bytes.as_slice(), pending)
             });
+        let corrects = |offense: &&Offense| {
+            !withheld.contains(&offense.cop)
+                && active.enabled.iter().chain(&active.disabled).any(|cop| {
+                    cop.name() == offense.cop
+                        && (config.safe_autocorrect(*cop)
+                            || passes.unsafe_fixes && (cop.safe_fixes() || cop.unsafe_fixes()))
+                })
+        };
+        // Lint/ScriptPermission corrects the file's mode, not its source.
+        if let Some(metadata) = metadata.as_mut().filter(|metadata| !metadata.executable)
+            && pending
+                .iter()
+                .flat_map(|report| &report.result.offenses)
+                .filter(corrects)
+                .any(|offense| {
+                    offense.cop == "Lint/ScriptPermission" && config.autocorrects(offense.cop)
+                })
+        {
+            metadata.executable = true;
+            if let Err(error) = crate::cops::lint::script_permission::make_executable(read_path) {
+                chmod = Some(LintError {
+                    path: shown.clone(),
+                    position: None,
+                    message: format!("could not make the file executable: {error}"),
+                });
+            }
+        }
         let mut safe: Vec<_> = pending
             .iter()
             .flat_map(|report| &report.result.offenses)
-            .filter(|offense| {
-                !withheld.contains(&offense.cop)
-                    && active.enabled.iter().chain(&active.disabled).any(|cop| {
-                        cop.name() == offense.cop
-                            && (config.safe_autocorrect(*cop)
-                                || passes.unsafe_fixes && (cop.safe_fixes() || cop.unsafe_fixes()))
-                    })
-            })
+            .filter(corrects)
             .cloned()
             .collect();
         // RuboCop looks for redundant disables when the other cops have no
@@ -1566,11 +1589,10 @@ fn correct_files(
                         read_path,
                         &report.result.path,
                         &report.result.shown,
-                        match input {
-                            SourceInput::DiskSnapshot(_, metadata) => {
-                                SourceInput::DiskSnapshot(bytes, metadata)
-                            }
-                            _ => SourceInput::Memory(bytes),
+                        if from_disk {
+                            SourceInput::DiskSnapshot(bytes, metadata)
+                        } else {
+                            SourceInput::Memory(bytes)
                         },
                         active,
                         config,
@@ -1634,7 +1656,7 @@ fn correct_files(
     let Some((bytes, mut corrected)) = accepted else {
         reports[0]
             .errors
-            .extend(withheld.into_iter().chain(stopped));
+            .extend(withheld.into_iter().chain(stopped).chain(chmod));
         reports[0].internal_errors.append(&mut withheld_panics);
         return reports;
     };
@@ -1652,7 +1674,7 @@ fn correct_files(
     corrected[0].result.corrected = fixed;
     corrected[0]
         .errors
-        .extend(withheld.into_iter().chain(stopped));
+        .extend(withheld.into_iter().chain(stopped).chain(chmod));
     corrected[0].internal_errors.append(&mut withheld_panics);
     corrected[0].warnings = warnings;
     corrected
