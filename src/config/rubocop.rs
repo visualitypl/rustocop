@@ -108,10 +108,24 @@ pub(crate) fn default_config() -> &'static Map {
 /// The `Safe` of cop `name` in RuboCop's defaults, or in those of the plugin
 /// rustocop has: true unless they say `false`.
 pub(crate) fn default_safe(name: &str) -> bool {
+    default_value(name, "Safe") != Some(&Node::Bool(false))
+}
+
+/// Whether the `AutoCorrect` of cop `name` is `contextual` in the same
+/// defaults.
+pub(crate) fn default_contextual(name: &str) -> bool {
+    default_value(name, "AutoCorrect") == Some(&Node::from("contextual"))
+}
+
+/// `key` of cop `name` in RuboCop's defaults, or in those of the plugin
+/// rustocop has.
+fn default_value(name: &str, key: &str) -> Option<&'static Node> {
     static PERFORMANCE: LazyLock<Map> =
         LazyLock::new(|| plugin_defaults(crate::cops::performance::PLUGIN).unwrap_or_default());
-    let section = get(default_config(), name).or_else(|| get(&PERFORMANCE, name));
-    !matches!(section, Some(Node::Map(section)) if get(section, "Safe") == Some(&Node::Bool(false)))
+    match get(default_config(), name).or_else(|| get(&PERFORMANCE, name)) {
+        Some(Node::Map(section)) => get(section, key),
+        _ => None,
+    }
 }
 
 /// The cop's `Details`, and its style guide and reference URLs, in RuboCop's

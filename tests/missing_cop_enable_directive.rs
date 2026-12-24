@@ -1,5 +1,5 @@
 //! RuboCop examples: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
-use crate::support::cli::project_with_lib;
+use crate::support::cli::{also_except, project_with_lib};
 use crate::support::stdin;
 use rustocop::{
     config::ResolvedConfig,
@@ -17,9 +17,8 @@ const BEFORE: &str = "# rubocop:disable Layout/LineLength\nx\n";
 fn cli(root: &Path, args: &[&str], code: i32) -> Output {
     let out = crate::support::cli::command()
         .current_dir(root)
-        .args(args)
         // This suite isolates open-range diagnostics from redundant disables.
-        .args(["--except", "Lint/RedundantCopDisableDirective"])
+        .args(also_except(args, "Lint/RedundantCopDisableDirective"))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");

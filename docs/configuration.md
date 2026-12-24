@@ -736,7 +736,10 @@ turns its cops off, but `enabled = true` turns on none of the cops that
 RuboCop has off by default, and a department in `--only` selects those of its
 cops that are on. Such a cop runs only through its own name: its own
 `enabled = true`, or the cop named in `--only`. Unknown selectors are errors
-with a did-you-mean suggestion where possible.
+with a did-you-mean suggestion where possible, in a run with a file to inspect.
+As in RuboCop, a cop may be named without its department, or with another one
+(`--only LineLength`): rustocop warns and takes the cop of that name, unless
+two departments have one.
 
 The opt-in cops, those that RuboCop leaves off by default, are listed in the
 [migration guide](migrating-from-rubocop.md#opt-in-cops).

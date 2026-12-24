@@ -6,12 +6,12 @@ use std::{
     sync::LazyLock,
 };
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use ignore::WalkBuilder;
 
 use crate::config::{
     FolderConfigs, ResolvedConfig,
-    path_match::{expand_path, fnmatch},
+    path_match::{brace_expand, expand_path, fnmatch},
     patterns::{FilePath, Pattern, Patterns},
 };
 
@@ -156,7 +156,8 @@ fn ruby_executable(path: &Path) -> bool {
 
 /// Collect the files to inspect, as RuboCop's `TargetFinder#find` does.
 ///
-/// Explicit file paths are kept whatever their name or extension, and
+/// Explicit file paths, and the files that a path with a `*` finds, are kept
+/// whatever their name or extension, missing ones, which the run reports, and
 /// excluded ones too, unless `--force-exclusion` is given: then only the
 /// Ruby files of them that the config of the current directory does not
 /// exclude. A directory is walked by its own config (see [`FolderConfigs`]):
@@ -176,18 +177,21 @@ pub fn collect_files(
 ) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for path in paths {
-        if path.is_file() {
-            // RuboCop's `process_explicit_path` and `without_excluded`.
-            if !selection.force_exclusion
-                || (selection.included_file(path) && !selection.excluded(path))
-            {
-                out.push(path.clone());
-            }
-        } else if path.is_dir() {
+        if path.is_dir() {
             walk(path, selection, folders, &mut out)?;
-        } else {
-            bail!("path `{}` does not exist", path.display());
+            continue;
         }
+        // RuboCop's `process_explicit_path` and `without_excluded`.
+        let mut files = match path.to_str().filter(|path| path.contains('*')) {
+            Some(pattern) => glob(pattern, selection.cwd),
+            None => vec![path.clone()],
+        };
+        files.retain(|file| {
+            !file.is_dir()
+                && (!selection.force_exclusion
+                    || (selection.included_file(file) && !selection.excluded(file)))
+        });
+        out.append(&mut files);
     }
     // One file reached under two spellings (`./a.rb` from walking `.`, and
     // `a.rb` or `lib/../a.rb` given) is one target, as RuboCop's expanded
@@ -211,6 +215,99 @@ pub fn collect_files(
         }
     }
     Ok(targets)
+}
+
+/// Ruby's `Dir[pattern]` in `cwd`: the paths that `pattern` matches, by the
+/// alternatives of its braces in turn, and those of one by their names, a
+/// folder at a time. Wildcards match no hidden name, and `**/` follows no
+/// symlink.
+fn glob(pattern: &str, cwd: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    brace_expand(pattern.as_bytes(), &mut |pattern| {
+        let pattern = String::from_utf8_lossy(pattern);
+        // One that ends in a separator matches folders only.
+        if !pattern.ends_with('/') {
+            let base = if pattern.starts_with('/') { "/" } else { "" };
+            let parts: Vec<&str> = (pattern.split('/').filter(|part| !part.is_empty())).collect();
+            glob_in(Path::new(base), &[&parts], cwd, &mut found);
+        }
+        false
+    });
+    found
+}
+
+/// The paths in the folder `dir` that any of `patterns`, the components of a
+/// glob left to match, matches (`glob_helper` in Ruby's dir.c).
+fn glob_in(dir: &Path, patterns: &[&[&str]], cwd: &Path, found: &mut Vec<PathBuf>) {
+    let recursive = |pattern: &[&str]| pattern.len() > 1 && pattern[0] == "**";
+    // A `**/` also matches no folder at all.
+    let mut left: Vec<&[&str]> = Vec::new();
+    for mut pattern in patterns.iter().copied() {
+        // Two in a row can reach one pattern twice.
+        while !left.contains(&pattern) {
+            left.push(pattern);
+            if recursive(pattern) {
+                pattern = &pattern[1..];
+            }
+        }
+    }
+    // A name without a wildcard is not looked for in the folder, which `..`
+    // is not listed in.
+    if let [pattern] = left[..]
+        && let Some(name) = literal(pattern[0])
+    {
+        let path = dir.join(name);
+        if pattern.len() > 1 {
+            glob_in(&path, &[&pattern[1..]], cwd, found);
+        } else if cwd.join(&path).symlink_metadata().is_ok() {
+            found.push(path);
+        }
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(cwd.join(dir)) else {
+        return;
+    };
+    let mut names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+    names.sort_unstable();
+    for name in names {
+        let path = dir.join(&name);
+        let text = name.to_string_lossy();
+        let mut next: Vec<&[&str]> = Vec::new();
+        let mut matched = false;
+        for pattern in &left {
+            if recursive(pattern) {
+                if !text.starts_with('.') && !cwd.join(&path).is_symlink() {
+                    next.push(pattern);
+                }
+            } else if fnmatch(pattern[0], &text, false) {
+                match &pattern[1..] {
+                    [] => matched = true,
+                    rest => next.push(rest),
+                }
+            }
+        }
+        if matched {
+            found.push(path.clone());
+        }
+        if !next.is_empty() && cwd.join(&path).is_dir() {
+            glob_in(&path, &next, cwd, found);
+        }
+    }
+}
+
+/// The name that the glob component `part` stands for, when it has no
+/// wildcard.
+fn literal(part: &str) -> Option<String> {
+    let mut name = String::new();
+    let mut chars = part.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' | '?' | '[' => return None,
+            '\\' => name.extend(chars.next()),
+            c => name.push(c),
+        }
+    }
+    Some(name)
 }
 
 /// `path` expanded against `cwd`, as RuboCop's `File.expand_path`.
@@ -946,12 +1043,70 @@ mod tests {
     }
 
     #[test]
-    fn errors_on_missing_path() {
-        let err = collect(
-            &[PathBuf::from("/no/such/path/here")],
-            &selection(Path::new(""), &Patterns::default()),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("does not exist"));
+    fn a_missing_path_is_kept_as_a_file_named() {
+        let named = [PathBuf::from("/no/such/path/here")];
+        let excludes = Patterns::default();
+        let mut selection = selection(Path::new(""), &excludes);
+        assert_eq!(collect(&named, &selection).unwrap(), named);
+        selection.force_exclusion = true;
+        assert!(collect(&named, &selection).unwrap().is_empty());
+    }
+
+    // The expected files are those of RuboCop's `-L`, in its order.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_with_a_star_is_expanded_as_ruby_globs_it() {
+        let (_tmp, root) = setup(&[
+            ("lib/a.rb", "1"),
+            ("lib/b.rb", "1"),
+            ("lib/.h.rb", "1"),
+            ("lib/.hd/e.rb", "1"),
+            ("lib/s*r.rb", "1"),
+            ("lib/sub.rb", "1"),
+            ("lib/sub/c.rb", "1"),
+            ("lib/sub/.hid/d.rb", "1"),
+            ("lib/z.txt", "1"),
+        ]);
+        std::os::unix::fs::symlink("sub", root.join("lib/link")).unwrap();
+        std::os::unix::fs::symlink("nowhere.rb", root.join("lib/dang.rb")).unwrap();
+        let top = [
+            "lib/a.rb",
+            "lib/b.rb",
+            "lib/dang.rb",
+            "lib/s*r.rb",
+            "lib/sub.rb",
+        ];
+        let all = [&top[..4], &["lib/sub/c.rb"], &top[4..]].concat();
+        for (pattern, expected) in [
+            ("lib/**/*.rb", all.clone()),
+            ("**/*", [&all[..], &["lib/z.txt"]].concat()),
+            ("lib/*.rb", top.to_vec()),
+            ("lib/*", [&top[..], &["lib/z.txt"]].concat()),
+            ("lib/**", [&top[..], &["lib/z.txt"]].concat()),
+            ("{lib/sub,lib}/*.rb", [&["lib/sub/c.rb"], &top[..]].concat()),
+            ("**/c.rb", vec!["lib/sub/c.rb"]),
+            ("**/**/c.rb", vec!["lib/sub/c.rb"]),
+            ("**/sub/*.rb", vec!["lib/sub/c.rb"]),
+            ("lib/*/c.rb", vec!["lib/link/c.rb", "lib/sub/c.rb"]),
+            ("lib/link/*.rb", vec!["lib/link/c.rb"]),
+            ("lib/s\\*r.rb", vec!["lib/s*r.rb"]),
+            ("li\\b//*b.rb", vec!["lib/b.rb", "lib/sub.rb"]),
+            ("lib/.*.rb", vec!["lib/.h.rb"]),
+            ("lib/[ab]*.rb", vec!["lib/a.rb", "lib/b.rb"]),
+            ("lib/../lib/a*.rb", vec!["lib/../lib/a.rb"]),
+            ("lib/{*.rb", vec![]),
+            ("nolib/**/*.rb", vec![]),
+            ("*/", vec![]),
+            // Without a `*`, a path is a file named.
+            ("lib/a?rb", vec!["lib/a?rb"]),
+        ] {
+            // An absolute pattern finds absolute paths.
+            let files = collect(
+                &[root.join(pattern)],
+                &selection(&root, &Patterns::default()),
+            );
+            let expected: Vec<PathBuf> = expected.iter().map(|path| root.join(path)).collect();
+            assert_eq!(files.unwrap(), expected, "{pattern}");
+        }
     }
 }

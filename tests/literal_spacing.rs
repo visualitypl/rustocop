@@ -221,7 +221,6 @@ fn default_on_metadata_selectors_and_strict_toml() {
         "Layout/SpaceInsidePercentLiteralDelimiter",
         "Layout/SpaceInsideRangeLiterals",
         "Layout/SpaceInsideStringInterpolations",
-        "Style/SpaceInsideRangeLiteral",
         "Layout/SpaceInsideInterpolation",
     ] {
         unchanged(dir.path(), b"x = 1\n", &["--only", name], Some(2));

@@ -222,12 +222,10 @@ fn default_on_metadata_selectors_and_strict_toml() {
     for name in [
         "Layout/SpaceAroundBlockParameter",
         "Layout/SpaceInLambdaLiterals",
-        "Style/SpaceInLambdaLiteral",
         "Layout/SpaceAroundBlockArguments",
         "Layout/SpaceInLambda",
         "Layout/SpaceBeforeBlockBrace",
         "Layout/SpaceBeforeBracket",
-        "Style/SpaceBeforeBrackets",
     ] {
         unchanged(dir.path(), b"x = 1\n", &["--only", name], Some(2));
     }

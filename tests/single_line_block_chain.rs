@@ -195,11 +195,7 @@ fn opt_in_metadata_selectors_and_strict_toml() {
         );
     }
     let dir = project();
-    for name in [
-        "Layout/SingleLineBlockChains",
-        "Layout/SingleLineBlock",
-        "Style/SingleLineBlockChain",
-    ] {
+    for name in ["Layout/SingleLineBlockChains", "Layout/SingleLineBlock"] {
         unchanged(dir.path(), b"x = 1\n", &["--only", name], Some(2));
     }
 }

@@ -24,6 +24,14 @@ struct Canonical {
 fn cases() -> Vec<Canonical> {
     serde_json::from_str(include_str!("fixtures/lint_integration_corrections.json")).unwrap()
 }
+/// The options that select the cop of `c`; `--only` cannot name this one.
+fn selection(c: &Canonical) -> [&str; 2] {
+    if c.cop == "Lint/RedundantCopDisableDirective" {
+        ["--except", "Lint/MissingCopEnableDirective,Style,Layout"]
+    } else {
+        ["--only", &c.cop]
+    }
+}
 fn inventory() -> Value {
     serde_json::from_str(include_str!("../tools/oracle/lint_reference.json")).unwrap()
 }
@@ -208,6 +216,10 @@ fn all160_defaults_versions_severity_ownership_and_exact_current520_projection()
 fn every_canonical_obeys_selection_config_and_both_directive_prefixes() {
     let d = project();
     for c in cases() {
+        // `--only` cannot name this one.
+        if c.cop == "Lint/RedundantCopDisableDirective" {
+            continue;
+        }
         let out = unchanged(
             d.path(),
             &c.before,
@@ -399,8 +411,8 @@ fn every_canonical_preserves_symlink_mode_held_fd_and_readonly_failure() {
         fs::write(&path, &c.before).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         let mut held = fs::File::open(&path).unwrap();
-
-        let out = cli(d.path(), &["--only", &c.cop, "--fix", "alias.rb"]);
+        let [flag, cops] = selection(&c);
+        let out = cli(d.path(), &[flag, cops, "--fix", "alias.rb"]);
         ordinary(&out);
         // Self-require uses supplied lexical basename, never symlink target.
         if c.cop == "Lint/RequireRelativeSelfPath" {
@@ -428,7 +440,7 @@ fn every_canonical_preserves_symlink_mode_held_fd_and_readonly_failure() {
         fs::write(&path, &c.before).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
         let old = fs::metadata(&path).unwrap();
-        let out = cli(d.path(), &["--only", &c.cop, "--fix", "alias.rb"]);
+        let out = cli(d.path(), &[flag, cops, "--fix", "alias.rb"]);
         assert_eq!(out.status.code(), Some(2), "{}: {out:?}", c.cop);
         assert_eq!(fs::read(&path).unwrap(), c.before.as_bytes());
         let new = fs::metadata(&path).unwrap();

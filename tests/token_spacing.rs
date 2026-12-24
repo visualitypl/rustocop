@@ -197,13 +197,11 @@ fn default_on_metadata_selectors_and_strict_toml() {
     .unwrap();
     for name in [
         "Layout/SpaceAfterColons",
-        "Style/SpaceAfterColon",
         "Layout/SpaceAfterMethod",
         "Layout/SpaceAfterBang",
         "Layout/SpaceAfter",
         "Layout/SpaceAroundKeywords",
         "Layout/SpaceAroundMethodCallOperators",
-        "Style/SpaceAroundKeyword",
     ] {
         unchanged(dir.path(), b"x = 1\n", &["--only", name], Some(2));
     }

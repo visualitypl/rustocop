@@ -430,7 +430,7 @@ fn future_selectors_config_and_stdin_fix_are_rejected_without_writes() {
     let old = fs::metadata(&path).unwrap();
     for name in ["Bundler/Future", "Gemspec/Future"] {
         for flag in ["--only", "--except"] {
-            let out = cli(d.path(), &[flag, name, "gems.locked"], None);
+            let out = unforced(d.path(), &[flag, name, "gems.locked"], None);
             assert_eq!(out.status.code(), Some(2));
             assert!(out.stdout.is_empty());
             assert!(String::from_utf8_lossy(&out.stderr).contains("unknown cop or department"));

@@ -249,8 +249,8 @@ fn ruby_directives_anchor_line_one_and_redundant_disable_composes() {
         let out = cli(
             d.path(),
             &[
-                "--only",
-                "Bundler/GemFilename,Lint/RedundantCopDisableDirective",
+                "--except",
+                "Gemspec,Layout,Lint/MissingCopEnableDirective,Naming,Style",
                 "--stdin",
                 "gems.rb",
             ],

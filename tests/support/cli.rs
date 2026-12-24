@@ -102,6 +102,17 @@ pub fn run_unforced(root: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// `args` with `cops` joined to their `--except`, or in one of its own: of
+/// two, only the last counts.
+pub fn also_except(args: &[&str], cops: &str) -> Vec<String> {
+    let mut args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+    match args.iter().position(|arg| arg == "--except") {
+        Some(index) => args[index + 1].push_str(&format!(",{cops}")),
+        None => args.extend(["--except".to_owned(), cops.to_owned()]),
+    }
+    args
+}
+
 /// The number of text-format offenses `out` reports for `cop`.
 pub fn count(out: &Output, cop: &str) -> usize {
     String::from_utf8_lossy(&out.stdout)

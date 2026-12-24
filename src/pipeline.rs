@@ -26,6 +26,9 @@ pub struct RunOptions {
     pub only: Vec<String>,
     /// `--except`: cop or department names.
     pub except: Vec<String>,
+    /// `--safe`: not the cops that RuboCop marks unsafe, but for those that
+    /// `only` names.
+    pub safe: bool,
     /// `--stdin PATH`: read source from stdin, display it as PATH.
     pub stdin: Option<PathBuf>,
     /// `--fix`: apply safe corrections to files, repeating passes until
@@ -120,6 +123,9 @@ pub struct RunReport {
     /// With [`RunOptions::list_cops`], the cops that each config enables
     /// ([`enabled_cops`]): the run's, then each folder's.
     pub cops: Vec<Vec<&'static str>>,
+    /// The file named that does not exist, which ended the run, as RuboCop
+    /// names it: the files after it were not inspected.
+    pub missing: Option<PathBuf>,
     /// With `--stdin`, the source read, corrected in a fix run.
     pub stdin_source: Option<Vec<u8>>,
     /// The lowest severity of an offense that fails the run, as the config
@@ -272,7 +278,7 @@ impl RunReport {
 
     /// The process exit code: errors win over offenses that fail the run.
     pub fn exit_code(&self) -> i32 {
-        if self.has_errors() {
+        if self.has_errors() || self.missing.is_some() {
             EXIT_ERRORS
         } else if self.failed {
             EXIT_OFFENSES
@@ -321,6 +327,54 @@ fn selects(name: &str, cop: &str) -> bool {
     name == cop || name == crate::directives::comments::department(cop)
 }
 
+/// RuboCop's `qualify_option_cop_names`: `names`, given with `flag`, with the
+/// department of each cop named without its own, which RuboCop warns about.
+fn qualified_names(
+    flag: &str,
+    names: &[String],
+    registry: &Registry,
+    config: &ResolvedConfig,
+) -> Result<Vec<String>> {
+    let short = |cop: &str| cop.rsplit('/').next().unwrap_or_default().to_owned();
+    let mut cops: Vec<&str> = (registry.cops().iter().map(|cop| cop.name()))
+        .chain(config.extension_cops.cops.iter().map(|cop| cop.name))
+        .collect();
+    cops.sort_unstable();
+    cops.dedup();
+    let qualified = |name: &String| {
+        // RuboCop's `Badge.parse`.
+        let badge = (name.split('/'))
+            .map(crate::cops::lint::cop_directive_syntax::camel_case)
+            .collect::<Vec<_>>()
+            .join("/");
+        if !badge.contains('/') && cops.iter().any(|cop| short(cop) == *name) {
+            eprintln!("{flag} option: Warning: no department given for {name}.");
+        }
+        if cops.contains(&&*badge) {
+            return Ok(name.clone());
+        }
+        let found: Vec<&str> = (cops.iter().copied())
+            .filter(|cop| short(cop) == short(&badge))
+            .collect();
+        match found[..] {
+            [] => Ok(name.clone()),
+            [cop] => {
+                if badge.contains('/') {
+                    eprintln!(
+                        "{flag} option: Warning: {badge} has the wrong namespace - replace it with {cop}"
+                    );
+                }
+                Ok(cop.to_owned())
+            }
+            _ => bail!(
+                "Ambiguous cop name `{badge}` used in {flag} option needs department qualifier. Did you mean {}?",
+                found.join(" or ")
+            ),
+        }
+    };
+    names.iter().map(qualified).collect()
+}
+
 /// Reject every selector that matches no registered cop, even if other
 /// selectors match or configuration would disable the selected cops. The
 /// cops of the config's extensions are registered in RuboCop.
@@ -346,8 +400,8 @@ fn validate_selections(
     Ok(())
 }
 
-/// Run rustocop over the given paths. Invalid selectors fail before any
-/// files or stdin are read.
+/// Run rustocop over the given paths. As in RuboCop, invalid selectors fail
+/// a run that has a file to inspect, before any is.
 pub fn run(
     paths: &[PathBuf],
     options: &RunOptions,
@@ -371,8 +425,6 @@ pub fn run(
             },
         )
     });
-    validate_selections(options, registry, config)?;
-    let active = CopSelection::new(registry, config, &options.only, &options.except);
 
     let cwd = config.cwd()?;
     let mut selection = crate::discovery::Selection::of(config, &cwd, options.force_exclusion);
@@ -382,28 +434,59 @@ pub fn run(
     // run's.
     let mut folders = FolderConfigs::new(config, registry, &cwd);
     let mut stdin_source = None;
-    let targets: Vec<(PathBuf, PathBuf, Option<Vec<u8>>)> = if let Some(stdin_path) = &options.stdin
-    {
-        let mut bytes = Vec::new();
-        std::io::stdin()
-            .read_to_end(&mut bytes)
-            .context("could not read source from stdin")?;
-        stdin_source = Some(bytes.clone());
-        let display_path = crate::discovery::display_path(stdin_path, &config.root);
-        if options.force_exclusion && selection.excluded(stdin_path) {
-            Vec::new()
+    let mut targets: Vec<(PathBuf, PathBuf, Option<Vec<u8>>)> =
+        if let Some(stdin_path) = &options.stdin {
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut bytes)
+                .context("could not read source from stdin")?;
+            stdin_source = Some(bytes.clone());
+            let display_path = crate::discovery::display_path(stdin_path, &config.root);
+            if options.force_exclusion && selection.excluded(stdin_path) {
+                Vec::new()
+            } else {
+                vec![(stdin_path.clone(), display_path, Some(bytes))]
+            }
         } else {
-            vec![(stdin_path.clone(), display_path, Some(bytes))]
+            collect_files(paths, &selection, &mut folders)?
+                .into_iter()
+                .map(|read_path| {
+                    let display_path = crate::discovery::display_path(&read_path, &config.root);
+                    (read_path, display_path, None)
+                })
+                .collect()
+        };
+    let target_count = targets.len();
+
+    let mut options = options.clone();
+    let mut missing = None;
+    if target_count > 0 && !options.list_targets {
+        options.only = qualified_names("--only", &options.only, registry, config)?;
+        options.except = qualified_names("--except", &options.except, registry, config)?;
+        validate_selections(&options, registry, config)?;
+        // RuboCop stops at the first file that is not there. Only a path
+        // named, or one that a glob named finds, can be such a file.
+        if options.stdin.is_none() && !paths.iter().all(|path| path.exists()) {
+            let absent = targets.iter().position(|(path, _, _)| {
+                fs::metadata(path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+            });
+            if let Some(index) = absent {
+                let path = targets[index].0.to_string_lossy();
+                missing = Some(crate::config::path_match::expand_path(&path, &cwd).into());
+                targets.truncate(index);
+            }
         }
-    } else {
-        collect_files(paths, &selection, &mut folders)?
-            .into_iter()
-            .map(|read_path| {
-                let display_path = crate::discovery::display_path(&read_path, &config.root);
-                (read_path, display_path, None)
-            })
-            .collect()
-    };
+    }
+    if options.safe {
+        options.except.extend(
+            (registry.cops().iter())
+                .map(|cop| cop.name())
+                .filter(|cop| !config.safe(cop) && !options.only.iter().any(|name| name == cop))
+                .map(str::to_owned),
+        );
+    }
+    let options = &options;
+    let active = CopSelection::new(registry, config, &options.only, &options.except);
 
     let config_of = targets
         .iter()
@@ -413,6 +496,7 @@ pub fn run(
         (Vec::new(), Vec::new(), Vec::new());
     for (file, mut folder, own) in folders.into_configs() {
         folder.pending_cops = options.pending_cops.or(folder.pending_cops);
+        folder.editor_mode = config.editor_mode;
         folder_files.push(file);
         folder_configs.push(folder);
         folder_registries.push(own);
@@ -672,7 +756,9 @@ pub fn run(
         fix_unsafe: options.fix_unsafe,
         corrections_applied,
         files_inspected: inspected.len(),
-        target_count: targets.len(),
+        target_count,
+        // `-F` stops before it at a file that fails the run.
+        missing: missing.filter(|_| !(options.fail_fast && failed)),
         failed,
         inspected_cops,
         cops: if options.list_cops {

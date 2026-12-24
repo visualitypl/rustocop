@@ -32,6 +32,12 @@ rustocop --write-baseline          # silence today's offenses in rustocop.toml
 rustocop --import-rubocop-config   # write a rustocop.toml from .rubocop.yml
 ```
 
+As in RuboCop, the options in a file `.rubocop` in the current directory come
+first, then those in the environment variable `RUBOCOP_OPTS`, then those on
+the command line; both are split into words as a shell does. When an option is
+given more than once, the last one counts, also for `--only` and `--except`;
+`--format` and `--out` add up.
+
 `rustocop --help` lists every option. These are RuboCop's, and do what they do
 in RuboCop: `-f`/`--format` (repeatable), `-o`/`--out`, `--fail-level`,
 `--display-only-fail-level-offenses`, `--display-only-correctable`,
@@ -39,11 +45,15 @@ in RuboCop: `-f`/`--format` (repeatable), `-o`/`--out`, `--fail-level`,
 `-E`/`--extra-details`, `-S`/`--display-style-guide`, `-L`/`--list-target-files`,
 `-l`/`--lint`, `-x`/`--fix-layout`, `--safe`, `-F`/`--fail-fast`,
 `--enable-pending-cops`, `--disable-pending-cops`, `--display-only-failed`,
-`--stderr`, `--display-time` and `--no-parallel`. Unlike RuboCop, rustocop
+`--stderr`, `--display-time`, `--editor-mode`, `--no-parallel` and
+`-v`/`--version`, which prints rustocop's own. Unlike RuboCop, rustocop
 reads `DisplayCopNames`, `ExtraDetails`, `DisplayStyleGuide` and `AutoCorrect`
 (for `[Correctable]`) from the run's config rather than each file's. `-P`/`--parallel`, `-C`/`--cache`,
-`--cache-root`, `--color`, `--no-color` and `-d`/`--debug` are accepted and
-change nothing; `-r`/`--require` and `--plugin` are accepted with a warning that
+`--cache-root`, `--color`, `--no-color`, `-d`/`--debug`, `--server`,
+`--no-server`, `--raise-cop-error`, `--no-exclude-limit` and
+`--[no-]auto-gen-enforced-style` are accepted and change nothing; the
+deprecated `--auto-correct`, `--safe-auto-correct` and `--auto-correct-all`
+work with RuboCop's notice; `-r`/`--require` and `--plugin` are accepted with a warning that
 they are not loaded (a config's `plugins` is). `--only` and `--except` are described in
 [cop selection](configuration.md#cop-selection); `--write-baseline` and
 `--import-rubocop-config` in the
@@ -60,7 +70,8 @@ RuboCop's, `node_modules/**/*`, `tmp/**/*`, `vendor/**/*` and `.git/**/*`,
 relative to the current directory. A directory named runs with its own
 `.rubocop.yml` when it has one, and with RuboCop's defaults when no config
 applies to it. As in RuboCop, files come in the order they are named, each
-directory's sorted by path, and a symlinked file counts as a file. Hidden files, and the files of hidden
+directory's sorted by path, a path with a `*` that the shell has not expanded
+(`rustocop 'lib/**/*.rb'`) is expanded as Ruby's `Dir[]` does, and a symlinked file counts as a file. Hidden files, and the files of hidden
 directories, are taken when `AllCops: Include` matches them: `**/.irbrc`
 matches `.irbrc`, and `**/*.rb` matches `lib/.a.rb` but not `.a.rb` or
 `.a/b.rb`. A hidden directory that is searched itself, such as `rustocop
@@ -71,7 +82,6 @@ all of this rustocop does as RuboCop does, but that it:
 - lints a `Gemfile.lock` or `gems.locked` that is named with the Bundler cops
   that read lock files only, where RuboCop lints it as Ruby;
 - does not enter a symlinked directory, which RuboCop follows;
-- takes a quoted glob as a path, which RuboCop expands (`rubocop 'lib/*.rb'`);
 - reads a Ruby shebang by RuboCop's default `RubyInterpreters` (`ruby`, `rake`
   and `jruby`), not the config's.
 
@@ -82,13 +92,18 @@ shebang or a match of `AllCops: Include`, and the config of the current
 directory does not exclude it; `--stdin` is linted unless excluded. Both are
 as in RuboCop. A cop's own excludes always apply.
 
+A file named that does not exist ends the run, as in RuboCop: the files named
+before it are linted, and corrected with `-a`, those after it are not, and the
+exit code is 2. RuboCop's parallel workers may still correct some of the files
+after it, without listing them.
+
 ## Exit codes and severities
 
 | Code | Meaning |
 | ---: | --- |
 | 0 | No offenses |
 | 1 | Offenses remain, of the fail level or above; a syntax error is an offense |
-| 2 | Errors: configuration, files that cannot be read or written, internal cop errors |
+| 2 | Errors: configuration, missing or unreadable files, files that cannot be written, internal cop errors, output that cannot be written |
 
 Other files continue after a file error, and other cops continue after a cop
 crash. As in RuboCop, a file with syntax errors gets only those, as offenses of
@@ -153,7 +168,9 @@ annotation:
 With `--format json`, an editor plugin written for RuboCop can run rustocop
 when you name it as the executable. It takes the `--force-exclusion` option
 that those plugins pass, so a file that the config excludes gets no offenses,
-and accepts `--server`, which changes nothing: there is no server.
+and accepts `--server`, which changes nothing: there is no server. With
+`--editor-mode` the cops whose `AutoCorrect` is `contextual`, such as
+`Lint/UselessAssignment`, do not correct, as in RuboCop.
 
 ```lua
 -- Neovim, nvim-lint

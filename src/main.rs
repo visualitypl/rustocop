@@ -1,6 +1,10 @@
 //! The rustocop CLI.
 
-use std::{io::Write as _, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io::Write as _,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context as _;
 use clap::{CommandFactory as _, FromArgMatches as _, Parser};
@@ -11,7 +15,10 @@ use rustocop::{baseline, config, cops::Registry, import, offense, output, pipeli
     name = "rustocop",
     version,
     about = "A fast Ruby linter and autocorrector, compatible with RuboCop",
-    after_help = "rustocop reads the .rubocop.yml that RuboCop would read, or a rustocop.toml when there is one.",
+    after_help = "rustocop reads the .rubocop.yml that RuboCop would read, or a rustocop.toml when there is one.\nThe options in a .rubocop file, then those in RUBOCOP_OPTS, come before the ones given.",
+    // As in RuboCop, the last of an option given twice counts.
+    args_override_self = true,
+    disable_version_flag = true,
     group = clap::ArgGroup::new("fixing").multiple(true)
 )]
 struct Cli {
@@ -20,12 +27,12 @@ struct Cli {
     paths: Vec<PathBuf>,
 
     /// Run only the given cops or departments (comma-separated).
-    #[arg(long, value_delimiter = ',')]
-    only: Vec<String>,
+    #[arg(long)]
+    only: Option<String>,
 
     /// Skip the given cops or departments (comma-separated).
-    #[arg(long, value_delimiter = ',')]
-    except: Vec<String>,
+    #[arg(long)]
+    except: Option<String>,
 
     /// The config file to use, a .rubocop.yml or a rustocop.toml, instead of the one found.
     #[arg(short = 'c', long, value_name = "FILE")]
@@ -96,7 +103,7 @@ struct Cli {
     fail_fast: bool,
 
     /// Run the cops that RuboCop has pending, whatever the config says.
-    #[arg(long, conflicts_with = "disable_pending_cops")]
+    #[arg(long)]
     enable_pending_cops: bool,
 
     /// Do not run the cops that RuboCop has pending, whatever the config says.
@@ -155,6 +162,18 @@ struct Cli {
     #[arg(long, short = 'A', group = "fixing")]
     autocorrect_all: bool,
 
+    /// Deprecated in RuboCop: `--autocorrect`.
+    #[arg(long, group = "fixing", hide = true)]
+    auto_correct: bool,
+
+    /// Deprecated in RuboCop: `--autocorrect`.
+    #[arg(long, group = "fixing", hide = true)]
+    safe_auto_correct: bool,
+
+    /// Deprecated in RuboCop: `--autocorrect-all`.
+    #[arg(long, group = "fixing", hide = true)]
+    auto_correct_all: bool,
+
     /// Stop after N correction passes over each file (default: until nothing changes).
     #[arg(long, value_name = "N", requires = "fixing")]
     fix_passes: Option<usize>,
@@ -164,12 +183,30 @@ struct Cli {
     stdin: Option<PathBuf>,
 
     /// Skip the files named and --stdin when the config excludes them, and named files that are not Ruby.
-    #[arg(long, overrides_with = "force_exclusion")]
+    #[arg(long)]
     force_exclusion: bool,
 
-    /// Ignored. Editor plugins pass it to RuboCop.
-    #[arg(long, hide = true)]
+    /// Leave out the corrections of the cops whose `AutoCorrect` is `contextual`, as RuboCop does while code is edited.
+    #[arg(long)]
+    editor_mode: bool,
+
+    /// Ignored, like its aliases: options of RuboCop that change no offense.
+    #[arg(
+        long,
+        hide = true,
+        aliases = [
+            "no-server",
+            "raise-cop-error",
+            "no-exclude-limit",
+            "auto-gen-enforced-style",
+            "no-auto-gen-enforced-style",
+        ]
+    )]
     server: bool,
+
+    /// Print the version.
+    #[arg(short = 'v', short_alias = 'V', long, action = clap::ArgAction::Version)]
+    version: Option<bool>,
 
     /// Print the Ruby version that code is checked for, and where it comes from.
     #[arg(long, conflicts_with_all = ["fixing", "stdin"])]
@@ -188,12 +225,117 @@ fn main() {
     std::process::exit(real_main());
 }
 
+/// The command line with, as RuboCop puts them, the options of the `.rubocop`
+/// file of the current directory and those of `RUBOCOP_OPTS` before the rest.
+fn arguments() -> anyhow::Result<Vec<OsString>> {
+    let mut given = std::env::args_os();
+    let mut arguments: Vec<OsString> = given.next().into_iter().collect();
+    let file = Path::new(".rubocop");
+    if file.exists() && !file.is_dir() {
+        let text = std::fs::read_to_string(file).context("could not read .rubocop")?;
+        arguments.extend(shell_split(&text)?.into_iter().map(OsString::from));
+    }
+    if let Some(options) = std::env::var_os("RUBOCOP_OPTS") {
+        let options = shell_split(&options.to_string_lossy())?;
+        arguments.extend(options.into_iter().map(OsString::from));
+    }
+    arguments.extend(given);
+    Ok(arguments)
+}
+
+/// Ruby's `Shellwords.shellsplit`.
+fn shell_split(line: &str) -> anyhow::Result<Vec<String>> {
+    let space = |c: char| matches!(c, ' ' | '\t'..='\r');
+    let unmatched = || anyhow::anyhow!("Unmatched quote: {line:?}");
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut rest = line.trim_start_matches(space);
+    while let Some(first) = rest.chars().next() {
+        match first {
+            '\'' => {
+                let (quoted, after) = rest[1..].split_once('\'').ok_or_else(unmatched)?;
+                word.push_str(quoted);
+                rest = after;
+            }
+            '"' => {
+                let mut chars = rest[1..].chars();
+                loop {
+                    match chars.next().ok_or_else(unmatched)? {
+                        '"' => break,
+                        '\\' => {
+                            let escaped = chars.next().ok_or_else(unmatched)?;
+                            if !matches!(escaped, '$' | '`' | '"' | '\\' | '\n') {
+                                word.push('\\');
+                            }
+                            word.push(escaped);
+                        }
+                        c => word.push(c),
+                    }
+                }
+                rest = chars.as_str();
+            }
+            '\\' => {
+                let mut chars = rest[1..].chars();
+                match chars.next() {
+                    Some('\n') => word.push_str("\\\n"),
+                    Some(escaped) => word.push(escaped),
+                    None => word.push('\\'),
+                }
+                rest = chars.as_str();
+            }
+            _ => {
+                let end = rest
+                    .find(|c| space(c) || matches!(c, '\\' | '\'' | '"'))
+                    .unwrap_or(rest.len());
+                word.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
+        }
+        if rest.is_empty() || rest.starts_with(space) {
+            words.push(std::mem::take(&mut word));
+            rest = rest.trim_start_matches(space);
+        }
+    }
+    Ok(words)
+}
+
+/// The names of `--only` or `--except`, split as Ruby's `split(',')`: none
+/// for the empty ones at the end, but one for an empty list.
+fn cop_names(list: &str) -> Vec<String> {
+    if list.is_empty() {
+        return vec![String::new()];
+    }
+    let list = list.trim_end_matches(',');
+    if list.is_empty() {
+        return Vec::new();
+    }
+    list.split(',').map(str::to_owned).collect()
+}
+
 fn real_main() -> i32 {
-    let matches = Cli::command().get_matches();
-    let cli = match Cli::from_arg_matches(&matches) {
+    let arguments = match arguments() {
+        Ok(arguments) => arguments,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            return pipeline::EXIT_ERRORS;
+        }
+    };
+    let matches = Cli::command().get_matches_from(arguments);
+    let mut cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(err) => err.exit(),
     };
+    for (given, old, new) in [
+        (cli.auto_correct, "auto-correct", "autocorrect"),
+        (cli.safe_auto_correct, "safe-auto-correct", "autocorrect"),
+        (cli.auto_correct_all, "auto-correct-all", "autocorrect-all"),
+    ] {
+        if given {
+            eprintln!("--{old} is deprecated; use --{new} instead.");
+        }
+    }
+    cli.fix |= cli.auto_correct || cli.safe_auto_correct;
+    cli.autocorrect_all |= cli.auto_correct_all;
     let outputs = outputs(&cli, &matches);
 
     let run = || -> anyhow::Result<i32> {
@@ -230,12 +372,32 @@ fn real_main() -> i32 {
         });
         let fail_level = fail_level.transpose()?;
         let fail_on_correctable = fail_level == Some("autocorrect");
+        let mut only = match cli.only.as_deref().map(cop_names) {
+            // RuboCop's `--only` always names Lint/Syntax, which alone is
+            // left of a list without a name.
+            Some(names) if names.is_empty() => vec!["Lint/Syntax".to_owned()],
+            names => names.unwrap_or_default(),
+        };
+        let except = cli.except.as_deref().map(cop_names).unwrap_or_default();
+        // RuboCop's `--only` replaces the department of a `-l` or `-x` before
+        // it, and one after it adds to it.
+        let after_only = |option: &str| {
+            cli.only.is_none() || matches.index_of(option) > matches.index_of("only")
+        };
+        if cli.lint && after_only("lint") {
+            only.push("Lint".to_owned());
+        }
+        if cli.fix_layout && after_only("fix_layout") {
+            only.push("Layout".to_owned());
+        }
         // RuboCop's `validate_compatibility`, in its order, before the config.
-        if cli
-            .except
-            .iter()
-            .any(|name| name == "Lint/Syntax" || name == "Syntax")
-        {
+        let names = |names: &[String], cop: &str| {
+            (names.iter()).any(|name| name == cop || cop.split_once('/').unwrap().1 == name)
+        };
+        if names(&only, "Lint/RedundantCopDisableDirective") {
+            anyhow::bail!("Lint/RedundantCopDisableDirective cannot be used with --only.");
+        }
+        if names(&except, "Lint/Syntax") {
             anyhow::bail!("Syntax checking cannot be turned off.");
         }
         if cli.fix && cli.autocorrect_all {
@@ -272,33 +434,18 @@ fn real_main() -> i32 {
                 .num_threads(1)
                 .build_global();
         }
-        let pending_cops = if cli.enable_pending_cops {
-            Some(true)
-        } else if cli.disable_pending_cops {
+        // RuboCop lets --disable-pending-cops win.
+        let pending_cops = if cli.disable_pending_cops {
             Some(false)
+        } else if cli.enable_pending_cops {
+            Some(true)
         } else {
             None
         };
         config.pending_cops = pending_cops.or(config.pending_cops);
+        config.editor_mode = cli.editor_mode;
         if let Some(level) = fail_level.filter(|level| *level != "autocorrect") {
             config.fail_level = offense::Severity::parse(level).expect("a severity's name");
-        }
-        let mut only = cli.only.clone();
-        let mut except = cli.except.clone();
-        if cli.lint {
-            only.push("Lint".to_owned());
-        }
-        if cli.fix_layout {
-            only.push("Layout".to_owned());
-        }
-        // `--safe`: not the unsafe cops, but those that `--only` names.
-        if cli.safe {
-            except.extend(
-                (registry.cops().iter())
-                    .map(|cop| cop.name())
-                    .filter(|cop| !config.safe(cop) && !cli.only.iter().any(|name| name == cop))
-                    .map(str::to_owned),
-            );
         }
         if cli.show_ruby_version {
             print(&format!("{}\n", config.ruby_version_report()), false);
@@ -307,6 +454,7 @@ fn real_main() -> i32 {
         let options = pipeline::RunOptions {
             only,
             except,
+            safe: cli.safe,
             stdin: cli.stdin.clone(),
             fix: cli.fix || cli.autocorrect_all || cli.fix_layout,
             // `-x` corrects as `-A` does, but only Layout.
@@ -402,6 +550,9 @@ fn real_main() -> i32 {
                 None => print(&rendered, cli.stderr),
             }
         }
+        if let Some(path) = &report.missing {
+            eprintln!("Error: No such file or directory: {}", path.display());
+        }
         if outputs.iter().any(|(format, _)| format.hides_file_errors()) {
             let hidden = report.errors.iter().filter(|e| e.position.is_none());
             eprint!("{}", output::render_file_errors(hidden));
@@ -462,8 +613,8 @@ fn outputs(cli: &Cli, matches: &clap::ArgMatches) -> Vec<(output::Format, Option
 }
 
 /// Write `text` to stdout, or to stderr with `--stderr`. When the reader has
-/// closed the pipe, as `head`
-/// does, the text is dropped; `print!` panics there.
+/// closed the pipe, as `head` does, the text is dropped; any other failure,
+/// such as a full disk, ends the run.
 fn print(text: &(impl AsRef<[u8]> + ?Sized), stderr: bool) {
     let text = text.as_ref();
     let written = if stderr {
@@ -476,7 +627,8 @@ fn print(text: &(impl AsRef<[u8]> + ?Sized), stderr: bool) {
     if let Err(err) = written
         && err.kind() != std::io::ErrorKind::BrokenPipe
     {
-        panic!("failed printing the output: {err}");
+        eprintln!("error: could not write the output: {err}");
+        std::process::exit(pipeline::EXIT_ERRORS);
     }
 }
 
@@ -501,6 +653,9 @@ fn write_baseline(
             config::CONFIG_FILE_NAME,
             file.display()
         );
+    }
+    if let Some(path) = &report.missing {
+        anyhow::bail!("No such file or directory: {}", path.display());
     }
     // With a rustocop.toml, the `.rubocop.yml` of a folder plays no part.
     if !report.folder_configs.is_empty() {
@@ -580,7 +735,7 @@ fn write_baseline(
 
 /// Write `text` to the new file `path`; never replace a config, also one
 /// written meanwhile.
-fn write_new(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
+fn write_new(path: &Path, text: &str) -> anyhow::Result<()> {
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -590,25 +745,22 @@ fn write_new(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
 }
 
 /// Put `text` in place of `existing`, the text of the file `path`.
-fn replace(path: &std::path::Path, existing: &str, text: &str) -> anyhow::Result<()> {
+fn replace(path: &Path, existing: &str, text: &str) -> anyhow::Result<()> {
     pipeline::replace_file(path, existing.as_bytes(), text.as_bytes())
         .with_context(|| format!("could not update {}", path.display()))
 }
 
 /// Write a `rustocop.toml` in the current directory from its `.rubocop.yml`,
 /// or the config `file`, and list the settings that are not carried over.
-fn import_rubocop_config(
-    registry: &Registry,
-    file: Option<&std::path::Path>,
-) -> anyhow::Result<i32> {
-    let path = std::path::Path::new(config::CONFIG_FILE_NAME);
+fn import_rubocop_config(registry: &Registry, file: Option<&Path>) -> anyhow::Result<i32> {
+    let path = Path::new(config::CONFIG_FILE_NAME);
     if path.exists() {
         anyhow::bail!(
             "{} already exists; --import-rubocop-config does not change an existing config",
             path.display()
         );
     }
-    let source = file.unwrap_or(std::path::Path::new(import::RUBOCOP_FILE_NAME));
+    let source = file.unwrap_or(Path::new(import::RUBOCOP_FILE_NAME));
     let import = import::import(source, registry)?;
     if import.toml.is_empty() {
         print(

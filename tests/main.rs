@@ -209,6 +209,7 @@ mod numeric_predicate;
 mod numeric_predicates;
 mod one_line_conditions;
 mod optional_parameters;
+mod options;
 mod ordered_dependencies;
 mod original_style_audit;
 mod parallel_assignment;

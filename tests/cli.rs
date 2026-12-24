@@ -51,7 +51,7 @@ fn local_v1_version_exits_without_linting_or_loading_configuration() {
         ("rustocop.toml", "unknown = true\n"),
         ("broken.rb", "def (\n"),
     ]);
-    for flag in ["--version", "-V"] {
+    for flag in ["--version", "-v", "-V"] {
         let output = rustocop(dir.path(), &[flag], "");
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
@@ -3832,19 +3832,23 @@ fn unknown_config_cop_is_an_error_with_a_suggestion() {
 }
 
 #[test]
-fn unmatched_cli_selectors_are_errors_even_in_an_empty_project() {
-    let dir = project(&[]);
+fn unmatched_cli_selectors_are_errors_of_a_run_with_files() {
+    let empty = project(&[]);
+    let dir = project(&[("x.rb", "x = 1\n")]);
     for flag in ["--only", "--except"] {
         for name in [
             "Lint/Debbuger",
             "Lnit",
             "Style/NotImplemented",
-            "Debugger",
+            "lint",
             "Lint/*",
             "all",
             "Zzzzzzzzzzzzzzzz",
         ] {
             for selection in [name.to_string(), format!("Lint/Debugger,{name}")] {
+                // RuboCop looks the names up when it inspects a file.
+                let output = rustocop(empty.path(), &[flag, &selection], "");
+                assert_eq!(output.status.code(), Some(0), "{output:?}");
                 let output = rustocop(dir.path(), &[flag, &selection], "");
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 assert_eq!(
@@ -3866,8 +3870,8 @@ fn unmatched_cli_selectors_are_errors_even_in_an_empty_project() {
 }
 
 #[test]
-fn cli_selectors_are_validated_before_discovery_and_for_stdin() {
-    let dir = project(&[]);
+fn cli_selectors_are_validated_before_inspection_and_for_stdin() {
+    let dir = project(&[("x.rb", "x = 1\n")]);
     for args in [
         vec!["--only", "Lint/Debbuger", "missing.rb"],
         vec!["--except", "Lint/Debbuger", "--stdin", "x.rb"],

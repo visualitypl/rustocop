@@ -215,7 +215,6 @@ fn default_on_metadata_selectors_and_strict_toml() {
     for name in [
         "Layout/LineContinuationLeadingSpaces",
         "Layout/LineContinuation",
-        "Style/LineContinuationSpacing",
         "Layout/LineEndStringConcatenation",
     ] {
         unchanged(dir.path(), b"x = 1\n", &["--only", name], Some(2));

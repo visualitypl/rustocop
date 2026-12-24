@@ -1,18 +1,17 @@
 //! selectors, directive immunity, conservative fixes and Ruby observations.
-use crate::support::cli::project_with_lib;
+use crate::support::cli::{also_except, project_with_lib};
 use std::{fs, path::Path, process::Output};
 const SCOPE: &str = "Style/DirectiveScope";
 const BAN: &str = "Style/DisableCopsWithinSourceCodeDirective";
 fn cli(cwd: &Path, args: &[&str], code: i32) -> Output {
     let out = crate::support::cli::command()
         .current_dir(cwd)
-        .args(args)
         // This suite isolates the two Style directive policies; the new Lint
         // policies have independent diagnostic and correction tests.
-        .args([
-            "--except",
+        .args(also_except(
+            args,
             "Lint/RedundantCopEnableDirective,Lint/MissingCopEnableDirective,Lint/RedundantCopDisableDirective",
-        ])
+        ))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");

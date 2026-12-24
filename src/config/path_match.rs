@@ -177,7 +177,7 @@ fn last_separator(s: &[u8]) -> Option<usize> {
 /// outermost `{...}` in turn, recursing for the braces left, until `f`
 /// returns true. A `{` without its `}` expands to nothing, so the pattern
 /// matches nothing; a `}` without a `{` is an ordinary character.
-fn brace_expand(s: &[u8], f: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+pub(crate) fn brace_expand(s: &[u8], f: &mut dyn FnMut(&[u8]) -> bool) -> bool {
     let (mut lbrace, mut rbrace) = (None, None);
     let mut nest = 0;
     let mut i = 0;

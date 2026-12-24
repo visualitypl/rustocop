@@ -277,6 +277,7 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         let autocorrect = get(&badge, "AutoCorrect");
         own.autocorrect_disabled = matches!(autocorrect, Some(Node::Bool(false)))
             || autocorrect == Some(&Node::from("disabled"));
+        own.autocorrect_contextual = Some(autocorrect == Some(&Node::from("contextual")));
         // `safe_autocorrect?`: `cop_config.fetch('Safe', true) &&
         // cop_config.fetch('SafeAutoCorrect', true)`.
         let safe = |key| get(&badge, key).is_none_or(|value| truthy(Some(value)));

@@ -161,6 +161,9 @@ pub struct ResolvedConfig {
     /// `--enable-pending-cops` (`true`) or `--disable-pending-cops`: whether
     /// the cops RuboCop has pending run, whatever the config says.
     pub pending_cops: Option<bool>,
+    /// `--editor-mode`: the cops whose `AutoCorrect` is `contextual` do not
+    /// correct.
+    pub editor_mode: bool,
 }
 
 /// The cops that the extensions a `.rubocop.yml` loads (`plugins`,
@@ -342,6 +345,9 @@ pub struct CopSettings {
     pub includes: Option<Patterns>,
     /// `autocorrect = false`: the cop's offenses carry no corrections.
     pub autocorrect_disabled: bool,
+    /// Whether the cop's `AutoCorrect` is `contextual`, when a `.rubocop.yml`
+    /// decides it.
+    pub autocorrect_contextual: Option<bool>,
     /// The `Severity` of the cop's offenses, when a `.rubocop.yml` sets one
     /// for the cop or its department.
     pub severity: Option<Severity>,
@@ -386,6 +392,7 @@ impl Default for ResolvedConfig {
             extra_details: false,
             display_style_guide: false,
             pending_cops: None,
+            editor_mode: false,
         }
     }
 }
@@ -480,11 +487,16 @@ impl ResolvedConfig {
     }
 
     /// Whether the config keeps `cop`'s corrections: false for
-    /// `autocorrect = false`.
+    /// `autocorrect = false`, and in [`ResolvedConfig::editor_mode`] for
+    /// `AutoCorrect: contextual`.
     pub fn autocorrects(&self, cop: &str) -> bool {
-        self.cop_settings
-            .get(cop)
-            .is_none_or(|settings| !settings.autocorrect_disabled)
+        let settings = self.cop_settings.get(cop);
+        let contextual = || {
+            (settings.and_then(|settings| settings.autocorrect_contextual))
+                .unwrap_or_else(|| rubocop::default_contextual(cop))
+        };
+        settings.is_none_or(|settings| !settings.autocorrect_disabled)
+            && !(self.editor_mode && contextual())
     }
 
     /// The severity of `cop`'s offenses that the config sets, if any.
@@ -684,6 +696,7 @@ impl ResolvedConfig {
                     excludes: Patterns::globs(excludes),
                     includes,
                     autocorrect_disabled: raw.autocorrect == Some(false),
+                    autocorrect_contextual: raw.autocorrect.map(|_| false),
                     ..CopSettings::default()
                 },
             );
@@ -1071,6 +1084,7 @@ impl ResolvedConfig {
             extra_details: false,
             display_style_guide: false,
             pending_cops: None,
+            editor_mode: false,
         })
     }
 }

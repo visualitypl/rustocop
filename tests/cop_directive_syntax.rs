@@ -1,5 +1,5 @@
 //! Pinned examples port RuboCop (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
-use crate::support::cli::project_with_lib;
+use crate::support::cli::{also_except, project_with_lib};
 use rustocop::cops::Registry;
 use std::{
     fs,
@@ -13,12 +13,11 @@ const AFTER: &str = "# rubocop:disable Style/For\n";
 fn cli(root: &Path, args: &[&str], code: i32) -> Output {
     let out = crate::support::cli::command()
         .current_dir(root)
-        .args(args)
         // Isolate syntax policy from the separately tested open-range policy.
-        .args([
-            "--except",
+        .args(also_except(
+            args,
             "Lint/MissingCopEnableDirective,Lint/RedundantCopDisableDirective",
-        ])
+        ))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(code), "{args:?}: {out:?}");
