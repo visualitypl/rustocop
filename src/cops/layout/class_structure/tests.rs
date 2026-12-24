@@ -8,11 +8,9 @@
 //! `ExpectedOrder`/`Categories`; rustocop has no such knob, so six examples
 //! (lines 325, 345, 945, 1055, 1109 and 1193) expect findings only for the
 //! custom `attribute_macros`, `macros` or `all_constants` categories and
-//! have none at the fixed defaults, as the replay records. Every
-//! `expect_correction` is out of scope: upstream's reorder is
-//! `SafeAutoCorrect: false` and the cop is detection-only.
+//! have none at the fixed defaults, as the replay records.
 use super::*;
-use crate::pipeline::{lint_str_with, lint_str_with_corrections};
+use crate::pipeline::lint_str_with;
 
 const COP: &str = "Layout/ClassStructure";
 
@@ -27,7 +25,6 @@ fn findings(source: &str) -> Vec<(u32, u32, String)> {
         .filter(|o| o.cop == COP)
         .map(|o| {
             assert_eq!(o.severity, crate::offense::Severity::Convention);
-            assert!(o.correction.is_none());
             (o.line, o.col, o.message)
         })
         .collect();
@@ -935,13 +932,6 @@ fn pinned_examples_match_the_fixed_replay() {
             .map(|&(l, c, m)| (l, c, m.to_owned()))
             .collect();
         assert_eq!(findings(source), expected, "spec line {line} {source:?}");
-        // Detection-only: correction generation never yields an edit.
-        assert!(
-            lint_str_with_corrections(&[&ClassStructure], source)
-                .iter()
-                .all(|o| o.correction.is_none()),
-            "spec line {line}"
-        );
     }
 }
 
@@ -950,7 +940,7 @@ fn metadata() {
     let cop = ClassStructure;
     assert_eq!(cop.name(), COP);
     assert!(!cop.default_enabled());
-    assert!(!cop.safe_fixes());
+    assert!(!cop.safe_fixes() && cop.unsafe_fixes());
     assert!(cop.max_setting().is_none() && cop.path_policy().is_none());
     assert_eq!(cop.ruby_versions(), Default::default());
 }
@@ -1328,4 +1318,194 @@ fn positions_are_characters_and_cover_the_element() {
         "module_inclusion",
         "public_methods",
     );
+}
+
+/// What RuboCop at 97f30c4 makes of each source with `-A`.
+#[test]
+fn rubocop_corrections() {
+    for (source, corrected) in [
+        (
+            r#"class A
+  def x; end
+
+  X = 1
+  include B
+end
+"#,
+            r#"class A
+  include B
+  X = 1
+  def x; end
+
+end
+"#,
+        ),
+        (
+            r#"class A
+  def x; end
+  X = foo
+  Y = 1
+  extend B
+end
+"#,
+            r#"class A
+  def x; end
+  X = foo
+  extend B
+  Y = 1
+end
+"#,
+        ),
+        (
+            r#"class A
+  def x
+  end
+  X = <<~E
+    a
+  E
+  Y = 1
+  Z = [].freeze
+  include Q
+  W = 1
+  attr_reader :b
+  V = 2
+end
+"#,
+            r#"class A
+  include Q
+  X = <<~E
+    a
+  E
+  Y = 1
+  Z = [].freeze
+  W = 1
+  V = 2
+  def x
+  end
+  attr_reader :b
+end
+"#,
+        ),
+        (
+            r#"class << self
+  def x; end
+  # c
+
+  # d
+  X = 1
+  def self.y = 1
+  private def q; end
+  protected def r; end
+end
+"#,
+            r#"class << self
+  # d
+  X = 1
+  def self.y = 1
+  def x; end
+  # c
+
+  protected def r; end
+  private def q; end
+end
+"#,
+        ),
+        (
+            r#"class A
+  def x; end
+  X = 1 # rubocop:disable Layout/ClassStructure
+  def self.y; end
+end
+"#,
+            r#"class A
+  def self.y; end
+  def x; end
+  X = 1 # rubocop:disable Layout/ClassStructure
+end
+"#,
+        ),
+        (
+            r#"class A
+  private
+  def a; end
+  public
+  def b; end
+  protected
+  def c; end
+  def initialize; end
+  def self.d; end
+  private_class_method :d
+end
+"#,
+            r#"class A
+  private
+  def self.d; end
+  def a; end
+  public
+  def b; end
+  protected
+  def initialize; end
+  def c; end
+  private_class_method :d
+end
+"#,
+        ),
+        (
+            r#"class A
+  def a; end
+  PRIV = 1
+  private_constant :PRIV
+  X = 2
+  B, C = 1, 2
+  D = "x".freeze
+  E = x.freeze
+  F = 5
+end
+"#,
+            r#"class A
+  X = 2
+  D = "x".freeze
+  def a; end
+  PRIV = 1
+  private_constant :PRIV
+  B, C = 1, 2
+  E = x.freeze
+  F = 5
+end
+"#,
+        ),
+        (
+            r#"class A
+  def x; end
+
+  X = 1
+  # a
+  Y = 2
+
+  # b
+  include K
+
+  Z = 3
+end
+"#,
+            r#"class A
+  # b
+  include K
+  X = 1
+  # a
+  Y = 2
+  Z = 3
+  def x; end
+
+
+
+end
+"#,
+        ),
+    ] {
+        assert_eq!(
+            crate::cops::testing::fix_until_stable(&ClassStructure, source),
+            corrected
+        );
+    }
 }

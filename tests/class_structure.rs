@@ -1,7 +1,7 @@
-//! Actual CLI lifecycle for the opt-in, detection-only
+//! Actual CLI lifecycle for the opt-in
 //! Layout/ClassStructure: exact-name selection only, strict TOML, both
 //! directive prefixes, stdin, BOM/CRLF/legacy encodings, `DATA`, parse
-//! errors, and no write under `--fix` (bytes, mtime, permissions and inode
+//! errors, and no write under the safe `--fix` (bytes, mtime, permissions and inode
 //! kept), alone and composed with correcting cops.
 use crate::support::cli::{project, run};
 use std::{

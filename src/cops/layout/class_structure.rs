@@ -42,20 +42,22 @@
 //! naming that category, unless it continues the previous element's category
 //! (a group is reported once, on its first element).
 //!
-//! Detection-only: upstream's reorder is `SafeAutoCorrect: false` (moving
-//! constants, macros and methods changes lookup, hooks, order and
-//! visibility), so no edit is ever produced. Its dynamic-constant and
-//! bare-visibility barriers only limit those moves and never change a
-//! finding.
+//! The correction (`SafeAutoCorrect: false`) moves the element, with the
+//! elements of its category that directly follow it, before the first left
+//! sibling whose category is expected later. A constant assigned from a call
+//! does not move and nothing moves across it; what depends on the visibility
+//! section does not move across a bare modifier.
 //!
 //! The cop is opt-in as upstream (`Enabled: false`): only its exact name in
 //! `--only` or its own `enabled = true` enables it, never a department
 //! selection, so the accepted `Layout` compositions keep their results.
+use std::ops::Range;
+
 use ruby_prism::{CallNode, DefNode, Node};
 
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 
@@ -86,10 +88,14 @@ impl Cop for ClassStructure {
         "Layout/ClassStructure"
     }
 
+    fn unsafe_fixes(&self) -> bool {
+        true
+    }
+
     fn check_node<'pr>(
         &self,
         node: &Node<'pr>,
-        _cx: &NodeContext<'_, 'pr>,
+        cx: &NodeContext<'_, 'pr>,
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
@@ -121,62 +127,197 @@ impl Cop for ClassStructure {
         }
         // Otherwise the body is empty or a `rescue`/`ensure`: no elements.
         let mut max_index: Option<usize> = None;
-        let mut previous_category: Option<String> = None;
+        let mut previous: Option<usize> = None;
+        // The offenses that move something, and all the edits that apply: the
+        // offenses of a class are corrected in one pass.
+        let mut moving = Vec::new();
+        let mut edits = Vec::new();
         for (list, index) in elements {
             let siblings: &[Node<'pr>] = &lists[list];
-            let element = &siblings[index];
-            let Some(category) = classify(element, &siblings[..index], &siblings[index + 1..])
-            else {
+            let Some(order) = expected_position(siblings, index) else {
                 continue;
             };
-            let Some(order) = EXPECTED_ORDER.iter().position(|&c| c == category) else {
-                continue;
-            };
-            if private_constant(element, siblings) {
-                continue;
-            }
             if let Some(max) = max_index
                 && order < max
-                && previous_category.as_deref() != Some(category.as_str())
+                && previous != Some(order)
             {
-                out.push(self.offense(element, &category, EXPECTED_ORDER[max], file));
+                let offense = self.offense(&siblings[index], order, max, file);
+                if let Some(moved) = moves(siblings, index, order, cx, file)
+                    && file.cop_enabled_for_lines(self.name(), offense.line, offense.end_line)
+                {
+                    moving.push(out.len());
+                    edits.extend(moved);
+                }
+                out.push(offense);
             }
             max_index = max_index.max(Some(order));
-            previous_category = Some(category);
+            previous = Some(order);
+        }
+        if let Some(correction) = Correction::from_edits(&file.bytes, join_deletions(edits)) {
+            for index in moving {
+                out[index].correction = Some(correction.clone());
+            }
         }
     }
+}
+
+type Edit = (Range<usize>, String);
+
+/// The position in the expected order, or `None` for an element that is not
+/// in it or is a private constant.
+fn expected_position(siblings: &[Node<'_>], index: usize) -> Option<usize> {
+    let element = &siblings[index];
+    let category = classify(element, &siblings[..index], &siblings[index + 1..])?;
+    let order = EXPECTED_ORDER.iter().position(|&c| c == category)?;
+    (!private_constant(element, siblings)).then_some(order)
+}
+
+/// The insertions and deletions that move the element and the group that
+/// follows it, or `None` when it stays.
+fn moves(
+    siblings: &[Node<'_>],
+    index: usize,
+    order: usize,
+    cx: &NodeContext<'_, '_>,
+    file: &SourceFile,
+) -> Option<Vec<Edit>> {
+    let node = &siblings[index];
+    if dynamic_constant(node) {
+        return None;
+    }
+    let by_section = visibility_dependent(node);
+    let barrier = siblings[..index].iter().rposition(|sibling| {
+        dynamic_constant(sibling) || by_section && bare_visibility(sibling).is_some()
+    });
+    let anchor = (barrier.map_or(0, |at| at + 1)..index)
+        .find(|&at| expected_position(siblings, at).is_some_and(|position| position > order))?;
+    let anchor = range_with_comment(&siblings[anchor], cx, file)?.start;
+    let mut edits = Vec::new();
+    for (at, sibling) in siblings.iter().enumerate().skip(index) {
+        if at > index
+            && (expected_position(siblings, at) != Some(order) || dynamic_constant(sibling))
+        {
+            break;
+        }
+        let range = range_with_comment(sibling, cx, file)?;
+        edits.push((anchor..anchor, file.text(range.clone())?.to_owned()));
+        edits.push((range, String::new()));
+    }
+    Some(edits)
+}
+
+/// The edits with the deletions that share lines joined.
+fn join_deletions(edits: Vec<Edit>) -> Vec<Edit> {
+    let (mut insertions, mut deletions): (Vec<Edit>, Vec<Edit>) =
+        edits.into_iter().partition(|(range, _)| range.is_empty());
+    deletions.sort_by_key(|(range, _)| (range.start, range.end));
+    deletions.dedup_by(|(next, _), (last, _)| {
+        let shared = next.start < last.end;
+        if shared {
+            last.end = last.end.max(next.end);
+        }
+        shared
+    });
+    insertions.append(&mut deletions);
+    insertions
+}
+
+/// The lines of the element, from the line break before them and with the
+/// comment lines above it, to the end of its last line or of its heredocs.
+fn range_with_comment(
+    node: &Node<'_>,
+    cx: &NodeContext<'_, '_>,
+    file: &SourceFile,
+) -> Option<Range<usize>> {
+    let start = node.location().start_offset();
+    let end = element_end(node);
+    let mut first = file.line_of(start);
+    let mut line = first - 1;
+    while line > 0 && file.has_comment_in_lines(line..line + 1) {
+        if file.line_text(line).trim_ascii_start().starts_with(b"#") {
+            first = line;
+        }
+        line -= 1;
+    }
+    // Ruby strings end where a heredoc in them closes, below the element.
+    let last = file
+        .heredocs(cx.ancestors().next_back()?)
+        .iter()
+        .filter(|heredoc| (start..end).contains(&heredoc.opening.start))
+        .map(|heredoc| file.line_of(heredoc.closing.start))
+        .fold(file.line_of(end - 1), u32::max);
+    let end = file.line_start(last + 1);
+    let end = end - usize::from(file.bytes[..end].ends_with(b"\n"));
+    Some(file.line_start(first).checked_sub(1)?..end)
+}
+
+/// An unqualified constant assigned from a call, other than a frozen literal.
+fn dynamic_constant(node: &Node<'_>) -> bool {
+    let Some(call) = node
+        .as_constant_write_node()
+        .and_then(|constant| constant.value().as_call_node())
+    else {
+        return false;
+    };
+    is_send(&call)
+        && !(call.name().as_slice() == b"freeze"
+            && call
+                .receiver()
+                .is_some_and(|receiver| ast::is_recursive_basic_literal(&receiver)))
+}
+
+/// Whether the section around the element decides its category.
+fn visibility_dependent(node: &Node<'_>) -> bool {
+    if let Some(def) = node.as_def_node() {
+        return def.receiver().is_none();
+    }
+    let Some(call) = node.as_call_node() else {
+        return false;
+    };
+    if !is_send(&call) || def_modifier(&call) {
+        return false;
+    }
+    let name = call.name();
+    let name = String::from_utf8_lossy(name.as_slice());
+    let key = find_category(name.as_bytes()).unwrap_or(&name);
+    ["private", "protected", "public"]
+        .iter()
+        .any(|scope| EXPECTED_ORDER.contains(&format!("{scope}_{key}").as_str()))
 }
 
 impl ClassStructure {
     fn offense(
         &self,
         element: &Node<'_>,
-        category: &str,
-        previous: &str,
+        order: usize,
+        previous: usize,
         file: &SourceFile,
     ) -> Offense {
         let start = element.location().start_offset();
-        // A literal block belongs to the element; a send stops at its
-        // arguments (a heredoc body is never part of an expression).
-        let end = if element
-            .as_call_node()
-            .and_then(|call| call.block())
-            .is_some_and(|block| block.as_block_node().is_some())
-        {
-            element.location().end_offset()
-        } else {
-            ast::source_end(element)
-        };
+        let end = element_end(element);
         let (line, col) = file.line_col(start);
         Offense {
             correction: None,
             cop: self.name(),
             severity: self.severity(),
-            message: format!("`{category}` is supposed to appear before `{previous}`."),
+            message: format!(
+                "`{}` is supposed to appear before `{}`.",
+                EXPECTED_ORDER[order], EXPECTED_ORDER[previous]
+            ),
             line,
             end_line: file.line_of(end.saturating_sub(1).max(start)),
             col,
         }
+    }
+}
+
+/// A literal block belongs to the element; a send stops at its arguments (a
+/// heredoc body is never part of an expression).
+fn element_end(element: &Node<'_>) -> usize {
+    if ast::has_literal_block(element) {
+        element.location().end_offset()
+    } else {
+        ast::source_end(element)
     }
 }
 
@@ -324,16 +465,18 @@ fn is_send(call: &CallNode<'_>) -> bool {
 fn visibility_section(left: &[Node<'_>]) -> &'static [u8] {
     left.iter()
         .rev()
-        .find_map(|sibling| {
-            let call = sibling.as_call_node()?;
-            if call.receiver().is_some() || call.arguments().is_some() || call.block().is_some() {
-                return None;
-            }
-            VISIBILITY_SCOPES
-                .into_iter()
-                .find(|&scope| scope == call.name().as_slice())
-        })
+        .find_map(bare_visibility)
         .unwrap_or(b"public")
+}
+
+fn bare_visibility(node: &Node<'_>) -> Option<&'static [u8]> {
+    let call = node.as_call_node()?;
+    if call.receiver().is_some() || call.arguments().is_some() || call.block().is_some() {
+        return None;
+    }
+    VISIBILITY_SCOPES
+        .into_iter()
+        .find(|&scope| scope == call.name().as_slice())
 }
 
 /// The last right sibling send with no receiver named one of `methods`
