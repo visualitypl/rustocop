@@ -15,8 +15,6 @@ use crate::{
     source::SourceFile,
 };
 
-use super::correction::contains_magic_comment_key;
-
 // Ruby's \s is ASCII whitespace, but its word boundaries are Unicode-aware.
 // Byte captures retain legacy-encoding note bytes without transcoding them.
 static ANNOTATION: LazyLock<Regex> = LazyLock::new(|| {
@@ -188,7 +186,6 @@ impl Cop for CommentAnnotation {
             }
             // AnnotationComment#bounds is relative to the comment token,
             // even when its multiline regex matched inside a document body.
-            // Preserve that pinned highlight, but never edit such a document.
             let keyword_match = parts.get(2).unwrap();
             let start = comment.start + parts.get(1).unwrap().len();
             let end =
@@ -206,12 +203,7 @@ impl Cop for CommentAnnotation {
             };
             let (line, col) = file.line_col(start);
             out.push(Offense {
-                correction: (cx.corrections_requested() && note.is_some()
-                    // A document's whitespace capture can cross lines. Do not
-                    // join it or change an inert magic/directive spelling.
-                    && text.starts_with(b"#")
-                    && !contains_magic_comment_key(text))
-                .then(|| Correction {
+                correction: (cx.corrections_requested() && note.is_some()).then(|| Correction {
                     range: start..end,
                     replacement: if self.no_colon {
                         format!("{upper} ")
@@ -343,26 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn withholds_magic_edits_and_document_annotations() {
-        for source in [
-            "# TODO coding: ASCII-8BIT\n",
-            "# todo frozen_string_literal: true\n",
-            "# todo Frozen-String-Literal: true\n",
-            "=begin\n# TODO something\n=end\n",
-        ] {
-            let found = correction_offenses(&CommentAnnotation::default(), source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-        crate::cops::testing::assert_correction(
-            &CommentAnnotation::default(),
-            "# TODO # rubocop:disable Lint/Debugger\n",
-            "# TODO: # rubocop:disable Lint/Debugger\n",
-        );
-    }
-
-    #[test]
-    fn document_annotation_uses_pinned_document_relative_highlight_without_a_fix() {
+    fn document_annotation_uses_pinned_document_relative_highlight() {
         for (source, line) in [
             ("=begin\n# TODO something\n=end\n", 1),
             ("# heading\n=begin\n# TODO more\n=end\n", 2),
@@ -374,7 +347,6 @@ mod tests {
                 found[0].message,
                 "Annotation keywords like `TODO` should be all upper case, followed by a colon, and a space, then a note describing the problem."
             );
-            assert!(found[0].correction.is_none());
         }
     }
 
@@ -469,5 +441,32 @@ mod tests {
             found(&cop(&[], false), "# todo make better\n"),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "# TODO coding: ASCII-8BIT\n",
+                "# TODO: coding: ASCII-8BIT\n",
+            ),
+            (
+                "# todo frozen_string_literal: true\n",
+                "# TODO: frozen_string_literal: true\n",
+            ),
+            (
+                "# TODO # rubocop:disable Lint/Debugger\n",
+                "# TODO: # rubocop:disable Lint/Debugger\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &super::CommentAnnotation::default(),
+                    before
+                ),
+                after,
+                "{before}"
+            );
+        }
     }
 }

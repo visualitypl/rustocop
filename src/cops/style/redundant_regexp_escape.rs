@@ -141,6 +141,8 @@ impl<'a> Scanner<'a> {
                     || self.classes.last().is_some_and(|&start| start + 1 == at);
                 if self.file.character_alphanumeric(escaped)
                     || b" \n[]^\\#".contains(&c)
+                    // A line break, which RuboCop reads as `\n`.
+                    || bytes[at + 1..].starts_with(b"\r\n")
                     || c == open
                     || c == close
                     || matches!(c, b'@' | b'$') && at > range.start && bytes[at - 1] == b'#'

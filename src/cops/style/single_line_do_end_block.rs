@@ -1,4 +1,4 @@
-//! `Style/SingleLineDoEndBlock` — expand keyword blocks without changing binding.
+//! `Style/SingleLineDoEndBlock` — a `do`...`end` block on several lines.
 use crate::{
     cops::{Cop, NodeContext},
     offense::{Correction, Offense},
@@ -20,13 +20,19 @@ impl Cop for SingleLineDoEndBlock {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let (owner, open, close, parameters) = if let Some(b) = node.as_block_node() {
+        let (owner, open, close, parameters, body) = if let Some(b) = node.as_block_node() {
             let Some(owner) = cx.parent() else {
                 return;
             };
-            (owner, b.opening_loc(), b.closing_loc(), b.parameters())
+            (
+                owner,
+                b.opening_loc(),
+                b.closing_loc(),
+                b.parameters(),
+                b.body(),
+            )
         } else if let Some(l) = node.as_lambda_node() {
-            (node, l.opening_loc(), l.closing_loc(), None)
+            (node, l.opening_loc(), l.closing_loc(), None, l.body())
         } else {
             return;
         };
@@ -37,7 +43,7 @@ impl Cop for SingleLineDoEndBlock {
         }
         // Upstream offenses compare only line/column, not highlight length.
         // Receiver blocks can share their owner's start with an outer block.
-        // Keep the outer highlight; its atomic fix defers the inner edit.
+        // Keep the outer highlight; the next pass corrects the inner block.
         if cx.ancestors().any(|ancestor| {
             if ancestor.location().start_offset() != owner.location().start_offset() {
                 return false;
@@ -65,84 +71,19 @@ impl Cop for SingleLineDoEndBlock {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                let root = cx.ancestors().next_back()?;
-                if open.start_offset() < file.line_value_boundary()
-                    || cx.ancestors().any(|n| {
-                        matches!(
-                            n,
-                            Node::InterpolatedStringNode { .. }
-                                | Node::InterpolatedXStringNode { .. }
-                                | Node::InterpolatedRegularExpressionNode { .. }
-                                | Node::InterpolatedSymbolNode { .. }
-                        )
-                    })
-                {
-                    return None;
-                }
-                // Preserve header/comment identity on every touched line.
-                let line_range = file.line_start(block_line)..file.line_start(block_line + 1);
-                let comments = file.comments();
-                let first = comments.partition_point(|r| r.end <= line_range.start);
-                if comments[first..]
-                    .iter()
-                    .take_while(|r| r.start < line_range.end)
-                    .any(|r| !super::correction::comment_relocation_safe(&file.bytes[r.clone()]))
-                {
-                    return None;
-                }
+                // `do_line`
                 let start = parameters
                     .and_then(|p| p.as_block_parameters_node())
                     .filter(|p| p.parameters().is_some() || !p.locals().is_empty())
                     .map_or(open.end_offset(), |p| p.location().end_offset());
-                // Parameter-default heredocs open after `do` but before this
-                // insertion. A newline here would absorb the block body into
-                // their literal contents, even if the result still parses.
-                if file.heredoc_pending_at(root, start) {
-                    return None;
-                }
-                let newline = if file
-                    .bytes
-                    .get(file.line_start(block_line + 1).saturating_sub(2))
-                    == Some(&b'\r')
-                {
-                    "\r\n"
+                let mut edits = vec![(start..start, "\n".to_owned())];
+                if let Some(end) = body.and_then(|body| trailing_heredoc(&body, file)) {
+                    edits.push((close.start_offset()..close.end_offset(), String::new()));
+                    edits.push((end..end, "\nend".to_owned()));
                 } else {
-                    "\n"
-                };
-                let mut edits = vec![Correction {
-                    range: start..start,
-                    replacement: newline.into(),
-                }];
-                if let Some(&end) = file
-                    .do_end_facts(root)
-                    .heredoc_ends
-                    .get(&(node.location().start_offset(), node.location().end_offset()))
-                {
-                    // Moving a closing keyword past a heredoc is safe only when it
-                    // owns the rest of the opener line. Never move a chained send,
-                    // sibling expression, parenthesis or enclosing closing token.
-                    let suffix_end = file.line_start(block_line + 1).min(file.bytes.len());
-                    if !file.bytes[close.end_offset()..suffix_end]
-                        .iter()
-                        .all(u8::is_ascii_whitespace)
-                    {
-                        return None;
-                    }
-                    edits.push(Correction {
-                        range: close.start_offset()..close.end_offset(),
-                        replacement: String::new(),
-                    });
-                    edits.push(Correction {
-                        range: end..end,
-                        replacement: format!("{newline}end"),
-                    });
-                } else {
-                    edits.push(Correction {
-                        range: close.start_offset()..close.start_offset(),
-                        replacement: newline.into(),
-                    });
+                    edits.push((close.start_offset()..close.start_offset(), "\n".to_owned()));
                 }
-                super::correction::combine(file, edits)
+                Correction::from_edits(&file.bytes, edits)
             })
             .flatten();
         out.push(Offense {
@@ -157,88 +98,30 @@ impl Cop for SingleLineDoEndBlock {
     }
 }
 
-/// Bottom-up heredoc ownership from the main AST, built only for corrections.
-/// Closing locations include the terminator newline; insert before that newline.
-#[derive(Default)]
-pub(crate) struct Facts {
-    heredoc_ends: std::collections::HashMap<(usize, usize), usize>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Facts {
-    pub(crate) fn build(root: &Node<'_>, file: &SourceFile) -> Self {
-        struct Index<'a> {
-            file: &'a SourceFile,
-            facts: Facts,
-            stack: Vec<((usize, usize), Option<usize>)>,
-        }
-        impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Index<'_> {
-            fn enter(&mut self, node: Node<'pr>) {
-                #[cfg(test)]
-                {
-                    self.facts.visits += 1;
-                }
-                let closing = if let Some(n) = node.as_string_node() {
-                    n.opening_loc()
-                        .filter(|l| l.as_slice().starts_with(b"<<"))
-                        .and(n.closing_loc())
-                } else if let Some(n) = node.as_interpolated_string_node() {
-                    n.opening_loc()
-                        .filter(|l| l.as_slice().starts_with(b"<<"))
-                        .and(n.closing_loc())
-                } else if let Some(n) = node.as_x_string_node() {
-                    n.opening_loc()
-                        .as_slice()
-                        .starts_with(b"<<")
-                        .then(|| n.closing_loc())
-                } else if let Some(n) = node.as_interpolated_x_string_node() {
-                    n.opening_loc()
-                        .as_slice()
-                        .starts_with(b"<<")
-                        .then(|| n.closing_loc())
-                } else {
-                    None
-                };
-                let end = closing.map(|l| {
-                    let mut end = l.end_offset();
-                    while end > l.start_offset()
-                        && matches!(self.file.bytes[end - 1], b'\n' | b'\r')
-                    {
-                        end -= 1;
-                    }
-                    end
-                });
-                self.stack.push((
-                    (node.location().start_offset(), node.location().end_offset()),
-                    end,
-                ));
+/// The end of the last heredoc of a block's body, without its line break.
+fn trailing_heredoc(body: &Node<'_>, file: &SourceFile) -> Option<usize> {
+    struct Last(usize);
+    impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Last {
+        fn enter(&mut self, node: Node<'pr>) {
+            if !crate::cops::ast::is_heredoc(&node) {
+                return;
             }
-            fn leave(&mut self) {
-                let (key, end) = self.stack.pop().unwrap();
-                if let Some(end) = end {
-                    self.facts.heredoc_ends.insert(key, end);
-                    if let Some((_, parent)) = self.stack.last_mut() {
-                        *parent = Some(parent.unwrap_or(0).max(end));
-                    }
+            let closing = match node {
+                Node::StringNode { .. } => node.as_string_node().unwrap().closing_loc(),
+                Node::InterpolatedStringNode { .. } => {
+                    node.as_interpolated_string_node().unwrap().closing_loc()
                 }
-            }
+                Node::XStringNode { .. } => Some(node.as_x_string_node().unwrap().closing_loc()),
+                _ => node
+                    .as_interpolated_x_string_node()
+                    .map(|node| node.closing_loc()),
+            };
+            self.0 = self.0.max(closing.map_or(0, |loc| loc.end_offset()));
         }
-        let mut index = Index {
-            file,
-            facts: Self::default(),
-            stack: Vec::new(),
-        };
-        crate::cops::walk::walk(&mut index, root);
-        index.facts
     }
-}
-
-pub(crate) static DO_END_FACTS: crate::source::Fact<Facts> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn do_end_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        DO_END_FACTS.get(self, || Facts::build(root, self))
-    }
+    let mut last = Last(0);
+    crate::cops::walk::walk(&mut last, body);
+    (last.0 > 0).then(|| file.bytes[..last.0].trim_ascii_end().len())
 }
 
 #[cfg(test)]
@@ -348,7 +231,7 @@ mod tests {
             ),
             (
                 "\u{feff}# encoding: UTF-8\r\nfoo do |é| é end\r\n",
-                "\u{feff}# encoding: UTF-8\r\nfoo do |é|\r\n é \r\nend\r\n",
+                "\u{feff}# encoding: UTF-8\r\nfoo do |é|\n é \nend\r\n",
             ),
             (
                 "foo do bar end\n__END__\nraw do end\n",
@@ -356,7 +239,7 @@ mod tests {
             ),
             (
                 "foo do <<~TEXT end\r\n text\r\nTEXT\r\n",
-                "foo do\r\n <<~TEXT \r\n text\r\nTEXT\r\nend\r\n",
+                "foo do\n <<~TEXT \r\n text\r\nTEXT\nend\r\n",
             ),
         ] {
             assert_correction(&SingleLineDoEndBlock, before, after);
@@ -407,6 +290,27 @@ mod tests {
                     .iter()
                     .any(|o| o.cop == SingleLineDoEndBlock.name()),
                 "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "foo do bar(<<X, <<Y) end.baz\nx\nX\ny\nY\n",
+                "foo do\n bar(<<X, <<Y) .baz\nx\nX\ny\nY\nend\n",
+            ),
+            (
+                "foo do |x; y| p __LINE__ end # c\n",
+                "foo do |x; y|\n p __LINE__ \nend # c\n",
+            ),
+            ("->(x) do x end\n", "->(x) do\n x \nend\n"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::SingleLineDoEndBlock, before),
+                after,
+                "{before}"
             );
         }
     }

@@ -96,7 +96,7 @@ mod tests {
         assert_correction(
             &crate::cops::style::empty_case_condition::EmptyCaseCondition,
             "case\nwhen [not false]\n :yes\nend",
-            "if ([not false])\n :yes\nend",
+            "if [not false]\n :yes\nend",
         );
     }
 

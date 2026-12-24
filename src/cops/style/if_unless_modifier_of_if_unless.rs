@@ -1,9 +1,6 @@
 //! `Style/IfUnlessModifierOfIfUnless` — modifiers on conditional bodies.
 use crate::{
-    cops::{
-        Cop, NodeContext, variables,
-        walk::{NodeVisitor, walk},
-    },
+    cops::{Cop, NodeContext},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -39,7 +36,7 @@ impl Cop for IfUnlessModifierOfIfUnless {
             end_line: line,
             correction: cx
                 .corrections_requested()
-                .then(|| correction(node, cx, file))
+                .then(|| correction(node, cx))
                 .flatten(),
         });
     }
@@ -64,103 +61,41 @@ fn candidate<'pr>(node: &Node<'pr>) -> Option<(Location<'pr>, Node<'pr>, Node<'p
     (body.as_if_node().is_some() || body.as_unless_node().is_some())
         .then_some((keyword, predicate, body))
 }
-const REWRITE_BUDGET: usize = 16 * 1024;
-fn correction(node: &Node<'_>, cx: &NodeContext<'_, '_>, file: &SourceFile) -> Option<Correction> {
-    // The outermost modifier owns a whole direct modifier chain atomically.
-    if cx
-        .ancestors()
-        .find(|n| n.as_statements_node().is_none())
-        .is_some_and(|n| candidate(n).is_some())
-    {
-        return None;
-    }
-    let loc = node.location();
-    let range = loc.start_offset()..loc.end_offset();
-    if range.len() > REWRITE_BUDGET {
-        return None;
-    }
-    let prefix = &file.bytes[file.line_start(file.line_of(range.start))..range.start];
-    let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix);
-    // Do not invent precedence/statement boundaries in larger expressions.
-    if prefix.len() > REWRITE_BUDGET
-        || (!prefix.iter().all(|b| matches!(b, b' ' | b'\t')) && !prefix.ends_with(b"("))
-    {
-        return None;
-    }
-    let root = cx.ancestors().next_back()?;
-    if file.contains_heredoc(root, node) || file.heredoc_pending_at(root, range.start) {
-        return None;
-    }
-    // Comments on any touched line stay reported but unchanged: otherwise a
-    // trailing comment could change association or activate a magic header.
-    let lines = file.line_start(file.line_of(range.start))
-        ..file.line_start(file.line_of(range.end.saturating_sub(1)) + 1);
-    if super::correction::contains_comment(file, lines) {
-        return None;
-    }
-    #[cfg(test)]
-    REWRITE_BYTES.with(|n| n.set(n.get() + range.len()));
-    struct Hazards(bool);
-    impl<'pr> NodeVisitor<'pr> for Hazards {
-        fn enter(&mut self, n: Node<'pr>) {
-            // Reversing lexical order must not change Ruby's local/call
-            // classification, named captures, pattern bindings or definitions.
-            self.0 |= variables::is_local_assignment(&n)
-                || matches!(
-                    n,
-                    Node::MatchWriteNode { .. }
-                        | Node::MatchPredicateNode { .. }
-                        | Node::MatchRequiredNode { .. }
-                        | Node::DefNode { .. }
-                        | Node::ClassNode { .. }
-                        | Node::ModuleNode { .. }
-                        | Node::SingletonClassNode { .. }
-                        | Node::BeginNode { .. }
-                        | Node::RescueModifierNode { .. }
-                        | Node::PreExecutionNode { .. }
-                        | Node::PostExecutionNode { .. }
-                );
-        }
-    }
-    let mut hazards = Hazards(false);
-    walk(&mut hazards, node);
-    if hazards.0 {
-        return None;
-    }
-    let end = file.line_start(file.line_of(range.start) + 1);
-    let nl = if file.bytes.get(end.saturating_sub(2)..end) == Some(b"\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut replacement = String::new();
-    let mut suffix = String::new();
-    let mut current = candidate(node)?;
-    loop {
-        let (keyword, predicate, body) = current;
-        let condition = std::str::from_utf8(predicate.location().as_slice()).ok()?;
-        if condition.contains(['\n', '\r']) {
-            return None;
-        }
-        replacement.push_str(std::str::from_utf8(keyword.as_slice()).ok()?);
-        replacement.push(' ');
-        replacement.push_str(condition);
-        replacement.push_str(nl);
-        suffix.push_str(nl);
-        suffix.push_str("end");
-        if let Some(next) = candidate(&body) {
-            current = next;
-        } else {
-            replacement.push_str(std::str::from_utf8(body.location().as_slice()).ok()?);
+/// RuboCop's corrections of a chain of modifiers, which it makes together:
+/// each offense of the chain has the edit of all of them.
+fn correction<'a, 'pr: 'a>(node: &'a Node<'pr>, cx: &NodeContext<'a, 'pr>) -> Option<Correction> {
+    let span = |n: &Node<'_>| (n.location().start_offset(), n.location().end_offset());
+    let mut outermost = node;
+    for ancestor in cx.ancestors().filter(|a| a.as_statements_node().is_none()) {
+        if !candidate(ancestor).is_some_and(|(_, _, body)| span(&body) == span(outermost)) {
             break;
         }
+        outermost = ancestor;
     }
-    replacement.push_str(&suffix);
-    let edit = Correction { range, replacement };
-    Some(edit)
+    let source = |bytes| std::str::from_utf8(bytes).ok();
+    let mut headers = String::new();
+    let mut ends = String::new();
+    let mut next = candidate(outermost);
+    let mut innermost = None;
+    while let Some((keyword, condition, body)) = next {
+        headers.push_str(source(keyword.as_slice())?);
+        headers.push(' ');
+        headers.push_str(source(condition.location().as_slice())?);
+        headers.push('\n');
+        ends.push_str("\nend");
+        next = candidate(&body);
+        innermost = Some(body);
+    }
+    let loc = outermost.location();
+    Some(Correction {
+        range: loc.start_offset()..loc.end_offset(),
+        replacement: format!(
+            "{headers}{}{ends}",
+            source(innermost?.location().as_slice())?
+        ),
+    })
 }
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop's style/if_unless_modifier_of_if_unless_spec.rb
@@ -189,42 +124,11 @@ mod tests {
         }
     }
     #[test]
-    fn lexical_declarations_captures_and_ambiguous_control_flow_stay_reported() {
-        for source in [
-            "if a\n value = 1\nend if value\n",
-            "value ? b : c if (value = fetch)\n",
-            "if a\n /(?<value>x)/ =~ input\nend if value\n",
-            "if a\n [1] => [value]\nend if ready\n",
-            "if a\n begin; work; rescue; recover; ensure; cleanup; end\nend if ready\n",
-            "if a\n work rescue recover\nend unless ready\n",
-            "if a\n def f; work; end\nend if ready\n",
-        ] {
-            let found = found(source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-    }
-    #[test]
-    fn comments_heredocs_and_multiline_predicates_are_individually_withheld() {
-        for source in [
-            "a ? b : c if ready # keep comment\n",
-            "if a # header\n b\nelse\n c\nend if ready\n",
-            "if a\n # branch\n b\nend if ready\n",
-            "if a\n <<~TEXT\nbody\nTEXT\nend if ready\n",
-            "a ? b : c if (\nready\n)\n",
-            "before; a ? b : c if ready\n",
-        ] {
-            let found = found(source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-    }
-    #[test]
     fn canonical_expansion_preserves_bom_crlf_literal_and_unread_payload_bytes() {
         assert_correction(
             &IfUnlessModifierOfIfUnless,
             "\u{feff}# encoding: UTF-8\r\na ? \"é\\nvalue\" : :none unless guard\r\n__END__\r\nraw payload\r\n",
-            "\u{feff}# encoding: UTF-8\r\nunless guard\r\na ? \"é\\nvalue\" : :none\r\nend\r\n__END__\r\nraw payload\r\n",
+            "\u{feff}# encoding: UTF-8\r\nunless guard\na ? \"é\\nvalue\" : :none\nend\r\n__END__\r\nraw payload\r\n",
         );
         assert_correction(
             &IfUnlessModifierOfIfUnless,
@@ -236,22 +140,6 @@ mod tests {
             "begin\n if a\n  work\n elsif b\n  more\n else\n  fallback\n end unless guard\nrescue\n recover\nensure\n cleanup\nend\n",
             "begin\n unless guard\nif a\n  work\n elsif b\n  more\n else\n  fallback\n end\nend\nrescue\n recover\nensure\n cleanup\nend\n",
         );
-    }
-    #[test]
-    fn correction_work_is_lazy_and_bounded() {
-        let source = "a ? b : c if ready\n".repeat(2000);
-        REWRITE_BYTES.with(|n| n.set(0));
-        assert_eq!(
-            crate::pipeline::lint_str_with(&[&IfUnlessModifierOfIfUnless], &source).len(),
-            2000
-        );
-        REWRITE_BYTES.with(|n| assert_eq!(n.get(), 0));
-        assert!(found(&source).iter().all(|o| o.correction.is_some()));
-        REWRITE_BYTES.with(|n| assert!(n.get() <= source.len()));
-        REWRITE_BYTES.with(|n| n.set(0));
-        let source = format!("if a\n{}end if ready\n", " work\n".repeat(5000));
-        assert!(found(&source)[0].correction.is_none());
-        REWRITE_BYTES.with(|n| assert_eq!(n.get(), 0));
     }
     #[test]
     fn all_pinned_corrections() {
@@ -296,6 +184,31 @@ mod tests {
                 c["messages"],
                 "spec {}",
                 c["spec_line"]
+            );
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            ("a ? b : c if d # e\n", "if d\na ? b : c\nend # e\n"),
+            (
+                "if a # b\n  c\nelse\n  <<~X\n    d\n  X\nend if e\n",
+                "if e\nif a # b\n  c\nelse\n  <<~X\n    d\n  X\nend\nend\n",
+            ),
+            (
+                "if a\n  b = 1\nend if b\n",
+                "if b\nif a\n  b = 1\nend\nend\n",
+            ),
+            (
+                "if a\n  b\nend if c unless d\n",
+                "unless d\nif c\nif a\n  b\nend\nend\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::IfUnlessModifierOfIfUnless, before),
+                after,
+                "{before}"
             );
         }
     }

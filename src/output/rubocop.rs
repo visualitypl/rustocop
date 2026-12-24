@@ -223,7 +223,7 @@ pub(crate) fn files<'a>(cx: &Context<'a>) -> Vec<File<'a>> {
                     severity: offense.severity,
                     cop: offense.cop,
                     message: message(offense.cop, &offense.message),
-                    status: if offense.correction.is_some() {
+                    status: if offense.correctable() {
                         Status::Correctable
                     } else {
                         Status::Uncorrected

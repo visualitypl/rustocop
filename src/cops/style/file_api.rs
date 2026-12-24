@@ -15,16 +15,11 @@ pub(crate) struct Bindings {
     file: bool,
     dir: bool,
     custom_dir_method: bool,
-    pathname: bool,
-    custom_pathname_method: bool,
     custom_require_relative: bool,
-    custom_require: bool,
     custom_read_method: bool,
     custom_write_method: bool,
     yaml: bool,
     custom_yaml_method: bool,
-    env: bool,
-    custom_env_method: bool,
     time: bool,
     custom_time_method: bool,
     random: bool,
@@ -60,16 +55,12 @@ impl Bindings {
         })
     }
     fn protect(&mut self, name: &[u8]) {
-        self.env |= name == b"ENV";
         self.time |= matches!(name, b"Time" | b"Class");
         self.random |= matches!(name, b"Random" | b"Kernel" | b"Integer" | b"Range");
         self.file |= name == b"File";
         self.dir |= name == b"Dir";
-        self.pathname |= name == b"Pathname";
-        self.custom_pathname_method |= name == b"Kernel";
         self.custom_dir_method |= name == b"Kernel";
         self.custom_require_relative |= name == b"Kernel";
-        self.custom_require |= name == b"Kernel";
         self.custom_read_method |= matches!(name, b"IO" | b"Symbol");
         self.custom_write_method |= matches!(name, b"IO" | b"Symbol");
         self.yaml |= matches!(name, b"YAML" | b"Psych" | b"NULL" | b"Encoding");
@@ -148,13 +139,10 @@ impl<'pr> NodeVisitor<'pr> for Bindings {
         }
         if let Some(method) = n.as_def_node() {
             self.custom_dir_method |= method.name().as_slice() == b"__dir__";
-            self.custom_pathname_method |= method.name().as_slice() == b"Pathname";
             self.custom_require_relative |= method.name().as_slice() == b"require_relative";
-            self.custom_require |= method.name().as_slice() == b"require";
             self.custom_read_method |= READ_METHODS.contains(&method.name().as_slice());
             self.custom_write_method |= WRITE_METHODS.contains(&method.name().as_slice());
             self.custom_yaml_method |= YAML_METHODS.contains(&method.name().as_slice());
-            self.custom_env_method |= ENV_METHODS.contains(&method.name().as_slice());
             self.custom_time_method |= TIME_METHODS.contains(&method.name().as_slice());
             self.custom_random_method |= RANDOM_METHODS.contains(&method.name().as_slice());
         }
@@ -166,19 +154,15 @@ impl<'pr> NodeVisitor<'pr> for Bindings {
                 self.protect(api);
             }
             self.custom_dir_method |= binds_method(&call, &[b"__dir__"]);
-            self.custom_pathname_method |= binds_method(&call, &[b"Pathname"]);
             self.custom_require_relative |= binds_method(&call, &[b"require_relative"]);
-            self.custom_require |= binds_method(&call, &[b"require"]);
             self.custom_read_method |= binds_method(&call, READ_METHODS);
             self.custom_write_method |= binds_method(&call, WRITE_METHODS);
             self.custom_yaml_method |= binds_method(&call, YAML_METHODS);
-            self.custom_env_method |= binds_method(&call, ENV_METHODS);
             self.custom_time_method |= binds_method(&call, TIME_METHODS);
             self.custom_random_method |= binds_method(&call, RANDOM_METHODS);
             for name in [
                 b"File".as_slice(),
                 b"Dir",
-                b"Pathname",
                 b"Kernel",
                 b"IO",
                 b"Symbol",
@@ -186,7 +170,6 @@ impl<'pr> NodeVisitor<'pr> for Bindings {
                 b"Psych",
                 b"NULL",
                 b"Encoding",
-                b"ENV",
                 b"Time",
                 b"Class",
                 b"Random",
@@ -215,14 +198,6 @@ impl<'pr> NodeVisitor<'pr> for Bindings {
         }
         if let Some(undef) = n.as_undef_node() {
             self.custom_dir_method |= undef.names().iter().any(|name| may_name_dir(&name));
-            self.custom_pathname_method |= undef
-                .names()
-                .iter()
-                .any(|n| may_name_method(&n, &[b"Pathname"]));
-            self.custom_require |= undef
-                .names()
-                .iter()
-                .any(|n| may_name_method(&n, &[b"require"]));
             self.custom_require_relative |= undef
                 .names()
                 .iter()
@@ -235,10 +210,6 @@ impl<'pr> NodeVisitor<'pr> for Bindings {
                 .names()
                 .iter()
                 .any(|n| may_name_method(&n, WRITE_METHODS));
-            self.custom_env_method |= undef
-                .names()
-                .iter()
-                .any(|n| may_name_method(&n, ENV_METHODS));
             self.custom_time_method |= undef
                 .names()
                 .iter()
@@ -255,14 +226,11 @@ impl<'pr> NodeVisitor<'pr> for Bindings {
         if let Some(alias) = n.as_alias_method_node() {
             // Literal aliases include identifier, symbol and quoted spellings.
             // A dynamic alias name may also introduce this method.
-            self.custom_pathname_method |= may_name_method(&alias.new_name(), &[b"Pathname"]);
             self.custom_require_relative |=
                 may_name_method(&alias.new_name(), &[b"require_relative"]);
-            self.custom_require |= may_name_method(&alias.new_name(), &[b"require"]);
             self.custom_read_method |= may_name_method(&alias.new_name(), READ_METHODS);
             self.custom_write_method |= may_name_method(&alias.new_name(), WRITE_METHODS);
             self.custom_yaml_method |= may_name_method(&alias.new_name(), YAML_METHODS);
-            self.custom_env_method |= may_name_method(&alias.new_name(), ENV_METHODS);
             self.custom_time_method |= may_name_method(&alias.new_name(), TIME_METHODS);
             self.custom_random_method |= may_name_method(&alias.new_name(), RANDOM_METHODS);
             self.custom_dir_method |= alias
@@ -316,7 +284,6 @@ const TIME_METHODS: &[&[u8]] = &[b"new", b"now", b"initialize", b"allocate"];
 const RANDOM_METHODS: &[&[u8]] = &[
     b"rand", b"+", b"-", b"succ", b"pred", b"next", b"<=>", b"to_int",
 ];
-const ENV_METHODS: &[&[u8]] = &[b"[]", b"fetch"];
 const READ_METHODS: &[&[u8]] = &[b"open", b"read", b"binread", b"to_proc", b"close"];
 const WRITE_METHODS: &[&[u8]] = &[b"open", b"write", b"binwrite", b"to_proc", b"close"];
 const YAML_METHODS: &[&[u8]] = &[
@@ -447,14 +414,7 @@ fn api_methods(api: &[u8]) -> &'static [&'static [u8]] {
             b"close",
         ],
         b"Dir" => &[b"children", b"entries", b"each_child", b"empty?"],
-        b"Pathname" => &[b"new", b"parent", b"expand_path"],
-        b"Kernel" => &[
-            b"__dir__",
-            b"Pathname",
-            b"require_relative",
-            b"require",
-            b"rand",
-        ],
+        b"Kernel" => &[b"__dir__", b"require_relative", b"rand"],
         b"Time" | b"Class" => TIME_METHODS,
         b"Random" | b"Integer" | b"Range" => RANDOM_METHODS,
         b"IO" | b"Symbol" => &[
@@ -466,7 +426,6 @@ fn api_methods(api: &[u8]) -> &'static [&'static [u8]] {
             b"to_proc",
             b"close",
         ],
-        b"ENV" => ENV_METHODS,
         b"YAML" | b"Psych" => YAML_METHODS,
         b"Encoding" => &[b"default_external=", b"default_internal="],
         _ => unreachable!("only literal standard-library APIs are indexed"),
@@ -506,14 +465,12 @@ fn api_receiver(node: &Node<'_>, self_api: Option<&'static [u8]>) -> Option<&'st
     match ast::short_const_name(node)?.as_str() {
         "File" => Some(b"File"),
         "Dir" => Some(b"Dir"),
-        "Pathname" => Some(b"Pathname"),
         "Kernel" => Some(b"Kernel"),
         "IO" => Some(b"IO"),
         "Symbol" => Some(b"Symbol"),
         "YAML" => Some(b"YAML"),
         "Psych" => Some(b"Psych"),
         "Encoding" => Some(b"Encoding"),
-        "ENV" => Some(b"ENV"),
         "Time" => Some(b"Time"),
         "Class" => Some(b"Class"),
         "Random" => Some(b"Random"),
@@ -728,13 +685,7 @@ fn replacement_inner(
     let bindings = file.file_api_bindings(root);
     if (api == "File" && (bindings.file || bindings.custom_dir_method || bindings.dir_local(cx)))
         || (api == "FilePath" && bindings.file)
-        || (api == "Pathname"
-            && (bindings.pathname
-                || bindings.custom_pathname_method
-                || bindings.custom_dir_method
-                || bindings.dir_local(cx)))
         || (api == "RequireRelative" && bindings.custom_require_relative)
-        || (api == "Require" && bindings.custom_require)
         || (api == "FileRead" && (bindings.file || bindings.custom_read_method))
         || (api == "FileWrite" && (bindings.file || bindings.custom_write_method))
         || (api == "YAMLFileRead"
@@ -742,7 +693,6 @@ fn replacement_inner(
                 || bindings.yaml
                 || bindings.custom_read_method
                 || bindings.custom_yaml_method))
-        || (api == "Env" && (bindings.env || bindings.custom_env_method))
         || (api == "Time" && (bindings.time || bindings.custom_time_method))
         || (api == "Random" && (bindings.random || bindings.custom_random_method))
         || (api == "Dir" && bindings.dir)
@@ -798,16 +748,16 @@ mod tests {
                 assert!(parsed.errors().next().is_none());
                 let bindings = Bindings::build(&parsed.node());
                 assert!(bindings.file, "{target}: {invocation}");
-                assert!(!bindings.pathname);
                 assert!(!bindings.dir);
             }
         }
-        for (target, expected) in [("Pathname", true), ("Other.singleton_class", false)] {
-            let source =
-                format!("module Paths; refine {target} do; def parent; self; end; end; end");
+        for (target, expected) in [("Dir", true), ("Other.singleton_class", false)] {
+            let source = format!(
+                "module Paths; refine {target} do; def children(path); path; end; end; end"
+            );
             let parsed = ruby_prism::parse(source.as_bytes());
             let bindings = Bindings::build(&parsed.node());
-            assert_eq!(bindings.pathname, expected, "{source}");
+            assert_eq!(bindings.dir, expected, "{source}");
             assert!(!bindings.file);
         }
     }
@@ -904,60 +854,17 @@ mod tests {
     }
 
     #[test]
-    fn env_corrections_share_one_bounded_main_ast_binding_index() {
-        use crate::cops::style::FetchEnvVar;
-        let source = format!(
-            "ENV.singleton_class.class_eval {{ alias fetch object_id }}\n{}",
-            "ENV['X']\n".repeat(4000)
-        );
-        let file = SourceFile::new("many.rb".into(), source.as_bytes().to_vec());
-        let parsed = ruby_prism::parse(&file.bytes);
-        let root = parsed.node();
-        let index = file.file_api_bindings(&root);
-        assert!(index.env && index.custom_env_method);
-        assert!(index.api_scopes.is_empty());
-        assert_eq!(
-            index.visited,
-            crate::cops::testing::preorder_kinds(&source).len()
-        );
-        assert!(index.visited < 20_100);
-        for _ in 0..4000 {
-            assert!(std::ptr::eq(index, file.file_api_bindings(&root)));
-        }
-        let found = correction_offenses(&FetchEnvVar, &source);
-        assert_eq!(found.len(), 4000);
-        assert!(found.iter().all(|o| o.correction.is_none()));
-    }
-    #[test]
-    fn extension_corrections_share_the_existing_bounded_binding_index() {
-        let source = format!(
-            "Kernel.module_eval {{ alias require puts }}\n{}",
-            "require 'feature.rb'\nrequire_relative 'feature.rb'\n".repeat(2000)
-        );
-        let file = SourceFile::new("many.rb".into(), source.into_bytes());
-        let parsed = ruby_prism::parse(&file.bytes);
-        let root = parsed.node();
-        let index = file.file_api_bindings(&root);
-        assert!(index.custom_require && index.custom_require_relative);
-        assert!(index.visited < 20000);
-        for _ in 0..4000 {
-            assert!(std::ptr::eq(index, file.file_api_bindings(&root)));
-        }
-    }
-    #[test]
     fn path_cops_share_one_bounded_cached_binding_walk() {
-        use crate::cops::style::{
-            ExpandPathArguments, NestedFileDirname, RedundantCurrentDirectoryInPath,
-        };
+        use crate::cops::style::{NestedFileDirname, RedundantCurrentDirectoryInPath};
         let source = format!(
-            "Pathname.singleton_class.class_eval {{ alias new allocate }}\nKernel.module_eval {{ attr_reader :require_relative }}\n{}",
-            "File.dirname(File.dirname(path))\nFile.expand_path('..', __FILE__)\nPathname(__FILE__).parent.expand_path\nrequire_relative './feature'\n".repeat(2000)
+            "Kernel.module_eval {{ attr_reader :require_relative }}\n{}",
+            "File.dirname(File.dirname(path))\nrequire_relative './feature'\n".repeat(2000)
         );
         let file = SourceFile::new("x.rb".into(), source.as_bytes().to_vec());
         let parsed = ruby_prism::parse(&file.bytes);
         let root = parsed.node();
         let index = file.file_api_bindings(&root);
-        assert!(index.pathname && index.custom_require_relative);
+        assert!(index.custom_require_relative);
         for _ in 0..8000 {
             assert!(std::ptr::eq(index, file.file_api_bindings(&root)));
         }
@@ -968,7 +875,6 @@ mod tests {
         assert!(index.visited < 80_000);
         for (cop, count) in [
             (&NestedFileDirname as &dyn Cop, 2000),
-            (&ExpandPathArguments, 4000),
             (&RedundantCurrentDirectoryInPath, 2000),
         ] {
             assert_eq!(correction_offenses(cop, &source).len(), count);

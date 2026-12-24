@@ -7,7 +7,7 @@ use crate::{
         Companions, Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
-    offense::{Correction, Offense},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -132,33 +132,7 @@ impl Cop for ParenthesesAroundCondition {
         }
         let correction = cx
             .corrections_requested()
-            .then(|| {
-                let range = loc.start_offset()..loc.end_offset();
-                // Newline-separated statements need grouping even though the pin
-                // reports them. Never turn condition effects into branch effects.
-                if range.len() > 16 * 1024
-                    || body.body().len() != 1
-                    // A post-test loop can escape a modifier guard when unwrapped;
-                    // loop headers can also require these delimiters.
-                    || post_test_loop(&first)
-                    || super::multiline_if_then::ends_with_open_range(&first)
-                    || super::correction::contains_comment(file, range.clone())
-                {
-                    return None;
-                }
-                let root = cx.ancestors().next_back()?;
-                if file.contains_heredoc(root, &condition)
-                    || file.heredoc_pending_at(root, range.start)
-                {
-                    return None;
-                }
-                #[cfg(test)]
-                REWRITE_BYTES.with(|n| n.set(n.get() + range.len()));
-                let replacement = std::str::from_utf8(first.location().as_slice())
-                    .ok()?
-                    .to_owned();
-                Some(Correction { range, replacement })
-            })
+            .then(|| super::redundant_parentheses::parentheses_correction(file, &condition))
             .flatten();
         let keyword = String::from_utf8_lossy(keyword);
         let article = if keyword == "while" { "a" } else { "an" };
@@ -203,10 +177,6 @@ fn safe_assignment(n: &Node<'_>) -> bool {
             | Node::MultiWriteNode { .. }
     ) || n.as_call_node().is_some_and(|c| c.equal_loc().is_some())
 }
-fn post_test_loop(n: &Node<'_>) -> bool {
-    n.as_while_node().is_some_and(|n| n.is_begin_modifier())
-        || n.as_until_node().is_some_and(|n| n.is_begin_modifier())
-}
 fn modifier(n: &Node<'_>) -> bool {
     n.as_rescue_modifier_node().is_some()
         || n.as_if_node()
@@ -218,8 +188,6 @@ fn modifier(n: &Node<'_>) -> bool {
         || n.as_until_node()
             .is_some_and(|n| n.closing_loc().is_none() && !n.is_begin_modifier())
 }
-#[cfg(test)]
-thread_local! { static REWRITE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 mod tests {
     //! RuboCop parentheses_around_condition_spec.rb (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
@@ -252,18 +220,7 @@ mod tests {
         );
     }
     #[test]
-    fn required_open_range_delimiters_and_multi_expression_effects_are_not_removed() {
-        for source in ["if (1..)\n  work\nend\n", "if (foo\nbar)\nwork\nend\n"] {
-            let found = crate::cops::testing::correction_offenses(
-                &ParenthesesAroundCondition::default(),
-                source,
-            );
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-    }
-    #[test]
-    fn post_test_loop_conditions_are_reported_without_ambiguous_edits() {
+    fn post_test_loop_conditions_are_corrected() {
         for keyword in ["while", "until"] {
             for (source, col, outer, article) in [
                 (
@@ -300,7 +257,7 @@ mod tests {
                     &source,
                 );
                 assert_eq!(found.len(), 1, "{source}");
-                assert!(found[0].correction.is_none(), "{source}");
+                assert!(found[0].correction.is_some(), "{source}");
             }
 
             let modifier = format!("if (work {keyword} ready); action; end\n");
@@ -360,35 +317,6 @@ mod tests {
             &ParenthesesAroundCondition::default(),
             "\u{feff}# coding: utf-8\r\nif (\"é\r\n  value\"); end\r\np __LINE__\r\n__END__\r\npayload\x00\r\n",
             "\u{feff}# coding: utf-8\r\nif \"é\r\n  value\"; end\r\np __LINE__\r\n__END__\r\npayload\x00\r\n",
-        );
-    }
-    #[test]
-    fn correction_source_work_is_lazy_and_bounded() {
-        let source = "work if (ready)\n".repeat(6000);
-        REWRITE_BYTES.with(|n| n.set(0));
-        assert_eq!(
-            crate::pipeline::lint_str_with(&[&ParenthesesAroundCondition::default()], &source)
-                .len(),
-            6000
-        );
-        assert_eq!(REWRITE_BYTES.with(|n| n.get()), 0);
-        assert!(
-            crate::cops::testing::correction_offenses(
-                &ParenthesesAroundCondition::default(),
-                &source
-            )
-            .iter()
-            .all(|o| o.correction.is_some())
-        );
-        assert!(REWRITE_BYTES.with(|n| n.get()) <= source.len());
-        let huge = format!("if ([{}]); end\n", "1,".repeat(10000));
-        assert!(
-            crate::cops::testing::correction_offenses(
-                &ParenthesesAroundCondition::default(),
-                &huge
-            )[0]
-            .correction
-            .is_none()
         );
     }
     #[test]
@@ -456,5 +384,30 @@ mod tests {
             ..super::ParenthesesAroundCondition::default()
         };
         assert_eq!(found(allow, multiline), 0);
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            ("if (1..)\n  work\nend\n", "if 1..\n  work\nend\n"),
+            ("if (foo\nbar)\n  work\nend\n", "if foo\nbar\n  work\nend\n"),
+            (
+                "work if (begin a end while b)\n",
+                "work if begin a end while b\n",
+            ),
+            (
+                "if (a # one\n   ) and b\n  work\nend\n",
+                "if (a # one\n   ) and b\n  work\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &super::ParenthesesAroundCondition::default(),
+                    before
+                ),
+                after,
+                "{before}"
+            );
+        }
     }
 }

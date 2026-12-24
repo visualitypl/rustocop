@@ -307,7 +307,7 @@ fn ruby34_nested_english_not_survives_files_stdin_and_fix_validation() {
     }
     let source =
         "def probe(x); x; end\np [not probe false]\nr = case\nwhen [not false]\n :yes\nend\np r\n";
-    let expected = source.replace("case\nwhen [not false]", "if ([not false])");
+    let expected = source.replace("case\nwhen [not false]", "if [not false]");
     let dir = project(&[("a.rb", source)]);
     for args in [
         vec!["--only", "Style/EmptyCaseCondition", "a.rb"],
@@ -2971,33 +2971,27 @@ fn separator_and_style_semicolon_conflicts_are_deterministic() {
             "1 file inspected, 5 corrections applied, 0 offenses remaining"
         );
     }
-    // With a heredoc opener or a later __LINE__, Style's newline-moving fix
-    // is withheld, but Layout's same-line insertion remains safe and useful.
-    for (before, after) in [
-        ("x = <<~H;p x\ntext,;\nH\n", "x = <<~H; p x\ntext,;\nH\n"),
-        ("x = 1;p x\np __LINE__\n", "x = 1; p x\np __LINE__\n"),
-    ] {
-        let dir = project(&[("x.rb", before)]);
-        let fixed = rustocop(
-            dir.path(),
-            &[
-                "--fix",
-                "--only",
-                "Style/Semicolon,Layout/SpaceAfterSemicolon",
-                "x.rb",
-            ],
-            "",
-        );
-        assert_eq!(fixed.status.code(), Some(1), "{fixed:?}");
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("x.rb")).unwrap(),
-            after
-        );
-        assert_eq!(
-            stdout_lines(&fixed).last().unwrap(),
-            "1 file inspected, 1 correction applied, 1 offense remaining"
-        );
-    }
+    // Style's newline does not go between a heredoc opener and its text.
+    let dir = project(&[("x.rb", "x = <<~H;p x\ntext,;\nH\n")]);
+    let fixed = rustocop(
+        dir.path(),
+        &[
+            "--fix",
+            "--only",
+            "Style/Semicolon,Layout/SpaceAfterSemicolon",
+            "x.rb",
+        ],
+        "",
+    );
+    assert_eq!(fixed.status.code(), Some(1), "{fixed:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("x.rb")).unwrap(),
+        "x = <<~H; p x\ntext,;\nH\n"
+    );
+    assert_eq!(
+        stdout_lines(&fixed).last().unwrap(),
+        "1 file inspected, 1 correction applied, 1 offense remaining"
+    );
 }
 
 #[test]

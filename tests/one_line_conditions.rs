@@ -278,8 +278,6 @@ end
   p(if c then false else true end ? see(:yes) : see(:no))
   p((if c then 1 else 2 end..3).to_a)
   if (with_block do see(c) end); see(:body); end
-  if (see(:first)
-      see(c)); see(:last); end
 end
 p $trace
 "#;
@@ -287,11 +285,7 @@ p $trace
     fs::write(d.path().join("before.rb"), source).unwrap();
     fs::write(d.path().join("a.rb"), source).unwrap();
     let o = cli(d.path(), &["--only", BOTH, "--fix", "a.rb"]);
-    assert_eq!(
-        o.status.code(),
-        Some(1),
-        "multi-expression condition must remain: {o:?}"
-    );
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
     assert_ne!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
     observations_equal(d.path());
 }

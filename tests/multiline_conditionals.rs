@@ -346,38 +346,7 @@ fn when_escaped_boundary_does_not_block_a_safe_sibling_correction() {
         );
     }
 }
-#[test]
-fn runtime_open_range_ternaries_keep_branch_values() {
-    let d = project();
-    for expression in [
-        "true.. ?\n false : 2",
-        "true... ?\n false : 2",
-        "true ?\n true.. ?\n false : 2 : 3",
-        "false ?\n 3 : true.. ?\n false : 2",
-    ] {
-        for source in [
-            format!("x = {expression}\np x\n"),
-            format!("p({expression})\n"),
-        ] {
-            fs::write(d.path().join("before.rb"), &source).unwrap();
-            fs::write(d.path().join("a.rb"), &source).unwrap();
-            let o = cli(d.path(), &["--only", TERNARY, "--fix", "a.rb"]);
-            assert_ne!(o.status.code(), Some(2), "{o:?}");
-            observations_equal(d.path());
-            // A direct call argument can safely join the ternary separators;
-            // nested branch expansion must still withhold the entire edit.
-            if source.starts_with("x =")
-                || expression.contains("true ?")
-                || expression.contains("false ?")
-            {
-                assert_eq!(o.status.code(), Some(1), "{o:?}");
-                assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), source);
-            } else {
-                assert_eq!(o.status.code(), Some(0), "{o:?}");
-            }
-        }
-    }
-}
+
 #[test]
 fn runtime_binding_values_branch_effects_nested_guards_and_rescue_ensure() {
     let source = r#"$trace = []

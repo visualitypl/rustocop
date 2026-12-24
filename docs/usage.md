@@ -233,4 +233,6 @@ writes such corrections even when they break the file, for example
 `Style/PerlBackrefs` in `alias $MATCH $&`. Path exclusions and files with syntax
 errors are never rewritten. An offense on a line where its cop is disabled
 is not corrected, but, as in RuboCop, an enabled offense's correction
-applies in full even where it reaches such a line.
+applies in full even where it reaches such a line. As in RuboCop too,
+`Style/BisectedAttrAccessor` combines a pair of accessors even where its
+offense is disabled, and does not mark its offenses as correctable.

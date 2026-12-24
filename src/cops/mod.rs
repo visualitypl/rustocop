@@ -28,6 +28,7 @@ pub mod metrics;
 pub mod migration;
 pub mod name_similarity;
 pub mod naming;
+pub(crate) mod node_comments;
 pub mod performance;
 pub mod policy;
 pub(crate) mod reparse;
@@ -418,6 +419,19 @@ impl<'a, 'pr> NodeContext<'a, 'pr> {
     /// The node's parent; `None` for the root.
     pub fn parent(&self) -> Option<&'a Node<'pr>> {
         self.ancestors.last()
+    }
+
+    /// Whether the node is the root of RuboCop's AST, without a parent: the
+    /// only statement of the program.
+    pub(crate) fn is_ast_root(&self) -> bool {
+        let mut ancestors = self.ancestors();
+        ancestors
+            .next()
+            .and_then(|n| n.as_statements_node())
+            .is_some_and(|s| s.body().len() == 1)
+            && ancestors
+                .next()
+                .is_some_and(|n| n.as_program_node().is_some())
     }
 
     /// The node's ancestors, innermost (the parent) first, up to the root:

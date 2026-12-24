@@ -4,6 +4,7 @@ use crate::{
     cops::{
         Cop, NodeContext, ast,
         settings::{Kind, Setting, Values},
+        walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -41,25 +42,20 @@ impl Cop for AndOr {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let op = if let Some(n) = node.as_and_node() {
-            n.operator_loc()
-        } else if let Some(n) = node.as_or_node() {
-            n.operator_loc()
-        } else {
+        if keyword(node).is_none() {
             return;
-        };
-        let (current, prefer) = match op.as_slice() {
-            b"and" => ("and", "&&"),
-            b"or" => ("or", "||"),
-            _ => return,
-        };
+        }
         let start = node.location().start_offset();
         let end = node.location().end_offset();
-        let in_condition = self.always
-            || cx
-                .ancestors()
+        // How many ancestors are checked with this node: all of them, or those
+        // in the outermost condition around it.
+        let checked = if self.always {
+            Some(usize::MAX)
+        } else {
+            cx.ancestors()
                 .zip(cx.ancestors().skip(1))
-                .any(|(ancestor, parent)| {
+                .enumerate()
+                .rfind(|(_, (ancestor, parent))| {
                     // Prism models pattern guards as If/Unless, unlike RuboCop's
                     // if_guard/unless_guard. Those guards are not on_if callbacks.
                     if parent.as_in_node().is_some() {
@@ -77,28 +73,99 @@ impl Cop for AndOr {
                     predicate.is_some_and(|n| {
                         n.location().start_offset() <= start && end <= n.location().end_offset()
                     })
-                });
-        if !in_condition {
+                })
+                .map(|(index, _)| index)
+        };
+        // The outermost operator reports the ones inside it too, as RuboCop
+        // merges their corrections.
+        if checked.is_none_or(|n| cx.ancestors().take(n).any(|n| keyword(n).is_some())) {
             return;
         }
-        let correction = cx
-            .corrections_requested()
-            .then(|| correction(node, &op, prefer, cx.parent(), file))
-            .flatten();
-        let (line, col) = file.line_col(op.start_offset());
-        out.push(Offense {
-            cop: self.name(),
-            severity: self.severity(),
-            line,
-            col,
-            end_line: file.line_of(op.end_offset() - 1),
-            message: format!("Use `{prefer}` instead of `{current}`."),
-            correction,
-        });
+        let mut operators = Operators {
+            in_and: cx.parent().is_some_and(|p| p.as_and_node().is_some()),
+            stack: Vec::new(),
+            found: Vec::new(),
+        };
+        walk(&mut operators, node);
+        let mut merged = Edits::default();
+        for operator in &operators.found {
+            let lines = &operator.range;
+            let (first, last) = (file.line_of(lines.start), file.line_of(lines.end - 1));
+            if file.cop_enabled_for_lines(self.name(), first, last) {
+                merged.wraps.extend_from_slice(&operator.edits.wraps);
+                merged.other.extend_from_slice(&operator.edits.other);
+            }
+        }
+        let merged = merged.correction(file);
+        for operator in operators.found {
+            let (line, col) = file.line_col(operator.range.start);
+            let (prefer, current) = operator.words;
+            out.push(Offense {
+                cop: self.name(),
+                severity: self.severity(),
+                line,
+                col,
+                end_line: file.line_of(operator.range.end - 1),
+                message: format!("Use `{prefer}` instead of `{current}`."),
+                correction: cx
+                    .corrections_requested()
+                    .then(|| merged.clone().or_else(|| operator.edits.correction(file)))
+                    .flatten(),
+            });
+        }
     }
 }
 
 type Range = std::ops::Range<usize>;
+
+/// The operator of an `and` or `or` written as a word, and its replacement.
+fn keyword(node: &Node<'_>) -> Option<(Range, (&'static str, &'static str))> {
+    let operator = match node.as_and_node() {
+        Some(n) => n.operator_loc(),
+        None => node.as_or_node()?.operator_loc(),
+    };
+    let words = match operator.as_slice() {
+        b"and" => ("&&", "and"),
+        b"or" => ("||", "or"),
+        _ => return None,
+    };
+    Some((operator.start_offset()..operator.end_offset(), words))
+}
+
+struct Operator {
+    range: Range,
+    words: (&'static str, &'static str),
+    edits: Edits,
+}
+
+struct Operators<'pr> {
+    /// Whether the outermost operator is in an `&&`.
+    in_and: bool,
+    stack: Vec<Node<'pr>>,
+    found: Vec<Operator>,
+}
+
+impl<'pr> NodeVisitor<'pr> for Operators<'pr> {
+    fn enter(&mut self, node: Node<'pr>) {
+        if let Some((range, words)) = keyword(&node)
+            && let in_and = self
+                .stack
+                .last()
+                .map_or(self.in_and, |parent| parent.as_and_node().is_some())
+            && let Some(edits) = edits(&node, &range, words.0, in_and)
+        {
+            self.found.push(Operator {
+                range,
+                words,
+                edits,
+            });
+        }
+        self.stack.push(node);
+    }
+    fn leave(&mut self) {
+        self.stack.pop();
+    }
+}
 
 /// The edits of one correction: wraps, and other insertions/replacements.
 #[derive(Default)]
@@ -107,14 +174,25 @@ struct Edits {
     other: Vec<(Range, String)>,
 }
 
+impl Edits {
+    fn correction(self, file: &SourceFile) -> Option<Correction> {
+        // Nested wraps: the larger range's parentheses go outside.
+        let mut opens = self.wraps.clone();
+        opens.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+        let mut closes = self.wraps;
+        closes.sort_by_key(|r| (r.end, std::cmp::Reverse(r.start)));
+        let mut all: Vec<(Range, String)> = opens
+            .into_iter()
+            .map(|r| (r.start..r.start, "(".to_owned()))
+            .collect();
+        all.extend(self.other);
+        all.extend(closes.into_iter().map(|r| (r.end..r.end, ")".to_owned())));
+        Correction::from_edits(&file.bytes, all)
+    }
+}
+
 /// Upstream's `process_logical_operator` corrector block.
-fn correction(
-    node: &Node<'_>,
-    operator: &ruby_prism::Location<'_>,
-    prefer: &str,
-    parent: Option<&Node<'_>>,
-    file: &SourceFile,
-) -> Option<Correction> {
+fn edits(node: &Node<'_>, operator: &Range, prefer: &str, in_and: bool) -> Option<Edits> {
     let (left, right, or) = match node.as_and_node() {
         Some(n) => (n.left(), n.right(), false),
         None => {
@@ -124,7 +202,7 @@ fn correction(
     };
     let mut edits = Edits::default();
     for (expr, last) in [(&left, false), (&right, true)] {
-        if let Some(call) = expr.as_call_node() {
+        if let Some(call) = call_type(expr) {
             correct_send(expr, &call, last, &mut edits);
         } else if matches!(
             expr,
@@ -137,29 +215,21 @@ fn correction(
             correct_other(expr, last, &mut edits);
         }
     }
-    edits.other.push((
-        operator.start_offset()..operator.end_offset(),
-        prefer.to_owned(),
-    ));
+    edits.other.push((operator.clone(), prefer.to_owned()));
     // keep_operator_precedence
     let span = |n: &Node<'_>| n.location().start_offset()..n.location().end_offset();
-    if or && parent.is_some_and(|p| p.as_and_node().is_some()) {
+    if or && in_and {
         edits.wraps.push(span(node));
     } else if !or && right.as_or_node().is_some() {
         edits.wraps.push(span(&right));
     }
-    // Nested wraps: the larger range's parentheses go outside.
-    let mut opens = edits.wraps.clone();
-    opens.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
-    let mut closes = edits.wraps;
-    closes.sort_by_key(|r| (r.end, std::cmp::Reverse(r.start)));
-    let mut all: Vec<(Range, String)> = opens
-        .into_iter()
-        .map(|r| (r.start..r.start, "(".to_owned()))
-        .collect();
-    all.extend(edits.other);
-    all.extend(closes.into_iter().map(|r| (r.end..r.end, ")".to_owned())));
-    Correction::from_edits(&file.bytes, all)
+    Some(edits)
+}
+
+/// A `send` or `csend` of RuboCop's AST (`call_type?`).
+fn call_type<'pr>(node: &Node<'pr>) -> Option<ruby_prism::CallNode<'pr>> {
+    node.as_call_node()
+        .filter(|call| !ast::has_literal_block(node) && !ast::is_match_with_lvasgn(call))
 }
 
 /// `correct_send`.
@@ -171,7 +241,7 @@ fn correct_send(node: &Node<'_>, call: &ruby_prism::CallNode<'_>, last: bool, ed
             return correct_other(node, last, edits);
         }
         if let Some(receiver) = call.receiver()
-            && let Some(inner) = receiver.as_call_node()
+            && let Some(inner) = call_type(&receiver)
         {
             correct_send(&receiver, &inner, false, edits);
         }
@@ -284,5 +354,37 @@ mod tests {
         assert!(
             crate::pipeline::lint_str_with(&[&super::AndOr::default()], "foo and bar\n").is_empty()
         );
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "a do\n  b if c or d\nend or e\n",
+                "a do\n  b if c || d\nend or e\n",
+            ),
+            (
+                "f if a do\n  b if c or d\nend or e and g\n",
+                "f if (a do\n  b if c || d\nend || e) && g\n",
+            ),
+            (
+                "a(b) { while c and d; e and f; end } and g\n",
+                "a(b) { while c && d; e and f; end } and g\n",
+            ),
+            (
+                "if a and b or c and d\n  e\nend\n",
+                "if (a && b || c) && d\n  e\nend\n",
+            ),
+            (
+                "if a b and /c/ =~ d and e&.f g\n  h\nend\n",
+                "if a(b) && /c/ =~ d && e&.f(g)\n  h\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::AndOr::default(), before),
+                after,
+                "{before}"
+            );
+        }
     }
 }

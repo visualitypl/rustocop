@@ -74,89 +74,79 @@ impl Cop for EmptyMethod {
         let single_line = file.line_of(range.start_offset()) == file.last_line_of(def.location());
         if def.body().is_some()
             || def.equal_loc().is_some()
-            || super::correction::contains_comment(file, range.start_offset()..range.end_offset())
+            || file.has_comment_in_lines(
+                file.line_of(range.start_offset())..file.last_line_of(def.location()) + 1,
+            )
         {
             return;
         }
         if self.expanded {
-            if single_line {
-                self.check_expanded(&def, cx, file, out);
+            if !single_line {
+                return;
             }
-            return;
-        }
-        if single_line || self.compact_disallowed {
-            return;
-        }
-        let args = arguments(&def);
-        if args.iter().any(|arg| {
-            file.line_of(arg.location().start_offset()) != file.last_line_of(arg.location())
-        }) {
+        } else if single_line
+            || self.compact_disallowed
+            || arguments(&def).iter().any(|arg| {
+                file.line_of(arg.location().start_offset()) != file.last_line_of(arg.location())
+            })
+        {
             return;
         }
         let (line, col) = file.line_col(range.start_offset());
+        let joint = if self.expanded {
+            format!("\n{}", " ".repeat(col as usize - 1))
+        } else {
+            "; ".to_owned()
+        };
+        let correction = cx
+            .corrections_requested()
+            .then(|| corrected(&def, &joint))
+            .flatten()
+            // `correction_exceeds_line_length?`
+            .filter(|text| self.expanded || self.max.is_none_or(|max| text.chars().count() <= max))
+            .map(|replacement| Correction {
+                range: range.start_offset()..range.end_offset(),
+                replacement,
+            });
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             line,
             col,
             end_line: file.last_line_of(range),
-            message: "Put empty method definitions on a single line.".into(),
-            correction: cx
-                .corrections_requested()
-                .then(|| self.correction(node, &def, &args, cx, file))
-                .flatten(),
+            message: if self.expanded {
+                "Put the `end` of empty method definitions on the next line."
+            } else {
+                "Put empty method definitions on a single line."
+            }
+            .into(),
+            correction,
         });
     }
 }
-impl EmptyMethod {
-    /// The `expanded` style: `def ...; end` becomes `def ...` and `end` on
-    /// the next line, at the column of `def`.
-    fn check_expanded(
-        &self,
-        def: &DefNode<'_>,
-        cx: &NodeContext<'_, '_>,
-        file: &SourceFile,
-        out: &mut Vec<Offense>,
-    ) {
-        let loc = def.location();
-        let range = loc.start_offset()..loc.end_offset();
-        let (line, col) = file.line_col(range.start);
-        let correction = cx.corrections_requested().then(|| {
-            let args = arguments(def);
-            let mut replacement =
-                std::str::from_utf8(&file.bytes[range.start..def.name_loc().end_offset()])
-                    .ok()?
-                    .to_string();
-            if !args.is_empty() {
-                let joined = args
-                    .iter()
-                    .map(|a| std::str::from_utf8(a.location().as_slice()).ok())
-                    .collect::<Option<Vec<_>>>()?
-                    .join(", ");
-                if def.lparen_loc().is_some() {
-                    replacement.push_str(&format!("({joined})"));
-                } else {
-                    replacement.push_str(&format!(" {joined}"));
-                }
-            }
-            replacement.push('\n');
-            replacement.push_str(&" ".repeat(col as usize - 1));
-            replacement.push_str("end");
-            Some(Correction {
-                range: range.clone(),
-                replacement,
-            })
-        });
-        out.push(Offense {
-            cop: self.name(),
-            severity: self.severity(),
-            line,
-            col,
-            end_line: file.last_line_of(loc),
-            message: "Put the `end` of empty method definitions on the next line.".into(),
-            correction: correction.flatten(),
+
+/// `corrected`: the definition with its `end` after `joint`.
+fn corrected(def: &DefNode<'_>, joint: &str) -> Option<String> {
+    let text = |bytes| std::str::from_utf8(bytes).ok();
+    let mut signature = String::from("def ");
+    if let Some(receiver) = def.receiver() {
+        signature.push_str(text(receiver.location().as_slice())?);
+        signature.push('.');
+    }
+    signature.push_str(text(def.name_loc().as_slice())?);
+    let arguments = arguments(def)
+        .iter()
+        .map(|a| std::str::from_utf8(a.location().as_slice()).ok())
+        .collect::<Option<Vec<_>>>()?
+        .join(", ");
+    if !arguments.is_empty() {
+        signature.push_str(&if def.rparen_loc().is_some() {
+            format!("({arguments})")
+        } else {
+            format!(" {arguments}")
         });
     }
+    Some(format!("{signature}{joint}end"))
 }
 fn arguments<'pr>(def: &DefNode<'pr>) -> Vec<Node<'pr>> {
     let Some(p) = def.parameters() else {
@@ -175,80 +165,6 @@ fn arguments<'pr>(def: &DefNode<'pr>) -> Vec<Node<'pr>> {
     args.sort_by_key(|a| a.location().start_offset());
     args
 }
-impl EmptyMethod {
-    fn correction(
-        &self,
-        node: &Node<'_>,
-        def: &DefNode<'_>,
-        args: &[Node<'_>],
-        cx: &NodeContext<'_, '_>,
-        file: &SourceFile,
-    ) -> Option<Correction> {
-        let loc = def.location();
-        let range = loc.start_offset()..loc.end_offset();
-        if !super::correction::method_newline_safe(node, cx, file, range.clone()) {
-            return None;
-        }
-        let line = file.line_of(range.start);
-        // Defaults/receivers must not move to different execution/backtrace lines.
-        let header =
-            std::str::from_utf8(&file.bytes[range.start..def.name_loc().end_offset()]).ok()?;
-        if header.contains(['\n', '\r'])
-            || args
-                .iter()
-                .any(|a| file.line_of(a.location().start_offset()) != line)
-        {
-            return None;
-        }
-        let mut replacement = header.to_string();
-        if !args.is_empty() {
-            let joined = args
-                .iter()
-                .map(|a| std::str::from_utf8(a.location().as_slice()).ok())
-                .collect::<Option<Vec<_>>>()?
-                .join(", ");
-            if def.lparen_loc().is_some() {
-                replacement.push_str(&format!("({joined})"));
-            } else {
-                replacement.push_str(&format!(" {joined}"));
-            }
-        }
-        replacement.push_str("; end");
-        if self
-            .max
-            .is_some_and(|max| replacement.chars().count() > max)
-        {
-            return None;
-        }
-        // Never relocate an end-line comment/magic header, or an inline statement.
-        let tail_end = file
-            .line_start(file.line_of(range.end) + 1)
-            .min(file.bytes.len());
-        if !file.bytes[range.end..tail_end]
-            .iter()
-            .all(u8::is_ascii_whitespace)
-        {
-            return None;
-        }
-        // Keep subsequent execution/declaration/backtrace lines in place. At EOF,
-        // the pinned compact spelling needs no otherwise-observable blank padding.
-        let root = cx.ancestors().next_back()?;
-        if range.end < root.location().end_offset() {
-            let newline = if file.bytes[file.line_start(line)..file.line_start(line + 1)]
-                .ends_with(b"\r\n")
-            {
-                "\r\n"
-            } else {
-                "\n"
-            };
-            for _ in memchr::memchr_iter(b'\n', loc.as_slice()) {
-                replacement.push_str(newline);
-            }
-        }
-        Some(Correction { range, replacement })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop's style/empty_method_spec.rb.
@@ -318,12 +234,12 @@ mod tests {
         assert_correction(
             &EmptyMethod::default(),
             "class C\n  def f(a = 'x  y', *rest, k: false, **kw, &b)\n  end\nend\n",
-            "class C\n  def f(a = 'x  y', *rest, k: false, **kw, &b); end\n\nend\n",
+            "class C\n  def f(a = 'x  y', *rest, k: false, **kw, &b); end\nend\n",
         );
         assert_correction(
             &EmptyMethod::default(),
             "def f\nend\nraise 'x'\n",
-            "def f; end\n\nraise 'x'\n",
+            "def f; end\nraise 'x'\n",
         );
     }
     #[test]
@@ -417,5 +333,20 @@ mod expanded_tests {
         let expanded =
             format!("{table}[cops.\"Style/EmptyMethod\"]\nenforced_style = \"expanded\"\n");
         assert_eq!(found(&expanded, "def foo; end\n"), 1);
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            ("def a(b = __LINE__)\nend\n", "def a(b = __LINE__); end\n"),
+            ("def a\nend # b\n", "def a\nend # b\n"),
+            ("def self.a b,c\nend\n", "def self.a b, c; end\n"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::EmptyMethod::default(), before),
+                after,
+                "{before}"
+            );
+        }
     }
 }

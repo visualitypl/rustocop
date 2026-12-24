@@ -197,6 +197,23 @@ pub struct Offense {
     pub col: u32,
 }
 
+/// The cops that make their corrections apart from their offenses, in
+/// `correct` instead of `add_offense`'s block: the offenses do not count as
+/// correctable, and no directive keeps the cop from correcting.
+const CORRECT_APART: &[&str] = &["Style/BisectedAttrAccessor"];
+
+impl Offense {
+    /// Whether RuboCop's offense is `correctable?`.
+    pub fn correctable(&self) -> bool {
+        self.correction.is_some() && !self.corrects_apart()
+    }
+
+    /// Whether the correction applies even where the offense is disabled.
+    pub(crate) fn corrects_apart(&self) -> bool {
+        CORRECT_APART.contains(&self.cop)
+    }
+}
+
 /// A nonfatal finding about the whole supplied file, not a source range.
 ///
 /// Deliberately has neither positions nor a correction: filename conventions

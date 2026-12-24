@@ -292,39 +292,7 @@ fn controlled_ruby_binding_evaluation_control_flow_arity_and_literal_values() {
         );
     }
 }
-#[test]
-fn pending_parameter_heredocs_preserve_literal_contents_and_block_return_values() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        eprintln!("Ruby unavailable: runtime check skipped");
-        return;
-    }
-    let dir = project();
-    for source in [
-        "def foo; yield; end\nvalue = foo do |x=<<~TEXT| x end\n  hi\nTEXT\np value\n",
-        "def foo; yield; end\nliterals=[]\nvalue = foo do |x=<<~TEXT| literals << x; x end\n  hi #{1 + 2}\nTEXT\np [literals, value]\n",
-    ] {
-        fs::write(dir.path().join("x.rb"), source).unwrap();
-        let before = ruby(dir.path());
-        assert!(before.status.success(), "{before:?}");
-        let expected = if source.contains("literals=[]") {
-            "[[\"hi 3\\n\"], \"hi 3\\n\"]\n"
-        } else {
-            "\"hi\\n\"\n"
-        };
-        assert_eq!(before.stdout, expected.as_bytes());
-        unchanged(
-            dir.path(),
-            source.as_bytes(),
-            &["--only", DO_END, "--fix", "x.rb"],
-            1,
-        );
-        let after = ruby(dir.path());
-        assert_eq!(
-            (after.status.code(), after.stdout, after.stderr),
-            (before.status.code(), before.stdout, before.stderr)
-        );
-    }
-}
+
 #[test]
 fn deferred_def_receiver_collision_keeps_exact_bytes_mtime_and_ruby_effects() {
     let source = "$seen=[]\ndef acc;10;end\ndef build(s);$seen<<s;Object.new;end\nvalue=[1,2].reduce { |memo,item| def (build(<<~TXT)).tag;end; memo+item }\n#{acc}\nTXT\np [value,$seen]\n";

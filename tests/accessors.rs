@@ -268,3 +268,33 @@ fn mixed_style_layout_single_passes_converge_without_oscillation() {
     assert_eq!(stable.status.code(), Some(0));
     assert_eq!(fs::read(d.path().join("lib/a.rb")).unwrap(), fixed);
 }
+
+/// RuboCop combines the accessors in a hook of its own, not with the offenses.
+#[test]
+fn bisected_accessors_are_combined_apart_from_their_offenses() {
+    let dir = crate::support::cli::bare_project(&[
+        (
+            "a.rb",
+            "class A\n  attr_reader :a # rubocop:disable Style/BisectedAttrAccessor\n  attr_writer :a\nend\n",
+        ),
+        ("b.rb", "class A\n  attr_reader :a\n  attr_writer :a\nend\n"),
+    ]);
+    let args = ["--only", "Style/BisectedAttrAccessor", "--format", "json"];
+    let out = crate::support::cli::run(dir.path(), &args);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["summary"]["offense_count"], 3);
+    for file in json["files"].as_array().unwrap() {
+        for offense in file["offenses"].as_array().unwrap() {
+            assert_eq!(offense["correctable"], false);
+        }
+    }
+    let out = crate::support::cli::run(dir.path(), &[&args[..], &["-a"]].concat());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["summary"]["offense_count"], 0);
+    for name in ["a.rb", "b.rb"] {
+        assert_eq!(
+            fs::read_to_string(dir.path().join(name)).unwrap(),
+            "class A\n  attr_accessor :a\nend\n"
+        );
+    }
+}

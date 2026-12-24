@@ -320,6 +320,6 @@ fn selected_style_and_layout_corrections_stabilize_within_three_explicit_passes(
     unchanged(d.path(), &after, &["--only", selection, "--fix", "a.rb"], 0);
     assert_eq!(
         String::from_utf8(after).unwrap(),
-        "def f(a = \"x\"); end\n\nA\n"
+        "def f(a = \"x\"); end\nA\n"
     );
 }

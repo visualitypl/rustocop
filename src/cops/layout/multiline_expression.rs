@@ -9,6 +9,7 @@
 //! the enclosing `block` (when reached from the block's body); op-assignments
 //! of an attribute contain the parser `send` of that attribute; and bracket
 //! calls are parser `index`/`indexasgn` nodes, not `send`s.
+pub(super) use crate::cops::ast::assignment_value;
 use crate::source::SourceFile;
 use ruby_prism::{Location, Node};
 use std::ops::Range;
@@ -397,60 +398,6 @@ pub(super) fn parser_ancestors<'b, 'pr>(
         child = node_span(ancestor);
     }
     out
-}
-
-/// The value of an assignment (`children.last`, `rhs`, `expression`).
-pub(super) fn assignment_value<'pr>(node: &Node<'pr>) -> Option<Node<'pr>> {
-    Some(match node {
-        Node::LocalVariableWriteNode { .. } => node.as_local_variable_write_node()?.value(),
-        Node::InstanceVariableWriteNode { .. } => node.as_instance_variable_write_node()?.value(),
-        Node::ClassVariableWriteNode { .. } => node.as_class_variable_write_node()?.value(),
-        Node::GlobalVariableWriteNode { .. } => node.as_global_variable_write_node()?.value(),
-        Node::ConstantWriteNode { .. } => node.as_constant_write_node()?.value(),
-        Node::ConstantPathWriteNode { .. } => node.as_constant_path_write_node()?.value(),
-        Node::MultiWriteNode { .. } => node.as_multi_write_node()?.value(),
-        Node::LocalVariableOperatorWriteNode { .. } => {
-            node.as_local_variable_operator_write_node()?.value()
-        }
-        Node::LocalVariableOrWriteNode { .. } => node.as_local_variable_or_write_node()?.value(),
-        Node::LocalVariableAndWriteNode { .. } => node.as_local_variable_and_write_node()?.value(),
-        Node::InstanceVariableOperatorWriteNode { .. } => {
-            node.as_instance_variable_operator_write_node()?.value()
-        }
-        Node::InstanceVariableOrWriteNode { .. } => {
-            node.as_instance_variable_or_write_node()?.value()
-        }
-        Node::InstanceVariableAndWriteNode { .. } => {
-            node.as_instance_variable_and_write_node()?.value()
-        }
-        Node::ClassVariableOperatorWriteNode { .. } => {
-            node.as_class_variable_operator_write_node()?.value()
-        }
-        Node::ClassVariableOrWriteNode { .. } => node.as_class_variable_or_write_node()?.value(),
-        Node::ClassVariableAndWriteNode { .. } => node.as_class_variable_and_write_node()?.value(),
-        Node::GlobalVariableOperatorWriteNode { .. } => {
-            node.as_global_variable_operator_write_node()?.value()
-        }
-        Node::GlobalVariableOrWriteNode { .. } => node.as_global_variable_or_write_node()?.value(),
-        Node::GlobalVariableAndWriteNode { .. } => {
-            node.as_global_variable_and_write_node()?.value()
-        }
-        Node::ConstantOperatorWriteNode { .. } => node.as_constant_operator_write_node()?.value(),
-        Node::ConstantOrWriteNode { .. } => node.as_constant_or_write_node()?.value(),
-        Node::ConstantAndWriteNode { .. } => node.as_constant_and_write_node()?.value(),
-        Node::ConstantPathOperatorWriteNode { .. } => {
-            node.as_constant_path_operator_write_node()?.value()
-        }
-        Node::ConstantPathOrWriteNode { .. } => node.as_constant_path_or_write_node()?.value(),
-        Node::ConstantPathAndWriteNode { .. } => node.as_constant_path_and_write_node()?.value(),
-        Node::CallOperatorWriteNode { .. } => node.as_call_operator_write_node()?.value(),
-        Node::CallOrWriteNode { .. } => node.as_call_or_write_node()?.value(),
-        Node::CallAndWriteNode { .. } => node.as_call_and_write_node()?.value(),
-        Node::IndexOperatorWriteNode { .. } => node.as_index_operator_write_node()?.value(),
-        Node::IndexOrWriteNode { .. } => node.as_index_or_write_node()?.value(),
-        Node::IndexAndWriteNode { .. } => node.as_index_and_write_node()?.value(),
-        _ => return None,
-    })
 }
 
 /// A parser `if` (including `unless`, modifiers and ternaries).

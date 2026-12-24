@@ -1,8 +1,8 @@
 //! `Style/ExpandPathArguments` — canonical current-file expand_path arguments.
-use super::file_api::{argument, no_arguments, replacement, send};
+use super::file_api::{argument, no_arguments, send};
 use crate::{
-    cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    cops::{Cop, NodeContext, ast, basic_literal::is_str},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -38,68 +38,47 @@ impl Cop for ExpandPathArguments {
             if base.as_source_file_node().is_none() {
                 return;
             }
-            let Some(string) = path.as_string_node() else {
+            if !is_str(path, file) {
                 return;
-            };
-            let current = String::from_utf8_lossy(string.unescaped());
-            let mut parts: Vec<_> = current
-                .split('/')
-                .filter(|p| !p.is_empty() && *p != ".")
-                .collect();
-            let depth = parts.len();
-            let canonical = std::str::from_utf8(string.unescaped()).is_ok()
-                && std::str::from_utf8(path.location().as_slice()).is_ok()
-                && (string.unescaped().is_ascii() || file.is_utf8())
-                && !current.starts_with('/')
-                && (parts.is_empty() || parts.first() == Some(&".."))
-                && !current.bytes().any(|b| b.is_ascii_control());
-            if let Some(index) = parts.iter().position(|p| *p == "..") {
-                parts.remove(index);
             }
-            let parent = parts.join("/");
-            // Removing the parent component must not expose Ruby's leading-~
-            // home expansion: ../~user is an ordinary relative path.
-            let parent = if parent.starts_with('~') {
-                format!("./{parent}")
+            // `strip_surrounded_quotes!`
+            let source = String::from_utf8_lossy(path.location().as_slice());
+            let mut source = source.chars();
+            source.next_back();
+            source.next();
+            let current = source.as_str();
+            let depth = components(current).iter().filter(|p| **p != ".").count();
+            let parent = parent_path(current);
+            let dir = if depth == 0 { "__FILE__" } else { "__dir__" };
+            let new_path = if parent.is_empty() {
+                String::new()
             } else {
-                parent
+                format!("'{parent}', ")
             };
-            let new_args = if depth == 0 {
-                "__FILE__".into()
-            } else if depth == 1 {
-                "__dir__".into()
-            } else {
-                format!("{}, __dir__", quote(&parent))
-            };
-            let start = call.message_loc().unwrap().start_offset();
-            let prefix = &file.bytes[node.location().start_offset()..start];
-            let text = std::str::from_utf8(prefix)
-                .ok()
-                .map(|p| format!("{p}expand_path({new_args})"));
-            let correction = (cx.corrections_requested()
-                && canonical
-                && (depth == 0 || !file.noncanonical_load_path()))
-            .then(|| {
-                replacement(
-                    node,
-                    cx,
-                    file,
-                    text?,
-                    if depth == 0 { "FilePath" } else { "File" },
-                )
-            })
-            .flatten();
-            let (line, col) = file.line_col(start);
+            let message = format!(
+                "Use `expand_path({new_path}{dir})` instead of `expand_path('{current}', __FILE__)`."
+            );
+            let (path, base) = (path.location(), base.location());
+            let correct = cx.corrections_requested()
+                && std::str::from_utf8(node.location().as_slice()).is_ok();
+            let correction = correct.then(|| Correction {
+                range: path.start_offset()..base.end_offset(),
+                replacement: if depth < 2 {
+                    dir.to_owned()
+                } else {
+                    let between = &file.bytes[path.end_offset()..base.start_offset()];
+                    format!("'{parent}'{}__dir__", String::from_utf8_lossy(between))
+                },
+            });
+            let selector = call.message_loc().unwrap();
+            let (line, col) = file.line_col(selector.start_offset());
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
-                message: format!(
-                    "Use `expand_path({new_args})` instead of `expand_path({}, __FILE__)`.",
-                    quote(&current)
-                ),
+                message,
                 line,
                 col,
-                end_line: file.line_of(call.message_loc().unwrap().end_offset() - 1),
+                end_line: file.line_of(selector.end_offset() - 1),
                 correction,
             });
             return;
@@ -134,22 +113,18 @@ impl Cop for ExpandPathArguments {
         let end = ast::source_end(node);
         let (line, col) = file.line_col(start);
         let name = if factory { "Pathname" } else { "Pathname.new" };
-        let correction = (cx.corrections_requested() && !file.noncanonical_load_path())
+        // `__dir__` for `__FILE__`, without `.parent`.
+        let correction = cx
+            .corrections_requested()
             .then(|| {
-                let before =
-                    std::str::from_utf8(&file.bytes[start..base.location().start_offset()]).ok()?;
-                let middle = std::str::from_utf8(
-                    &file.bytes[base.location().end_offset()..constructor.location().end_offset()],
-                )
-                .ok()?;
-                let after =
-                    std::str::from_utf8(&file.bytes[parent.location().end_offset()..end]).ok()?;
-                replacement(
-                    node,
-                    cx,
-                    file,
-                    format!("{before}__dir__{middle}{after}"),
-                    "Pathname",
+                let range = |l: ruby_prism::Location<'_>| l.start_offset()..l.end_offset();
+                Correction::from_edits(
+                    &file.bytes,
+                    vec![
+                        (range(base.location()), "__dir__".to_owned()),
+                        (range(parent.call_operator_loc()?), String::new()),
+                        (range(parent.message_loc()?), String::new()),
+                    ],
                 )
             })
             .flatten();
@@ -167,6 +142,43 @@ impl Cop for ExpandPathArguments {
         });
     }
 }
-fn quote(path: &str) -> String {
-    format!("'{}'", path.replace('\\', "\\\\").replace('\'', "\\'"))
+/// Ruby's `path.split("/")`: trailing empty strings are dropped.
+fn components(path: &str) -> Vec<&str> {
+    let path = path.trim_end_matches('/');
+    if path.is_empty() {
+        return Vec::new();
+    }
+    path.split('/').collect()
+}
+/// `parent_path`: without `.` and the first `..`.
+fn parent_path(path: &str) -> String {
+    let mut parts = components(path);
+    parts.retain(|p| *p != ".");
+    if let Some(index) = parts.iter().position(|p| *p == "..") {
+        parts.remove(index);
+    }
+    parts.join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "File.expand_path('../../a.rb', __FILE__)\n",
+                "File.expand_path('../a.rb', __dir__)\n",
+            ),
+            (
+                "Pathname.new(__FILE__).parent.expand_path\n",
+                "Pathname.new(__dir__).expand_path\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::ExpandPathArguments, before),
+                after,
+                "{before}"
+            );
+        }
+    }
 }

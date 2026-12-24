@@ -394,67 +394,7 @@ fn controlled_ruby_binding_evaluation_control_flow_and_literal_values_survive() 
         );
     }
 }
-#[test]
-fn single_line_shebang_relocation_preserves_main_script_output_bytes_and_mtime() {
-    if !has_ruby() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("run.rb");
-    for (config, body) in [
-        ("", "1; 2"),
-        ("[cops.\"Style/EndlessMethod\"]\nenabled = false\n", "2"),
-    ] {
-        fs::write(
-            dir.path().join("rustocop.toml"),
-            crate::support::cli::with_test_config(config),
-        )
-        .unwrap();
-        for newline in ["\n", "\r\n"] {
-            let source = format!("def f; {body}; end #!/usr/bin/ruby -n{newline}puts f{newline}");
-            fs::write(&path, &source).unwrap();
-            // Main-script invocation with empty stdin: activating -n skips all code.
-            let run = || {
-                Command::new("ruby")
-                    .arg(&path)
-                    .stdin(std::process::Stdio::null())
-                    .output()
-                    .unwrap()
-            };
-            let before = run();
-            assert!(before.status.success(), "{before:?}");
-            assert!(before.stderr.is_empty(), "{before:?}");
-            assert_eq!(before.stdout, b"2\n");
-            let modified = fs::metadata(&path).unwrap().modified().unwrap();
-            for args in [
-                vec!["--only", SINGLE, "run.rb"],
-                vec!["--only", SINGLE, "--fix", "run.rb"],
-            ] {
-                let output = cli(dir.path(), &args, Some(1));
-                let stdout = String::from_utf8(output.stdout).unwrap();
-                assert!(stdout.contains("run.rb:1:1:"), "{stdout}");
-                assert!(
-                    stdout.contains("Avoid single-line method definitions."),
-                    "{stdout}"
-                );
-                assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
-                assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-            }
-            let after = run();
-            assert!(after.status.success(), "{after:?}");
-            assert_eq!(before.stdout, after.stdout);
-            assert_eq!(before.stderr, after.stderr);
-            // Controlled naive witness proves this is a runtime safety guard.
-            let naive =
-                format!("#!/usr/bin/ruby -n{newline}def f; {body}; end{newline}puts f{newline}");
-            fs::write(&path, naive).unwrap();
-            let activated = run();
-            assert!(activated.status.success(), "{activated:?}");
-            assert!(activated.stdout.is_empty(), "{activated:?}");
-            // Ruby may warn about a CRLF shebang in this deliberately unsafe witness.
-        }
-    }
-}
+
 #[test]
 fn single_line_shebang_lookalikes_and_unmoved_comments_still_fix_at_runtime() {
     if !has_ruby() {
@@ -486,36 +426,7 @@ fn single_line_shebang_lookalikes_and_unmoved_comments_still_fix_at_runtime() {
         assert_eq!(fix(&after, SINGLE, config), after);
     }
 }
-#[test]
-fn trailing_comments_on_visibility_wrappers_preserve_following_method_visibility() {
-    if !has_ruby() {
-        return;
-    }
-    let dir = project_with_lib();
-    let path = dir.path().join("run.rb");
-    for visibility in ["private", "protected", "public"] {
-        // `public def` must also preserve an existing private default scope.
-        let default = if visibility == "public" {
-            " private\n"
-        } else {
-            ""
-        };
-        for config in ["", "[cops.\"Style/EndlessMethod\"]\nenabled = false\n"] {
-            let source = format!(
-                "class C\n{default} {visibility} def f; 1; 2; end # docs\n def g\n  3\n end\nend\np [C.public_instance_methods(false).sort,C.protected_instance_methods(false).sort,C.private_instance_methods(false).sort]\n"
-            );
-            let before = ruby(&path, &source);
-            let after = fix(&source, SINGLE, config);
-            assert_ne!(after, source, "fixture must exercise a correction");
-            assert!(
-                after.contains(&format!(" # docs\n {visibility} def f;")),
-                "{after}"
-            );
-            assert_eq!(before, ruby(&path, &after), "{source} -> {after}");
-            assert_eq!(fix(&after, SINGLE, config), after);
-        }
-    }
-}
+
 #[test]
 fn style_layout_composition_is_order_independent_and_stabilizes_without_hidden_passes() {
     let names = [

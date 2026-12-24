@@ -5,6 +5,7 @@ use crate::{
     source::SourceFile,
 };
 use ruby_prism::{HashNode, Node};
+use std::ops::Range;
 pub struct RedundantDoubleSplatHashBraces;
 const MESSAGE: &str =
     "Remove the redundant double splat and braces, use keyword arguments directly.";
@@ -38,18 +39,24 @@ impl Cop for RedundantDoubleSplatHashBraces {
         let Some(root) = cx.ancestors().next_back() else {
             return;
         };
-        if !file
+        let Some(braces) = file
             .redundant_double_splats(root)
-            .contains(&splat.location().start_offset())
-        {
+            .get(&splat.location().start_offset())
+        else {
             return;
-        }
+        };
         let loc = splat.location();
         let (line, col) = file.line_col(loc.start_offset());
         let correction = cx
             .corrections_requested()
-            .then(|| correction(&splat, &value, file))
-            .flatten();
+            .then(|| correction(&splat, &value, braces, file));
+        // A corrector that raises leaves no offense.
+        if correction.as_ref().is_some_and(Option::is_none)
+            && std::str::from_utf8(loc.as_slice()).is_ok()
+        {
+            return;
+        }
+        let correction = correction.flatten();
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
@@ -62,16 +69,22 @@ impl Cop for RedundantDoubleSplatHashBraces {
     }
 }
 
-pub(crate) fn index(root: &Node<'_>) -> std::collections::HashSet<usize> {
+/// By the start of a double splat, the ranges of the braces of the hash that
+/// reports it first.
+type Index = std::collections::HashMap<usize, [Range<usize>; 2]>;
+
+pub(crate) fn index(root: &Node<'_>) -> Index {
     use crate::cops::walk::{NodeVisitor, walk};
     struct Builder<'pr> {
         ancestors: Vec<Node<'pr>>,
-        found: std::collections::HashSet<usize>,
+        found: Index,
         eligible: std::collections::HashMap<usize, bool>,
     }
     impl<'pr> NodeVisitor<'pr> for Builder<'pr> {
         fn enter(&mut self, node: Node<'pr>) {
-            if node.as_hash_node().is_some_and(|h| label_hash(&h)) {
+            if let Some(hash) = node.as_hash_node()
+                && let Some(braces) = braces(&hash)
+            {
                 let mut parents = self.ancestors.iter().rev().filter(|n| {
                     n.as_arguments_node().is_none() && n.as_statements_node().is_none()
                 });
@@ -91,7 +104,9 @@ pub(crate) fn index(root: &Node<'_>) -> std::collections::HashSet<usize> {
                         .entry(splat.location().start_offset())
                         .or_insert_with(|| splat.value().is_some_and(|v| !allowed_receiver(&v)))
                 {
-                    self.found.insert(splat.location().start_offset());
+                    self.found
+                        .entry(splat.location().start_offset())
+                        .or_insert(braces);
                 }
             }
             self.ancestors.push(node);
@@ -127,53 +142,34 @@ fn allowed_receiver(value: &Node<'_>) -> bool {
     recv.is_none_or(|n| n.as_hash_node().is_none())
 }
 
-fn label_hash(hash: &HashNode<'_>) -> bool {
-    let mut has_pair = false;
-    for n in hash.elements().iter() {
-        if let Some(pair) = n.as_assoc_node() {
-            if pair.operator_loc().is_some() {
-                return false;
-            }
-            has_pair = true;
-        }
+/// `opening_brace` and `closing_brace` of a hash with pairs, all of them with
+/// labels.
+fn braces(hash: &HashNode<'_>) -> Option<[Range<usize>; 2]> {
+    let elements = hash.elements();
+    let mut pairs = elements.iter().filter_map(|n| n.as_assoc_node()).peekable();
+    pairs.peek()?;
+    if pairs.any(|pair| pair.operator_loc().is_some()) {
+        return None;
     }
-    has_pair
+    let (first, last) = (elements.first()?, elements.last()?);
+    Some([
+        hash.opening_loc().start_offset()..first.location().start_offset(),
+        last.location().end_offset()..hash.closing_loc().end_offset(),
+    ])
 }
 
-/// RuboCop's corrector for the hash that reports the double splat first:
-/// the splat's value, or the receiver its merge chain starts from.
+/// RuboCop's corrector; `None` where it raises.
 fn correction(
     splat: &ruby_prism::AssocSplatNode<'_>,
     value: &Node<'_>,
+    braces: &[Range<usize>; 2],
     file: &SourceFile,
 ) -> Option<Correction> {
-    let edit =
-        |range: std::ops::Range<usize>, replacement: String| Correction { range, replacement };
-    let mut hash = value.as_hash_node();
-    let mut call = value.as_call_node();
-    while let Some(c) = call {
-        let receiver = c.receiver()?;
-        hash = receiver.as_hash_node();
-        call = receiver.as_call_node();
-    }
-    let hash = hash.filter(label_hash)?;
-    let elements = hash.elements();
-    let (first, last) = (elements.iter().next()?, elements.last()?);
     let operator = splat.operator_loc();
-    let mut edits = vec![
-        edit(
-            operator.start_offset()..operator.end_offset(),
-            String::new(),
-        ),
-        edit(
-            hash.opening_loc().start_offset()..first.location().start_offset(),
-            String::new(),
-        ),
-        edit(
-            last.location().end_offset()..hash.closing_loc().end_offset(),
-            String::new(),
-        ),
-    ];
+    let mut edits = vec![(
+        operator.start_offset()..operator.end_offset(),
+        String::new(),
+    )];
     // `select_merge_method_nodes`: mergeable calls, in pre-order.
     struct Merges<'pr> {
         stack: Vec<Node<'pr>>,
@@ -231,21 +227,25 @@ fn correction(
         let range = inner.0?..outer.1;
         let mut arguments = vec![String::new()];
         for (_, _, args) in merges.found.iter().rev() {
-            arguments.extend(args.iter().cloned());
+            arguments.push(args.join(", "));
         }
-        edits.push(edit(range, arguments.join(", ")));
+        edits.push((range, arguments.join(", ")));
     }
-    super::correction::combine(file, edits)
+    // A replacement around the braces swallows their removal.
+    let merged = edits.last().map_or(0..0, |(range, _)| range.clone());
+    edits.extend(
+        braces
+            .iter()
+            .filter(|brace| !(merged.start <= brace.start && brace.end <= merged.end))
+            .map(|brace| (brace.clone(), String::new())),
+    );
+    Correction::from_edits(&file.bytes, edits)
 }
 
-pub(crate) static REDUNDANT_DOUBLE_SPLATS: crate::source::Fact<std::collections::HashSet<usize>> =
-    crate::source::Fact::new();
+pub(crate) static REDUNDANT_DOUBLE_SPLATS: crate::source::Fact<Index> = crate::source::Fact::new();
 
 impl crate::source::SourceFile {
-    pub(crate) fn redundant_double_splats(
-        &self,
-        root: &ruby_prism::Node<'_>,
-    ) -> &std::collections::HashSet<usize> {
+    pub(crate) fn redundant_double_splats(&self, root: &ruby_prism::Node<'_>) -> &Index {
         REDUNDANT_DOUBLE_SPLATS.get(self, || index(root))
     }
 }
@@ -275,7 +275,7 @@ mod tests {
             let found = correction_offenses(&RedundantDoubleSplatHashBraces, s);
             assert_eq!(found.len(), 1, "{s}");
             assert_eq!((found[0].line, found[0].col), (1, 3));
-            assert!(found[0].correction.is_none());
+            assert!(found[0].correction.is_some());
         }
     }
     #[test]
@@ -300,6 +300,30 @@ mod tests {
             "do_something(**(foo ? {bar: bar} : baz))",
         ] {
             assert!(offenses(s).is_empty(), "{s}");
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            ("a(**{b: 1}.merge)\n", "a(b: 1, )\n"),
+            (
+                "a(**{\"b\" => 1}.merge({c: 1}))\n",
+                "a({\"b\" => 1}, c: 1)\n",
+            ),
+            (
+                "a(**{b: 1}.merge(merge(c)))\n",
+                "a(**{b: 1}.merge(merge(c)))\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &super::RedundantDoubleSplatHashBraces,
+                    before
+                ),
+                after,
+                "{before}"
+            );
         }
     }
 }

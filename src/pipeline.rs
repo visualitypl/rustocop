@@ -218,6 +218,8 @@ pub struct FileReport {
     pub internal_errors: Vec<InternalError>,
     /// Warnings about the config that the file's offenses bring out.
     pub warnings: Vec<String>,
+    /// Offenses that a directive disables, whose corrections apply still.
+    disabled: Vec<Offense>,
 }
 
 impl FileReport {
@@ -236,6 +238,7 @@ impl FileReport {
             corrected_source: None,
             internal_errors: Vec::new(),
             warnings: Vec::new(),
+            disabled: Vec::new(),
         }
     }
 
@@ -667,14 +670,14 @@ pub fn run(
         // RuboCop's whole-file cops do not correct.
         result
             .offenses
-            .retain(|o| displayed(o.cop, o.correction.is_some(), o.severity, false));
+            .retain(|o| displayed(o.cop, o.correctable(), o.severity, false));
         result
             .global_offenses
             .retain(|o| displayed(o.cop, false, o.severity, false));
         result
             .corrected
             .retain(|(o, _)| displayed(o.cop, true, o.severity, true));
-        (result.offenses.iter()).any(|o| fails(o.correction.is_some(), o.severity, false))
+        (result.offenses.iter()).any(|o| fails(o.correctable(), o.severity, false))
             || (result.global_offenses.iter()).any(|o| fails(false, o.severity, false))
             || (result.corrected.iter()).any(|(o, _)| fails(true, o.severity, true))
     };
@@ -1380,9 +1383,12 @@ fn lint_file(
     apply_severities(config, &mut globals, &mut report.warnings);
     sort_global_offenses(&mut globals);
     report.result.global_offenses = globals;
-    offenses.retain(|offense| {
-        directives.is_enabled_for_lines(offense.cop, offense.line, offense.end_line)
-    });
+    report.disabled = offenses
+        .extract_if(.., |offense| {
+            !directives.is_enabled_for_lines(offense.cop, offense.line, offense.end_line)
+        })
+        .filter(|offense| offense.corrects_apart() && config.autocorrects(offense.cop))
+        .collect();
     // A config's `Severity` for a cop or its department.
     for offense in &mut offenses {
         offense.severity = config.severity(offense.cop).unwrap_or(offense.severity);
@@ -1537,7 +1543,7 @@ fn correct_files(
         }
         let mut safe: Vec<_> = pending
             .iter()
-            .flat_map(|report| &report.result.offenses)
+            .flat_map(|report| report.result.offenses.iter().chain(&report.disabled))
             .filter(corrects)
             .cloned()
             .collect();
@@ -1627,7 +1633,7 @@ fn correct_files(
         let lines: Vec<&[u8]> = source.split(|&b| b == b'\n').collect();
         fixed.extend(
             safe.into_iter()
-                .filter(|offense| offense.correction.is_some())
+                .filter(|offense| offense.correctable())
                 .map(|offense| {
                     let line = lines
                         .get(offense.line as usize - 1)

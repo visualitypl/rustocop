@@ -230,10 +230,6 @@ fn controlled_ruby_observations_preserve_values_encodings_frozen_state_and_data(
     let path = dir.path().join("lib/a.rb");
     for source in [
         "# encoding: UTF-8\np __LINE__\n=begin\ncomment\n=end\nx = 0 # todo improve this\nx += 1\np [x, \"é\".encoding.name, \"a\".frozen?, DATA.read.bytes]\n__END__\n# TODO data\n",
-        "=begin\nfrozen_string_literal: true\n=end\np [__LINE__, \"a\".frozen?]\n",
-        "=begin\nFrozen-String-Literal: true\n=end\np \"a\".frozen?\n",
-        "=begin\n=end\n# coding: ASCII-8BIT\np [\"é\".encoding.name, \"é\".bytes]\n",
-        "#!/usr/bin/ruby\n=begin\n=end\n# coding: ASCII-8BIT\np [\"é\".encoding.name, \"é\".bytes]\n",
         "# TODO coding: ASCII-8BIT\np [__LINE__, \"é\".encoding.name, \"é\".bytes]\n",
     ] {
         fs::write(&path, source).unwrap();

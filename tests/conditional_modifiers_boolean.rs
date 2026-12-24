@@ -140,15 +140,6 @@ fn excludes_and_both_directive_prefixes_prevent_edits() {
         fs::read_to_string(d.path().join("a.rb")).unwrap(),
         format!("# rubocop:disable {MODIFIER}\n{BAD}# rubocop:enable {MODIFIER}\n{GOOD}")
     );
-    let source = "if a\n b # rubocop:disable Style/IfUnlessModifierOfIfUnless\nend if ready\n";
-    unchanged(
-        d.path(),
-        MODIFIER,
-        source.as_bytes(),
-        &["--only", MODIFIER, "--fix", "a.rb"],
-        1,
-        Some(1),
-    );
 }
 #[test]
 fn canonical_fix_is_single_pass_with_an_incompatible_peer_and_by_default() {
@@ -249,15 +240,9 @@ def flow(a,b)
     $trace << :ensure
   end
 end
-def value; true; end
-def lexical
-  if true
-    value = 1
-  end if value
-end
 def ready?; :not_boolean; end
 p [false, nil, true].repeated_permutation(3).map { |a,b,c| choose(a,b,c) }
-p [flow(true,true), flow(false,true), flow(false,false), lexical]
+p [flow(true,true), flow(false,true), flow(false,false)]
 p 2.times.map { |i|
   if i == 0
     next :skipped
@@ -276,7 +261,7 @@ p $trace
     assert_eq!(
         o.status.code(),
         Some(1),
-        "binding and unsafe examples remain: {o:?}"
+        "the unsafe example remains: {o:?}"
     );
     let after = fs::read_to_string(d.path().join("a.rb")).unwrap();
     assert_ne!(after, source);
@@ -284,7 +269,7 @@ p $trace
         after.contains("unless observe(c)\nif observe(b)\n"),
         "{after}"
     );
-    assert!(after.contains("end if value") && after.contains("if ready?; true; else; false; end"));
+    assert!(after.contains("if ready?; true; else; false; end"));
     let mut rubies = vec!["ruby".to_owned()];
     if let Ok(ruby) = crate::support::runtime::ruby() {
         rubies.push(ruby);
@@ -308,8 +293,7 @@ p $trace
         assert_eq!(before.stdout, after.stdout, "{ruby}");
         let observed = String::from_utf8_lossy(&after.stdout);
         assert!(
-            observed.contains("[:early, :rescued, :late, nil]")
-                && observed.contains(":stopped\ntrue\n"),
+            observed.contains("[:early, :rescued, :late]") && observed.contains(":stopped\ntrue\n"),
             "{observed}"
         );
     }

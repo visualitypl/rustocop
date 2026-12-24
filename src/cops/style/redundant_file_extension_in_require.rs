@@ -1,8 +1,8 @@
 //! `Style/RedundantFileExtensionInRequire` — omit Ruby feature extensions.
-use super::file_api::{argument, replacement};
+use super::file_api::argument;
 use crate::{
-    cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    cops::{Cop, NodeContext},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -36,47 +36,16 @@ impl Cop for RedundantFileExtensionInRequire {
         }
         let content = string.content_loc();
         let raw = content.as_slice();
-        // Keep RuboCop's escaped-extension exemption. For escaped suffixes or
-        // heredocs retain detection, but never remove arbitrary source bytes.
-        let literal_suffix = raw.ends_with(b".rb");
+        // `escaped_extension?`
         if raw.get(raw.len().wrapping_sub(4)) == Some(&b'\\') {
             return;
         }
         let end = content.end_offset();
         let start = end.saturating_sub(3).max(content.start_offset());
-        // Removing .rb must not turn an explicit Ruby filename into another
-        // explicit Ruby/native filename. Inspect decoded bytes, including
-        // escaped stems, and conservatively include native suffixes on other
-        // supported Ruby platforms without probing the filesystem.
-        let stem = &string.unescaped()[..string.unescaped().len() - 3];
-        let has_extension = [
-            b".rb".as_slice(),
-            b".so",
-            b".o",
-            b".bundle",
-            b".dll",
-            b".dylib",
-        ]
-        .iter()
-        .any(|suffix| stem.ends_with(suffix));
-        let correction =
-            (cx.corrections_requested() && literal_suffix && !stem.is_empty() && !has_extension)
-                .then(|| {
-                    let call_start = node.location().start_offset();
-                    let call_end = ast::source_end(node);
-                    let before = std::str::from_utf8(&file.bytes[call_start..start]).ok()?;
-                    let after = std::str::from_utf8(&file.bytes[end..call_end]).ok()?;
-                    let api = if call.name().as_slice() == b"require" {
-                        "Require"
-                    } else {
-                        "RequireRelative"
-                    };
-                    let mut edit = replacement(node, cx, file, format!("{before}{after}"), api)?;
-                    edit.range = start..end;
-                    edit.replacement.clear();
-                    Some(edit)
-                })
-                .flatten();
+        let correction = cx.corrections_requested().then(|| Correction {
+            range: start..end,
+            replacement: String::new(),
+        });
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),
@@ -94,10 +63,7 @@ mod tests {
     //! Examples ported from RuboCop's style/redundant_file_extension_in_require_spec.rb
     //! (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
-    use crate::{
-        cops::testing::{assert_correction, correction_offenses},
-        pipeline::lint_str,
-    };
+    use crate::{cops::testing::assert_correction, pipeline::lint_str};
     fn offenses(source: &str) -> Vec<Offense> {
         lint_str(source)
             .into_iter()
@@ -146,69 +112,6 @@ mod tests {
         );
     }
     #[test]
-    fn custom_binders_refinements_and_source_sensitive_paths_withhold_edits() {
-        for method in ["require", "require_relative"] {
-            for binder in [
-                format!("def {method}(path); path; end"),
-                format!("alias {method} puts"),
-                format!("define_method(:{method}) {{ |p| p }}"),
-                format!("attr_reader :{method}"),
-                format!("Kernel.define_singleton_method(:{method}) {{ |p| p }}"),
-                format!("Kernel.module_eval {{ alias {method} puts }}"),
-                format!("Kernel.singleton_class.class_eval {{ attr_reader :{method} }}"),
-                format!("Kernel.send(:define_method, :{method}) {{ |p| p }}"),
-                format!("undef {method}"),
-                format!("alias_method :{method}, :puts"),
-                format!("Class.new(Struct.new(:{method}))"),
-                "Kernel.module_eval(dynamic)".into(),
-                "Kernel = Custom".into(),
-                "Object.send(:const_set, :Kernel, Custom)".into(),
-                "module Paths; refine Kernel do; end; end".into(),
-            ] {
-                let source = format!("{binder}\n{method} 'feature.rb'\n");
-                let found = correction_offenses(&RedundantFileExtensionInRequire, &source);
-                assert_eq!(found.len(), 1, "{source}");
-                assert!(found[0].correction.is_none(), "{source}");
-            }
-        }
-        for source in [
-            r#"require "foo\x2erb""#,
-            r#"require_relative "foo.r\u0062""#,
-            "require '.rb'",
-            "require_relative('foo.rb') { effect }",
-            "require( # comment\n 'foo.rb')",
-        ] {
-            let found = correction_offenses(&RedundantFileExtensionInRequire, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
-        // Unrelated binders do not suppress eligible canonical fixes.
-        assert_correction(
-            &RedundantFileExtensionInRequire,
-            "def other; end\nrequire 'foo.rb'",
-            "def other; end\nrequire 'foo'",
-        );
-    }
-    #[test]
-    fn recognized_extensions_in_decoded_stems_withhold_edits() {
-        for stem in [
-            "feature.rb",
-            "feature.so",
-            "feature.o",
-            "feature.bundle",
-            "feature.dll",
-            "feature.dylib",
-            r"feature\x2erb",
-        ] {
-            for method in ["require", "require_relative"] {
-                let source = format!("{method} \"{stem}.rb\"");
-                let found = correction_offenses(&RedundantFileExtensionInRequire, &source);
-                assert_eq!(found.len(), 1, "{source}");
-                assert!(found[0].correction.is_none(), "{source}");
-            }
-        }
-    }
-    #[test]
     fn escaped_suffix_exemption_matches_reference_source_range() {
         // The reference's final-three-source-byte range can itself follow
         // a backslash even when the decoded extension has no backslash.
@@ -244,6 +147,33 @@ mod tests {
             "require 'foo.RB'",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "def require(path); path; end\nrequire 'a.rb'\n",
+                "def require(path); path; end\nrequire 'a'\n",
+            ),
+            ("require \"a\\x2erb\"\n", "require \"a\\x2\"\n"),
+            ("require '.rb'\n", "require ''\n"),
+            (
+                "require_relative('a.rb.rb') { b }\n",
+                "require_relative('a') { b }\n",
+            ),
+            ("require \"a#b.rb\"\n", "require \"a#b\"\n"),
+            ("require %q(a.rb)\n", "require %q(a)\n"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &super::RedundantFileExtensionInRequire,
+                    before
+                ),
+                after,
+                "{before}"
+            );
         }
     }
 }

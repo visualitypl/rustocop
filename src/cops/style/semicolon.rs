@@ -25,14 +25,13 @@
 //! bodies, `$;` and `__END__` data are not tokens. Offenses are reported at
 //! the semicolon.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::{collections::BTreeMap, ops::Range};
 
 use ruby_prism::Node;
 
 use crate::{
     cops::{
         Cop, NodeContext,
-        ast::fingerprint_ignoring_grouping,
         settings::{self, Setting, Values},
         walk::{NodeVisitor, walk},
     },
@@ -45,11 +44,6 @@ use crate::{
 pub struct Semicolon {
     /// `allow_as_expression_separator`.
     allow_separator: bool,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CORRECTION_REPARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Cop for Semicolon {
@@ -111,8 +105,23 @@ impl Cop for Semicolon {
             return;
         }
 
-        let mut offending = Vec::new();
-        let mut separators = BTreeSet::new();
+        // RuboCop reports the terminators first: a separator that is one too
+        // is corrected as a terminator.
+        let mut offending = BTreeMap::new();
+        // Terminators, one per line at most.
+        let mut previous_line = 0;
+        for &offset in &semicolons {
+            let line = file.line_of(offset);
+            if line == previous_line {
+                continue;
+            }
+            previous_line = line;
+            let tokens = layout.line_tokens(file, line);
+            if let Some(index) = terminator_position(&tokens) {
+                let last = index + 1 == tokens.len();
+                offending.insert(tokens[index].start, Position::Terminator { last });
+            }
+        }
         // Expressions sharing a line.
         let sequences = if self.allow_separator {
             &[][..]
@@ -133,34 +142,16 @@ impl Cop for Semicolon {
                     .iter()
                     .take_while(|&&offset| file.line_of(offset) == line)
                 {
-                    offending.push(offset);
-                    separators.insert(offset);
+                    offending.entry(offset).or_insert(Position::Separator);
                 }
             }
         }
-        // Terminators, one per line at most.
-        let mut previous_line = 0;
-        for &offset in &semicolons {
-            let line = file.line_of(offset);
-            if line == previous_line {
-                continue;
-            }
-            previous_line = line;
-            let tokens = layout.line_tokens(file, line);
-            if let Some(index) = terminator_position(&tokens) {
-                offending.push(tokens[index].start);
-            }
-        }
-
-        offending.sort_unstable();
-        offending.dedup();
-        let first_offense = out.len();
-        for offset in offending {
+        for (offset, position) in offending {
             let (line, col) = file.line_col(offset);
             out.push(Offense {
                 correction: cx
                     .corrections_requested()
-                    .then(|| layout.correction(file, offset, separators.contains(&offset)))
+                    .then(|| layout.correction(file, offset, position))
                     .flatten(),
                 cop: self.name(),
                 severity: self.severity(),
@@ -170,61 +161,17 @@ impl Cop for Semicolon {
                 col,
             });
         }
-        if cx.corrections_requested() {
-            verify_corrections(file, node, &mut out[first_offense..]);
-        }
     }
 }
 
-/// Check disjoint proposals together, splitting only failing/overlapping batches.
-/// The original fingerprint is computed once, not once per semicolon. Removing
-/// terminators leaves line numbers alone; separators only add newlines, and the
-/// line-value guard excludes any that could shift a later `__LINE__`.
-fn verify_corrections(file: &SourceFile, program: &Node<'_>, offenses: &mut [Offense]) {
-    let indices: Vec<_> = offenses
-        .iter()
-        .enumerate()
-        .filter_map(|(index, offense)| offense.correction.as_ref().map(|_| index))
-        .collect();
-    if indices.is_empty() {
-        return;
-    }
-    let expected = fingerprint_ignoring_grouping(program, &file.bytes);
-    let mut pending = vec![indices];
-    while let Some(group) = pending.pop() {
-        let corrected = (|| {
-            let mut bytes = Vec::with_capacity(file.bytes.len());
-            let mut cursor = 0;
-            for &index in &group {
-                let edit = offenses[index].correction.as_ref().unwrap();
-                if edit.range.start < cursor {
-                    return None;
-                }
-                bytes.extend_from_slice(&file.bytes[cursor..edit.range.start]);
-                bytes.extend_from_slice(edit.replacement.as_bytes());
-                cursor = edit.range.end;
-            }
-            bytes.extend_from_slice(&file.bytes[cursor..]);
-            Some(bytes)
-        })();
-        let same = corrected.is_some_and(|bytes| {
-            #[cfg(test)]
-            CORRECTION_REPARSES.set(CORRECTION_REPARSES.get() + 1);
-            let parsed = crate::parser::parse_as(&bytes, file.ruby_version());
-            parsed.errors().next().is_none()
-                && parsed.depth_error().is_none()
-                && fingerprint_ignoring_grouping(&parsed.node(), &bytes) == expected
-        });
-        if !same {
-            if group.len() == 1 {
-                offenses[group[0]].correction = None;
-            } else {
-                let half = group.len() / 2;
-                pending.push(group[..half].to_vec());
-                pending.push(group[half..].to_vec());
-            }
-        }
-    }
+/// What a reported semicolon does.
+#[derive(Clone, Copy, PartialEq)]
+enum Position {
+    Separator,
+    /// Ends or opens a line; `last` if it is the line's last token.
+    Terminator {
+        last: bool,
+    },
 }
 
 /// The kinds of token RuboCop's checks tell apart.
@@ -317,7 +264,8 @@ struct Layout {
     /// the lexer still emits as a content token.
     heredoc_bodies: Vec<Range<usize>>,
     heredoc_openings: Vec<Range<usize>>,
-    endless_ranges: Vec<Range<usize>>,
+    /// The range literals, outer ones first.
+    ranges: Vec<Range<usize>>,
     /// Selector end and argument range for unparenthesized omitted-value calls.
     omitted_arguments: Vec<(usize, Range<usize>)>,
 }
@@ -490,10 +438,8 @@ impl Layout {
 
     /// Collect syntax that needs wrapping before a terminator can be removed.
     fn record_correction_syntax(&mut self, node: &Node<'_>) {
-        if let Some(range) = node.as_range_node()
-            && range.right().is_none()
-        {
-            self.endless_ranges
+        if node.as_range_node().is_some() {
+            self.ranges
                 .push(node.location().start_offset()..node.location().end_offset());
         }
         let opening = match node {
@@ -559,71 +505,49 @@ impl Layout {
         }
     }
 
-    fn correction(&self, file: &SourceFile, offset: usize, separator: bool) -> Option<Correction> {
-        if separator
-            && self.heredoc_openings.iter().any(|range| {
+    /// RuboCop's corrector: a line break for a separator, nothing for a
+    /// terminator.
+    fn correction(
+        &self,
+        file: &SourceFile,
+        offset: usize,
+        position: Position,
+    ) -> Option<Correction> {
+        let semicolon = offset..offset + 1;
+        let Position::Terminator { last } = position else {
+            let heredoc = self.heredoc_openings.iter().any(|range| {
                 range.end <= offset && file.line_of(range.start) == file.line_of(offset)
-            })
-        {
-            return None;
-        }
-        let line_end = file.line_start(file.line_of(offset) + 1);
-        let newline = if file.bytes[..line_end].ends_with(b"\r\n") {
-            "\r\n"
-        } else {
-            "\n"
+            });
+            return (!heredoc).then(|| Correction {
+                range: semicolon,
+                replacement: "\n".into(),
+            });
         };
-        let mut edits = vec![Correction {
-            range: offset..offset + 1,
-            replacement: if separator {
-                newline.into()
-            } else {
-                String::new()
-            },
-        }];
-        let adjacent = |end: usize| {
-            end <= offset
-                && file.bytes[end..offset]
+        let mut edits = vec![(semicolon, String::new())];
+        if last {
+            // What the token before the semicolon would do to the next line.
+            let line = file.line_start(file.line_of(offset));
+            let end = line + file.bytes[line..offset].trim_ascii_end().len();
+            let token = &file.bytes[line..end];
+            if token.ends_with(b"..") && self.covering_token(end - 1).is_none() {
+                let range = self
+                    .ranges
                     .iter()
-                    .all(|b| matches!(b, b' ' | b'\t'))
-        };
-        for range in self
-            .endless_ranges
-            .iter()
-            .filter(|range| adjacent(range.end))
-        {
-            edits.push(Correction {
-                range: range.start..range.start,
-                replacement: "(".into(),
-            });
-            edits.push(Correction {
-                range: range.end..range.end,
-                replacement: ")".into(),
-            });
-        }
-        for (selector_end, arguments) in self
-            .omitted_arguments
-            .iter()
-            .filter(|(_, range)| adjacent(range.end))
-        {
-            // A comment between selector and arguments must not disappear.
-            if !file.bytes[*selector_end..arguments.start]
+                    .find(|range| range.start < end && end <= range.end);
+                if let Some(range) = range {
+                    edits.push((range.start..range.start, "(".into()));
+                    edits.push((range.end..range.end, ")".into()));
+                }
+            } else if let Some((selector_end, arguments)) = self
+                .omitted_arguments
                 .iter()
-                .all(u8::is_ascii_whitespace)
+                .find(|(_, range)| range.end == end)
             {
-                return None;
+                edits.push((*selector_end..arguments.start, "(".into()));
+                edits.push((arguments.end..arguments.end, ")".into()));
             }
-            edits.push(Correction {
-                range: *selector_end..arguments.start,
-                replacement: "(".into(),
-            });
-            edits.push(Correction {
-                range: arguments.end..arguments.end,
-                replacement: ")".into(),
-            });
         }
-        let correction = super::correction::combine(file, edits)?;
-        Some(correction)
+        Correction::from_edits(&file.bytes, edits)
     }
 
     /// A string or command literal: one token, or a heredoc's opening, body
@@ -906,53 +830,12 @@ mod tests {
     }
 
     #[test]
-    fn detection_does_not_reparse_semicolon_corrections() {
-        CORRECTION_REPARSES.set(0);
-        let source = "x = 1;\n".repeat(2000);
-        let found = offenses(&source);
-        assert_eq!(found.len(), 2000);
-        assert_eq!(CORRECTION_REPARSES.get(), 0);
-    }
-
-    #[test]
-    fn verifies_semicolon_corrections_in_one_batch() {
-        CORRECTION_REPARSES.set(0);
-        crate::cops::testing::assert_correction(
-            &Semicolon::default(),
-            &"x = 1;\n".repeat(2000),
-            &"x = 1\n".repeat(2000),
-        );
-        assert_eq!(CORRECTION_REPARSES.get(), 1);
-    }
-
-    #[test]
-    fn a_failed_batch_retains_only_semantically_verified_corrections() {
-        let source = "x = 1;\ny = 2;\n";
-        let mut found = crate::cops::testing::correction_offenses(&Semicolon::default(), source);
-        // Simulate an unforeseen repair that parses but changes the AST.
-        found[0].correction.as_mut().unwrap().replacement = " + 1".into();
-        let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
-        let parsed = ruby_prism::parse(&file.bytes);
-        CORRECTION_REPARSES.set(0);
-        verify_corrections(&file, &parsed.node(), &mut found);
-        assert!(found[0].correction.is_none());
-        assert!(found[1].correction.is_some());
-        assert_eq!(CORRECTION_REPARSES.get(), 3);
-        assert_eq!(
-            crate::corrections::apply(&file.bytes, &found)
-                .unwrap()
-                .bytes,
-            b"x = 1;\ny = 2\n"
-        );
-    }
-
-    #[test]
     fn corrects_semicolons_without_changing_statement_boundaries() {
         // RuboCop expect_correction examples (MIT), default separator policy.
         for (before, after) in [
             ("puts \"this is a test\";\n", "puts \"this is a test\"\n"),
             ("x = \"foo;bar\"; y = 2\n", "x = \"foo;bar\"\n y = 2\n"),
-            ("x = 1; y = 2\r\n", "x = 1\r\n y = 2\r\n"),
+            ("x = 1; y = 2\r\n", "x = 1\n y = 2\r\n"),
             ("; puts 1\n", " puts 1\n"),
             ("foo {; bar }\n", "foo { bar }\n"),
             ("foo { bar; }\n", "foo { bar }\n"),
@@ -1000,14 +883,6 @@ mod tests {
             "fail; foo # rubocop:disable Style/SignalException\n",
             "fail\n foo # rubocop:disable Style/SignalException\n",
         );
-    }
-
-    #[test]
-    fn leaves_semicolons_that_would_change_magic_line_values() {
-        let source = "foo; bar\nline = __LINE__\n";
-        let found = crate::cops::testing::correction_offenses(&Semicolon::default(), source);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].correction.is_none());
     }
 
     #[test]
@@ -1237,5 +1112,26 @@ mod tests {
         assert!(offenses("a; b # rubocop:disable Style/Semicolon\n").is_empty());
         assert!(offenses("# rubocop:disable Style/Semicolon\nfoo;\n").is_empty());
         assert_eq!(positions("a; b\n"), [(1, 2)]);
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            ("x = __LINE__;\n", "x = __LINE__\n"),
+            ("a; b; c # d\n", "a\n b\n c # d\n"),
+            ("a; b;\n", "a\n b\n"),
+            ("foo { 1..; }\n", "foo { 1.. }\n"),
+            (
+                "a b do; c; end; <<X; d\nX\n",
+                "a b do\n c\n end\n <<X; d\nX\n",
+            ),
+            ("foo 1, # one\n  a:;\nbar\n", "foo(1, # one\n  a:)\nbar\n"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::Semicolon::default(), before),
+                after,
+                "{before}"
+            );
+        }
     }
 }

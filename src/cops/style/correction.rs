@@ -211,6 +211,28 @@ pub(crate) fn add_parameter_parentheses(
     ]
 }
 
+/// Deletions, with those that overlap joined as RuboCop's corrector joins them.
+pub(crate) fn deletions(
+    mut ranges: Vec<std::ops::Range<usize>>,
+) -> impl Iterator<Item = (std::ops::Range<usize>, String)> {
+    ranges.sort_by_key(|range| range.start);
+    let mut joined: Vec<std::ops::Range<usize>> = Vec::new();
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    joined.into_iter().map(|range| (range, String::new()))
+}
+
+/// Whether only whitespace precedes `offset` on its line (`begins_its_line?`).
+pub(super) fn begins_its_line(file: &SourceFile, offset: usize) -> bool {
+    file.bytes[file.line_start(file.line_of(offset))..offset]
+        .iter()
+        .all(u8::is_ascii_whitespace)
+}
+
 /// RuboCop's `range_by_whole_lines(range, include_final_newline: true)`.
 pub(crate) fn whole_lines(file: &SourceFile, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
     file.line_start(file.line_of(r.start))

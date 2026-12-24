@@ -114,14 +114,9 @@ impl Cop for SymbolArray {
         };
         let loc = array.location();
         let correction = if cx.corrections_requested() {
-            replacement.and_then(|replacement| {
-                if super::correction::contains_comment(file, loc.start_offset()..loc.end_offset()) {
-                    return None;
-                }
-                Some(Correction {
-                    range: loc.start_offset()..loc.end_offset(),
-                    replacement,
-                })
+            replacement.map(|replacement| Correction {
+                range: loc.start_offset()..loc.end_offset(),
+                replacement,
             })
         } else {
             None
@@ -234,9 +229,6 @@ fn escaped(
 ) -> Option<String> {
     let s = n.as_symbol_node()?;
     let value = s.unescaped();
-    if value.is_empty() {
-        return None;
-    }
     // RuboCop corrects a file in another encoding after recoding all of it
     // to UTF-8, which rustocop does not do: a name that is not ASCII is left
     // as it is there. A binary file's names are written as `inspect`
@@ -260,17 +252,7 @@ fn escaped(
         (open, close),
     ))
 }
-fn physical_lines(raw: &[u8], out: &mut String) {
-    for line in raw.split_inclusive(|b| *b == b'\n') {
-        if line.ends_with(b"\n") {
-            out.push_str(if line.ends_with(b"\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            });
-        }
-    }
-}
+/// `PercentLiteralCorrector#correct`.
 fn words(
     array: &ArrayNode<'_>,
     file: &SourceFile,
@@ -291,27 +273,35 @@ fn words(
     let kind = if upper { "%I" } else { "%i" };
     let pair = delimiters.pair(kind.as_bytes());
     let mut out = format!("{kind}{}", pair.0 as char);
-    let open = array.opening_loc()?;
-    let close = array.closing_loc()?;
-    let base = array.location().start_offset();
-    let raw = array.location().as_slice();
-    let mut cursor = open.end_offset();
-    for n in array.elements().iter() {
-        let gap = super::word_array::word_separator(
-            &raw[cursor - base..n.location().start_offset() - base],
-        )?;
-        if cursor != open.end_offset() && gap.is_empty() {
-            out.push(' ')
+    let first_line = file.line_of(array.location().start_offset());
+    let last_line = file.last_line_of(array.location());
+    let mut previous = first_line;
+    for (i, n) in array.elements().iter().enumerate() {
+        let line = file.line_of(n.location().start_offset());
+        if line == previous {
+            if i > 0 {
+                out.push(' ');
+            }
         } else {
-            out.push_str(&gap)
+            // `process_lines`: the source between the lines of the symbols,
+            // up to where the symbol's own text first occurs.
+            let start = file.line_start(previous + 1);
+            let end = file.line_start(line + 1).min(array.location().end_offset());
+            let lines = std::str::from_utf8(&file.bytes[start..end]).ok()?;
+            let symbol = std::str::from_utf8(n.location().as_slice()).ok()?;
+            let gap = lines.split(symbol).next().unwrap_or_default();
+            out.push('\n');
+            out.push_str(&gap.replace("\r\n", "\n"));
         }
+        previous = file.last_line_of(n.location());
         out.push_str(&escaped(&n, file, upper, pair)?);
-        physical_lines(n.location().as_slice(), &mut out);
-        cursor = n.location().end_offset();
     }
-    out.push_str(&super::word_array::word_separator(
-        &raw[cursor - base..close.start_offset() - base],
-    )?);
+    // `end_content`
+    let close = array.closing_loc()?.start_offset();
+    if last_line > first_line && super::correction::begins_its_line(file, close) {
+        out.push('\n');
+        out.push_str(std::str::from_utf8(&file.bytes[file.line_start(last_line)..close]).ok()?);
+    }
     out.push(pair.1 as char);
     Some(out)
 }
@@ -476,15 +466,11 @@ mod tests {
         for nl in ["\n", "\r\n"] {
             let s = format!("[:\"one\\{nl}two\", :three]");
             assert_eq!(offenses(&s).len(), 1, "{s}");
-            assert_correction(
-                &SymbolArray::default(),
-                &s,
-                &format!("%i[onetwo{nl} three]"),
-            );
+            assert_correction(&SymbolArray::default(), &s, "%i[onetwo three]");
             assert_correction(
                 &SymbolArray::default(),
                 &format!("[:one, \\{nl} :two]"),
-                &format!("%i[one {nl} two]"),
+                "%i[one\n two]",
             );
         }
     }
@@ -783,5 +769,23 @@ mod tests {
             found[0].message,
             "Use `[:\"a\\x00\", :b]` for an array of symbols."
         );
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            ("[ :a,   :b ]\n", "%i[a b]\n"),
+            (
+                "[ :aa,  :b,\n\n    :b, :c\n  ]\n",
+                "%i[aa b\n\n    b c\n  ]\n",
+            ),
+            ("[:a \\\n  , :b]\n", "%i[a\n  , b]\n"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::SymbolArray::default(), before),
+                after,
+                "{before}"
+            );
+        }
     }
 }

@@ -66,182 +66,81 @@ impl Cop for EmptyCaseCondition {
         });
     }
 }
+/// RuboCop's `autocorrect`.
 fn correct(
     n: &ruby_prism::CaseNode<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
 ) -> Option<Correction> {
-    let root = cx.ancestors().next_back()?;
-    let loc = n.location();
-    if loc.end_offset() - loc.start_offset() > 16 * 1024
-        || file.contains_heredoc(root, &n.as_node())
-        || file.heredoc_pending_at(root, loc.start_offset())
-    {
-        return None;
-    }
     let branches: Vec<_> = n
         .conditions()
         .iter()
         .filter_map(|w| w.as_when_node())
         .collect();
-    let first = branches.first()?;
-    let header = n.case_keyword_loc().start_offset()..first.keyword_loc().end_offset();
-    let comments = file.comments();
-    let at = comments.partition_point(|c| c.end <= header.start);
-    let mut preserved = String::new();
-    let newline = if file.bytes[header.clone()].windows(2).any(|w| w == b"\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let line_start = file.line_start(file.line_of(header.start));
-    let indent = std::str::from_utf8(&file.bytes[line_start..header.start]).ok()?;
-    for comment in comments[at..].iter().take_while(|c| c.start < header.end) {
-        if !indent.bytes().all(|b| b == b' ' || b == b'\t')
-            || !super::correction::comment_relocation_safe(&file.bytes[comment.clone()])
-        {
-            return None;
-        }
-        preserved.push_str(indent);
-        preserved.push_str(
-            std::str::from_utf8(&file.bytes[comment.clone()])
-                .ok()?
-                .trim_end_matches(['\r', '\n']),
-        );
-        preserved.push_str(newline);
-    }
-    let mut edits = vec![Correction {
-        range: header,
-        replacement: "if".into(),
-    }];
-    if !preserved.is_empty() {
-        edits.push(Correction {
-            range: line_start..line_start,
-            replacement: preserved,
-        });
-    }
+    let case = n.case_keyword_loc().start_offset();
+    let first = branches.first()?.keyword_loc();
+    let mut edits = vec![(case..first.end_offset(), "if".to_owned())];
+    // `keep_first_when_comment`.
+    let lines = file.line_of(case)..file.line_of(first.start_offset());
+    let indent = " ".repeat(file.line_col(case).1 as usize - 1);
+    let comments: String = file
+        .comments()
+        .iter()
+        .filter(|c| lines.contains(&file.line_of(c.start)))
+        .map(|c| {
+            let text = std::str::from_utf8(&file.bytes[c.clone()]).ok()?;
+            Some(format!("{indent}{text}\n"))
+        })
+        .collect::<Option<_>>()?;
+    let line_start = file.line_start(lines.start);
+    edits.push((line_start..line_start, comments));
     for (i, branch) in branches.iter().enumerate() {
         if i > 0 {
-            edits.push(Correction {
-                range: branch.keyword_loc().start_offset()..branch.keyword_loc().end_offset(),
-                replacement: "elsif".into(),
-            });
+            let keyword = branch.keyword_loc();
+            edits.push((
+                keyword.start_offset()..keyword.end_offset(),
+                "elsif".to_owned(),
+            ));
         }
         let conditions: Vec<_> = branch.conditions().iter().collect();
-        if conditions.iter().any(|c| changes_boolean_meaning(c)) {
-            return None;
+        let range = conditions.first()?.location().start_offset()
+            ..conditions.last()?.location().end_offset();
+        // `replace_then_with_line_break`.
+        if let Some(then) = branch.then_keyword_loc()
+            && !cx.is_ast_root()
+        {
+            edits.push((range.end..then.end_offset(), "\n".to_owned()));
         }
-        // Even a single when operand is not necessarily an if predicate:
-        // English `not` and command calls can bind across the new header.
-        if conditions.len() > 1 || conditions.iter().any(|c| !tight_condition(c, 0)) {
-            let first = conditions.first()?.location();
-            let last = conditions.last()?.location();
-            let range = first.start_offset()..last.end_offset();
-            if super::correction::contains_comment(file, range.clone()) {
-                return None;
-            }
-            let mut joined = Vec::new();
-            for c in &conditions {
-                let text = std::str::from_utf8(c.location().as_slice()).ok()?;
-                joined.push(if tight_condition(c, 0) {
-                    text.to_owned()
-                } else {
-                    format!("({text})")
-                });
-            }
-            edits.push(Correction {
-                range,
-                replacement: joined.join(" || "),
-            });
+        if conditions.len() > 1 {
+            let joined = conditions
+                .iter()
+                .map(parenthesize_condition)
+                .collect::<Option<Vec<_>>>()?;
+            edits.push((range, joined.join(" || ")));
         }
     }
-    let edit = super::correction::combine(file, edits)?;
-    Some(edit)
+    Correction::from_edits(&file.bytes, edits)
 }
-// Only leave proven tight operands exposed to the inserted `||` / if header.
-// In particular Prism represents plain attribute/index setters as CallNodes,
-// not WriteNodes. Test assignment flags/equal_loc before call delimiters (even
-// `obj.foo=(value)` has assignment syntax). Explicit `obj.[]=(index, value)`
-// dispatch is delimited, but command calls and English `not` are not atoms.
-// Check exposed receivers/operator operands too.
-fn tight_condition(n: &Node<'_>, depth: usize) -> bool {
-    if depth == 64 {
-        return false;
-    }
-    if matches!(
-        n,
-        Node::LocalVariableReadNode { .. }
-            | Node::InstanceVariableReadNode { .. }
-            | Node::ClassVariableReadNode { .. }
-            | Node::GlobalVariableReadNode { .. }
-            | Node::ConstantReadNode { .. }
-            | Node::ConstantPathNode { .. }
-            | Node::SelfNode { .. }
-            | Node::TrueNode { .. }
-            | Node::FalseNode { .. }
-            | Node::NilNode { .. }
-            | Node::IntegerNode { .. }
-            | Node::FloatNode { .. }
-            | Node::StringNode { .. }
-            | Node::SymbolNode { .. }
-            | Node::ParenthesesNode { .. }
-    ) {
-        return true;
-    }
-    let Some(c) = n.as_call_node() else {
-        return false;
-    };
-    if c.is_attribute_write()
-        || c.equal_loc().is_some()
-        || c.block().is_some()
-        || c.message_loc().is_some_and(|l| l.as_slice() == b"not")
-        || !c.receiver().is_none_or(|r| tight_condition(&r, depth + 1))
-    {
-        return false;
-    }
-    c.opening_loc().is_some()
-        || c.arguments().is_none()
-        || c.call_operator_loc().is_none()
-            && crate::cops::ast::is_operator_method(c.name().as_slice())
-            && c.arguments()
-                .is_some_and(|a| a.arguments().iter().all(|n| tight_condition(&n, depth + 1)))
-}
-fn changes_boolean_meaning(n: &Node<'_>) -> bool {
-    match n {
-        Node::SplatNode { .. }
-        | Node::RegularExpressionNode { .. }
-        | Node::InterpolatedRegularExpressionNode { .. }
-        | Node::RangeNode { .. } => true,
-        _ => {
-            // Ruby's conditional-context rewrite descends through logical
-            // operands, turning regexp values into $_ matches and ranges into
-            // flip-flops. Subjectless when tests their ordinary truthiness.
-            if let Some(a) = n.as_and_node() {
-                return changes_boolean_meaning(&a.left()) || changes_boolean_meaning(&a.right());
-            }
-            if let Some(o) = n.as_or_node() {
-                return changes_boolean_meaning(&o.left()) || changes_boolean_meaning(&o.right());
-            }
-            if let Some(p) = n.as_parentheses_node() {
-                return p.body().is_some_and(|b| changes_boolean_meaning(&b));
-            }
-            if let Some(s) = n.as_statements_node() {
-                return s
-                    .body()
-                    .iter()
-                    .last()
-                    .is_some_and(|n| changes_boolean_meaning(&n));
-            }
-            if let Some(b) = n.as_begin_node() {
-                return b
-                    .statements()
-                    .is_some_and(|s| changes_boolean_meaning(&s.as_node()))
-                    || b.rescue_clause().is_some()
-                    || b.ensure_clause().is_some();
-            }
-            false
-        }
-    }
+
+fn parenthesize_condition(condition: &Node<'_>) -> Option<String> {
+    let source = std::str::from_utf8(condition.location().as_slice()).ok()?;
+    let parentheses = crate::cops::ast::is_assignment(condition)
+        || condition
+            .as_call_node()
+            .is_some_and(|call| call.is_attribute_write())
+        || matches!(
+            condition,
+            Node::IfNode { .. }
+                | Node::UnlessNode { .. }
+                | Node::AndNode { .. }
+                | Node::OrNode { .. }
+                | Node::RangeNode { .. }
+        );
+    Some(if parentheses {
+        format!("({source})")
+    } else {
+        source.to_owned()
+    })
 }
 
 /// Fold descendant returns through actual AST edges, not source containment:
@@ -397,11 +296,11 @@ mod tests {
         );
     }
     #[test]
-    fn english_not_is_grouped_even_as_the_only_condition() {
+    fn english_not_is_not_grouped_as_the_only_condition() {
         assert_correction(
             &EmptyCaseCondition,
             "r = case\nwhen not false\n :yes\nelse\n :no\nend; p r",
-            "r = if (not false)\n :yes\nelse\n :no\nend; p r",
+            "r = if not false\n :yes\nelse\n :no\nend; p r",
         );
     }
     #[test]
@@ -445,7 +344,7 @@ mod tests {
             "obj&.value += 1",
         ] {
             for (operands, expected) in [
-                (expression.to_owned(), format!("({expression})")),
+                (expression.to_owned(), expression.to_owned()),
                 (
                     format!("{expression}, true"),
                     format!("({expression}) || true"),
@@ -464,7 +363,7 @@ mod tests {
         }
     }
     #[test]
-    fn call_shape_binding_is_proven_instead_of_assuming_every_call_is_atomic() {
+    fn only_setter_calls_are_grouped() {
         for (expression, expected) in [
             ("probe", "probe"),
             ("probe(false)", "probe(false)"),
@@ -485,15 +384,15 @@ mod tests {
             ("!false", "!false"),
             ("!probe(false)", "!probe(false)"),
             ("1 == 2", "1 == 2"),
-            ("probe { false }", "(probe { false })"),
-            ("probe do false end", "(probe do false end)"),
-            ("not(false)", "(not(false))"),
-            ("defined? probe", "(defined? probe)"),
+            ("probe { false }", "probe { false }"),
+            ("probe do false end", "probe do false end"),
+            ("not(false)", "not(false)"),
+            ("defined?(probe)", "defined?(probe)"),
             ("(false and true)", "(false and true)"),
             ("(false or true)", "(false or true)"),
         ] {
             for (operands, after) in [
-                (expression.to_owned(), expected.to_owned()),
+                (expression.to_owned(), expression.to_owned()),
                 (format!("{expression}, true"), format!("{expected} || true")),
                 (
                     format!("false, {expression}"),
@@ -549,6 +448,26 @@ mod tests {
             assert!(
                 correction_offenses(&EmptyCaseCondition, source).is_empty(),
                 "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "case\nwhen a[0] = false, b.c = true\n  1\nend\n",
+                "if (a[0] = false) || (b.c = true)\n  1\nend\n",
+            ),
+            (
+                "case # a\n# b\nwhen c, d && e\n  f\nwhen g ? h : i, j\n  k\nend\n",
+                "# a\n# b\nif c || (d && e)\n  f\nelsif (g ? h : i) || j\n  k\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::EmptyCaseCondition, before),
+                after,
+                "{before}"
             );
         }
     }

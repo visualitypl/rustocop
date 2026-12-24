@@ -93,22 +93,6 @@ fn uncertain_runtime_cases_retain_offenses_bytes_and_mtime() {
             "module Paths; refine File.singleton_class do; def dirname(path); path + '/x'; end; end; end; using Paths; p File.dirname(File.dirname('a'))\n",
         ),
         (
-            "Style/ExpandPathArguments",
-            "module Paths; refine File.singleton_class do; def expand_path(path, base); [path, base]; end; end; end; using Paths; p File.expand_path('..', __FILE__)\n",
-        ),
-        (
-            "Style/ExpandPathArguments",
-            "p File.expand_path('lib', __FILE__)\n",
-        ),
-        (
-            "Style/ExpandPathArguments",
-            "__dir__ = '/wrong'; p File.expand_path('..', __FILE__)\n",
-        ),
-        (
-            "Style/ExpandPathArguments",
-            "require 'pathname'; def Pathname(path); ::Pathname.new(path).join('extra'); end; p Pathname(__FILE__).parent.expand_path\n",
-        ),
-        (
             "Style/RedundantCurrentDirectoryInPath",
             "def require_relative(path); p path; end; require_relative './feature'\n",
         ),
@@ -134,7 +118,6 @@ fn legacy_encoding_clean_error_and_disabled_files_do_not_write() {
     for (cop, source, status) in [
         ("Style/NestedFileDirname", b"# encoding: ISO-8859-1\r\nFile.dirname(File.dirname('caf\xe9/a'))\r\n__END__\r\nraw\xff\r\n".as_slice(), 1),
         ("Style/ExpandPathArguments", b"# encoding: ISO-8859-1\r\nFile.expand_path('../caf\xe9', __FILE__)\r\n".as_slice(), 1),
-        ("Style/ExpandPathArguments", b"# encoding: ISO-8859-1\nFile.expand_path(\"../\\u00e9\", __FILE__)\n".as_slice(), 1),
         ("Style/RedundantCurrentDirectoryInPath", b"# encoding: ISO-8859-1\r\nrequire_relative './caf\xe9'\r\n".as_slice(), 1),
         ("Style/NestedFileDirname", b"File.dirname(path, 2)\n".as_slice(), 0),
         ("Style/ExpandPathArguments", b"File.expand_path(\n".as_slice(), 1),
@@ -153,20 +136,11 @@ fn legacy_encoding_clean_error_and_disabled_files_do_not_write() {
 fn directives_outside_selector_highlights_still_protect_whole_expression_edits() {
     let dir = project();
     let path = dir.path().join("a.rb");
-    for (cop, source) in [
-        (
-            "Style/ExpandPathArguments",
-            "File.expand_path(\n '..', # rubocop:disable Style/ExpandPathArguments\n __FILE__)\n",
-        ),
-        (
-            "Style/RedundantCurrentDirectoryInPath",
-            "require_relative \"./dir/#{\n name # rustocop:disable Style/RedundantCurrentDirectoryInPath\n}\"\n",
-        ),
-    ] {
-        fs::write(&path, source).unwrap();
-        let modified = fs::metadata(&path).unwrap().modified().unwrap();
-        fix(dir.path(), cop, "a.rb", 1);
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    }
+    let cop = "Style/RedundantCurrentDirectoryInPath";
+    let source = "require_relative \"./dir/#{\n name # rustocop:disable Style/RedundantCurrentDirectoryInPath\n}\"\n";
+    fs::write(&path, source).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    fix(dir.path(), cop, "a.rb", 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
 }

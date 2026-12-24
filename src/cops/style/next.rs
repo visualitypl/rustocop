@@ -81,7 +81,10 @@ impl Cop for Next {
             end_line: file.line_of(condition.location().end_offset().saturating_sub(1)),
             correction: cx
                 .corrections_requested()
-                .then(|| Conditional::parse(&offending).and_then(|c| c.rewrite(&offending, file)))
+                .then(|| match Conditional::parse(&offending) {
+                    Some(c) => c.rewrite(&offending, file),
+                    None => modifier(&offending, file),
+                })
                 .flatten(),
         });
     }
@@ -133,6 +136,29 @@ fn tail(body: Node<'_>) -> Option<Node<'_>> {
         Some(body)
     }
 }
+/// RuboCop's `autocorrect_modifier`.
+fn modifier(node: &Node<'_>, file: &SourceFile) -> Option<Correction> {
+    let (inverse, condition, body) = if let Some(n) = node.as_if_node() {
+        n.if_keyword_loc()?;
+        ("unless", n.predicate(), n.statements()?)
+    } else {
+        let n = node.as_unless_node()?;
+        ("if", n.predicate(), n.statements()?)
+    };
+    let source = |loc: Location<'_>| {
+        std::str::from_utf8(&file.bytes[loc.start_offset()..loc.end_offset()]).ok()
+    };
+    let loc = node.location();
+    let indentation = " ".repeat(file.line_col(loc.start_offset()).1 as usize - 1);
+    Some(Correction {
+        range: loc.start_offset()..loc.end_offset(),
+        replacement: format!(
+            "next {inverse} {}\n{indentation}{}",
+            source(condition.location())?,
+            source(body.location())?
+        ),
+    })
+}
 struct Conditional<'pr> {
     keyword: Location<'pr>,
     condition: Node<'pr>,
@@ -163,6 +189,7 @@ impl<'pr> Conditional<'pr> {
         let rest = &file.line_text(end_line)[end - file.line_start(end_line)..];
         if end_begin > 0 && rest.iter().all(u8::is_ascii_whitespace) {
             end_begin -= 1;
+            end_begin -= usize::from(file.bytes[..end_begin].ends_with(b"\r"));
         }
         edits.push(Correction {
             range: end_begin..end,
@@ -189,7 +216,11 @@ impl<'pr> Conditional<'pr> {
                 indent(file.line_of(self.condition.location().start_offset())).unwrap_or(0);
             if actual > target {
                 let delta = actual - target;
-                for n in lines {
+                // A line of the condition goes with the header.
+                for n in lines
+                    .into_iter()
+                    .filter(|&n| file.line_start(n) >= header_end)
+                {
                     let at = file.line_start(n);
                     let text = std::str::from_utf8(file.line_text(n)).ok()?;
                     let bytes: usize = text.chars().take(delta).map(char::len_utf8).sum();
@@ -466,6 +497,26 @@ mod tests {
             "def f\n each do\n if c\n return\n\n\n end\nend\nend",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "[].each do |a|\n  if a # one\n    <<X\n  b\nX\n    c\n    d\n  end\nend\n",
+                "[].each do |a|\n  next unless a # one\n    <<X\n  b\nX\n    c\n    d\nend\n",
+            ),
+            (
+                "[].each do |a|\n  x\n  if a &&\n      b\n    c\n    # d\n    e\n  end\nend\n",
+                "[].each do |a|\n  x\n  next unless a &&\n      b\n  c\n  # d\n  e\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::Next, before),
+                after,
+                "{before}"
+            );
         }
     }
 }

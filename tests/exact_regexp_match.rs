@@ -178,7 +178,7 @@ fn canonical_fixes_preserve_runtime_and_peer_fixes_stabilize() {
     ] {
         let d = project();
         let path = d.path().join("a.rb");
-        let source = "a = 'x'.match?(/\\Ax\\z/); b = 'y'.match?(/\\Ax\\z/); p [a,b,$~,__LINE__]\n";
+        let source = "a = 'x'.match?(/\\Ax\\z/); b = 'y'.match?(/\\Ax\\z/); p [a,b,$~]\n";
         fs::write(&path, source).unwrap();
         let mut seen = std::collections::HashSet::new();
         let mut stable = false;

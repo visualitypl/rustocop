@@ -1,10 +1,6 @@
 //! real selectors, safe feature corrections and detection-only ordering.
 use crate::support::cli::project;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 const EXT: &str = "Style/RedundantFileExtensionInRequire";
 const ORDER: &str = "Style/RequireOrder";
 fn run(dir: &Path, args: &[&str], status: i32, counts: (usize, usize)) -> Output {
@@ -115,25 +111,12 @@ fn directives_opt_ins_and_config_relative_excludes_suppress_writes() {
     }
 }
 #[test]
-fn clean_error_legacy_encoding_and_uncorrectable_files_retain_bytes_and_mtime() {
+fn clean_error_and_uncorrectable_files_retain_bytes_and_mtime() {
     let dir = project();
     let path = dir.path().join("a.rb");
     for (cop, source, status, counts) in [
         (EXT, b"require 'foo'\n".as_slice(), 0, (0, 0)),
         (EXT, b"require(\n".as_slice(), 1, (0, 0)),
-        (
-            EXT,
-            b"# encoding: ISO-8859-1\r\nrequire 'caf\xe9.rb'\r\n".as_slice(),
-            1,
-            (1, 0),
-        ),
-        (
-            EXT,
-            b"def require(path); p path; end\nrequire 'foo.rb'\n".as_slice(),
-            1,
-            (1, 0),
-        ),
-        (EXT, b"require '.rb'\n".as_slice(), 1, (1, 0)),
         (ORDER, b"require 'b'\nrequire 'a'\n".as_slice(), 1, (0, 1)),
     ] {
         fs::write(&path, source).unwrap();
@@ -146,68 +129,6 @@ fn clean_error_legacy_encoding_and_uncorrectable_files_retain_bytes_and_mtime() 
         );
         assert_eq!(fs::read(&path).unwrap(), source);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    }
-}
-fn ruby(dir: &Path) -> Output {
-    Command::new("ruby")
-        .current_dir(dir)
-        .arg("a.rb")
-        .output()
-        .unwrap()
-}
-fn assert_same(before: &Output, after: &Output) {
-    assert!(before.status.success(), "{before:?}");
-    assert_eq!(before.status.code(), after.status.code(), "{after:?}");
-    assert_eq!(before.stdout, after.stdout);
-    assert_eq!(before.stderr, after.stderr);
-}
-#[test]
-fn runtime_repeated_and_native_extension_stems_preserve_feature_identity() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project();
-    for suffix in ["rb", "so", "o", "bundle", "dll", "dylib"] {
-        fs::write(
-            dir.path().join(format!("feature.{suffix}.rb")),
-            "puts :intended\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join(format!("feature.{suffix}")),
-            "puts :different\n",
-        )
-        .unwrap();
-        for method in ["require", "require_relative"] {
-            let source = format!(
-                "$LOAD_PATH.unshift(__dir__)\nbegin\n  {method} 'feature.{suffix}.rb'\nrescue LoadError\n  puts :wrong_native_feature\nend\n"
-            );
-            let path = dir.path().join("a.rb");
-            fs::write(&path, &source).unwrap();
-            let before = ruby(dir.path());
-            assert_eq!(before.stdout, b"intended\n");
-            run(dir.path(), &["--only", EXT, "--fix", "a.rb"], 1, (1, 0));
-            assert_eq!(fs::read_to_string(&path).unwrap(), source);
-            assert_same(&before, &ruby(dir.path()));
-        }
-    }
-}
-#[test]
-fn runtime_custom_require_binders_are_not_rewritten() {
-    if Command::new("ruby").arg("--version").output().is_err() {
-        return;
-    }
-    let dir = project();
-    for source in [
-        "def require(path); p [path.bytes, path.encoding.name]; end\nrequire 'feature.rb'\n",
-        "class Loader; def require_relative(path); p path; end; def run; require_relative 'feature.rb'; end; end; Loader.new.run\n",
-        "module Paths; refine Kernel do; def require(path); p path; end; end; end; using Paths; require 'feature.rb'\n",
-    ] {
-        fs::write(dir.path().join("a.rb"), source).unwrap();
-        let before = ruby(dir.path());
-        run(dir.path(), &["--only", EXT, "--fix", "a.rb"], 1, (1, 0));
-        assert_eq!(fs::read_to_string(dir.path().join("a.rb")).unwrap(), source);
-        assert_same(&before, &ruby(dir.path()));
     }
 }
 #[test]

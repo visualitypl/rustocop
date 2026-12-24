@@ -1425,8 +1425,8 @@ fn correction(
         while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
             start -= 1;
         }
-        while newlines && start > 0 && bytes[start - 1] == b'\n' {
-            start -= 1;
+        if newlines {
+            start = super::correction::blank_start(bytes, start);
         }
         start
     };
@@ -1504,6 +1504,16 @@ fn correction(
         });
     }
     edits
+}
+
+/// `ParenthesesCorrector.correct` for the condition of an `if` or a loop.
+pub(super) fn parentheses_correction(file: &SourceFile, paren: &Node<'_>) -> Option<Correction> {
+    let body = paren.as_parentheses_node()?.body();
+    let children: Vec<_> = body
+        .and_then(|body| body.as_statements_node())
+        .map(|statements| statements.body().iter().collect())
+        .unwrap_or_default();
+    atomic_correction(file, &correction(file, paren, &children, &[]))
 }
 
 /// Whether some text holds a comment (`#` to the end of a line).

@@ -1,4 +1,4 @@
-//! Required keywords precede optional keywords; uncertain edits stay reported.
+//! `Style/KeywordParametersOrder` — required keywords before optional ones.
 use crate::{
     cops::{Cop, NodeContext},
     offense::{Correction, Offense},
@@ -62,6 +62,8 @@ impl Cop for KeywordParametersOrder {
         }
     }
 }
+/// RuboCop's `autocorrect`: the required keywords go before the first optional
+/// one, `first`.
 fn correction(
     node: &Node<'_>,
     cx: &NodeContext<'_, '_>,
@@ -69,103 +71,75 @@ fn correction(
     keywords: &[Node<'_>],
     first: &Node<'_>,
 ) -> Option<Correction> {
-    let root = cx.ancestors().next_back()?;
-    let facts = file.super_facts(root);
-    let owner = cx.ancestors().find(|a| {
+    // Whether the definition's arguments end in `)`, and their last one's end.
+    let mut last = node.location().end_offset();
+    let definition = cx.ancestors().find(|a| {
         matches!(
             a,
             Node::DefNode { .. } | Node::BlockNode { .. } | Node::LambdaNode { .. }
         )
     })?;
-    if facts.observes_parameters
-        || facts
-            .implicit_super_scopes
-            .contains(&owner.location().start_offset())
-    {
-        return None;
-    }
-    let loc = node.location();
-    if super::correction::contains_comment(file, loc.start_offset()..loc.end_offset()) {
-        return None;
-    }
-    // A moved required keyword changes the lexical binding of earlier defaults.
-    // Only inert scalar defaults are proven here; arbitrary calls, locals,
-    // interpolation, heredocs and control-flow defaults remain unmodified.
-    if keywords
-        .iter()
-        .filter_map(|k| k.as_optional_keyword_parameter_node())
-        .any(|p| !inert_default(&p.value()))
-    {
+    let parentheses = match cx.parent()?.as_block_parameters_node() {
+        Some(parameters) => {
+            if let Some(local) = parameters.locals().last() {
+                last = local.location().end_offset();
+            }
+            parameters
+                .closing_loc()
+                .is_some_and(|close| close.as_slice() == b")")
+        }
+        None => definition.as_def_node()?.rparen_loc().is_some(),
+    };
+    // `contains_comment?`, of every line of the arguments.
+    if file.has_comment_in_lines(
+        file.line_of(node.location().start_offset())..file.line_of(last - 1) + 1,
+    ) {
         return None;
     }
     let start = first.location().start_offset();
-    let moved: Vec<_> = keywords
+    let required: Vec<_> = keywords
         .iter()
-        .filter(|k| {
-            k.location().start_offset() > start && k.as_required_keyword_parameter_node().is_some()
-        })
+        .filter(|k| k.as_required_keyword_parameter_node().is_some())
+        .map(|k| k.location())
+        .filter(|loc| loc.start_offset() > start)
         .collect();
-    let mut edits = vec![Correction {
-        range: start..start,
-        replacement: format!(
-            "{}, ",
-            moved
-                .iter()
-                .map(|k| std::str::from_utf8(k.location().as_slice()))
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?
-                .join(", ")
-        ),
-    }];
-    for keyword in moved {
-        let mut begin = keyword.location().start_offset();
-        while begin > start && file.bytes[begin - 1].is_ascii_whitespace() {
+    let mut inserted = String::new();
+    for loc in &required {
+        inserted.push_str(std::str::from_utf8(loc.as_slice()).ok()?);
+        inserted.push_str(", ");
+    }
+    let mut edits = vec![(start..start, inserted)];
+    // `append_newline_to_last_kwoptarg`
+    let ends_with_required = required.last().is_some_and(|loc| loc.end_offset() == last);
+    if definition.as_def_node().is_some() && !parentheses && ends_with_required {
+        let optional = keywords
+            .iter()
+            .rfind(|k| k.as_optional_keyword_parameter_node().is_some())?;
+        let end = optional.location().end_offset();
+        edits.push((end..end, "\n".to_owned()));
+    }
+    // `remove_kwargs`
+    let removed = required.iter().map(|loc| {
+        let mut begin = loc.start_offset();
+        while file.bytes[begin - 1].is_ascii_whitespace() {
             begin -= 1;
         }
-        if file.bytes.get(begin.checked_sub(1)?) != Some(&b',') {
-            return None;
+        while file.bytes[begin - 1] == b',' {
+            begin -= 1;
         }
-        begin -= 1;
-        let mut end = keyword.location().end_offset();
+        let mut end = loc.end_offset();
         while matches!(file.bytes.get(end), Some(b' ' | b'\t')) {
             end += 1;
         }
-        edits.push(Correction {
-            range: begin..end,
-            replacement: String::new(),
-        });
-    }
-    let edit = super::correction::combine(file, edits)?;
-    let changes_lines = file.bytes[edit.range.clone()]
-        .iter()
-        .filter(|b| **b == b'\n')
-        .count()
-        != edit.replacement.bytes().filter(|b| *b == b'\n').count();
-    if changes_lines
-        && (edit.range.start < file.line_value_boundary()
-            || file.contains_heredoc(root, node)
-            || file.heredoc_pending_at(root, edit.range.start))
-    {
-        return None;
-    }
-    Some(edit)
+        while matches!(file.bytes.get(end), Some(b'\n' | b'\r')) {
+            end += 1;
+        }
+        begin..end
+    });
+    edits.extend(super::correction::deletions(removed.collect()));
+    Correction::from_edits(&file.bytes, edits)
 }
-fn inert_default(node: &Node<'_>) -> bool {
-    matches!(
-        node,
-        Node::IntegerNode { .. }
-            | Node::FloatNode { .. }
-            | Node::RationalNode { .. }
-            | Node::ImaginaryNode { .. }
-            | Node::NilNode { .. }
-            | Node::TrueNode { .. }
-            | Node::FalseNode { .. }
-    ) || node.as_symbol_node().is_some()
-        || node.as_string_node().is_some_and(|s| {
-            !s.opening_loc()
-                .is_some_and(|l| l.as_slice().starts_with(b"<<"))
-        })
-}
+
 #[cfg(test)]
 mod tests {
     //! Ported from RuboCop keyword_parameters_order_spec.rb (MIT, Copyright
@@ -202,29 +176,6 @@ mod tests {
             "m { |(x,y), a: 1, b:; z| [x,y,a,b,z] }",
             "m { |(x,y), b:, a: 1; z| [x,y,a,b,z] }",
         );
-    }
-    #[test]
-    fn binding_evaluation_reflection_and_implicit_keyword_order_are_not_rewritten() {
-        for source in [
-            "def f(a: b, b:); [a,b]; end", // b was a method, not the later local
-            "def f(a: (log << :a), b:); [a,b]; end",
-            "def f(a: raise('oops'), b:); end",
-            "def f(a: 1, b:); super; end",
-            "def f(a: 1, b:); tap { super }; end",
-            "def f(a: 1, b:); local_variables; end",
-            "def f(a: 1, b:); binding; end",
-            "def f(a: 1, b:); end; p instance_method(:f).parameters",
-            "def f(a: 1, b:); end; p methods.map(&:parameters)",
-            "def self.method_added(name); p instance_method(name).parameters; end; def f(a: 1, b:); end",
-            "def f(a: 1, b:); end; p observer.call(self)",
-            "def f(a: 1, b:); end; object.parameters ||= value",
-            "def f(a: 1, b:); end; ::TracePoint.new(:call) {}",
-            "def f(a: __LINE__, b:); end",
-        ] {
-            let found = correction_offenses(&KeywordParametersOrder, source);
-            assert_eq!(found.len(), 1, "{source}");
-            assert!(found[0].correction.is_none(), "{source}");
-        }
     }
     #[test]
     fn pinned_canonical_corrections() {
@@ -278,5 +229,26 @@ mod tests {
             found[0].message,
             "Place optional keyword parameters at the end of the parameters list."
         );
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "def f(a: b, b:); super; end\n",
+                "def f(b:, a: b); super; end\n",
+            ),
+            ("def f a: 1, b:\n  a\nend\n", "def f b:, a: 1\n  a\nend\n"),
+            (
+                "def f(a: __LINE__,\n      b:,\n      c: 2,\n      d:)\nend\n",
+                "def f(b:, d:, a: __LINE__,\n      c: 2)\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::KeywordParametersOrder, before),
+                after,
+                "{before}"
+            );
+        }
     }
 }

@@ -68,12 +68,17 @@ impl Cop for BisectedAttrAccessor {
                 }
             }
         }
+        // Of two macros on one line, RuboCop rewrites the first.
+        let mut rewritten = 0;
         for (i, visibility, bit, args, last) in macros {
-            let correction = cx
+            let mut correction = cx
                 .corrections_requested()
                 .then(|| correction(&children[i], bit, &args, &visibility, &bisected, file))
-                .flatten();
-            let mut correction = correction;
+                .flatten()
+                .filter(|correction| correction.range.start >= rewritten);
+            if let Some(correction) = &correction {
+                rewritten = correction.range.end;
+            }
             for (n, arg) in args.iter().enumerate() {
                 let text = arg.location().as_slice();
                 if last.get(text) != Some(&n)
@@ -280,6 +285,26 @@ mod tests {
                     &format!("class Foo\n  attr_accessor {names}\nend\n"),
                 );
             }
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "class A\n  attr_reader :a, :b\n  # c\n  attr_writer :b\nend\n",
+                "class A\n  attr_accessor :b\n  attr_reader :a\n  # c\nend\n",
+            ),
+            (
+                "class A\n  attr_reader :a; attr_writer :a\nend\n",
+                "class A\n  attr_accessor :a\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::BisectedAttrAccessor, before),
+                after,
+                "{before}"
+            );
         }
     }
 }

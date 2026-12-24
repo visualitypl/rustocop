@@ -7,6 +7,7 @@
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        node_comments::{comments_of, range_with_comments},
         settings::{Kind, Setting, Values},
     },
     offense::{Correction, Offense},
@@ -117,7 +118,10 @@ impl Cop for AccessModifierDeclarations {
                 _ => None,
             })
             .map(|end| end.start_offset());
-        let fix = cx.corrections_requested().then_some(Fix { scope_end });
+        let fix = cx.corrections_requested().then(|| Fix {
+            scope_end,
+            root: cx.ancestors().next_back().unwrap_or(node),
+        });
         // A sole top-level statement has no parser parent, and upstream then
         // accepts a modifier of symbols.
         let orphan = node
@@ -219,9 +223,11 @@ fn singleton_body(body: Option<Node<'_>>) -> Option<Node<'_>> {
 }
 
 #[derive(Clone, Copy)]
-struct Fix {
+struct Fix<'a, 'pr> {
     scope_end: Option<usize>,
+    root: &'a Node<'pr>,
 }
+type Edits = Vec<(std::ops::Range<usize>, String)>;
 
 /// Returns the number of direct siblings examined, for bounded-work tests.
 fn check_group(
@@ -229,11 +235,15 @@ fn check_group(
     children: &[Node<'_>],
     orphan: bool,
     file: &SourceFile,
-    fix: Option<Fix>,
+    fix: Option<Fix<'_, '_>>,
     out: &mut Vec<Offense>,
 ) -> usize {
     let mut seen = [false; 4];
     let mut visited = 0;
+    let first_offense = out.len();
+    let mut all_edits = Vec::new();
+    let mut merged = 0;
+    let utf8 = fix.is_some() && std::str::from_utf8(&file.bytes).is_ok();
     for child in children.iter().rev() {
         visited += 1;
         let Some(call) = child.as_call_node() else {
@@ -264,10 +274,25 @@ fn check_group(
         if blocked {
             continue;
         }
-        let correction = fix
+        let edits = fix
             .filter(|_| !definitions.is_empty())
-            .and_then(|fix| correction(children, child, &call, &definitions, fix, file));
+            .map(|fix| correction(children, child, &call, &definitions, fix, file));
         let (line, col) = file.line_col(call.message_loc().unwrap().start_offset());
+        let mut correction = None;
+        if let Some(edits) = edits {
+            if utf8 {
+                correction = Correction::from_edits(&file.bytes, edits.clone());
+            }
+            // The `end` is on a line that goes: RuboCop raises, and reports
+            // nothing.
+            if utf8 && correction.is_none() {
+                continue;
+            }
+            if file.cop_enabled_for_lines(cop.name(), line, line) {
+                all_edits.extend(edits);
+                merged += 1;
+            }
+        }
         out.push(Offense {
             cop: cop.name(),
             severity: cop.severity(),
@@ -281,25 +306,37 @@ fn check_group(
             correction,
         });
     }
+    // RuboCop merges the corrections of one pass. Several that go before the
+    // same `end` overlap here, so each offense gets all of them; what is moved
+    // last comes first, which is the order of this loop.
+    let (removals, mut all_edits): (Edits, Edits) =
+        all_edits.into_iter().partition(|(_, text)| text.is_empty());
+    let removals = removals.into_iter().map(|(range, _)| range).collect();
+    all_edits.extend(super::correction::deletions(removals));
+    if merged > 1
+        && let Some(all) = Correction::from_edits(&file.bytes, all_edits)
+    {
+        for offense in &mut out[first_offense..] {
+            offense.correction = offense.correction.take().map(|_| all.clone());
+        }
+    }
     visited
 }
 
-/// Upstream's `autocorrect_group_style` with fixed `AllowModifiersOnSymbols`:
-/// the definition is the first argument. Its source, after the comments of
-/// the modifier, goes after a bare modifier of the same name, or before the
+/// Upstream's `autocorrect_group_style`: the source of the definitions, after
+/// the comments of the modifier, goes after a bare modifier of the same name, or before the
 /// `end` of the enclosing class-like scope; else the call is replaced.
 fn correction(
     children: &[Node<'_>],
     child: &Node<'_>,
     call: &ruby_prism::CallNode<'_>,
     definitions: &[&Node<'_>],
-    fix: Fix,
+    fix: Fix<'_, '_>,
     file: &SourceFile,
-) -> Option<Correction> {
+) -> Edits {
     let text = |n: &Node<'_>| String::from_utf8_lossy(n.location().as_slice()).into_owned();
     let name = String::from_utf8_lossy(call.name().as_slice()).into_owned();
-    let (start, comments) = leading_comments(child.location().start_offset(), file);
-    let source = comments
+    let source = comments_of(fix.root, child, file)
         .iter()
         .map(|c| String::from_utf8_lossy(&file.bytes[c.clone()]).into_owned())
         .chain(definitions.iter().map(|d| text(d)))
@@ -316,29 +353,19 @@ fn correction(
         (None, Some(at)) => (at..at, format!("{name}\n\n{source}\n")),
         (None, None) => {
             let whole = child.location();
-            return Some(Correction {
-                range: whole.start_offset()..whole.end_offset(),
-                replacement: format!("{name}\n\n{source}"),
-            });
+            return vec![(
+                whole.start_offset()..whole.end_offset(),
+                format!("{name}\n\n{source}"),
+            )];
         }
     };
-    // range_with_comments_and_lines of the definition and of the call: the
-    // definition's trailing comment shares the call's last line.
-    let removal = super::correction::whole_lines(file, start..child.location().end_offset());
-    let mut edits = vec![(removal.clone(), String::new()), insertion];
-    // Definitions named by symbols go too, each with its comments and lines.
-    for definition in definitions {
-        let loc = definition.location();
-        if removal.start <= loc.start_offset() && loc.end_offset() <= removal.end {
-            continue;
-        }
-        let (start, _) = leading_comments(loc.start_offset(), file);
-        edits.push((
-            super::correction::whole_lines(file, start..loc.end_offset()),
-            String::new(),
-        ));
-    }
-    Correction::from_edits(&file.bytes, edits)
+    // `range_with_comments_and_lines` of the definitions and of the call.
+    let removed = definitions.iter().copied().chain([child]).map(|node| {
+        super::correction::whole_lines(file, range_with_comments(fix.root, node, file))
+    });
+    std::iter::once(insertion)
+        .chain(super::correction::deletions(removed.collect()))
+        .collect()
 }
 
 /// Parser's leading comments of a statement: the comments on lines of their
@@ -740,5 +767,28 @@ mod tests {
             "class A\n  def foo; end\n  private :foo\nend\n",
             "class A\nprivate\n\ndef foo; end\nend\n",
         );
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "class A\n  private def a; end\n  # b\n  protected def b; end # c\nend\n",
+                "class A\nprotected\n\n# b\ndef b; end\nprivate\n\ndef a; end\nend\n",
+            ),
+            (
+                "class A; private def a; end; end\n",
+                "class A; private def a; end; end\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &super::AccessModifierDeclarations::default(),
+                    before
+                ),
+                after,
+                "{before}"
+            );
+        }
     }
 }

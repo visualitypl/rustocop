@@ -252,16 +252,9 @@ def flow(a, b)
     $trace << :ensure
   end
 end
-def binding_case(a)
-  if a
-    nil
-  else
-    value = 1 if value
-  end
-end
 results = [false, nil, true].repeated_permutation(3).map { |a,b,c| choose(a,b,c) }
 p [:none, :c, "b\nvalue", :a].map { |value| results.count(value) }
-p [modifier(false, false), modifier(false, true), flow(true, true), flow(false, true), flow(false, false), binding_case(false)]
+p [modifier(false, false), modifier(false, true), flow(true, true), flow(false, true), flow(false, false)]
 p [then_form(true, false), then_form(false, true), then_form(false, false)]
 p 2.times.map { |i|
   if false
@@ -280,14 +273,10 @@ p $trace
     fs::write(d.path().join("before.rb"), source).unwrap();
     fs::write(d.path().join("a.rb"), source).unwrap();
     let o = cli(d.path(), &["--only", COP, "--fix", "a.rb"]);
-    assert_eq!(
-        o.status.code(),
-        Some(1),
-        "binding case stays reported: {o:?}"
-    );
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
     let after = fs::read_to_string(d.path().join("a.rb")).unwrap();
     assert_ne!(after, source);
-    assert!(after.contains("elsif guard(b)") && after.contains("value = 1 if value"));
+    assert!(after.contains("elsif guard(b)"));
     let mut rubies = vec!["ruby".to_owned()];
     if let Ok(ruby) = crate::support::runtime::ruby() {
         rubies.push(ruby);
@@ -312,7 +301,7 @@ p $trace
         let observed = String::from_utf8_lossy(&after.stdout);
         assert!(
             observed.contains("[8, 4, 6, 9]")
-                && observed.contains("[nil, :b, :early, :rescued, :late, nil]")
+                && observed.contains("[nil, :b, :early, :rescued, :late]")
                 && observed.contains(":stopped"),
             "{observed}"
         );

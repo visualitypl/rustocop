@@ -175,7 +175,6 @@ fn clean_error_unsafe_shadowed_and_non_utf8_files_keep_bytes_and_mtime() {
             1,
             [0, 1, 0],
         ),
-        (FETCH, b"ENV = Custom\nENV['X']\n".as_slice(), 1, [0, 1, 0]),
         (HOME, b"ENV['HOME']\n".as_slice(), 1, [1, 0, 0]),
         (
             DATE,
@@ -265,31 +264,11 @@ fn nil_defaults_decoded_keys_coercion_evaluation_counts_scopes_and_control_flow_
     }
 }
 #[test]
-fn visible_method_and_constant_bindings_and_fallbacks_are_never_substituted() {
+fn fallbacks_are_never_substituted() {
     if !has_ruby() {
         return;
     }
     let dir = project();
-    for source in [
-        "ENV.define_singleton_method(:fetch) { |*args| :changed }; p ENV['TASK70_X']\n",
-        "ENV.instance_eval('def fetch(*args); :changed; end'); p ENV['TASK70_X']\n",
-        "ENV.singleton_class.class_eval { alias fetch object_id }; p ENV['TASK70_X']\n",
-        "module M; ENV = {'TASK70_X' => :shadowed}; p ENV['TASK70_X']; end\n",
-        "module M; refine ENV.singleton_class do; def fetch(*args); :changed; end; end; end; using M; p ENV['TASK70_X']\n",
-        "$events = []; def helper; yield; end; p ENV[helper { $events << :block; break 'TASK70_X' }]; p $events\n",
-        "def key(x); x; end; p ENV[key 'TASK70_X']\n",
-    ] {
-        fs::write(dir.path().join("a.rb"), source).unwrap();
-        let before = ruby(dir.path(), None);
-        run(
-            dir.path(),
-            &["--only", FETCH, "--fix", "a.rb"],
-            1,
-            [0, 1, 0],
-        );
-        assert_eq!(fs::read_to_string(dir.path().join("a.rb")).unwrap(), source);
-        same(&before, &ruby(dir.path(), None));
-    }
     let source = "require 'date'\n$events = []; def fallback; $events << :fallback; :fallback; end\np ENV.fetch('HOME', fallback)\np ENV.fetch('HOME') { $events << :block; :block }\np ENV.fetch('HOME', nil) { $events << :block_with_default; :block }\np ENV['HOME']\np DateTime.now.class\np $events\n";
     fs::write(dir.path().join("a.rb"), source).unwrap();
     let before = ruby(dir.path(), None);

@@ -1,7 +1,7 @@
 //! `Style/FetchEnvVar` — explicit nil defaults, empty AllowedVariables.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -48,12 +48,13 @@ impl Cop for FetchEnvVar {
         }
         let spelling = String::from_utf8_lossy(key.location().as_slice());
         let text = format!("ENV.fetch({spelling}, nil)");
-        let correction = (cx.corrections_requested()
-            && correction_key(key)
-            && std::str::from_utf8(node.location().as_slice()).is_ok())
-        .then(|| super::file_api::replacement(node, cx, file, text.clone(), "Env"))
-        .flatten();
         let start = node.location().start_offset();
+        let correct =
+            cx.corrections_requested() && std::str::from_utf8(key.location().as_slice()).is_ok();
+        let correction = correct.then(|| Correction {
+            range: start..ast::source_end(node),
+            replacement: text.clone(),
+        });
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),
@@ -67,36 +68,6 @@ impl Cop for FetchEnvVar {
     }
 }
 
-// A bracket argument has a different grammar from a positional method argument:
-// command calls, bare rescue, splats and keyword hashes cannot simply be moved
-// before `, nil`. Keep these findings, but do not guess at their runtime binding.
-fn correction_key(key: &Node<'_>) -> bool {
-    if ast::is_basic_literal(key)
-        || ast::is_variable(key)
-        || ast::is_const(key)
-        || matches!(
-            key,
-            Node::InterpolatedStringNode { .. } | Node::ParenthesesNode { .. }
-        )
-    {
-        return true;
-    }
-    let Some(call) = key.as_call_node() else {
-        return false;
-    };
-    if call.block().is_some() {
-        return false;
-    }
-    let args = ast::call_arguments(&call);
-    args.is_empty()
-        || call.opening_loc().is_some()
-        || (call.name().as_slice() == b"+"
-            && args.len() == 1
-            && args[0].as_string_node().is_some()
-            && call
-                .receiver()
-                .is_some_and(|r| r.as_string_node().is_some()))
-}
 fn comparison(name: &[u8]) -> bool {
     matches!(name, b"==" | b"===" | b"!=" | b"<" | b">" | b"<=" | b">=")
 }
@@ -723,5 +694,25 @@ mod tests {
             "case ENV['X']\nwhen ENV['Y']\n puts x\nend",
             "case ENV.fetch('X', nil)\nwhen ENV.fetch('Y', nil)\n puts x\nend",
         );
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "ENV = Custom\nENV['X']\n",
+                "ENV = Custom\nENV.fetch('X', nil)\n",
+            ),
+            (
+                "x = [ENV['A'], ENV[b c]]\n",
+                "x = [ENV.fetch('A', nil), ENV.fetch(b c, nil)]\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::FetchEnvVar, before),
+                after,
+                "{before}"
+            );
+        }
     }
 }

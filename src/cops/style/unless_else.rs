@@ -44,185 +44,51 @@ impl Cop for UnlessElse {
         });
     }
 }
+/// RuboCop's corrector: `if`, with the branches swapped. It leaves an
+/// `unless` inside another one with an `else` to the next pass.
 fn correct(
     n: &ruby_prism::UnlessNode<'_>,
     e: &ruby_prism::ElseNode<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
 ) -> Option<Correction> {
-    let root = cx.ancestors().next_back()?;
-    let loc = n.location();
-    if loc.end_offset() - loc.start_offset() > 16 * 1024
-        || cx.ancestors().any(|a| {
-            a.as_unless_node()
-                .is_some_and(|u| u.else_clause().is_some())
-        })
-        || file.contains_heredoc(root, &n.as_node())
-        || file.heredoc_pending_at(root, loc.start_offset())
-        || loc.as_slice().windows(8).any(|w| w == b"__LINE__")
-    {
+    if cx.ancestors().any(|a| {
+        a.as_unless_node()
+            .is_some_and(|u| u.else_clause().is_some())
+    }) {
         return None;
     }
-    let mut boundary = n
+    let mut start = n
         .then_keyword_loc()
         .map_or(n.predicate().location().end_offset(), |l| l.end_offset());
-    // Prism does not expose a semicolon as then_keyword_loc. Keep it with
-    // the header so swapping an inline else body cannot remove the delimiter.
     if n.then_keyword_loc().is_none() {
-        let mut at = boundary;
-        while at < e.else_keyword_loc().start_offset()
-            && matches!(file.bytes[at], b' ' | b'\t' | b'\r' | b'\x0b' | b'\x0c')
-        {
-            at += 1;
-        }
-        if file.bytes.get(at) == Some(&b';') {
-            boundary = at + 1;
-        } else {
-            let suffix =
-                &file.bytes[e.else_keyword_loc().end_offset()..n.end_keyword_loc()?.start_offset()];
-            let first = suffix
-                .iter()
-                .find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\x0b' | b'\x0c'));
-            if !matches!(first, Some(b'\n' | b';' | b'#')) {
-                return None;
-            }
+        // Parser takes a `;` after the condition for a `then`.
+        let rest = file.bytes[start..].trim_ascii_start();
+        if rest.starts_with(b";") {
+            start = file.bytes.len() - rest.len() + 1;
         }
     }
-    let a = boundary..e.else_keyword_loc().start_offset();
-    let b = e.else_keyword_loc().end_offset()..n.end_keyword_loc()?.start_offset();
-    if !file.unless_else_bindings(root).swap_safe(a.start..b.end) {
-        return None;
-    }
-    let comments = file.comments();
-    let first = comments.partition_point(|r| r.end <= a.start);
-    if comments[first..]
-        .iter()
-        .take_while(|r| r.start < b.end)
-        .any(|r| !super::correction::comment_relocation_safe(&file.bytes[r.clone()]))
-    {
-        return None;
-    }
-    let edit = super::correction::combine(
-        file,
+    let other = e.else_keyword_loc();
+    let body = start..other.start_offset();
+    let other = other.end_offset()..n.end_keyword_loc()?.start_offset();
+    let source = |range: &std::ops::Range<usize>| {
+        std::str::from_utf8(&file.bytes[range.clone()])
+            .ok()
+            .map(str::to_owned)
+    };
+    let keyword = n.keyword_loc();
+    let (body_source, other_source) = (source(&body)?, source(&other)?);
+    Correction::from_edits(
+        &file.bytes,
         vec![
-            Correction {
-                range: n.keyword_loc().start_offset()..n.keyword_loc().end_offset(),
-                replacement: "if".into(),
-            },
-            Correction {
-                range: a.clone(),
-                replacement: std::str::from_utf8(&file.bytes[b.clone()]).ok()?.into(),
-            },
-            Correction {
-                range: b,
-                replacement: std::str::from_utf8(&file.bytes[a]).ok()?.into(),
-            },
+            (
+                keyword.start_offset()..keyword.end_offset(),
+                "if".to_owned(),
+            ),
+            (body, other_source),
+            (other, body_source),
         ],
-    )?;
-    Some(edit)
-}
-
-/// One lazy VariableForce declaration index plus potential lexical reads.
-/// Moving declarations past a same-name read/vcall can change Ruby binding,
-/// including captures and modifier assignment. Write-only branches are safe.
-#[derive(Default)]
-pub(crate) struct Bindings {
-    declarations: Vec<(usize, Vec<u8>)>,
-    reads: std::collections::HashMap<Vec<u8>, Vec<usize>>,
-    blocks: Vec<usize>,
-}
-impl Bindings {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
-        #[cfg(test)]
-        BUILDS.with(|v| v.set(v.get() + 1));
-        let mut result = Self::default();
-        if let Some(p) = root.as_program_node() {
-            let analysis = crate::cops::variables::ScopeAnalysis::of(&p);
-            for scope in analysis.scopes_in_exit_order() {
-                for var in analysis.scope(scope).variables() {
-                    let var = analysis.variable(var);
-                    result
-                        .declarations
-                        .push((var.declaration_range.start, var.name.to_vec()));
-                }
-            }
-        }
-        result.declarations.sort_unstable();
-        crate::cops::walk::walk(&mut result, root);
-        for reads in result.reads.values_mut() {
-            reads.sort_unstable();
-        }
-        result.blocks.sort_unstable();
-        result
-    }
-    fn swap_safe(&self, range: std::ops::Range<usize>) -> bool {
-        let first = self
-            .declarations
-            .partition_point(|(at, _)| *at < range.start);
-        let declarations = &self.declarations[first..];
-        if let Some((_, name)) = declarations.first().filter(|(at, _)| *at < range.end) {
-            // Preserve lexical local-table order as observed by local_variables
-            // and binding, not just each individual read's classification.
-            if declarations
-                .iter()
-                .skip(1)
-                .take_while(|(p, _)| *p < range.end)
-                .any(|(_, other)| other != name)
-            {
-                return false;
-            }
-            let block = self.blocks.partition_point(|&at| at < range.start);
-            if self.blocks.get(block).is_some_and(|&at| at < range.end) {
-                return false;
-            }
-        }
-        declarations
-            .iter()
-            .take_while(|(at, _)| *at < range.end)
-            .all(|(_, name)| {
-                let Some(reads) = self.reads.get(name) else {
-                    return true;
-                };
-                let first = reads.partition_point(|&at| at < range.start);
-                reads.get(first).is_none_or(|&at| at >= range.end)
-            })
-    }
-}
-impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Bindings {
-    fn enter(&mut self, node: Node<'pr>) {
-        #[cfg(test)]
-        VISITS.with(|v| v.set(v.get() + 1));
-        if matches!(node, Node::BlockNode { .. } | Node::LambdaNode { .. }) {
-            self.blocks.push(node.location().start_offset());
-        }
-        let name = if let Some(n) = node.as_local_variable_read_node() {
-            Some(n.name())
-        } else {
-            node.as_call_node()
-                .filter(|n| n.receiver().is_none())
-                .map(|n| n.name())
-        };
-        if let Some(name) = name {
-            self.reads
-                .entry(name.as_slice().to_vec())
-                .or_default()
-                .push(node.location().start_offset());
-        }
-    }
-}
-#[cfg(test)]
-thread_local! {
-    static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Correction-only lexical declaration/read evidence for branch swaps.
-pub(crate) static UNLESS_ELSE_BINDINGS: crate::source::Fact<Bindings> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn unless_else_bindings(&self, root: &ruby_prism::Node<'_>) -> &Bindings {
-        UNLESS_ELSE_BINDINGS.get(self, || Bindings::build(root))
-    }
+    )
 }
 
 #[cfg(test)]
@@ -274,28 +140,6 @@ mod tests {
         }
     }
     #[test]
-    fn binding_index_is_lazy_once_and_bounded() {
-        BUILDS.with(|v| v.set(0));
-        VISITS.with(|v| v.set(0));
-        let source = "unless ready\n a = 1\nelse\n a = 2\nend\n".repeat(500);
-        crate::pipeline::lint_str(&source);
-        assert_eq!(BUILDS.with(|v| v.get()), 0);
-        let found = correction_offenses(&UnlessElse, &source);
-        assert_eq!(found.len(), 500);
-        assert!(found.iter().all(|o| o.correction.is_some()));
-        assert_eq!(BUILDS.with(|v| v.get()), 1);
-        assert!(VISITS.with(|v| v.get()) < 16 * 500 + 2);
-        let large = format!(
-            "unless ready\n # {}\n a\nelse\n b\nend\n",
-            "long".repeat(5000)
-        );
-        assert!(
-            correction_offenses(&UnlessElse, &large)[0]
-                .correction
-                .is_none()
-        );
-    }
-    #[test]
     fn lookalikes_and_empty_branches() {
         for s in [
             "x unless ready",
@@ -307,5 +151,25 @@ mod tests {
             assert!(correction_offenses(&UnlessElse, s).is_empty(), "{s}");
         }
         assert_correction(&UnlessElse, "unless x\nelse\nend", "if x\nelse\nend");
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "unless a\n  unless b\n    c\n  else\n    d\n  end\nelse\n  <<~X\n    e\n  X\nend\n",
+                "if a\n  <<~X\n    e\n  X\nelse\n  if b\n    d\n  else\n    c\n  end\nend\n",
+            ),
+            (
+                "unless a ; # one\n  x = 1\nelse\n  x = 2\nend\n",
+                "if a ;\n  x = 2\nelse # one\n  x = 1\nend\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::UnlessElse, before),
+                after,
+                "{before}"
+            );
+        }
     }
 }

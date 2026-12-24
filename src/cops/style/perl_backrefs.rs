@@ -46,9 +46,6 @@ impl Cop for PerlBackrefs {
         } else {
             expression
         };
-        // Pre/post match calls raise when no match exists. English aliases need
-        // a dominating English load and can be independently rebound. Preserve
-        // those reads; detection must not depend on correction eligibility.
         let correction = cx.corrections_requested().then(|| {
             let replacement = if cx
                 .parent()

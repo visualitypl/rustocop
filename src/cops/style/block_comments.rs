@@ -7,8 +7,6 @@ use crate::{
     source::SourceFile,
 };
 
-use super::correction::contains_magic_comment_key;
-
 pub struct BlockComments;
 
 impl Cop for BlockComments {
@@ -34,26 +32,18 @@ impl Cop for BlockComments {
         if node.as_program_node().is_none() {
             return;
         }
-        // One bounded source scan, only in correction mode. Removing a leading
-        // empty document can promote a previously inert encoding header.
-        let header_magic = cx.corrections_requested() && contains_magic_comment_key(&file.bytes);
         for range in file.comments() {
-            if !file.bytes[range.clone()].starts_with(b"=begin") {
+            let text = &file.bytes[range.clone()];
+            // The corrector raises for an empty comment that no newline ends,
+            // which leaves no offense.
+            if !text.starts_with(b"=begin") || matches!(text, b"=begin\n=end" | b"=begin\r\n=end") {
                 continue;
             }
             let (line, col) = file.line_col(range.start);
             let end_line = file.line_of(range.end.saturating_sub(1));
             let correction = cx
                 .corrections_requested()
-                .then(|| {
-                    if (line <= 2 && header_magic)
-                        || contains_magic_comment_key(&file.bytes[range.clone()])
-                    {
-                        return None;
-                    }
-                    let edit = convert(file, range.clone(), line, end_line)?;
-                    Some(edit)
-                })
+                .then(|| convert(file, range.clone()))
                 .flatten();
             out.push(Offense {
                 correction,
@@ -68,39 +58,33 @@ impl Cop for BlockComments {
     }
 }
 
-fn convert(
-    file: &SourceFile,
-    range: std::ops::Range<usize>,
-    first: u32,
-    last: u32,
-) -> Option<Correction> {
-    let mut replacement = Vec::new();
-    for line in first + 1..last {
-        let text = file.line_text(line);
-        // Preserve existing comment prefixes except on the first content line,
-        // matching the pinned canonical conversion. Empty interior lines get #.
-        if line == first + 1 || (!text.is_empty() && !text.starts_with(b"#")) {
-            replacement.extend_from_slice(b"# ");
-        } else if text.is_empty() {
-            replacement.push(b'#');
-        }
-        replacement.extend_from_slice(text);
-        let content_end = file.line_start(line) + text.len();
-        replacement.extend_from_slice(&file.bytes[content_end..file.line_start(line + 1)]);
-    }
-    if !file.bytes[range.clone()].ends_with(b"\n") {
-        if replacement.ends_with(b"\r\n") {
-            replacement.truncate(replacement.len() - 2);
-        } else if replacement.ends_with(b"\n") {
-            replacement.pop();
+/// RuboCop's corrector. It finds `=end` by the length of `"\n=end"`, so a text
+/// after `=end`, or no newline after it, leaves odd remains.
+fn convert(file: &SourceFile, range: std::ops::Range<usize>) -> Option<Correction> {
+    let text = std::str::from_utf8(&file.bytes[range.clone()])
+        .ok()?
+        .replace("\r\n", "\n");
+    let text: Vec<char> = text.chars().collect();
+    let (end, rest) = if text.last() == Some(&'\n') {
+        (text.len() - 5, text.len())
+    } else {
+        (text.len() - 6, text.len() - 2)
+    };
+    let contents: String = text.get("=begin\n".len()..end)?.iter().collect();
+    let mut replacement = String::new();
+    if !contents.is_empty() {
+        replacement.push_str("# ");
+        let contents = contents.replace("\n\n", "\n#\n");
+        let mut chars = contents.chars().peekable();
+        while let Some(char) = chars.next() {
+            replacement.push(char);
+            if char == '\n' && chars.peek().is_some_and(|&next| next != '#') {
+                replacement.push_str("# ");
+            }
         }
     }
-    Some(Correction {
-        range,
-        // Non-UTF-8 document contents stay detected but unmodified: the edit
-        // representation is UTF-8, so never transcode or replace raw bytes.
-        replacement: String::from_utf8(replacement).ok()?,
-    })
+    replacement.extend(&text[rest..]);
+    Some(Correction { range, replacement })
 }
 
 #[cfg(test)]
@@ -128,6 +112,7 @@ mod tests {
             "\"=begin\ntext\n=end\"",
             "x = <<~H\n=begin\ntext\n=end\nH\n",
             "__END__\n=begin\ntext\n=end\n",
+            "=begin\n=end",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
@@ -156,13 +141,32 @@ mod tests {
         for (before, after) in [
             (
                 "=begin\r\ntext\r\n\r\n# existing\r\n=end\r\n",
-                "# text\r\n#\r\n# existing\r\n",
+                "# text\n#\n# existing\n",
             ),
-            ("=begin rdoc\ntext\n=end ignored\n", "# text\n"),
-            ("=begin\ntext\n=end", "# text"),
-            ("=begin\n=end", ""),
+            (
+                "=begin rdoc\ntext\n=end ignored\n",
+                "# rdoc\n# text\n# =end ign",
+            ),
+            ("=begin\ntext\n=end", "# texnd"),
         ] {
             assert_correction(&BlockComments, before, after);
+        }
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            ("a\n=begin\ntext\nb\n=end x", "a\n# text\n# b\n x"),
+            (
+                "=begin frozen_string_literal: true\na\n=end\nb\n",
+                "# frozen_string_literal: true\n# a\nb\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&super::BlockComments, before),
+                after,
+                "{before}"
+            );
         }
     }
 }

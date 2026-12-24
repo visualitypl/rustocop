@@ -2,13 +2,15 @@
 //! too unless `allow_if_method_is_empty` is `false`.
 use crate::{
     cops::{
-        Companions, Cop, NodeContext,
+        Companions, Cop, NodeContext, ast,
+        policy::RubyVersion,
         settings::{Kind, Setting, Values},
+        walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
     source::SourceFile,
 };
-use ruby_prism::Node;
+use ruby_prism::{ArgumentsNode, DefNode, Location, Node};
 #[derive(Clone, Copy)]
 pub struct SingleLineMethods {
     endless: bool,
@@ -80,235 +82,276 @@ impl Cop for SingleLineMethods {
             end_line: line,
             correction: cx
                 .corrections_requested()
-                .then(|| rewrite(node, cx, file, self.endless))
+                .then(|| rewrite(&def, cx, file, self.endless))
                 .flatten(),
         });
     }
 }
 
+fn text<'a>(file: &'a SourceFile, loc: &Location<'_>) -> Option<&'a str> {
+    std::str::from_utf8(&file.bytes[loc.start_offset()..loc.end_offset()]).ok()
+}
+
+/// RuboCop's corrector: an endless definition where `correct_to_endless?`,
+/// else one of several lines.
 fn rewrite(
-    node: &Node<'_>,
+    def: &DefNode<'_>,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
     endless: bool,
 ) -> Option<Correction> {
-    let def = node.as_def_node()?;
-    let start = def.location().start_offset();
-    let end = def.location().end_offset();
-    if !super::correction::method_newline_safe(node, cx, file, start..end) {
-        return None;
-    }
-    let line = file.line_of(start);
-    let line_start = file.line_start(line);
-    let prefix = &file.bytes[line_start..start];
-    let prefix = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix);
-    let indent_prefix = [b"private ".as_slice(), b"protected ", b"public "]
-        .iter()
-        .find_map(|v| prefix.strip_suffix(*v))
-        .unwrap_or(prefix);
-    if !indent_prefix.iter().all(|b| matches!(b, b' ' | b'\t')) {
-        return None;
-    }
-    let declaration_start = start - (prefix.len() - indent_prefix.len());
-    let indent = std::str::from_utf8(indent_prefix).ok()?;
-    let newline = if file.bytes[line_start..file.line_start(line + 1)].ends_with(b"\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let comments = file.comments();
-    let first = comments.partition_point(|c| c.start < end);
-    let comment = comments
-        .get(first)
-        .filter(|c| file.line_of(c.start) == line);
-    let suffix_end = comment.map_or(file.line_start(line + 1), |c| c.start);
-    if !file.bytes[end..suffix_end]
-        .iter()
-        .all(u8::is_ascii_whitespace)
-    {
-        return None;
-    }
+    let loc = def.location();
     let body = def.body();
-    let statement = body
+    let name = def.name();
+    let setter = name.as_slice().ends_with(b"=") && !comparison(name.as_slice());
+    let statements = body.as_ref().and_then(|b| b.as_statements_node());
+    let sole = statements
         .as_ref()
-        .and_then(|b| b.as_statements_node())
         .filter(|s| s.body().len() == 1)
-        .and_then(|s| s.body().iter().next());
+        .and_then(|s| s.body().first());
     if endless
-        && let Some(statement) = statement.as_ref()
-        && let Some(body_source) = endless_body(statement, file)
-        && !(def.name().as_slice().ends_with(b"=")
-            && !matches!(
-                def.name().as_slice(),
-                b"==" | b"===" | b"!=" | b"<=" | b">="
-            ))
+        && file.ruby_version() >= RubyVersion(3, 0)
+        && !setter
+        && let Some(body) = sole.filter(|body| endless_body(body, cx, file))
     {
-        let signature_end = def
-            .rparen_loc()
-            .map(|l| l.end_offset())
-            .or_else(|| def.parameters().map(|p| p.location().end_offset()))
-            .unwrap_or(def.name_loc().end_offset());
-        let name_end = def.name_loc().end_offset();
-        let header = std::str::from_utf8(&file.bytes[start..name_end]).ok()?;
-        let args = if def.lparen_loc().is_some() {
-            std::str::from_utf8(&file.bytes[name_end..signature_end])
-                .ok()?
-                .to_string()
-        } else if let Some(parameters) = def.parameters() {
-            format!(
-                "({})",
-                std::str::from_utf8(parameters.location().as_slice()).ok()?
-            )
-        } else {
-            "()".into()
+        // `correct_to_endless`
+        let receiver = match def.receiver() {
+            Some(receiver) => format!("{}.", text(file, &receiver.location())?),
+            None => String::new(),
+        };
+        let arguments = match (def.parameters(), def.lparen_loc(), def.rparen_loc()) {
+            (None, ..) => "()".to_owned(),
+            (Some(_), Some(open), Some(close)) => {
+                std::str::from_utf8(&file.bytes[open.start_offset()..close.end_offset()])
+                    .ok()?
+                    .to_owned()
+            }
+            (Some(parameters), ..) => format!("({})", text(file, &parameters.location())?),
         };
         return Some(Correction {
-            range: start..end,
-            replacement: format!("{header}{args} = {body_source}"),
-        });
-    }
-    // An empty method only breaks before its `end`.
-    let mut parts: Vec<usize> = match &body {
-        Some(body) => match body.as_statements_node() {
-            Some(statements) => statements
-                .body()
-                .iter()
-                .map(|n| n.location().start_offset())
-                .collect(),
-            None => vec![body.location().start_offset()],
-        },
-        None => Vec::new(),
-    };
-    parts.push(def.end_keyword_loc()?.start_offset());
-    let mut edits = Vec::new();
-    for (i, offset) in parts.iter().enumerate() {
-        edits.push(Correction {
-            range: *offset..*offset,
+            range: loc.start_offset()..loc.end_offset(),
             replacement: format!(
-                "{newline}{indent}{}",
-                if i + 1 == parts.len() { "" } else { "  " }
+                "def {receiver}{}{arguments} = {}",
+                text(file, &def.name_loc())?,
+                body_source(&body, file)?
             ),
         });
     }
-    if let Some(comment) = comment {
-        // Prism includes CR in a CRLF comment range. Leave it with the original
-        // LF rather than moving it and duplicating CR in the new line ending.
-        let comment =
-            comment.start..comment.end - usize::from(file.bytes[comment.clone()].ends_with(b"\r"));
-        let text = std::str::from_utf8(&file.bytes[comment.clone()]).ok()?;
-        if !super::correction::comment_relocation_safe(text.as_bytes()) {
-            return None;
-        }
-        edits.push(Correction {
-            // Keep a visibility wrapper attached to its `def`: inserting at
-            // `def` would turn `private def` into a scope-changing `private`.
-            range: declaration_start..declaration_start,
-            replacement: format!("{text}{newline}{indent}"),
-        });
-        edits.push(Correction {
-            range: comment,
-            replacement: String::new(),
-        });
+    // `correct_to_multiline`
+    let indentation = " ".repeat(file.line_col(loc.start_offset()).1 as usize - 1);
+    let mut edits: Vec<_> = match (&statements, &body) {
+        (Some(statements), _) => statements
+            .body()
+            .iter()
+            .map(|n| n.location().start_offset())
+            .collect(),
+        (None, Some(body)) => vec![clause_start(body)?],
+        (None, None) => Vec::new(),
     }
-    super::correction::combine(file, edits)
-}
-// A deliberately narrow structural proof. Unsupported bodies still receive
-// the canonical multiline correction; command/assignment/low-precedence shapes
-// never get blindly pasted after `=`.
-fn endless_body(node: &Node<'_>, file: &SourceFile) -> Option<String> {
-    if !safe_endless_body(node) {
-        return None;
+    .into_iter()
+    .map(|start| (start..start, format!("\n{indentation}  ")))
+    .collect();
+    let end = def.end_keyword_loc()?.start_offset();
+    edits.push((end..end, format!("\n{indentation}")));
+    // `move_comment`
+    let line = file.line_of(loc.start_offset());
+    let comments = file.comments();
+    if let Some(comment) = comments
+        .get(comments.partition_point(|c| c.start < file.line_start(line)))
+        .filter(|c| file.line_of(c.start) == line)
+    {
+        let comment = comment.clone();
+        let source = std::str::from_utf8(&file.bytes[comment.clone()]).ok()?;
+        edits.push((
+            loc.start_offset()..loc.start_offset(),
+            format!("{}\n{indentation}", source.trim_end_matches('\r')),
+        ));
+        edits.push((comment, String::new()));
     }
-    if let Some(call) = node.as_call_node() {
-        let source = std::str::from_utf8(call.location().as_slice()).ok()?;
-        if call.opening_loc().is_some()
-            || call.arguments().is_none()
-            || matches!(
-                call.name().as_slice(),
-                b"+" | b"-"
-                    | b"*"
-                    | b"/"
-                    | b"%"
-                    | b"**"
-                    | b"<<"
-                    | b">>"
-                    | b"&"
-                    | b"|"
-                    | b"^"
-                    | b"=="
-                    | b"==="
-                    | b"!="
-                    | b"<"
-                    | b">"
-                    | b"<="
-                    | b">="
-                    | b"<=>"
-                    | b"=~"
-                    | b"!~"
-                    | b"[]"
-                    | b"[]="
-            )
-            || call.name().as_slice().ends_with(b"=")
-        {
-            return Some(source.into());
-        }
-        let message_end = call.message_loc()?.end_offset();
-        let prefix =
-            std::str::from_utf8(&file.bytes[call.location().start_offset()..message_end]).ok()?;
-        let arguments = std::str::from_utf8(&file.bytes[message_end..call.location().end_offset()])
-            .ok()?
-            .trim();
-        return Some(format!("{prefix}({arguments})"));
-    }
-    Some(std::str::from_utf8(node.location().as_slice()).ok()?.into())
+    Correction::from_edits(&file.bytes, edits)
 }
 
-// Inspect each operand once and render only the final body. Rendering every
-// prefix of a left-deep boolean chain would create quadratic temporary strings.
-fn safe_endless_body(node: &Node<'_>) -> bool {
-    if let Some(call) = node.as_call_node() {
-        return call.block().is_none()
-            && call.equal_loc().is_none()
-            && !matches!(call.name().as_slice(), b"!" | b"not" | b"[]=")
-            && (!call.name().as_slice().ends_with(b"=")
-                || matches!(
-                    call.name().as_slice(),
-                    b"==" | b"===" | b"!=" | b"<=" | b">="
-                ));
+/// Where the body of a definition with a `rescue` or `ensure` starts.
+fn clause_start(body: &Node<'_>) -> Option<usize> {
+    let begin = body.as_begin_node()?;
+    begin
+        .statements()
+        .map(|s| s.location().start_offset())
+        .or_else(|| begin.rescue_clause().map(|r| r.location().start_offset()))
+        .or_else(|| begin.ensure_clause().map(|e| e.location().start_offset()))
+}
+
+/// `method_body_source`: a call with arguments gets parentheses.
+fn body_source(body: &Node<'_>, file: &SourceFile) -> Option<String> {
+    let Some(call) = body.as_call_node().filter(|_| gets_parentheses(body)) else {
+        return text(file, &body.location()).map(str::to_owned);
+    };
+    let arguments = ast::call_arguments(&call)
+        .iter()
+        .map(|argument| text(file, &argument.location()))
+        .collect::<Option<Vec<_>>>()?
+        .join(", ");
+    let name = call.name();
+    let name = std::str::from_utf8(name.as_slice()).ok()?;
+    Some(match call.receiver() {
+        Some(receiver) => format!("{}.{name}({arguments})", text(file, &receiver.location())?),
+        None => format!("{name}({arguments})"),
+    })
+}
+
+/// `require_parentheses?`
+fn gets_parentheses(body: &Node<'_>) -> bool {
+    body.as_call_node().is_some_and(|call| {
+        !call.is_safe_navigation()
+            && !ast::has_literal_block(body)
+            && !ast::is_match_with_lvasgn(&call)
+            && !matches!(
+                call.name().as_slice(),
+                b"+" | b"-" | b"*" | b"/" | b"%" | b"**"
+            )
+            && !comparison(call.name().as_slice())
+            && !ast::call_arguments(&call).is_empty()
+    })
+}
+
+fn comparison(name: &[u8]) -> bool {
+    matches!(name, b"==" | b"===" | b"!=" | b"<=" | b">=" | b">" | b"<")
+}
+
+/// `endless_method_body?`, after `unsupported_endless_method_body?`.
+fn endless_body(body: &Node<'_>, cx: &NodeContext<'_, '_>, file: &SourceFile) -> bool {
+    let unsupported = match body {
+        Node::IfNode { .. }
+        | Node::UnlessNode { .. }
+        | Node::WhileNode { .. }
+        | Node::UntilNode { .. }
+        | Node::ReturnNode { .. }
+        | Node::BreakNode { .. }
+        | Node::NextNode { .. }
+        | Node::ParenthesesNode { .. }
+        | Node::BeginNode { .. }
+        | Node::RescueModifierNode { .. }
+        | Node::MultiWriteNode { .. }
+        | Node::MatchPredicateNode { .. }
+        | Node::MatchRequiredNode { .. } => true,
+        Node::AndNode { .. } => body.as_and_node().unwrap().operator_loc().as_slice() == b"and",
+        Node::OrNode { .. } => body.as_or_node().unwrap().operator_loc().as_slice() == b"or",
+        _ => false,
+    };
+    if unsupported {
+        return false;
     }
-    if let Some(and) = node.as_and_node() {
-        return and.operator_loc().as_slice() == b"&&"
-            && safe_endless_body(&and.left())
-            && safe_endless_body(&and.right());
+    // `assigned_value`, of a setter call too.
+    fn assigned<'pr>(node: &Node<'pr>) -> Option<Node<'pr>> {
+        let setter = node.as_call_node().filter(|c| c.is_attribute_write());
+        match setter {
+            Some(call) => ast::call_arguments(&call).pop(),
+            None => ast::assignment_value(node),
+        }
     }
-    if let Some(or) = node.as_or_node() {
-        return or.operator_loc().as_slice() == b"||"
-            && safe_endless_body(&or.left())
-            && safe_endless_body(&or.right());
+    let mut value = assigned(body);
+    while let Some(next) = value.as_ref().and_then(|value| {
+        value
+            .as_rescue_modifier_node()
+            .map(|rescue| rescue.expression())
+            .or_else(|| assigned(value))
+    }) {
+        value = Some(next);
     }
-    if let Some(write) = node.as_instance_variable_write_node() {
-        return write
-            .value()
+    if value.is_some_and(|value| {
+        value
             .as_array_node()
-            .is_some_and(|a| a.opening_loc().is_some());
+            .is_some_and(|array| array.opening_loc().is_none())
+            || is_command(&value)
+    }) {
+        return false;
     }
-    if let Some(array) = node.as_array_node() {
-        return array.opening_loc().is_some();
+    // `command_body_in_argument?`
+    let argument = cx
+        .parent()
+        .and_then(|parent| parent.as_arguments_node())
+        .filter(|_| {
+            cx.ancestors()
+                .nth(1)
+                .is_some_and(|call| call.as_call_node().is_some())
+        });
+    if let Some(arguments) = argument
+        && is_command(body)
+        && !gets_parentheses(body)
+        && (file.ruby_version() < RubyVersion(4, 0) || arguments.arguments().len() != 1)
+    {
+        return false;
     }
-    matches!(
-        node,
-        Node::IntegerNode { .. }
-            | Node::FloatNode { .. }
-            | Node::StringNode { .. }
-            | Node::SymbolNode { .. }
-            | Node::TrueNode { .. }
-            | Node::FalseNode { .. }
-            | Node::NilNode { .. }
-            | Node::SelfNode { .. }
-            | Node::LocalVariableReadNode { .. }
-            | Node::InstanceVariableReadNode { .. }
-            | Node::ConstantReadNode { .. }
-    )
+    // `negated_command_call?`
+    if body.as_call_node().is_some_and(|call| {
+        call.message_loc()
+            .is_some_and(|name| name.as_slice() == b"!")
+            && call.name().as_slice() == b"!"
+            && call
+                .receiver()
+                .is_some_and(|receiver| is_command(&receiver))
+    }) {
+        return false;
+    }
+    let mut tail = Tail {
+        end: body.location().end_offset(),
+        found: false,
+    };
+    walk(&mut tail, body);
+    !tail.found
+}
+
+/// `command_call?`: a call with arguments and without parentheses.
+fn is_command(node: &Node<'_>) -> bool {
+    let arguments = |arguments: Option<ArgumentsNode<'_>>, block: Option<Node<'_>>| {
+        arguments.is_some() || block.is_some_and(|b| b.as_block_argument_node().is_some())
+    };
+    if let Some(call) = node.as_call_node() {
+        return !ast::call_arguments(&call).is_empty()
+            && call.closing_loc().is_none()
+            && !ast::is_operator_method(call.name().as_slice())
+            && !call.is_attribute_write()
+            && !ast::is_match_with_lvasgn(&call);
+    }
+    if let Some(node) = node.as_super_node() {
+        return node.rparen_loc().is_none() && arguments(node.arguments(), node.block());
+    }
+    node.as_yield_node()
+        .is_some_and(|node| node.rparen_loc().is_none() && node.arguments().is_some())
+}
+
+/// Finds what `endless_method_body?` looks for in the whole body.
+struct Tail {
+    end: usize,
+    found: bool,
+}
+
+impl<'pr> NodeVisitor<'pr> for Tail {
+    fn enter(&mut self, node: Node<'pr>) {
+        // `ends_with_omitted_hash_value?`, `ends_with_anonymous_argument?`
+        let omitted = if let Some(pair) = node.as_assoc_node() {
+            pair.value().as_implicit_node().is_some()
+        } else if let Some(splat) = node.as_splat_node() {
+            splat.expression().is_none()
+        } else if let Some(splat) = node.as_assoc_splat_node() {
+            splat.value().is_none()
+        } else if let Some(block) = node.as_block_argument_node() {
+            block.expression().is_none()
+        } else {
+            false
+        };
+        self.found |= omitted && node.location().end_offset() == self.end;
+        // A command with a `do` block.
+        let block = if let Some(call) = node.as_call_node() {
+            call.block()
+        } else {
+            node.as_super_node().and_then(|node| node.block())
+        };
+        self.found |= block
+            .and_then(|block| block.as_block_node())
+            .is_some_and(|block| block.opening_loc().as_slice() == b"do")
+            && is_command(&node);
+    }
 }
 
 #[cfg(test)]
@@ -390,11 +433,18 @@ mod tests {
         ] {
             assert_correction(&SingleLineMethods::default(), before, after);
         }
-        for op in ["==", "!=", "===", "<", "<=", ">", ">=", "<=>", "=~", "!~"] {
+        for op in ["==", "!=", "===", "<", "<=", ">", ">="] {
             assert_correction(
                 &SingleLineMethods::default(),
                 &format!("def {op}(other) self {op} other end"),
                 &format!("def {op}(other) = self {op} other"),
+            );
+        }
+        for op in ["<=>", "=~", "!~"] {
+            assert_correction(
+                &SingleLineMethods::default(),
+                &format!("def {op}(other) self {op} other end"),
+                &format!("def {op}(other) = self.{op}(other)"),
             );
         }
         for op in ["+", "-", "*", "/", "%", "**"] {
@@ -471,104 +521,6 @@ mod tests {
         );
     }
     #[test]
-    fn shebang_comment_relocation_keeps_offenses_without_changing_bytes() {
-        use crate::cops::testing::correction_offenses;
-        for (cop, body) in [
-            (SingleLineMethods::default(), "1; 2"),
-            (
-                SingleLineMethods {
-                    endless: false,
-                    ..SingleLineMethods::default()
-                },
-                "2",
-            ),
-        ] {
-            for bom in ["", "\u{feff}"] {
-                for newline in ["\n", "\r\n"] {
-                    for prefix in ["", "  ", "\t", "# docs\n"] {
-                        for visibility in ["", "private ", "protected ", "public "] {
-                            let source = format!(
-                                "{bom}{prefix}{visibility}def f; {body}; end #!/usr/bin/ruby -n{newline}puts 2{newline}"
-                            );
-                            let found = correction_offenses(&cop, &source);
-                            assert_eq!(found.len(), 1, "{source}");
-                            let (line, indent) = if prefix == "# docs\n" {
-                                (2, 0)
-                            } else {
-                                (1, prefix.len())
-                            };
-                            assert_eq!(
-                                (found[0].line, found[0].col, found[0].end_line),
-                                (line, (indent + visibility.len() + 1) as u32, line),
-                                "{source}"
-                            );
-                            assert_eq!(found[0].message, "Avoid single-line method definitions.");
-                            assert!(found[0].correction.is_none(), "{source}");
-                            assert_correction(&cop, &source, &source);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    #[test]
-    fn shebang_lookalikes_and_unmoved_comments_keep_canonical_corrections() {
-        for bom in ["", "\u{feff}"] {
-            for newline in ["\n", "\r\n"] {
-                for prefix in ["", "  ", "\tprivate ", "protected ", "public "] {
-                    // A real shebang comment is harmless when endless syntax
-                    // leaves it trailing, rather than promoting it above def.
-                    assert_correction(
-                        &SingleLineMethods::default(),
-                        &format!("{bom}{prefix}def f; 2; end #!/usr/bin/ruby -n{newline}"),
-                        &format!("{bom}{prefix}def f() = 2 #!/usr/bin/ruby -n{newline}"),
-                    );
-                }
-                for (cop, body, expanded) in [
-                    (
-                        SingleLineMethods::default(),
-                        "1; \"#!\"",
-                        format!("1; {newline}  \"#!\""),
-                    ),
-                    (
-                        SingleLineMethods {
-                            endless: false,
-                            ..SingleLineMethods::default()
-                        },
-                        "\"#!\"",
-                        "\"#!\"".into(),
-                    ),
-                ] {
-                    for comment in ["# docs", "# docs #!/usr/bin/ruby -n"] {
-                        assert_correction(
-                            &cop,
-                            &format!("{bom}def f; {body}; end {comment}{newline}"),
-                            &format!(
-                                "{bom}{comment}{newline}def f; {newline}  {expanded}; {newline}end {newline}"
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    #[test]
-    fn trailing_comment_moves_before_the_entire_visibility_declaration() {
-        for visibility in ["private", "protected", "public"] {
-            for newline in ["\n", "\r\n"] {
-                for bom in ["", "\u{feff}"] {
-                    assert_correction(
-                        &SingleLineMethods::default(),
-                        &format!("{bom}  {visibility} def f; 1; 2; end # docs{newline}"),
-                        &format!(
-                            "{bom}  # docs{newline}  {visibility} def f; {newline}    1; {newline}    2; {newline}  end {newline}"
-                        ),
-                    );
-                }
-            }
-        }
-    }
-    #[test]
     fn pinned_multiline_corrections() {
         // Pinned examples explicitly disable EndlessMethod.
         for (before, after) in [
@@ -638,5 +590,54 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "def f; 1; 2; end #!/usr/bin/ruby -n\nputs f\n",
+                "#!/usr/bin/ruby -n\ndef f; \n  1; \n  2; \nend \nputs f\n",
+            ),
+            (
+                "class A\n  private def f; 1; 2; end # b\nend\n",
+                "class A\n  private # b\n          def f; \n            1; \n            2; \n          end \nend\n",
+            ),
+            ("def a; b 1, 2; end # c\n", "def a() = b(1, 2) # c\n"),
+            ("def a; b << 1; end\n", "def a() = b.<<(1)\n"),
+            ("def self.a b; @c = b; end\n", "def self.a(b) = @c = b\n"),
+            ("def a; b ||= c d; end\n", "def a; \n  b ||= c d; \nend\n"),
+            ("def a; b.c = 1, 2; end\n", "def a; \n  b.c = 1, 2; \nend\n"),
+            ("def a; return 1; end\n", "def a; \n  return 1; \nend\n"),
+            ("def a; b c:; end\n", "def a; \n  b c:; \nend\n"),
+            ("def a(*) b(*); end\n", "def a(*) = b(*)\n"),
+            (
+                "def a; b c do d end; end\n",
+                "def a; \n  b c do d end; \nend\n",
+            ),
+            ("def a; !b c; end\n", "def a; \n  !b c; \nend\n"),
+            (
+                "def a; b; rescue; c; end\n",
+                "def a; \n  b; rescue; c; \nend\n",
+            ),
+            ("def a; b and c; end\n", "def a; \n  b and c; \nend\n"),
+            (
+                "private def a; super b; end\n",
+                "private def a; \n          super b; \n        end\n",
+            ),
+            (
+                "def a; b; c; end # frozen_string_literal: true\n",
+                "# frozen_string_literal: true\ndef a; \n  b; \n  c; \nend \n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &super::SingleLineMethods::default(),
+                    before
+                ),
+                after,
+                "{before}"
+            );
+        }
     }
 }

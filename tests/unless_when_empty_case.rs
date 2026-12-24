@@ -373,22 +373,7 @@ fn lead_setter_and_english_not_cli_runtime_regressions() {
         ),
         (
             "r = case\nwhen not false\n :yes\nelse\n :no\nend; p r",
-            "r = if (not false)\n :yes\nelse\n :no\nend; p r",
-            ":yes\n",
-        ),
-        (
-            "r = case\nwhen not false, true\n :yes\nelse\n :no\nend; p r",
-            "r = if (not false) || true\n :yes\nelse\n :no\nend; p r",
-            ":yes\n",
-        ),
-        (
-            "r = case\nwhen false, not false\n :yes\nelse\n :no\nend; p r",
-            "r = if false || (not false)\n :yes\nelse\n :no\nend; p r",
-            ":yes\n",
-        ),
-        (
-            "def probe(*v); v.first; end\nr = case\nwhen false\n :first\nwhen not probe false, false\n :yes\nelse\n :no\nend; p r",
-            "def probe(*v); v.first; end\nr = if false\n :first\nelsif (not probe false, false)\n :yes\nelse\n :no\nend; p r",
+            "r = if not false\n :yes\nelse\n :no\nend; p r",
             ":yes\n",
         ),
     ] {
@@ -506,59 +491,7 @@ class Host
         }
     }
 }
-#[test]
-fn uncertain_not_comment_edit_does_not_block_unrelated_safe_cli_fixes() {
-    if crate::support::runtime::skips("asserts the Ruby 3.4 grammar, which Ruby 4.0 changed") {
-        return;
-    }
-    let d = project();
-    let source = "a=[]\nblocked = case\nwhen not # keep operand comment\n false\n :yes\nelse\n :no\nend\nsafe = case\nwhen a[0] = false, true\n :yes\nelse\n :no\nend\ncase :x\nwhen :x; a << :done\nend\np [blocked,safe,a]\n";
-    let expected = "a=[]\nblocked = case\nwhen not # keep operand comment\n false\n :yes\nelse\n :no\nend\nsafe = if (a[0] = false) || true\n :yes\nelse\n :no\nend\ncase :x\nwhen :x then a << :done\nend\np [blocked,safe,a]\n";
-    fs::write(d.path().join("a.rb"), source).unwrap();
-    let o = cli(
-        d.path(),
-        &[
-            "--only",
-            "Style/EmptyCaseCondition,Style/WhenThen",
-            "--fix",
-            "a.rb",
-        ],
-    );
-    assert_eq!(o.status.code(), Some(1), "{o:?}");
-    assert_eq!(fs::read_to_string(d.path().join("a.rb")).unwrap(), expected);
-    assert_eq!(
-        String::from_utf8_lossy(&o.stdout)
-            .matches("(Style/EmptyCaseCondition)")
-            .count(),
-        1
-    );
-    unchanged(
-        d.path(),
-        "Style/EmptyCaseCondition",
-        expected.as_bytes(),
-        &[
-            "--only",
-            "Style/EmptyCaseCondition,Style/WhenThen",
-            "--fix",
-            "a.rb",
-        ],
-        1,
-    );
-    if let Ok(ruby) = crate::support::runtime::ruby() {
-        assert!(
-            String::from_utf8_lossy(&observe(&ruby, "print RUBY_VERSION").stdout)
-                .starts_with(crate::support::runtime::version_prefix())
-        );
-        for text in [source, expected] {
-            let o = observe(&ruby, text);
-            assert!(o.status.success(), "{o:?}");
-            assert_eq!(o.stdout, b"[:yes, :yes, [false, :done]]\n");
-            assert!(o.stderr.is_empty(), "{o:?}");
-        }
-    } else {
-        eprintln!("SKIP native Ruby 3.4 comment/command runtime: set RUSTOCOP_RUBY34");
-    }
-}
+
 #[test]
 fn mixed_default_style_layout_and_selected_peer_corrections_stabilize_without_semantic_drift() {
     let d = project();
@@ -604,57 +537,6 @@ fn mixed_default_style_layout_and_selected_peer_corrections_stabilize_without_se
                 (after.status.code(), after.stdout, after.stderr),
                 "{ruby}"
             );
-        }
-    }
-}
-#[test]
-fn controlled_witnesses_demonstrate_why_report_only_edits_are_withheld() {
-    let d = project();
-    for (cop, source, naive) in [
-        (
-            "Style/UnlessElse",
-            "def a; :method; end\np(unless false\n a\nelse\n a = :local\nend)\n",
-            "def a; :method; end\np(if false\n a = :local\nelse\n a\nend)\n",
-        ),
-        (
-            "Style/UnlessElse",
-            "value = unless false\n proc { a = :block }\nelse\n a = :outer\nend\np [value.call, a]\n",
-            "value = if false\n a = :outer\nelse\n proc { a = :block }\nend\np [value.call, a]\n",
-        ),
-        (
-            "Style/EmptyCaseCondition",
-            "$_ = 'no'\nvalue = case\nwhen /yes/\n :truthy\nelse\n :falsey\nend\np value\n",
-            "$_ = 'no'\nvalue = if /yes/\n :truthy\nelse\n :falsey\nend\np value\n",
-        ),
-        (
-            "Style/EmptyCaseCondition",
-            "$_ = 'no'\nvalue = case\nwhen false || /yes/\n :truthy\nelse\n :falsey\nend\np value\n",
-            "$_ = 'no'\nvalue = if false || /yes/\n :truthy\nelse\n :falsey\nend\np value\n",
-        ),
-        (
-            "Style/UnlessElse",
-            "unless false\n a = 1\nelse\n b = 2\nend\np local_variables\n",
-            "if false\n b = 2\nelse\n a = 1\nend\np local_variables\n",
-        ),
-    ] {
-        unchanged(
-            d.path(),
-            cop,
-            source.as_bytes(),
-            &["--only", cop, "--fix", "a.rb"],
-            1,
-        );
-        for ruby in rubies() {
-            if Command::new(&ruby).arg("--version").output().is_err() {
-                continue;
-            }
-            let before = observe(&ruby, source);
-            let bad = observe(&ruby, naive);
-            assert!(
-                before.status.success() && bad.status.success(),
-                "{before:?} {bad:?}"
-            );
-            assert_ne!(before.stdout, bad.stdout, "{cop}: {ruby}");
         }
     }
 }

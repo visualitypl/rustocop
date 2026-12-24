@@ -11,6 +11,7 @@ use std::{
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        node_comments::comments_of,
         walk::{NodeVisitor, walk},
     },
     offense::Offense,
@@ -21,22 +22,6 @@ use ruby_prism::Node;
 pub struct DeprecatedReference;
 static DEPRECATION_DETAIL: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"@deprecated(?-u:\s)+(.+)").expect("fixed YARD detail pattern")
-});
-// Parser::Source::Comment::Associator::MAGIC_COMMENT_RE, with its paired
-// Emacs marker backreference expanded into alternatives (Rust has no backrefs).
-static MAGIC_COMMENT: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-    regex::bytes::Regex::new(
-        r"(?m-u)^#\s*(?:-\*-\s*(?:frozen_string_literal|warn_indent|warn_past_scope):.*-\*-|(?:frozen_string_literal|warn_indent|warn_past_scope):.*)$",
-    )
-    .expect("fixed Parser magic comment pattern")
-});
-// Parser::Source::Buffer::ENCODING_RE: the leading whitespace/# boundary,
-// optional whitespace around the separator and nonempty encoding are material.
-static ENCODING_COMMENT: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-    regex::bytes::Regex::new(
-        r"(?-u)[\s#](en)?coding\s*[:=]\s*(utf8-mac|[A-Za-z0-9_-]+?(-unix|-dos|-mac)|[A-Za-z0-9_-]+)",
-    )
-    .expect("fixed Parser encoding comment pattern")
 });
 impl Cop for DeprecatedReference {
     fn name(&self) -> &'static str {
@@ -444,118 +429,31 @@ fn namespace_factory_assignment(node: &Node<'_>) -> bool {
     super::constant_resolution::defines_module(&write.value())
 }
 
-/// Local port of Parser::Source::Comment::Associator's leading/sparse/decorating
-/// ownership (MIT; Copyright (c) 2013-2024 parser project contributors,
-/// Copyright (c) 2013-2016 Catherine/whitequark; MIT terms in LICENSE),
-/// using one typed-child-complete collection, not per-node rescans.
-/// Only definition ownership matters, but all expression children consume trivia.
+/// The start offsets of the definitions whose comments say `@deprecated`.
 fn associated_deprecations(root: &Node<'_>, file: &SourceFile) -> HashSet<usize> {
-    struct Entry<'pr> {
-        node: Node<'pr>,
-        children: Vec<usize>,
+    struct Definitions<'a, 'pr> {
+        root: &'a Node<'pr>,
+        file: &'a SourceFile,
+        found: HashSet<usize>,
     }
-    #[derive(Default)]
-    struct Tree<'pr> {
-        entries: Vec<Entry<'pr>>,
-        stack: Vec<usize>,
-    }
-    impl<'pr> NodeVisitor<'pr> for Tree<'pr> {
+    impl<'pr> NodeVisitor<'pr> for Definitions<'_, 'pr> {
         fn enter(&mut self, node: Node<'pr>) {
-            let id = self.entries.len();
-            if let Some(parent) = self.stack.last() {
-                self.entries[*parent].children.push(id);
-            }
-            self.entries.push(Entry {
-                node,
-                children: vec![],
-            });
-            self.stack.push(id);
-        }
-        fn leave(&mut self) {
-            self.stack.pop();
-        }
-    }
-    let mut tree = Tree::default();
-    walk(&mut tree, root);
-    for id in 0..tree.entries.len() {
-        let mut children = std::mem::take(&mut tree.entries[id].children);
-        children.sort_by_key(|child| tree.entries[*child].node.location().start_offset());
-        tree.entries[id].children = children;
-    }
-    let comments = file.comments();
-    let mut cursor = 0;
-    // Match the associator's initial shebang / magic / encoding skips.
-    for kind in 0..3 {
-        if let Some(range) = comments.get(cursor) {
-            let text = &file.bytes[range.clone()];
-            let skip = match kind {
-                0 => text.starts_with(b"#!"),
-                1 => MAGIC_COMMENT.is_match(text),
-                _ => ENCODING_COMMENT.is_match(text),
-            };
-            if skip {
-                cursor += 1;
-            }
-        }
-    }
-    let mut result = HashSet::new();
-    let mut pending = vec![(0, false)];
-    while let Some((id, leaving)) = pending.pop() {
-        let entry = &tree.entries[id];
-        let node = &entry.node;
-        let transparent = matches!(
-            node,
-            Node::ProgramNode { .. }
-                | Node::StatementsNode { .. }
-                | Node::ArgumentsNode { .. }
-                | Node::ParenthesesNode { .. }
-        ) || node
-            .as_begin_node()
-            .is_some_and(|b| b.begin_keyword_loc().is_none());
-        if transparent {
-            if !leaving {
-                pending.extend(entry.children.iter().rev().map(|i| (*i, false)));
-            }
-            continue;
-        }
-        let loc = node.location();
-        // Prism's ensure includes the enclosing def's end keyword, unlike the
-        // parser AST ensure expression. A sparse comment after an empty ensure
-        // therefore belongs to the def, not to a synthetic body wrapper.
-        let end = node.as_ensure_node().map_or(loc.end_offset(), |ensure| {
-            ensure
-                .statements()
-                .map_or(ensure.ensure_keyword_loc().end_offset(), |s| {
-                    s.location().end_offset()
+            if (namespace_parts(&node).is_some() || node.as_def_node().is_some())
+                && comments_of(self.root, &node, self.file).iter().any(|c| {
+                    memchr::memmem::find(&self.file.bytes[c.clone()], b"@deprecated").is_some()
                 })
-        });
-        while let Some(range) = comments.get(cursor) {
-            let belongs = if leaving {
-                range.end <= end || file.line_of(range.start) == file.line_of(end.saturating_sub(1))
-            } else {
-                range.end <= loc.start_offset()
-            };
-            if !belongs {
-                break;
-            }
-            // Only actual definition owners grant exemptions. Modifier nodes
-            // can start at the same offset as their enclosed def/class/module;
-            // recording their offsets would wrongly deprecate that definition.
-            if (namespace_parts(node).is_some() || node.as_def_node().is_some())
-                && file.bytes[range.clone()]
-                    .windows(b"@deprecated".len())
-                    .any(|s| s == b"@deprecated")
             {
-                result.insert(loc.start_offset());
+                self.found.insert(node.location().start_offset());
             }
-            cursor += 1;
-        }
-        if !leaving {
-            pending.push((id, true));
-            pending.extend(entry.children.iter().rev().map(|i| (*i, false)));
         }
     }
-    result
+    let mut definitions = Definitions {
+        root,
+        file,
+        found: HashSet::new(),
+    };
+    walk(&mut definitions, root);
+    definitions.found
 }
 
 #[cfg(test)]

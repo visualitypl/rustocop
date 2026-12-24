@@ -1,10 +1,12 @@
-//! `Style/SoleNestedConditional` — merge sole nested guards with atomic safe edits.
+//! `Style/SoleNestedConditional` — nested conditions that could be one.
 
 use ruby_prism::{Location, Node, StatementsNode};
 
 use crate::{
     cops::{
-        Cop, NodeContext, ast, variables,
+        Cop, NodeContext, ast,
+        node_comments::comments_of,
+        variables,
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -52,30 +54,9 @@ impl Cop for SoleNestedConditional {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(outer) = conditional(node) else {
+        let Some((outer, branch, inner)) = self.nested(node, cx.parent(), file) else {
             return;
         };
-        let Some(ref statements) = outer.statements else {
-            return;
-        };
-        if statements.body().len() != 1 {
-            return;
-        }
-        let branch = statements.body().iter().next().unwrap();
-        let Some(inner) = conditional(&branch) else {
-            return;
-        };
-        if self.allow_modifier && (outer.modifier || inner.modifier) {
-            return;
-        }
-        // Mirror upstream's correction_parses? detection gate structurally:
-        // no corrections or per-candidate reparses are needed for detection.
-        if !merge_is_parseable(&outer, &inner, cx, file) {
-            return;
-        }
-        if variables::condition_assigns_inner_source(&outer.predicate, &inner.predicate) {
-            return;
-        }
         let (line, col) = file.line_col(inner.keyword.start_offset());
         let outer_keyword = if outer.keyword.as_slice() == b"unless" {
             "unless"
@@ -93,9 +74,66 @@ impl Cop for SoleNestedConditional {
             end_line: line,
             correction: cx
                 .corrections_requested()
-                .then(|| correction(&outer, &inner, file))
+                .then(|| {
+                    if self.ignored(cx, file) {
+                        return None;
+                    }
+                    let root = cx.ancestors().next_back().unwrap_or(node);
+                    correction(&outer, &inner, comments_of(root, &branch, file), file)
+                })
                 .flatten(),
         });
+    }
+}
+
+impl SoleNestedConditional {
+    /// A conditional, its only statement, and that as a conditional to merge.
+    fn nested<'pr>(
+        &self,
+        node: &Node<'pr>,
+        parent: Option<&Node<'pr>>,
+        file: &SourceFile,
+    ) -> Option<(Conditional<'pr>, Node<'pr>, Conditional<'pr>)> {
+        let outer = conditional(node)?;
+        let body = outer.statements.as_ref()?.body();
+        if body.len() != 1 {
+            return None;
+        }
+        let branch = body.first()?;
+        let inner = conditional(&branch)?;
+        if self.allow_modifier && (outer.modifier || inner.modifier) {
+            return None;
+        }
+        // Mirror upstream's correction_parses? detection gate structurally:
+        // no corrections or per-candidate reparses are needed for detection.
+        if !merge_is_parseable(&outer, &inner, parent, file)
+            || variables::condition_assigns_inner_source(&outer.predicate, &inner.predicate)
+        {
+            return None;
+        }
+        Some((outer, branch, inner))
+    }
+
+    /// `ignored_node?`: the conditional is the branch of one that is corrected.
+    fn ignored(&self, cx: &NodeContext<'_, '_>, file: &SourceFile) -> bool {
+        let ancestors: Vec<_> = cx.ancestors().collect();
+        ancestors
+            .chunks(2)
+            .enumerate()
+            .map_while(|(i, pair)| {
+                let [statements, outer] = pair else {
+                    return None;
+                };
+                statements.as_statements_node()?;
+                let parent = ancestors.get(2 * i + 2).copied();
+                let (_, _, inner) = self.nested(outer, parent, file)?;
+                let line = file.line_of(inner.keyword.start_offset());
+                Some(file.cop_enabled_for_lines(self.name(), line, line))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .fold(false, |ignored, enabled| enabled && !ignored)
     }
 }
 
@@ -154,6 +192,7 @@ fn text<'a>(node: &'a Node<'_>) -> Option<&'a str> {
 fn correction(
     outer: &Conditional<'_>,
     inner: &Conditional<'_>,
+    comments: &[std::ops::Range<usize>],
     file: &SourceFile,
 ) -> Option<Correction> {
     let mut edits = Vec::new();
@@ -191,17 +230,11 @@ fn correction(
                 super::correction::whole_lines(file, range(end))
             };
             edits.push(edit(end_range, ""));
-            // The comments upstream associates with the inner conditional:
-            // those before it, but not one trailing the outer condition.
-            let condition_line = file.last_line_of(outer.predicate.location());
-            let lifted = file
-                .comments()
+            // `correct_for_comment`
+            let condition_line = file.line_of(inner.predicate.location().start_offset());
+            let lifted = comments
                 .iter()
-                .filter(|c| {
-                    c.start >= outer_end
-                        && c.end <= inner.keyword.start_offset()
-                        && file.line_of(c.start) != condition_line
-                })
+                .filter(|c| file.line_of(c.start) < condition_line)
                 .map(|c| std::str::from_utf8(&file.bytes[c.clone()]).ok())
                 .collect::<Option<Vec<_>>>()?;
             if !lifted.is_empty() {
@@ -351,7 +384,7 @@ fn parenthesized_and(node: &Node<'_>, file: &SourceFile) -> Option<String> {
 fn merge_is_parseable(
     outer: &Conditional<'_>,
     inner: &Conditional<'_>,
-    cx: &NodeContext<'_, '_>,
+    parent: Option<&Node<'_>>,
     file: &SourceFile,
 ) -> bool {
     // The merged header appends `&&` after the outer predicate, which Ruby
@@ -369,7 +402,7 @@ fn merge_is_parseable(
     // closing keyword (e.g. `ready?rescue` is still parseable).
     if outer.modifier
         && !inner.modifier
-        && let Some(rescue) = cx.parent().and_then(|n| n.as_rescue_modifier_node())
+        && let Some(rescue) = parent.and_then(|n| n.as_rescue_modifier_node())
         && rescue.expression().location().end_offset() == outer.predicate.location().end_offset()
         && file.bytes[outer.predicate.location().end_offset()..rescue.keyword_loc().start_offset()]
             .iter()
@@ -959,5 +992,28 @@ mod tests {
         let found = |source: &str| crate::pipeline::lint_str_with(&[&cop], source).len();
         assert_eq!(found("if a\n  b if c\nend\n"), 0);
         assert_eq!(found("if a\n  if c\n    b\n  end\nend\n"), 1);
+    }
+
+    #[test]
+    fn corrects_as_rubocop_does() {
+        for (before, after) in [
+            (
+                "if a\n  if b\n    if c\n      if d\n        x\n      end\n    end\n  end\nend\n",
+                "if a && b && c && d\n        x\n      end\n",
+            ),
+            (
+                "if a # zero\n  # one\n  if b # two\n    # three\n    x\n  end\nend\n",
+                "# one\nif a && b # two\n    # three\n    x\n  end\n",
+            ),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(
+                    &super::SoleNestedConditional::default(),
+                    before
+                ),
+                after,
+                "{before}"
+            );
+        }
     }
 }

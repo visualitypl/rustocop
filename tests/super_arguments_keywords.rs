@@ -183,7 +183,7 @@ p $events
     );
 }
 #[test]
-fn runtime_keyword_binding_local_metadata_and_implicit_super_hash_order() {
+fn reordered_keywords_keep_their_values() {
     if !ruby_available() {
         eprintln!("Ruby unavailable: runtime test skipped");
         return;
@@ -195,37 +195,6 @@ fn runtime_keyword_binding_local_metadata_and_implicit_super_hash_order() {
         &source.replace("a: 1, b:", "b:, a: 1"),
         0,
     );
-    for source in [
-        "def b; :method; end\ndef f(a: b, b:); [a,b]; end\np f(b: :local)\n",
-        "def f(a: 1, b:); local_variables; end\np f(b: 2)\n",
-        "class P; def f(**k); k.keys; end; end\nclass C < P; def f(a: 1, b:); super; end; end\np C.new.f(b: 2)\n",
-        "def f(a: 1, b:); end\np method(:f).parameters\n",
-        "$events = []\ndef f(a: ($events << :default; 1), b:); [a,b]; end\np f(b: 2)\np $events\n",
-    ] {
-        observed_fix(CASES[2].0, source, source, 1);
-    }
-    // Naive reordering changes lexical binding. Ruby 3.2 normalizes required
-    // and optional slots for local reflection/zsuper regardless of declaration
-    // order; we conservatively withhold those source-level hazards at 3.4 too.
-    for (source, naive) in [
-        (
-            "def b; :method; end; def f(a: b, b:); [a,b]; end; p f(b: :local)",
-            "def b; :method; end; def f(b:, a: b); [a,b]; end; p f(b: :local)",
-        ),
-        (
-            "def f(a: (b rescue :missing), b:); [a,b]; end; p f(b: :local)",
-            "def f(b:, a: (b rescue :missing)); [a,b]; end; p f(b: :local)",
-        ),
-    ] {
-        let dir = project();
-        let path = dir.path().join("x.rb");
-        fs::write(&path, source).unwrap();
-        let before = ruby(&path);
-        fs::write(&path, naive).unwrap();
-        let after = ruby(&path);
-        assert!(before.status.success() && after.status.success());
-        assert_ne!(before.stdout, after.stdout);
-    }
 }
 #[test]
 fn mixed_single_pass_fixes_stabilize_within_six_explicit_passes() {
