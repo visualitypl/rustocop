@@ -6,7 +6,7 @@ use crate::{
         Companions, Cop, NodeContext, ast,
         settings::{Kind, Setting, Values},
     },
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -157,7 +157,7 @@ fn check_predicate(
     } else {
         format!("{numeric} {operator} 0")
     };
-    let current = single_line(&file.bytes[start..end]);
+    let current = file.reference_source(&file.bytes[start..end]);
     let (line, col) = file.line_col(start);
     out.push(Offense {
         cop: "Style/NumericPredicate",
@@ -167,7 +167,7 @@ fn check_predicate(
         end_line: file.line_of(end.saturating_sub(1)),
         message: format!(
             "Use `{}` instead of `{current}`.",
-            single_line(replacement.as_bytes())
+            file.reference_source(replacement.as_bytes())
         ),
         correction: cx
             .corrections_requested()
@@ -232,7 +232,7 @@ fn check(
     {
         return;
     }
-    let preferred = single_line(numeric.location().as_slice());
+    let preferred = file.reference_source(numeric.location().as_slice());
     let parentheses = numeric.as_call_node().is_some_and(|n| {
         !n.is_safe_navigation()
             && !n
@@ -260,7 +260,7 @@ fn check(
             },
         }
     });
-    let current = single_line(&file.bytes[start..end]);
+    let current = file.reference_source(&file.bytes[start..end]);
     let (line, col) = file.line_col(start);
     out.push(Offense {
         cop: "Style/NumericPredicate",
@@ -424,8 +424,8 @@ mod tests {
             ),
             (
                 "foo - #keep\n1 == 0",
-                "(foo - #keep 1).zero?",
-                "foo - #keep 1 == 0",
+                "(foo - #keep\n1).zero?",
+                "foo - #keep\n1 == 0",
                 2,
             ),
         ] {

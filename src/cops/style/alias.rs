@@ -5,7 +5,7 @@ use crate::{
         Cop, NodeContext, ast,
         settings::{self, Setting, Values},
     },
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -131,8 +131,8 @@ impl Cop for Alias {
             let preferred = format!("{} {}", value(&new), value(&old));
             let current = format!(
                 "{} {}",
-                single_line(new.location().as_slice()),
-                single_line(old.location().as_slice())
+                file.reference_source(new.location().as_slice()),
+                file.reference_source(old.location().as_slice())
             );
             let correction = cx
                 .corrections_requested()

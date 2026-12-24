@@ -58,7 +58,7 @@ fn all_original_byte_fixtures_match_exact_pipeline_or_explicit_parser_rejections
             &config,
         );
         assert!(report.internal_errors.is_empty(), "{report:?}: {row}");
-        if row.get("parser_rejection").is_some() || row.get("native_parser_rejection").is_some() {
+        if row.get("parser_rejection").is_some() {
             assert!(!report.errors.is_empty(), "{report:?}: {row}");
             assert!(report.result.offenses.is_empty());
             continue;
@@ -96,8 +96,7 @@ fn every_fixture_matches_exact_rebuilt_cli_lint_and_fix_without_writes() {
     let dir = project_with_lib();
     for row in rows() {
         let source: Vec<u8> = crate::support::fixture::value(&row["bytes"]);
-        let invalid =
-            row.get("parser_rejection").is_some() || row.get("native_parser_rejection").is_some();
+        let invalid = row.get("parser_rejection").is_some();
         let findings = if invalid { vec![] } else { expected(&row) };
         for fix in [false, true] {
             let mut args = vec!["--only", COP];

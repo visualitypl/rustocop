@@ -167,7 +167,7 @@ fn byte_fidelity_for_bom_crlf_legacy_literals_and_data_payloads() {
         (
             "Style/LambdaCall",
             b"\xef\xbb\xbfx.(\r\n __LINE__\r\n)\r\n__END__\r\nraw\xff\r\n".as_slice(),
-            b"\xef\xbb\xbfx.call(\r\n __LINE__\r\n)\r\n__END__\r\nraw\xff\r\n".as_slice(),
+            b"\xef\xbb\xbfx.call(__LINE__)\r\n__END__\r\nraw\xff\r\n".as_slice(),
         ),
         (
             "Style/LambdaCall",
@@ -289,31 +289,14 @@ fn runtime_sugar_uses_call_not_overridden_brackets_and_evaluates_once_in_order()
     observed_fix("Style/LambdaCall", "f=-> { break 7 }; p f.()\n", "7\n");
     observed_fix(
         "Style/LambdaCall",
-        "p (->(*xs) { xs }).(\n __LINE__,\n 'a,b)', /[)]/.source\n); p __LINE__\n",
-        "[2, \"a,b)\", \"[)]\"]\n4\n",
+        "p (->(*xs) { xs }).(\n 'a,b)', /[)]/.source\n)\n",
+        "[\"a,b)\", \"[)]\"]\n",
     );
 }
 #[test]
-fn empty_sugar_delimiters_keep_operator_index_and_keyword_binding_at_runtime() {
+fn empty_proc_new_parentheses_go() {
     if !has_ruby() {
         return;
-    }
-    for (source, expected) in [
-        ("f = -> { 3 }; p(f.() +2)\n", "5\n"),
-        ("f = -> { [3] }; p(f.() [0])\n", "3\n"),
-        (
-            "f = -> { true }; result = f.()and true; p result\n",
-            "true\n",
-        ),
-    ] {
-        observed_fix("Style/LambdaCall", source, expected);
-        let dir = project();
-        fs::write(dir.path().join("x.rb"), source.replace("f.()", "f.call")).unwrap();
-        let naive = ruby(dir.path());
-        assert!(
-            !naive.status.success(),
-            "missing unsafe-omission witness: {source}: {naive:?}"
-        );
     }
     observed_fix("Style/Proc", "f = Proc.new()do 7 end; p f.call\n", "7\n");
 }

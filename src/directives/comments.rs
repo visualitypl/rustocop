@@ -137,7 +137,7 @@ pub(crate) fn suppression_records(file: &SourceFile) -> impl Iterator<Item = &Di
 /// Unknown qualified names are also kept verbatim by the scope analyzer.
 pub(crate) fn registered_names() -> &'static [&'static str] {
     static NAMES: std::sync::LazyLock<Vec<&'static str>> =
-        std::sync::LazyLock::new(|| Registry::new().cops().iter().map(|c| c.name()).collect());
+        std::sync::LazyLock::new(|| Registry::new().cop_names());
     &NAMES
 }
 pub(crate) fn signed_hits(name: &str, cop: &str) -> bool {

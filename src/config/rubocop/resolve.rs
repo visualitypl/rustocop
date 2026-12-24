@@ -465,13 +465,31 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             pending_held_back,
         });
     }
+    // RuboCop has no config with a section for a cop that no file has defined,
+    // so these are cops of the extensions that are not read.
+    let configured: Vec<&'static str> = hash
+        .iter()
+        .filter_map(|(key, _)| key.as_str())
+        .filter(|name| {
+            open_extensions
+                && name.contains('/')
+                && get(&defaults, name).is_none()
+                && !registry.has_cop(name)
+                && !obsoletion::deprecated_cop_name(name)
+        })
+        .map(|name| &*name.to_owned().leak())
+        .collect();
     // With a plugin's cops, RuboCop's registry is no longer rustocop's
     // fixed list of its own.
-    if !extension_cops.cops.is_empty() || !registry.plugins().is_empty() {
-        extension_cops.names = registry.cops().iter().map(|cop| cop.name()).collect();
-        extension_cops
-            .names
-            .extend(extension_cops.cops.iter().map(|cop| cop.name));
+    if !extension_cops.cops.is_empty() || !registry.plugins().is_empty() || !configured.is_empty() {
+        extension_cops.names = registry.cop_names();
+        extension_cops.names.extend(
+            extension_cops
+                .cops
+                .iter()
+                .map(|cop| cop.name)
+                .chain(configured),
+        );
     }
 
     let mut config = ResolvedConfig::finish(
@@ -874,14 +892,55 @@ pub(crate) fn rust_regex(source: &str, options: &str) -> Option<String> {
             _ => return None,
         });
     }
-    // Ruby's `\p{Word}` is the `regex` crate's Unicode `\w`.
-    regex.push_str(
-        &source
-            .replace(r"\p{Word}", r"\w")
-            .replace(r"\p{word}", r"\w")
-            .replace(r"\P{Word}", r"\W")
-            .replace(r"\P{word}", r"\W"),
-    );
+    let mut rest = source;
+    let mut classes = 0_usize;
+    while let Some(c) = rest.chars().next() {
+        let mut length = c.len_utf8();
+        let ruby = match c {
+            '\\' => {
+                let escaped = rest[1..].chars().next()?;
+                length += escaped.len_utf8();
+                // `\p{Word}`, `\u{1F600}`.
+                if matches!(escaped, 'p' | 'P' | 'u' | 'x') && rest[2..].starts_with('{') {
+                    length = rest.find('}')? + 1;
+                }
+                match &rest[..length] {
+                    r"\Z" if classes == 0 => r"(?:\n?\z)",
+                    r"\h" => "[0-9a-fA-F]",
+                    r"\H" => "[^0-9a-fA-F]",
+                    // A literal in Ruby, the edge of a word here.
+                    r"\<" => "<",
+                    r"\>" => ">",
+                    // Ruby's `\p{Word}` is the `regex` crate's Unicode `\w`.
+                    r"\p{Word}" | r"\p{word}" => r"\w",
+                    r"\P{Word}" | r"\P{word}" => r"\W",
+                    escape => escape,
+                }
+            }
+            '{' if classes == 0 => {
+                // `{n}`, `{n,}`, `{n,m}` and `{,m}` repeat; else a literal.
+                let bounds = rest[1..].split_once('}').map_or("", |(bounds, _)| bounds);
+                let (min, max) = bounds.split_once(',').unwrap_or((bounds, bounds));
+                let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+                match (min, max) {
+                    _ if !digits(min) || !digits(max) => r"\{",
+                    ("", "") => r"\{",
+                    ("", _) => "{0",
+                    _ => "{",
+                }
+            }
+            _ => {
+                match c {
+                    '[' => classes += 1,
+                    ']' => classes = classes.saturating_sub(1),
+                    _ => {}
+                }
+                &rest[..length]
+            }
+        };
+        regex.push_str(ruby);
+        rest = &rest[length..];
+    }
     regex::bytes::Regex::new(&regex).is_ok().then_some(regex)
 }
 

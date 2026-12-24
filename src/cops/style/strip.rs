@@ -60,7 +60,7 @@ impl Cop for Strip {
                 replacement: "strip".into(),
             });
         let (line, col) = file.line_col(start);
-        let current = crate::offense::single_line(&file.bytes[range]);
+        let current = file.reference_source(&file.bytes[range]);
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),

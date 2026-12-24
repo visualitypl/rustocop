@@ -14,8 +14,6 @@ mod continuations;
 #[cfg(test)]
 mod english_not;
 #[cfg(test)]
-mod flow_defaults;
-#[cfg(test)]
 mod ruby_4_0;
 pub(crate) mod tokens;
 pub(crate) use continuations::Continuation;
@@ -287,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn fixes_only_the_grammar_not_the_other_null_option_defaults() {
+    fn sets_the_grammar_and_partial_script_and_keeps_the_other_defaults() {
         use ruby_prism::{Node, ParseResult};
         use ruby_prism_sys as sys;
 
@@ -319,7 +317,7 @@ mod tests {
                 1,
                 0,
                 false,
-                false,
+                true,
                 false,
                 0
             )

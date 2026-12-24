@@ -739,20 +739,14 @@ fn pinned_reported_examples_and_single_pass_corrections() {
 }
 
 #[test]
-fn top_level_next_is_a_syntax_error() {
-    // Spec line 612 (`next if`/`next unless`, `:ruby32, unsupported_on:
-    // :prism`): the fixed Ruby 3.4 grammar rejects a top-level `next`, so the
-    // file is an error with no finding; inside a block it is checked.
+fn a_top_level_next_is_checked() {
+    // Spec line 612 (`next if`/`next unless`).
     for keyword in ["if", "unless"] {
-        let source = format!("next {keyword} 5 ||\n  7\n");
-        assert!(crate::parser::parse(source.as_bytes()).errors().count() > 0);
-        assert!(findings(&source).is_empty());
-        let source = format!("loop do\n  next {keyword} 5 ||\n    7\nend\n");
         assert_eq!(
-            findings(&source),
+            findings(&format!("next {keyword} 5 ||\n  7\n")),
             [(
+                2,
                 3,
-                5,
                 format!(
                     "Align the operands of a condition in an `{keyword}` statement spanning multiple lines."
                 )

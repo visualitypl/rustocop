@@ -730,8 +730,6 @@ struct UniverseFact {
     slot: usize,
     configured_enabled: bool,
     pending_held_back: bool,
-    selected: bool,
-    gated: bool,
 }
 
 /// Whether some path makes `cop` ineligible: it has a pinned path policy or
@@ -770,11 +768,6 @@ impl<'a> CopSelection<'a> {
         universe: Vec<&'a dyn crate::cops::Cop>,
         config: &ResolvedConfig,
     ) -> Self {
-        let selected: HashSet<&'static str> = enabled
-            .iter()
-            .chain(&disabled)
-            .map(|cop| cop.name())
-            .collect();
         let mut name_slots = HashMap::with_capacity(universe.len());
         let universe_facts = universe
             .iter()
@@ -793,8 +786,6 @@ impl<'a> CopSelection<'a> {
                             .get(name.split('/').next().unwrap_or(name))
                             .and_then(|settings| settings.enabled)
                             != Some(false),
-                    selected: selected.contains(name),
-                    gated: path_gated(*cop, config),
                 }
             })
             .collect();
@@ -862,7 +853,13 @@ impl<'a> CopSelection<'a> {
         only: &[String],
         except: &[String],
     ) -> Self {
-        let enabled = select_active(registry, config, only, except);
+        // RuboCop's `check_for_redundant_disables?` is false with `--only`.
+        let select = |only: &[String], filtered: bool| {
+            let mut cops = select_active(registry, config, only, except);
+            cops.retain(|cop| !filtered || cop.name() != "Lint/RedundantCopDisableDirective");
+            cops
+        };
+        let enabled = select(only, !only.is_empty());
         // The cops that a source `enable` can still switch on (RuboCop's
         // `cop_opted_in?` among the cops it mobilizes): all of them without
         // `--only`, else those that `--only` names or whose department it
@@ -883,7 +880,7 @@ impl<'a> CopSelection<'a> {
         let disabled = if candidates.is_empty() {
             Vec::new()
         } else {
-            select_active(registry, config, &candidates, except)
+            select(&candidates, !only.is_empty())
                 .into_iter()
                 .filter(|c| !enabled.iter().any(|e| e.name() == c.name()))
                 .collect()
@@ -905,8 +902,7 @@ impl<'a> CopSelection<'a> {
                 name: cop.name,
                 configured_enabled: cop.enabled,
                 pending_held_back: cop.pending_held_back,
-                available: selected,
-                investigated: false,
+                investigated: selected && cop.enabled,
                 completed: false,
                 extension: true,
             });
@@ -1259,16 +1255,14 @@ fn lint_file(
             }
         }
         let cops: Vec<_> = active
-            .universe
+            .universe_facts
             .iter()
-            .zip(&active.universe_facts)
-            .map(|(cop, fact)| {
+            .map(|fact| {
                 let investigated = investigated_slots[fact.slot];
                 crate::cops::InvestigatedCop {
                     name: fact.name,
                     configured_enabled: fact.configured_enabled,
                     pending_held_back: fact.pending_held_back,
-                    available: fact.selected && (!fact.gated || eligible(cop)),
                     investigated,
                     completed: investigated
                         && !report
@@ -1285,7 +1279,9 @@ fn lint_file(
                     .extension
                     .iter()
                     .map(|&cop| crate::cops::InvestigatedCop {
-                        investigated: cop.investigated || directives.opts_in(cop.name),
+                        investigated: cop.investigated
+                            || (active.extension_disabled.contains(&cop.name)
+                                && directives.opts_in(cop.name)),
                         ..cop
                     }),
             )
@@ -1448,7 +1444,7 @@ fn correct_files(
             .map_or((original, &reports), |(bytes, pending)| {
                 (bytes.as_slice(), pending)
             });
-        let safe: Vec<_> = pending
+        let mut safe: Vec<_> = pending
             .iter()
             .flat_map(|report| &report.result.offenses)
             .filter(|offense| {
@@ -1461,7 +1457,19 @@ fn correct_files(
             })
             .cloned()
             .collect();
-        let applied = match crate::corrections::apply(source, &safe) {
+        // RuboCop looks for redundant disables when the other cops have no
+        // more corrections to make.
+        let redundant: Vec<_> = safe
+            .extract_if(.., |offense| {
+                offense.cop == "Lint/RedundantCopDisableDirective"
+            })
+            .collect();
+        let mut applied = crate::corrections::apply(source, &safe);
+        if applied.as_ref().is_ok_and(|applied| applied.count == 0) {
+            applied = crate::corrections::apply(source, &redundant);
+            safe = redundant;
+        }
+        let applied = match applied {
             Ok(applied) => applied,
             Err(error) => {
                 stopped = Some(format!("could not apply corrections: {error}"));

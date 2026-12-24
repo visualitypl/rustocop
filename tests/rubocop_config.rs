@@ -239,6 +239,76 @@ fn unknown_names_are_errors_unless_an_extension_may_define_them() {
 }
 
 #[test]
+fn directives_may_name_a_projects_own_cop_that_the_config_sets_up() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "require:\n  - ./lib/no_foo\nStyle/NoFoo:\n  Enabled: true\n",
+        ),
+        (
+            "a.rb",
+            "foo # rubocop:disable Style/NoFoo\nfoo # rubocop:disable Style/NoFo\n",
+        ),
+        (
+            "b.rb",
+            "# rubocop:disable Naming/PredicateName\nfoo\n# rubocop:enable Naming/PredicateName\n",
+        ),
+    ]);
+    let out = lint(dir.path(), &["--only", "Lint/CopDirectiveSyntax"], None);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let found: Vec<_> = text.lines().filter(|line| line.contains(".rb:")).collect();
+    assert_eq!(
+        found,
+        [
+            "a.rb:2:5: W: Unknown cop name `Style/NoFo` (did you mean `Style/NoFoo`?). (Lint/CopDirectiveSyntax)",
+            "b.rb:1:1: W: Unknown cop name `Naming/PredicateName` (did you mean `Naming/PredicatePrefix`?). (Lint/CopDirectiveSyntax)",
+            "b.rb:3:1: W: Unknown cop name `Naming/PredicateName` (did you mean `Naming/PredicatePrefix`?). (Lint/CopDirectiveSyntax)",
+        ],
+        "{out:?}"
+    );
+}
+
+#[test]
+fn allowed_patterns_may_use_rubys_own_regexp_syntax() {
+    let dir = bare_project(&[
+        (
+            ".rubocop.yml",
+            "Layout/LineLength:\n  Max: 10\n  AllowedPatterns:\n    - '\\A\\s*def test_\\w+\\s*\\Z'\n    - '#{version}'\n    - 'x{,3}y\\h+z'\n",
+        ),
+        (
+            "a.rb",
+            "def test_aaaaaaaa\nend\n# aaaaaaaa #{version}\n# aaaaaaaa xxxyffz\n# aaaaaaaa xygz\n",
+        ),
+    ]);
+    let out = lint(dir.path(), &["--only", "Layout/LineLength"], None);
+    assert_eq!(stderr(&out), "");
+    assert_eq!(reported(&out, "Layout/LineLength").len(), 1, "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("a.rb:5:11:"));
+}
+
+#[test]
+fn erb_in_a_config_finds_the_rubocop_gem_activated() {
+    let mut files: Vec<(String, String)> = vec![
+        (
+            ".rubocop.yml".into(),
+            "<% version = Gem.loaded_specs.fetch(\"rubocop\").version %>\nLayout/LineLength:\n  Max: <%= version ? 5 : 80 %>\n".into(),
+        ),
+        ("a.rb".into(), "foo + bar\n".into()),
+    ];
+    files.extend(gem("rubocop", &[("lib/rubocop.rb", "")]));
+    let files: Vec<_> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let dir = bare_project(&files);
+    let Some(mut command) = with_gems(dir.path()) else {
+        return;
+    };
+    let out = command.arg("a.rb").output().unwrap();
+    assert_eq!(reported(&out, "Layout/LineLength"), ["a.rb"], "{out:?}");
+}
+
+#[test]
 fn a_renamed_cop_takes_the_config_of_its_old_name() {
     let dir = bare_project(&[
         (".rubocop.yml", "Naming/PredicateName:\n  Enabled: false\n"),

@@ -328,7 +328,7 @@ impl IfUnlessModifier {
             rendered.extend_from_slice(comment);
         }
         rendered.extend_from_slice(suffix);
-        crate::cops::layout::line_length::display_width(&rendered) <= max
+        crate::cops::layout::line_length::line_length(file, &rendered) <= max
     }
 }
 /// RuboCop's `comment_disables_cop?`.

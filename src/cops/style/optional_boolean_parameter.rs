@@ -5,7 +5,7 @@ use crate::{
         Cop, NodeContext,
         settings::{Kind, Setting, Values},
     },
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -77,9 +77,9 @@ impl Cop for OptionalBooleanParameter {
                 end_line: file.line_of(loc.end_offset().saturating_sub(1)),
                 message: format!(
                     "Prefer keyword arguments for arguments with a boolean default value; use `{}: {}` instead of `{}`.",
-                    single_line(optional.name().as_slice()),
-                    single_line(value.location().as_slice()),
-                    single_line(loc.as_slice()),
+                    file.reference_source(optional.name().as_slice()),
+                    file.reference_source(value.location().as_slice()),
+                    file.reference_source(loc.as_slice()),
                 ),
                 correction: None,
             });
@@ -177,7 +177,7 @@ mod tests {
         assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 3, 3));
         assert_eq!(
             found[0].message,
-            "Prefer keyword arguments for arguments with a boolean default value; use `flag: false` instead of `flag =     false`."
+            "Prefer keyword arguments for arguments with a boolean default value; use `flag: false` instead of `flag =\n    false`."
         );
     }
 

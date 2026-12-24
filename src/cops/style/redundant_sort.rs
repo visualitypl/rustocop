@@ -1,7 +1,7 @@
 //! `Style/RedundantSort` — `min`/`max` for sort-then-select.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
@@ -82,8 +82,8 @@ impl Cop for RedundantSort {
             end_line: file.line_of(end.saturating_sub(1)),
             message: format!(
                 "Use `{suggestion}` instead of `{}...{}`.",
-                single_line(sorter),
-                single_line(&file.bytes[access_selector.start_offset()..end])
+                file.reference_source(sorter),
+                file.reference_source(&file.bytes[access_selector.start_offset()..end])
             ),
             correction: cx
                 .corrections_requested()

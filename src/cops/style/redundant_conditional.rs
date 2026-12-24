@@ -79,7 +79,7 @@ impl Cop for RedundantConditional {
             .flatten();
         let (line, col) = file.line_col(node.location().start_offset());
         let replacement = if elsif {
-            format!("else; {expression}")
+            format!("\n{}", indented_else(&expression, col))
         } else {
             expression
         };
@@ -88,7 +88,7 @@ impl Cop for RedundantConditional {
             severity: self.severity(),
             message: format!(
                 "This conditional expression can just be replaced by `{}`.",
-                crate::offense::single_line(replacement.as_bytes())
+                file.reference_source(replacement.as_bytes())
             ),
             line,
             col,
@@ -134,8 +134,14 @@ fn correct(
     let (_, col) = file.line_col(loc.start_offset());
     Some(Correction {
         range: loc.start_offset()..end,
-        replacement: format!("else\n{}{expression}", " ".repeat(col as usize + 1)),
+        replacement: indented_else(expression, col),
     })
+}
+
+/// `expression` in an `else`, indented by two from the conditional at the
+/// one-based column `col`.
+fn indented_else(expression: &str, col: u32) -> String {
+    format!("else\n{}{expression}", " ".repeat(col as usize + 1))
 }
 
 #[cfg(test)]
@@ -175,13 +181,13 @@ mod tests {
                 "if cond\n  false\nelsif x == y\n  true\nelse\n  false\nend\n",
                 3,
                 1,
-                "else; x == y",
+                "\nelse\n  x == y",
             ),
             (
                 "if cond\n  false\nelsif x == y\n  false\nelse\n  true\nend\n",
                 3,
                 1,
-                "else; !(x == y)",
+                "\nelse\n  !(x == y)",
             ),
         ] {
             let found = offenses(s);

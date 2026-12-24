@@ -6,7 +6,7 @@ use crate::{
         Cop, NodeContext, ast,
         walk::{NodeVisitor, walk},
     },
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{Node, StatementsNode};
@@ -39,7 +39,8 @@ impl Cop for IdenticalConditionalBranches {
         let tails: Vec<_> = edges.iter().map(|b| &b.1).collect();
         // Upstream's correctors remove each reported expression; the first
         // also inserts it before (heads) or after (tails) the conditional.
-        // One correction per offense: the first offense carries the group.
+        // The edits interleave, so the first offense carries those of the
+        // group and the others an empty one.
         let correctable = cx.corrections_requested()
             && !node
                 .as_if_node()
@@ -48,14 +49,14 @@ impl Cop for IdenticalConditionalBranches {
                 .is_some_and(|then| then.is_some());
         let emit = |expressions: &[&Node<'_>], after: bool, out: &mut Vec<Offense>| {
             let mut seen = file.identical_branch_edges().lock().unwrap();
-            let first = out.len();
             let mut edits = Vec::new();
-            let mut lead = None;
+            let mut fixed = Vec::new();
             for expression in expressions {
                 let loc = expression.location();
                 if !seen.insert((loc.start_offset(), loc.end_offset())) {
                     continue;
                 }
+                let mut correction = None;
                 // Upstream's corrector runs only for an enabled offense.
                 if correctable
                     && file.cop_enabled_for_lines(
@@ -65,7 +66,14 @@ impl Cop for IdenticalConditionalBranches {
                     )
                 {
                     edits.push((removal_range(expression, file), String::new()));
-                    lead.get_or_insert(*expression);
+                    fixed.push(out.len());
+                    correction = Some(Correction {
+                        range: loc.start_offset()..loc.start_offset(),
+                        replacement: String::new(),
+                    });
+                    if fixed.len() == 1 {
+                        edits.extend(insertion(node, cx.parent(), expression, after, file));
+                    }
                 }
                 let (line, col) = file.line_col(loc.start_offset());
                 out.push(Offense {
@@ -73,23 +81,16 @@ impl Cop for IdenticalConditionalBranches {
                     severity: self.severity(),
                     message: format!(
                         "Move `{}` out of the conditional.",
-                        single_line(loc.as_slice())
+                        file.reference_source(loc.as_slice())
                     ),
                     line,
                     col,
                     end_line: file.last_line_of(loc),
-                    correction: None,
+                    correction,
                 });
             }
-            if let Some(expression) = lead {
-                let start = expression.location().start_offset();
-                let offense = out[first..]
-                    .iter_mut()
-                    .find(|o| (o.line, o.col) == file.line_col(start));
-                if let Some(offense) = offense {
-                    edits.extend(insertion(node, cx.parent(), expression, after, file));
-                    offense.correction = Correction::from_edits(&file.bytes, edits);
-                }
+            if let Some(&lead) = fixed.first() {
+                out[lead].correction = Correction::from_edits(&file.bytes, edits);
             }
         };
         if duplicated(&tails, condition.as_ref(), file) {
@@ -710,6 +711,22 @@ mod tests {
             "if something\n  do_x\n  before\nelse\n  do_x\n  other\nend\n",
             &[(2, 3, "do_x"), (5, 3, "do_x")],
         );
+    }
+    #[test]
+    fn messages_keep_line_breaks_and_every_expression_is_correctable() {
+        let found = offenses("if a\r\n  x(1,\r\n    2)\r\nelse\r\n  x(1,\r\n    2)\r\nend\r\n");
+        assert_eq!(found.len(), 2);
+        for offense in found {
+            assert_eq!(
+                offense.message,
+                "Move `x(1,\n    2)` out of the conditional."
+            );
+        }
+        let found = crate::cops::testing::correction_offenses(
+            &super::IdenticalConditionalBranches,
+            "if a\n  x\nelse\n  x\nend\n",
+        );
+        assert!(found.iter().all(|o| o.correction.is_some()), "{found:?}");
     }
     #[test]
     fn else_conditionals_are_expanded_even_without_elsif_syntax() {

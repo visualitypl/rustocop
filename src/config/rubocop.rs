@@ -23,6 +23,7 @@ mod resolve;
 mod validate;
 
 pub use resolve::resolve;
+pub(crate) use resolve::rust_regex;
 
 /// RuboCop's `config/default.yml`, a copy of RuboCop 1.92's (MIT License,
 /// Copyright (c) 2012-26 Bozhidar Batsov).
@@ -915,8 +916,8 @@ end
 ";
 
 /// `ERB.new(text).result`, run by `ruby` in `dir`, as RuboCop runs it: with
-/// the config read as UTF-8, and with the libraries that RuboCop has loaded
-/// by then, RuboCop itself when the config names it and it is installed.
+/// the config read as UTF-8, and with RuboCop loaded when it is installed,
+/// or else some of the libraries it loads.
 fn erb(text: &str, dir: &Path) -> Result<String> {
     let mut child = Command::new("ruby")
         .args(["-E", "UTF-8:UTF-8"])
@@ -938,11 +939,6 @@ fn erb(text: &str, dir: &Path) -> Result<String> {
         ])
         .arg("-e")
         .arg(ERB_RESULT)
-        .arg(if text.contains("RuboCop") {
-            "rubocop"
-        } else {
-            ""
-        })
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -964,7 +960,7 @@ fn erb(text: &str, dir: &Path) -> Result<String> {
 /// Prints `ERB.new($stdin.read).result`, or the message of what it raises.
 const ERB_RESULT: &str = r"
 begin
-  require ARGV[0] unless ARGV[0].empty?
+  require 'rubocop'
 rescue LoadError
   nil
 end

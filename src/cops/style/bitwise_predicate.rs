@@ -68,9 +68,9 @@ impl Cop for BitwisePredicate {
             };
         let preferred = format!(
             "{}.{}({})",
-            crate::offense::single_line(base.location().as_slice()),
+            file.reference_source(base.location().as_slice()),
             method,
-            crate::offense::single_line(flags.location().as_slice())
+            file.reference_source(flags.location().as_slice())
         );
         let (line, col) = file.line_col(node.location().start_offset());
         out.push(Offense {

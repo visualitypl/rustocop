@@ -160,7 +160,7 @@ fn clean_macro_operator_setter_forwarding_and_error_files_are_not_written() {
         ),
         ("def f(...); object.test(...); end\n", 0),
         ("object.test(\n", 2),
-        ("yield\n", 2),
+        ("yield\n", 0),
     ] {
         fs::write(&path, source).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();

@@ -3,9 +3,8 @@
 //! examples that parse as Ruby 3.4 run at the fixed defaults; findings,
 //! messages and single-pass corrected bytes equal the fixed replay recorded in
 //! the pinned RuboCop reference run. The `Ruby <= 3.2` context (spec
-//! line 30, `unsupported_on: :prism`) puts `next` directly in a `def`, which
-//! Prism rejects for Ruby 3.4 (`Invalid next`): it is a syntax error here, and
-//! the same guard inside a block is checked instead.
+//! line 30, `unsupported_on: :prism`) puts `next` directly in a `def`; the
+//! same guard inside a block is checked instead.
 use super::*;
 use crate::{
     cops::testing::{assert_correction, correction_offenses},

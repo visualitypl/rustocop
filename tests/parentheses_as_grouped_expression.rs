@@ -81,7 +81,7 @@ fn all_pinned_main_source_and_original_byte_controls_match_pipeline() {
             &config,
         );
         assert!(report.internal_errors.is_empty(), "{row}: {report:?}");
-        if row.get("parser_rejection").is_some() || row.get("native_scope_rejection").is_some() {
+        if row.get("parser_rejection").is_some() {
             assert!(!report.errors.is_empty(), "{row}: {report:?}");
             assert!(report.result.offenses.is_empty());
             continue;

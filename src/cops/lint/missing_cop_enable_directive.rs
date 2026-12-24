@@ -178,7 +178,7 @@ mod tests {
             (
                 "# rubocop:push -Layout\nx = 0\n",
                 1,
-                "Layout/LineLength cop",
+                "Layout/AccessModifierIndentation cop",
                 "pop",
             ),
         ] {

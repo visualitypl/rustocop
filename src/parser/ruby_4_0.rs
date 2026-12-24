@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use super::{english_not, flow_defaults, parse_as};
+use super::{english_not, parse_as};
 use crate::cops::policy::RubyVersion;
 
 const RUBY_4_0: RubyVersion = RubyVersion(4, 0);
@@ -55,11 +55,6 @@ fn sources() -> Vec<Vec<u8>> {
         .iter()
         .map(|(source, _)| source.as_bytes().to_vec())
         .chain(english_not::cases().map(|(source, _)| source.into_bytes()))
-        .chain(
-            flow_defaults::witnesses::cases()
-                .into_iter()
-                .map(|case| case.source),
-        )
         .collect()
 }
 

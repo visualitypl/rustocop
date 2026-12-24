@@ -20,6 +20,9 @@ The entrypoint passes a zero-initialized `pm_options_t`, with only:
   `parse_ruby_3_4`);
 - `line = 1`, matching the null-options default (a zero options line would
   otherwise change source-line nodes and diagnostics);
+- `partial_script = true`, as RuboCop's `Prism::Translation::Parser` sets it: a
+  `yield`, `break`, `next` or `redo` outside a method, block or loop, such as
+  the `yield` of a layout, is no error. `retry` and grammar errors are;
 - `main_script = true` **only** when Prism recognizes a Ruby shebang on the first
   line. This retains the null-options CRLF shebang warning without introducing
   implicit `-x` scanning for non-Ruby shebangs. No shebang callback is installed,
@@ -28,8 +31,7 @@ The entrypoint passes a zero-initialized `pm_options_t`, with only:
   starting at the original source with a length that excludes the BOM.
 
 Zero preserves the normal unset frozen/chilled-string mode, UTF-8 with magic
-comments enabled, empty filepath, no eval scopes, no command-line flags, and
-ordinary non-partial script behavior. The options own no allocations and are
+comments enabled, empty filepath, no eval scopes and no command-line flags. The options own no allocations and are
 borrowed only during parser initialization; no pointer into that temporary
 struct survives. `ParseResult`'s source lifetime, !Send contract and destructor
 are unchanged. No parser layout transmutation, extra parse or C policy change

@@ -1,7 +1,7 @@
 //! Parenthesize direct command-call children of parenthesized invocations.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -84,7 +84,7 @@ impl Cop for NestedParenthesizedCalls {
             severity: self.severity(),
             message: format!(
                 "Add parentheses to nested method call `{}`.",
-                single_line(&file.bytes[start..end])
+                file.reference_source(&file.bytes[start..end])
             ),
             line,
             col,

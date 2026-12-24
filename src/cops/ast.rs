@@ -2567,6 +2567,16 @@ pub(crate) fn sole_body_of_block<'a, 'pr: 'a>(
     }
 }
 
+/// Whether RuboCop's AST has a `match_with_lvasgn` instead of a `send` for
+/// `call`: `/re/ =~ x`, with named captures or not.
+pub(crate) fn is_match_with_lvasgn(call: &CallNode<'_>) -> bool {
+    call.name().as_slice() == b"=~"
+        && call.call_operator_loc().is_none()
+        && call
+            .receiver()
+            .is_some_and(|r| r.as_regular_expression_node().is_some())
+}
+
 /// Whether `parent` (the first ancestor past an `ArgumentsNode`) is a `send`
 /// above `child` in RuboCop's AST: a call (not `&.`), or the synthetic send
 /// of a compound or multiple assignment's receiver and indices, though not of
@@ -2576,12 +2586,7 @@ pub(crate) fn is_send_parent(parent: &Node<'_>, child: &Node<'_>) -> bool {
         // `/re/ =~ x` is a `match_with_lvasgn`, not a `send`.
         Node::CallNode { .. } => {
             let call = parent.as_call_node().unwrap();
-            let match_with_lvasgn = call.name().as_slice() == b"=~"
-                && call.call_operator_loc().is_none()
-                && call
-                    .receiver()
-                    .is_some_and(|r| r.as_regular_expression_node().is_some());
-            return !call.is_safe_navigation() && !match_with_lvasgn;
+            return !call.is_safe_navigation() && !is_match_with_lvasgn(&call);
         }
         Node::CallTargetNode { .. } => {
             return !parent.as_call_target_node().unwrap().is_safe_navigation();

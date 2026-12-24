@@ -128,9 +128,10 @@ impl Cop for Semicolon {
             let shared = lines.windows(2).filter(|pair| pair[0] == pair[1]);
             for pair in shared {
                 let line = pair[0];
-                for &offset in semicolons
+                let start = semicolons.partition_point(|&offset| offset < file.line_start(line));
+                for &offset in semicolons[start..]
                     .iter()
-                    .filter(|&&offset| file.line_of(offset) == line)
+                    .take_while(|&&offset| file.line_of(offset) == line)
                 {
                     offending.push(offset);
                     separators.insert(offset);

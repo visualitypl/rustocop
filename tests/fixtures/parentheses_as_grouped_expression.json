@@ -13534,7 +13534,7 @@
       "origin": "control",
       "line": 2001,
       "findings": [
-        [1, 2, 1, "`( x )` interpreted as grouped expression."]
+        [1, 2, 1, "`(\nx\n)` interpreted as grouped expression."]
       ]
     },
     {
@@ -13542,7 +13542,7 @@
       "origin": "control",
       "line": 2002,
       "findings": [
-        [1, 2, 1, "`( # inside  x )` interpreted as grouped expression."]
+        [1, 2, 1, "`( # inside\n x\n)` interpreted as grouped expression."]
       ]
     },
     {

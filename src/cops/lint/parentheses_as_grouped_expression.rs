@@ -54,16 +54,7 @@ impl Cop for ParenthesesAsGroupedExpression {
             return;
         }
         let (line, col) = file.reference_line_col(start);
-        let projected = file.match_pattern_source(arg.location().as_slice());
-        let mut argument = String::new();
-        for chunk in projected.utf8_chunks() {
-            argument.push_str(chunk.valid());
-            for byte in chunk.invalid() {
-                use std::fmt::Write as _;
-                write!(argument, "\\x{byte:02X}").expect("write to String");
-            }
-        }
-        let argument = crate::offense::single_line(argument.as_bytes());
+        let argument = file.reference_source(arg.location().as_slice());
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),

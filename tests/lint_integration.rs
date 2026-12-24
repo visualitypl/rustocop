@@ -24,13 +24,6 @@ struct Canonical {
 fn cases() -> Vec<Canonical> {
     serde_json::from_str(include_str!("fixtures/lint_integration_corrections.json")).unwrap()
 }
-fn selection(c: &Canonical) -> String {
-    if c.cop == "Lint/RedundantCopDisableDirective" {
-        format!("{},Lint/Debugger", c.cop)
-    } else {
-        c.cop.clone()
-    }
-}
 fn inventory() -> Value {
     serde_json::from_str(include_str!("../tools/oracle/lint_reference.json")).unwrap()
 }
@@ -415,8 +408,8 @@ fn every_canonical_preserves_symlink_mode_held_fd_and_readonly_failure() {
         fs::write(&path, &c.before).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         let mut held = fs::File::open(&path).unwrap();
-        let selected = selection(&c);
-        let out = cli(d.path(), &["--only", &selected, "--fix", "alias.rb"]);
+
+        let out = cli(d.path(), &["--only", &c.cop, "--fix", "alias.rb"]);
         ordinary(&out);
         // Self-require uses supplied lexical basename, never symlink target.
         if c.cop == "Lint/RequireRelativeSelfPath" {
@@ -444,7 +437,7 @@ fn every_canonical_preserves_symlink_mode_held_fd_and_readonly_failure() {
         fs::write(&path, &c.before).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
         let old = fs::metadata(&path).unwrap();
-        let out = cli(d.path(), &["--only", &selected, "--fix", "alias.rb"]);
+        let out = cli(d.path(), &["--only", &c.cop, "--fix", "alias.rb"]);
         assert_eq!(out.status.code(), Some(2), "{}: {out:?}", c.cop);
         assert_eq!(fs::read(&path).unwrap(), c.before.as_bytes());
         let new = fs::metadata(&path).unwrap();

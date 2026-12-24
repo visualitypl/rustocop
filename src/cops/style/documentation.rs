@@ -138,8 +138,9 @@ fn qualify(node: &Node<'_>) -> String {
     if let Some(path) = node.as_constant_path_node() {
         return format!(
             "{}::{}",
+            // The source of a `cbase` is its `::`.
             path.parent()
-                .map_or_else(String::new, |parent| qualify(&parent)),
+                .map_or_else(|| "::".into(), |parent| qualify(&parent)),
             ast::short_const_name(node).unwrap_or_default()
         );
     }
@@ -256,8 +257,8 @@ pub(super) fn documentation_comment(
     annotations: &Annotations,
 ) -> bool {
     let start = node.location().start_offset();
-    // Parser's :begin grouping nodes do not consume leading comments. Only
-    // grouping around the first statement is transparent, not call arguments.
+    // Parser gives the leading comments to the outermost node that starts
+    // after them, but for its `:begin` nodes (statements and grouping).
     let mut grouped_start = start;
     for ancestor in cx.ancestors() {
         if let Some(statements) = ancestor.as_statements_node() {
@@ -271,6 +272,16 @@ pub(super) fn documentation_comment(
             }
         } else if ancestor.as_parentheses_node().is_some() {
             grouped_start = ancestor.location().start_offset();
+        } else if ancestor.as_program_node().is_none()
+            && (ancestor.location().start_offset() == grouped_start
+                // The `:rescue` and `:ensure` inside the `begin` or body.
+                || ancestor.as_begin_node().is_some_and(|begin| {
+                    (begin.rescue_clause().is_some() || begin.ensure_clause().is_some())
+                        && (begin.statements())
+                            .is_some_and(|s| s.location().start_offset() == grouped_start)
+                }))
+        {
+            return false;
         } else {
             break;
         }
@@ -456,6 +467,10 @@ fn namespace(node: &Node<'_>) -> bool {
     constant_definition(node)
 }
 
+fn arguments_only(arguments: Option<ruby_prism::ArgumentsNode<'_>>) -> bool {
+    arguments.is_none_or(|arguments| (arguments.arguments().iter()).all(|a| mixins_only(&a)))
+}
+
 fn mixins_only(node: &Node<'_>) -> bool {
     if let Some(statements) = node.as_statements_node() {
         return statements.body().iter().all(|child| mixins_only(&child));
@@ -470,6 +485,24 @@ fn mixins_only(node: &Node<'_>) -> bool {
         | Node::SelfNode { .. }
         | Node::RedoNode { .. }
         | Node::RetryNode { .. } => true,
+        Node::YieldNode { .. } => arguments_only(node.as_yield_node().unwrap().arguments()),
+        Node::BreakNode { .. } => arguments_only(node.as_break_node().unwrap().arguments()),
+        Node::NextNode { .. } => arguments_only(node.as_next_node().unwrap().arguments()),
+        Node::SuperNode { .. } => {
+            let call = node.as_super_node().unwrap();
+            arguments_only(call.arguments()) && call.block().is_none_or(|b| mixins_only(&b))
+        }
+        Node::ForwardingSuperNode { .. } => (node.as_forwarding_super_node().unwrap().block())
+            .is_none_or(|b| mixins_only(&b.as_node())),
+        Node::BlockNode { .. } => {
+            let block = node.as_block_node().unwrap();
+            block.parameters().is_none() && block.body().is_some_and(|body| mixins_only(&body))
+        }
+        Node::BlockArgumentNode { .. } => (node.as_block_argument_node().unwrap().expression())
+            .is_some_and(|value| mixins_only(&value)),
+        Node::SplatNode { .. } => {
+            (node.as_splat_node().unwrap().expression()).is_some_and(|value| mixins_only(&value))
+        }
         Node::ParenthesesNode { .. } => node
             .as_parentheses_node()
             .unwrap()
@@ -1031,7 +1064,13 @@ mod tests {
             "module A\n  class ::B\n    def method; end\n  end\nend",
             2,
             3,
-            "class A::B",
+            "class A::::B",
+        );
+        assert_offense(
+            "class A::B\n  class ::C\n    def method; end\n  end\nend",
+            2,
+            3,
+            "class A::B::::C",
         );
         assert_offense(
             "# outer documented\nclass A\n  class << self\n    class B; def foo; end; end\n  end\nend",
@@ -1130,6 +1169,37 @@ mod tests {
         ] {
             assert_offense(source, 2, 2, "class Inner");
         }
+    }
+
+    #[test]
+    fn documentation_belongs_to_the_outermost_node_that_starts_after_it() {
+        for source in [
+            "# Documentation.\nmodule M; def f; end; end if x",
+            "# Documentation.\nmodule M; def f; end; end.foo",
+        ] {
+            assert_offense(source, 2, 1, "module M");
+        }
+        let source = "begin\n  # Documentation.\n  module M; def f; end; end\nrescue\n  1\nend";
+        assert_offense(source, 3, 3, "module M");
+        assert!(offenses(&source.replace("rescue\n  1\n", "")).is_empty());
+    }
+
+    #[test]
+    fn a_body_of_values_only_needs_no_documentation() {
+        for body in [
+            "yield",
+            "super",
+            "super(nil) { nil }",
+            "break",
+            "next nil",
+            "yield(*nil)",
+        ] {
+            assert!(
+                offenses(&format!("class A\n  {body}\nend")).is_empty(),
+                "{body}"
+            );
+        }
+        assert_offense("class A\n  yield 1\nend", 1, 1, "class A");
     }
 
     #[test]

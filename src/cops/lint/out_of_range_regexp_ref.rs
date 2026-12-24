@@ -418,23 +418,37 @@ fn literal_capture_count(node: &Node<'_>) -> Option<u32> {
 /// that group, while an isolated `(?x)` / `(?-x)` lasts until an enclosing
 /// option group closes (other groups do not restore it, as in Onigmo).
 pub fn capture_count(source: &[u8], extended: bool) -> u32 {
-    let (named, plain) = capture_counts(source, extended);
-    if named > 0 { named } else { plain }
+    let (named, plain) = captures(source, extended);
+    if named.is_empty() {
+        plain
+    } else {
+        named.len() as u32
+    }
 }
 
 /// Named captures for cops which must preserve capture-dependent control flow.
 pub(crate) fn has_named_captures(source: &[u8], extended: bool) -> bool {
-    capture_counts(source, extended).0 > 0
+    !captures(source, extended).0.is_empty()
 }
 
-fn capture_counts(source: &[u8], extended: bool) -> (u32, u32) {
+/// The names of a regexp source's named groups, in order; a name can repeat.
+pub(crate) fn named_captures(source: &[u8], extended: bool) -> Vec<&[u8]> {
+    captures(source, extended).0
+}
+
+/// The named groups and the number of plain ones.
+fn captures(source: &[u8], extended: bool) -> (Vec<&[u8]>, u32) {
     let mut extended = extended;
     // For each open group, the extended flag its `)` restores: only option
     // groups restore one.
     let mut groups: Vec<Option<bool>> = Vec::new();
-    let mut named = 0;
+    let mut named = Vec::new();
     let mut plain = 0;
     let mut i = 0;
+    let name = |start: usize, close: u8| {
+        let rest = &source[start.min(source.len())..];
+        &rest[..memchr::memchr(close, rest).unwrap_or(rest.len())]
+    };
     while i < source.len() {
         match source[i] {
             b'\\' => i += 2,
@@ -459,12 +473,12 @@ fn capture_counts(source: &[u8], extended: bool) -> (u32, u32) {
                 }
                 match source.get(i + 2) {
                     Some(b'<') if !matches!(source.get(i + 3), Some(b'=' | b'!')) => {
-                        named += 1;
+                        named.push(name(i + 3, b'>'));
                         groups.push(None);
                         i += 3;
                     }
                     Some(b'\'') => {
-                        named += 1;
+                        named.push(name(i + 3, b'\''));
                         groups.push(None);
                         i += 3;
                     }

@@ -199,7 +199,7 @@ fn real_selection_config_precedence_and_source_force_scopes_cannot_bypass_versio
                     dir.path(),
                     &[
                         "--except",
-                        "Style,Layout,Security,Naming",
+                        "Style,Layout,Security,Naming,Lint/RedundantCopDisableDirective",
                         "--fix",
                         "lib/a.rb",
                     ],

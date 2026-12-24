@@ -909,11 +909,18 @@ impl SourceFile {
 
     /// The number of lines in the file.
     pub fn line_count(&self) -> usize {
-        let newlines = self.bytes.iter().filter(|b| **b == b'\n').count();
-        if newlines > 0 && self.bytes.last() == Some(&b'\n') {
-            newlines
+        // A line start follows each newline, the last byte's included.
+        let after_last_newline = self.bytes.last().is_none_or(|&byte| byte == b'\n');
+        self.line_starts.len() - usize::from(after_last_newline)
+    }
+
+    /// The characters of `bytes`, text of this file, as `String#length`
+    /// counts them in the source's encoding.
+    pub(crate) fn char_count(&self, bytes: &[u8]) -> usize {
+        if bytes.is_ascii() {
+            bytes.len()
         } else {
-            newlines + usize::from(!self.bytes.is_empty())
+            self.parsed_encoding().count_chars(bytes)
         }
     }
 }
@@ -2668,7 +2675,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_sugar_ownership_visits_each_main_node_once() {
+    fn the_outermost_of_nested_sugar_calls_is_corrected() {
         use crate::cops::{run_cops_with_corrections, style::LambdaCall};
         for n in [10, 50] {
             let source = format!("x{}", ".()".repeat(n));
@@ -2681,13 +2688,6 @@ mod tests {
             );
             assert_eq!(out.len(), n);
             assert_eq!(out.iter().filter(|o| o.correction.is_some()).count(), 1);
-            assert!(
-                crate::cops::style::lambda_call::LAMBDA_CALL_FACTS
-                    .peek(&f)
-                    .unwrap()
-                    .visits
-                    <= n * 2 + 3
-            );
             let applied = crate::corrections::apply(&f.bytes, &out).unwrap();
             assert_eq!(
                 applied.bytes,

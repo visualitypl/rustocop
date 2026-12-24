@@ -27,8 +27,8 @@
 //!   other.
 //! - An assignment followed by another in the same branch is *reassigned*.
 //!   A variable assigned or read from a block in an outer scope is
-//!   *captured*: the block may run any time. A deferred read can see later
-//!   assignments; an eager read only keeps earlier assignments live.
+//!   *captured*: the block may run any time, so any read of the variable
+//!   keeps its assignments live.
 //! - Loops (and `begin`/`rescue` with `retry`) mark the last assignment in
 //!   their body as referenced when the loop reads the variable, since the
 //!   next iteration can see it; all of them when they sit in a branch.
@@ -44,7 +44,11 @@
 //! declared before defaults. Separate mutation uncertainty protects correction
 //! consumers without inventing liveness reads.
 
-use std::ops::Range;
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet, hash_map::Entry},
+    ops::Range,
+};
 
 use ruby_prism::{
     BeginNode, BlockNode, CallNode, CaseMatchNode, CaseNode, ClassNode, DefNode, ForNode,
@@ -543,6 +547,8 @@ pub struct Scope<'pr> {
     /// The variables declared here, in declaration order; a redeclared
     /// name keeps its place and points to the newest variable.
     variables: Vec<(&'pr [u8], VariableId)>,
+    /// The places in `variables`, by the name as `Analyzer::key` gives it.
+    index: HashMap<Cow<'pr, [u8]>, usize>,
 }
 
 impl<'pr> Scope<'pr> {
@@ -627,11 +633,6 @@ pub struct Variable<'pr> {
     pub references: Vec<ReferenceId>,
     /// Whether a block in an inner scope assigns or reads it.
     pub captured_by_block: bool,
-    /// A read in an inner block can observe writes analyzed after it.
-    referenced_from_block: bool,
-    /// Global assignment cursor at the last read in the owning scope.
-    /// Such a read cannot observe writes analyzed after it.
-    last_eager_reference: usize,
     /// Correction-only uncertainty, never a read or an assignment. Reflective
     /// dispatch may mutate an escaped Binding without naming this local.
     uncertain_binding_mutation: bool,
@@ -835,13 +836,7 @@ impl<'pr> ScopeAnalysis<'pr> {
         program: &ProgramNode<'pr>,
         file: &crate::source::SourceFile,
     ) -> Self {
-        Self::build(
-            program,
-            None,
-            false,
-            false,
-            file.match_pattern_composes_identifiers().then_some(file),
-        )
+        Self::build(program, None, false, false, Some(file))
     }
 
     pub(crate) fn shadowing_declarations(
@@ -855,14 +850,18 @@ impl<'pr> ScopeAnalysis<'pr> {
         source_file: Option<&crate::source::SourceFile>,
         outer_shadowing: bool,
         underscore_variables: bool,
-        useless_assignment_names: Option<&crate::source::SourceFile>,
+        useless_assignments: Option<&crate::source::SourceFile>,
     ) -> Self {
         super::depth::check(program).unwrap_or_else(|error| panic!("{error}"));
         let mut analyzer = Analyzer {
             source_file,
-            useless_assignment_names,
+            useless_assignment_names: useless_assignments
+                .filter(|file| file.match_pattern_composes_identifiers()),
             outer_shadowing,
             underscore_variables,
+            predeclares_targets: !outer_shadowing
+                && !underscore_variables
+                && useless_assignments.is_none(),
             out: ScopeAnalysis {
                 scopes: Vec::new(),
                 exit_order: Vec::new(),
@@ -932,17 +931,14 @@ impl<'pr> ScopeAnalysis<'pr> {
                 .any(|r| self.reference(*r).kind == ReferenceKind::Binding)
     }
 
-    /// Whether the assigned value can be read: it is referenced, or captured
-    /// and not overwritten in its branch with a potentially observing read.
-    /// Unlike RuboCop's broad `Assignment#used?` fallback, eager references
-    /// before a write cannot keep it alive; deferred block reads still can.
+    /// RuboCop's `Assignment#used?`: the assigned value is read, or it is not
+    /// overwritten in its branch and the variable is captured by a block and
+    /// read anywhere, even before the assignment.
     pub fn is_used(&self, id: AssignmentId) -> bool {
         let assignment = &self.assignments[id.0];
         let variable = &self.variables[assignment.variable.0];
         assignment.referenced
-            || (!assignment.reassigned
-                && variable.captured_by_block
-                && (variable.referenced_from_block || id.0 < variable.last_eager_reference))
+            || (!assignment.reassigned && variable.captured_by_block && variable.is_referenced())
     }
 
     /// The names a misspelt variable may have meant in `scope`: its
@@ -953,11 +949,9 @@ impl<'pr> ScopeAnalysis<'pr> {
         let mut finder = CallNameFinder { names: Vec::new() };
         finder.scan_scope(&scope.node);
         let mut names = finder.names;
-        for &(name, _) in &scope.variables {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
+        names.extend(scope.variables.iter().map(|&(name, _)| name));
+        let mut seen = HashSet::new();
+        names.retain(|&name| seen.insert(name));
         names
     }
 }
@@ -1015,7 +1009,7 @@ impl<'pr> Visit<'pr> for CallNameFinder<'pr> {
                 .block()
                 .is_some_and(|block| block.as_block_argument_node().is_some());
         let name = node.name().as_slice();
-        if variable_like && !self.names.contains(&name) {
+        if variable_like {
             self.names.push(name);
         }
         ruby_prism::visit_call_node(self, node);
@@ -1068,6 +1062,9 @@ struct Analyzer<'a, 'pr> {
     useless_assignment_names: Option<&'a crate::source::SourceFile>,
     outer_shadowing: bool,
     underscore_variables: bool,
+    /// Declare the targets of a multiple assignment before its value, as Ruby
+    /// does and RuboCop's VariableForce does not.
+    predeclares_targets: bool,
     out: ScopeAnalysis<'pr>,
     scope_stack: Vec<ScopeId>,
     /// The innermost branch enclosing the current node within its scope.
@@ -1106,12 +1103,13 @@ fn covers(container: &Range<usize>, node: &Range<usize>) -> bool {
 }
 
 impl<'pr> Analyzer<'_, 'pr> {
-    fn same_name(&self, a: &[u8], b: &[u8]) -> bool {
-        a == b
-            || self
-                .source_file
-                .or(self.useless_assignment_names)
-                .is_some_and(|file| file.match_pattern_source(a) == file.match_pattern_source(b))
+    /// What two spellings of one name have in common: the name itself, unless
+    /// the consumer compares names as RuboCop's source buffer has them.
+    fn key<'a>(&self, name: &'a [u8]) -> Cow<'a, [u8]> {
+        match self.source_file.or(self.useless_assignment_names) {
+            Some(file) => file.match_pattern_source(name),
+            None => Cow::Borrowed(name),
+        }
     }
     // --- scopes -----------------------------------------------------------
 
@@ -1127,6 +1125,7 @@ impl<'pr> Analyzer<'_, 'pr> {
             node,
             parent: self.scope_stack.last().copied(),
             variables: Vec::new(),
+            index: HashMap::new(),
         });
         self.scope_stack.push(id);
         // Branches do not reach into an inner scope.
@@ -1170,18 +1169,18 @@ impl<'pr> Analyzer<'_, 'pr> {
             has_pattern_bindings: false,
             references: Vec::new(),
             captured_by_block: false,
-            referenced_from_block: false,
-            last_eager_reference: 0,
             uncertain_binding_mutation: false,
         });
-        let existing = self.out.scopes[scope.0]
-            .variables
-            .iter()
-            .position(|(known, _)| self.same_name(known, name));
-        let variables = &mut self.out.scopes[scope.0].variables;
-        match existing.map(|index| &mut variables[index]) {
-            Some(entry) => entry.1 = id,
-            None => variables.push((name, id)),
+        let key = self.key(name);
+        let Scope {
+            variables, index, ..
+        } = &mut self.out.scopes[scope.0];
+        match index.entry(key) {
+            Entry::Occupied(place) => variables[*place.get()].1 = id,
+            Entry::Vacant(place) => {
+                place.insert(variables.len());
+                variables.push((name, id));
+            }
         }
         id
     }
@@ -1217,11 +1216,8 @@ impl<'pr> Analyzer<'_, 'pr> {
             self.declare_unless_visible(name, declaration, at);
         } else if depth == 0 {
             let scope = self.current_scope();
-            if !self.out.scopes[scope.0]
-                .variables
-                .iter()
-                .any(|&(known, _)| known == name)
-            {
+            let key = self.key(name);
+            if !self.out.scopes[scope.0].index.contains_key(&key) {
                 self.declare(name, declaration, at);
             }
         } else {
@@ -1236,14 +1232,11 @@ impl<'pr> Analyzer<'_, 'pr> {
 
     /// The variable a name refers to from the current scope.
     fn find_variable(&self, name: &[u8]) -> Option<VariableId> {
+        let key = self.key(name);
         for &scope in self.scope_stack.iter().rev() {
             let scope = &self.out.scopes[scope.0];
-            if let Some(&(_, id)) = scope
-                .variables
-                .iter()
-                .find(|(known, _)| self.same_name(known, name))
-            {
-                return Some(id);
+            if let Some(&place) = scope.index.get(&key) {
+                return Some(scope.variables[place].1);
             }
             if !scope.kind.is_block() {
                 return None;
@@ -1275,6 +1268,57 @@ impl<'pr> Analyzer<'_, 'pr> {
     }
 
     // --- assignments ------------------------------------------------------
+
+    /// `/(?<name>.)/ =~ x`, `node` in the AST. Prism has a `MatchWriteNode`
+    /// for it only when a name can be a local.
+    fn named_captures(
+        &mut self,
+        call: &CallNode<'pr>,
+        node: impl Fn() -> Node<'pr>,
+        targets: &[LocalVariableTargetNode<'pr>],
+    ) {
+        let regexp = call.receiver().map_or_else(
+            || range(&call.location()),
+            |regexp| range(&regexp.location()),
+        );
+        // RuboCop takes the names from the regexp: one that cannot name a
+        // local (`(?<S>.)`) is a variable too.
+        let captures = call
+            .receiver()
+            .and_then(|node| node.as_regular_expression_node())
+            .map_or_else(Vec::new, |regexp| {
+                let source = regexp.content_loc().as_slice();
+                crate::cops::lint::named_captures(source, regexp.is_extended())
+            });
+        let mut names: Vec<&'pr [u8]> = Vec::new();
+        for name in captures {
+            // RuboCop's regexp adapter returns ASCII-8BIT capture names.
+            // Non-ASCII symbols cannot equal locals in a nonbinary source.
+            // They never receive explicit lvar references. Do not let that
+            // phantom identity absorb a later real local declaration.
+            if self.underscore_variables
+                && !name.is_ascii()
+                && self.source_file.is_some_and(|file| !file.binary_encoding())
+            {
+                continue;
+            }
+            if !names.contains(&name) {
+                let depth = targets
+                    .iter()
+                    .find(|target| target.name().as_slice() == name)
+                    .map_or(0, |target| target.depth());
+                self.declare_local(name, depth, Declaration::NamedCapture, regexp.clone());
+                names.push(name);
+            }
+        }
+        if let Some(arguments) = call.arguments() {
+            self.visit_arguments_node(&arguments);
+        }
+        self.visit_optional(call.receiver());
+        for name in names {
+            self.assign(name, node(), AssignmentKind::NamedCapture, regexp.clone());
+        }
+    }
 
     fn assign(
         &mut self,
@@ -1444,14 +1488,7 @@ impl<'pr> Analyzer<'_, 'pr> {
             range: at.clone(),
             assignment_owned: false,
         });
-        let current = self.current_scope();
-        let record = &mut self.out.variables[variable.0];
-        record.references.push(id);
-        if self.out.scopes[current.0].kind.is_block() && record.scope != current {
-            record.referenced_from_block = true;
-        } else {
-            record.last_eager_reference = self.out.assignments.len();
-        }
+        self.out.variables[variable.0].references.push(id);
         let reference_branch = self.branch;
         // Branches whose assignments this reference can no longer see: a
         // later assignment in them always runs first. Marked with a stamp
@@ -2160,7 +2197,7 @@ impl<'pr> Visit<'pr> for Analyzer<'_, 'pr> {
     }
 
     fn visit_multi_write_node(&mut self, node: &MultiWriteNode<'pr>) {
-        if !self.outer_shadowing && !self.underscore_variables {
+        if self.predeclares_targets {
             for target in node
                 .lefts()
                 .iter()
@@ -2181,48 +2218,10 @@ impl<'pr> Visit<'pr> for Analyzer<'_, 'pr> {
     }
 
     fn visit_match_write_node(&mut self, node: &MatchWriteNode<'pr>) {
-        let call = node.call();
-        let regexp = call.receiver().map_or_else(
-            || range(&node.location()),
-            |regexp| range(&regexp.location()),
-        );
-        let mut names: Vec<&'pr [u8]> = Vec::new();
-        for target in node.targets().iter() {
-            if let Some(target) = target.as_local_variable_target_node() {
-                let name = target.name().as_slice();
-                // RuboCop's regexp adapter returns ASCII-8BIT capture names.
-                // Non-ASCII symbols cannot equal locals in a nonbinary source.
-                // They never receive explicit lvar references. Do not let that
-                // phantom identity absorb a later real local declaration.
-                if self.underscore_variables
-                    && !name.is_ascii()
-                    && self.source_file.is_some_and(|file| !file.binary_encoding())
-                {
-                    continue;
-                }
-                if !names.contains(&name) {
-                    self.declare_local(
-                        name,
-                        target.depth(),
-                        Declaration::NamedCapture,
-                        regexp.clone(),
-                    );
-                    names.push(name);
-                }
-            }
-        }
-        if let Some(arguments) = call.arguments() {
-            self.visit_arguments_node(&arguments);
-        }
-        self.visit_optional(call.receiver());
-        for name in names {
-            self.assign(
-                name,
-                node.as_node(),
-                AssignmentKind::NamedCapture,
-                regexp.clone(),
-            );
-        }
+        let targets: Vec<_> = (node.targets().iter())
+            .filter_map(|target| target.as_local_variable_target_node())
+            .collect();
+        self.named_captures(&node.call(), || node.as_node(), &targets);
     }
 
     // --- references -------------------------------------------------------
@@ -2276,6 +2275,10 @@ impl<'pr> Visit<'pr> for Analyzer<'_, 'pr> {
                 range(&node.location()),
                 ReferenceKind::Read,
             );
+            return;
+        }
+        if super::ast::is_match_with_lvasgn(node) {
+            self.named_captures(node, || node.as_node(), &[]);
             return;
         }
         if self.source_file.is_some() {
@@ -3851,49 +3854,33 @@ mod tests {
     }
 
     #[test]
-    fn eager_reads_do_not_keep_later_captured_writes_alive() {
-        for source in [
-            "a, b = [b, -> { b = 3 }]; p a",
-            "a, b = [binding, -> { b = 3 }]; p a",
-            "a, b = [b, -> { -> { b = 3 } }]; p a",
-            "a, b = [def (build(<<~TXT)).m; end, -> { b = 3 }]; p a\n#{b}\nTXT\n",
-            "proc { a, b = [b, -> { b = 3 }]; p a }",
-        ] {
-            let parsed = ruby_prism::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0, "{source}");
-            let analysis = ScopeAnalysis::of(&parsed.node().as_program_node().unwrap());
-            let var = analysis.variables.iter().find(|v| v.name == b"b").unwrap();
-            assert!(var.captured_by_block, "{source}");
-            assert_eq!(var.references.len(), 1, "keep the lexical read: {source}");
-            assert_eq!(var.assignments.len(), 2, "{source}");
-            for &id in &var.assignments {
-                assert!(!analysis.is_used(id), "{source}");
-            }
-        }
+    fn a_multiple_assignment_declares_its_targets_after_its_value_for_useless_assignment() {
         for (source, expected) in [
-            ("a = a; proc { a = 3 }", used(&[("a", false), ("a", false)])),
             (
-                "a = 0; p a; proc { a = 3 }",
-                used(&[("a", true), ("a", false)]),
+                "a, b = [b, -> { b = 3 }]; p a",
+                &[("b", false), ("a", true), ("b", false)][..],
             ),
             (
                 "a, b = [-> { b = 3 }, 2]; p b; proc { b = 4 }",
-                used(&[("b", true), ("a", false), ("b", true), ("b", false)]),
+                &[("b", false), ("a", false), ("b", true), ("b", true)],
             ),
-            (
-                "a, b = [b, -> { b = 3 }]; p b",
-                used(&[("b", true), ("a", false), ("b", true)]),
-            ),
-            (
-                "a, b = [-> { b }, -> { b = 3 }]; p a",
-                used(&[("b", true), ("a", true), ("b", true)]),
-            ),
-            (
-                "a, b = [-> { binding }, -> { b = 3 }]; p a",
-                used(&[("b", true), ("a", true), ("b", true)]),
-            ),
+            ("a = a; proc { a = 3 }", &[("a", true), ("a", true)]),
+            ("a = 0; p a; proc { a = 3 }", &[("a", true), ("a", true)]),
         ] {
-            assert_eq!(assignments(source), expected, "{source}");
+            let file = crate::source::SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
+            let parsed = ruby_prism::parse(source.as_bytes());
+            let program = parsed.node();
+            let analysis =
+                ScopeAnalysis::for_useless_assignments(&program.as_program_node().unwrap(), &file);
+            let found: Vec<_> = (0..analysis.assignments.len())
+                .map(|index| {
+                    let id = AssignmentId(index);
+                    let variable = analysis.assignment(id).variable;
+                    let name = std::str::from_utf8(analysis.variable(variable).name).unwrap();
+                    (name, analysis.is_used(id))
+                })
+                .collect();
+            assert_eq!(found, expected, "{source}");
         }
     }
 

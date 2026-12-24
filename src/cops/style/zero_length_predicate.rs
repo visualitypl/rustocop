@@ -80,7 +80,7 @@ impl Cop for ZeroLengthPredicate {
         };
         let method = std::str::from_utf8(length.name().as_slice()).unwrap();
         let current = if op == b"zero?" {
-            crate::offense::single_line(&file.bytes[start..end])
+            file.reference_source(&file.bytes[start..end])
         } else {
             let op = std::str::from_utf8(op).unwrap();
             let number = if matches!(op, "<" | ">") && !nonzero {
@@ -201,7 +201,7 @@ mod tests {
             ("![1, 2, 3].size.zero?", 1, 12, 1, "size.zero?"),
             ("array&.length&.zero?", 1, 8, 1, "length&.zero?"),
             ("array.length().zero?()", 1, 7, 1, "length().zero?()"),
-            ("array.length.\n  zero?", 1, 7, 2, "length.   zero?"),
+            ("array.length.\n  zero?", 1, 7, 2, "length.\n  zero?"),
             ("array.length.zero? { work }", 1, 7, 1, "length.zero?"),
             ("# header\r\n  array.size.zero?\r\n", 2, 9, 2, "size.zero?"),
         ] {

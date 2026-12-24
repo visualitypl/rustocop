@@ -1,7 +1,7 @@
 //! `Style/EmptyLiteral` — prefer empty literals to exact core constructor shapes.
 use crate::{
     cops::{Companions, Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
@@ -54,7 +54,7 @@ impl Cop for EmptyLiteral {
         {
             return;
         }
-        let current = single_line(&file.bytes[start..end]);
+        let current = file.reference_source(&file.bytes[start..end]);
         let literal = kind.literal(!self.double_quotes);
         let message = match kind {
             Kind::String => format!("Use string literal `{literal}` instead of `String.new`."),

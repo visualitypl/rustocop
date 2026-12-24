@@ -4,7 +4,7 @@ use ruby_prism::Node;
 
 use crate::{
     cops::{Cop, NodeContext},
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 
@@ -62,7 +62,7 @@ impl Cop for ReturnInVoidContext {
         }
         let loc = ret.keyword_loc();
         let (line, col) = file.reference_line_col(loc.start_offset());
-        let method = single_line(&file.match_pattern_source(def.name_loc().as_slice()));
+        let method = file.reference_source(def.name_loc().as_slice());
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),

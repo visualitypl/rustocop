@@ -95,14 +95,9 @@ fn use_return_value(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
                     b.as_block_node().is_some()
                         && b.location().start_offset() == child.location().start_offset()
                 });
-                let match_with_lvasgn = call.name().as_slice() == b"=~"
-                    && call.call_operator_loc().is_none()
-                    && call
-                        .receiver()
-                        .is_some_and(|r| r.as_regular_expression_node().is_some());
                 !in_literal_block
                     && (!call.is_safe_navigation() || call.is_attribute_write())
-                    && !match_with_lvasgn
+                    && !ast::is_match_with_lvasgn(&call)
             }
             // A `for` or `rescue =>` target: `(send x :y=)`, `(send a :[]=
             // i)`; in a multiple assignment the `masgn` counts anyway.

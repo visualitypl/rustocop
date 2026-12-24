@@ -359,35 +359,13 @@ fn carry_over(
 /// `regex` crate; `None` when it is not one. An entry is the source of a
 /// Ruby regexp, or a regexp literal.
 // The YAML parser drops the `!ruby/regexp` tag, so a literal is
-// known by its slashes. The two syntaxes share what most patterns use; the
-// classes `\d`, `\w` and `\s` are ASCII in Ruby and Unicode here.
+// known by its slashes.
 fn rust_regex(pattern: &str) -> Option<String> {
     let literal = pattern
         .strip_prefix('/')
         .and_then(|rest| rest.rsplit_once('/'));
-    let regex = match literal {
-        Some((source, flags)) => {
-            let mut prefix = String::new();
-            for flag in flags.chars() {
-                // Ruby's `m` lets `.` match a newline, which is `s` here.
-                prefix.push_str(match flag {
-                    'i' => "(?i)",
-                    'x' => "(?x)",
-                    'm' => "(?s)",
-                    _ => return None,
-                });
-            }
-            prefix + source
-        }
-        None => pattern.to_owned(),
-    };
-    // Ruby's `\p{Word}` is the `regex` crate's Unicode `\w`.
-    let regex = regex
-        .replace(r"\p{Word}", r"\w")
-        .replace(r"\p{word}", r"\w")
-        .replace(r"\P{Word}", r"\W")
-        .replace(r"\P{word}", r"\W");
-    regex::bytes::Regex::new(&regex).is_ok().then_some(regex)
+    let (source, options) = literal.unwrap_or((pattern, ""));
+    crate::config::rubocop::rust_regex(source, options)
 }
 
 /// The sections of the config at `path`, laid over those of the files it

@@ -21,7 +21,6 @@ mod baseline;
 mod begin_end_blocks;
 mod binding_exposure;
 mod block_bracket_spacing;
-mod block_default_flow;
 mod block_delimiters;
 mod block_layout;
 mod block_parameter_ranges;

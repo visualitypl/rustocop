@@ -215,10 +215,8 @@ impl WhileUntilModifier {
             result.extend_from_slice(comment.strip_suffix(b"\r").unwrap_or(comment));
         }
         if self.max.is_some_and(|max| {
-            crate::cops::layout::line_length::display_width(prefix)
-                + crate::cops::layout::line_length::display_width(&result)
-                + crate::cops::layout::line_length::display_width(suffix)
-                > max
+            let line = [prefix, &result, suffix].concat();
+            crate::cops::layout::line_length::line_length(file, &line) > max
         }) {
             return None;
         }

@@ -66,7 +66,7 @@ fn all_original_byte_reference_rows_match_pipeline_exact_ranges_messages() {
             &[cop],
             &config,
         );
-        if row.get("parser_rejection").is_some() || row.get("native_invalid").is_some() {
+        if row.get("parser_rejection").is_some() {
             assert!(!report.errors.is_empty(), "{row}");
             assert!(report.result.offenses.is_empty());
             continue;

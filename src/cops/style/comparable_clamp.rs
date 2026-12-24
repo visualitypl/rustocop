@@ -1,7 +1,7 @@
 //! `Style/ComparableClamp` — comparison and nested min/max clamp idioms.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -24,7 +24,7 @@ impl Cop for ComparableClamp {
         let (message, correction) = if array_clamp(node) {
             ("Use `Comparable#clamp` instead.".into(), None)
         } else if let Some((x, low, high)) = conditional_clamp(node, file) {
-            let x_source = single_line(x.location().as_slice());
+            let x_source = file.reference_source(x.location().as_slice());
             let receiver = if needs_parentheses(&x) {
                 format!("({x_source})")
             } else {
@@ -32,8 +32,8 @@ impl Cop for ComparableClamp {
             };
             let prefer = format!(
                 "{receiver}.clamp({}, {})",
-                single_line(low.location().as_slice()),
-                single_line(high.location().as_slice())
+                file.reference_source(low.location().as_slice()),
+                file.reference_source(high.location().as_slice())
             );
             let correction = cx
                 .corrections_requested()

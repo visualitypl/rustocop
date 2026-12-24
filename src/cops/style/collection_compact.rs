@@ -2,7 +2,7 @@
 //! Unsafe advice only: receiver dispatch and multi-yield semantics are unknown.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::{BlockNode, CallNode, Node};
@@ -66,7 +66,7 @@ impl Cop for CollectionCompact {
         } else {
             "compact"
         };
-        let bad = single_line(&file.bytes[start..end]);
+        let bad = file.reference_source(&file.bytes[start..end]);
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),

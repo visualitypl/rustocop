@@ -365,10 +365,9 @@ pub struct InvestigatedCop {
     /// A cop RuboCop has pending that the config does not ask for
     /// (`new_cops`, its own `enabled`): RuboCop does not judge its directives.
     pub pending_held_back: bool,
-    /// Selected candidate eligible at fixed Ruby3.4 and this supplied path;
-    /// includes disabled candidates that a source enable could mobilize.
-    pub available: bool,
     /// Mobilized for ordinary investigation, including scoped source opt-ins.
+    /// The cops that did not run have no offenses, as in RuboCop: neither the
+    /// version, the path nor `--except` spares their directives.
     pub investigated: bool,
     /// Investigation ran without a cop panic. Incomplete evidence must not be
     /// mistaken for an absence of offenses.
@@ -1114,6 +1113,15 @@ impl Registry {
         &self.cops
     }
 
+    /// The names of the registered cops, sorted: of names equally similar to
+    /// an unknown one, DidYouMean picks the last, in RuboCop by its registry,
+    /// whose order gives the same picks.
+    pub fn cop_names(&self) -> Vec<&'static str> {
+        let mut names: Vec<_> = self.cops.iter().map(|cop| cop.name()).collect();
+        names.sort_unstable();
+        names
+    }
+
     /// Whether a cop with this exact name is registered.
     pub fn has_cop(&self, name: &str) -> bool {
         self.cops.iter().any(|cop| cop.name() == name)
@@ -1134,7 +1142,7 @@ impl Registry {
 
     /// A plausible correction for an unknown cop or department name.
     pub fn suggest_name(&self, name: &str) -> Option<&'static str> {
-        let mut names: Vec<_> = self.cops.iter().map(|cop| cop.name()).collect();
+        let mut names = self.cop_names();
         names.extend(self.departments());
         // A loaded plugin's cops that rustocop has not ported are names too.
         if self.plugins.contains(&performance::PLUGIN) {
@@ -1153,9 +1161,8 @@ impl Registry {
         let mut names = departments.clone();
         // A plugin's cops, ported or not, follow RuboCop's.
         names.extend(
-            self.cops
-                .iter()
-                .map(|cop| cop.name())
+            self.cop_names()
+                .into_iter()
                 .filter(|name| !name.starts_with("Performance/")),
         );
         if self.plugins.contains(&performance::PLUGIN) {

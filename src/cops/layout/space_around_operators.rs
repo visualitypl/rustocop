@@ -511,6 +511,27 @@ mod tests {
     }
 
     #[test]
+    fn the_space_after_a_rocket_is_aligned_by_the_pairs_key() {
+        for (source, cols) in [
+            ("foo(\"a\" =>  1,\n  \"bbbb\" => 2)\n", &[(1, 9)][..]),
+            (
+                "foo({\n  \"command\" => 1,\n  \"data\" =>  { a: 1 }\n})\n",
+                &[],
+            ),
+            (
+                "baz({\n  :aaaa =>  1,\n    :b =>   2\n})\n",
+                &[(2, 9), (3, 8)],
+            ),
+        ] {
+            let found: Vec<_> = correction_offenses(&SpaceAroundOperators::default(), source)
+                .iter()
+                .map(|o| (o.line, o.col))
+                .collect();
+            assert_eq!(found, cols, "{source}");
+        }
+    }
+
+    #[test]
     fn table_hash_rockets_on_separate_lines_are_left_to_hash_alignment() {
         let table = SpaceAroundOperators {
             hash_rocket_table: true,

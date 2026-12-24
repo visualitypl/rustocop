@@ -81,7 +81,7 @@ fn all_original_byte_reference_rows_match_pipeline_exact_ranges_messages_no_edit
         // Closes the three historical project_parser_gap rows.
         // Preserve their original fixture bytes/notes, but require fatal
         // rejection for every native-invalid input, never cop findings.
-        if row.get("parser_rejection").is_some() || row.get("native_rejection").is_some() {
+        if row.get("parser_rejection").is_some() {
             assert!(!report.errors.is_empty(), "{row}");
             assert!(report.result.offenses.is_empty());
             continue;
@@ -133,7 +133,7 @@ fn all_original_bytes_rebuilt_cli_lint_and_fix_preserve_bytes_mtime_permissions_
                 args.push("--fix");
             }
             args.push("lib/a.rb");
-            if row.get("parser_rejection").is_some() || row.get("native_rejection").is_some() {
+            if row.get("parser_rejection").is_some() {
                 assert_eq!(count(&unchanged(d.path(), &bytes, &args, Some(2)), cop), 0);
                 continue;
             }

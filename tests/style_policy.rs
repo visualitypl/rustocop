@@ -251,7 +251,7 @@ fn method_call_parentheses_only_writes_reviewed_safe_corrections() {
             0,
         ),
         ("object.test(\n", 2),
-        ("yield\n", 2),
+        ("yield\n", 0),
     ] {
         for fix in [false, true] {
             fs::write(&path, source).unwrap();

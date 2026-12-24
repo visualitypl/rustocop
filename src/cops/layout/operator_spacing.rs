@@ -192,7 +192,8 @@ impl<'pr> NodeVisitor<'pr> for Collector {
             Node::AssocNode { .. } => {
                 let n = node.as_assoc_node().unwrap();
                 if let Some(loc) = n.operator_loc().filter(|l| l.as_slice() == b"=>") {
-                    self.add(loc, n.value(), Kind::Other, false, true);
+                    // RuboCop aligns the pair, from its key, not the value.
+                    self.add(loc, n.as_node(), Kind::Other, false, true);
                     let start = node.location().start_offset();
                     if self.split_pairs.contains(&start) {
                         self.operators.last_mut().unwrap().split_hash_pair = true;

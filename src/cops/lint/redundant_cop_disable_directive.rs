@@ -9,7 +9,10 @@ use crate::{
     offense::{Correction, Offense},
     source::SourceFile,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 pub struct RedundantCopDisableDirective;
 const NAME: &str = "Lint/RedundantCopDisableDirective";
@@ -57,11 +60,7 @@ impl Cop for RedundantCopDisableDirective {
                     // that do not run (`pending_cop_not_run?`), even when
                     // `--only` runs one.
                     let dormant = registered && targets().all(|c| c.pending_held_back);
-                    let complete = !dormant
-                        && targets().all(|c| {
-                            c.available
-                                && ((!c.configured_enabled && !c.investigated) || c.completed)
-                        });
+                    let complete = !dormant && targets().all(|c| !c.investigated || c.completed);
                     (all, department, registered, complete)
                 });
                 // An unregistered-as-written name cannot suppress a detector.
@@ -159,7 +158,6 @@ impl Cop for RedundantCopDisableDirective {
                 // An extension's cop never runs here, but RuboCop reports a
                 // disable of one that is already disabled whatever it finds.
                 let unjudged_extension = fact.extension
-                    && fact.available
                     && !fact.pending_held_back
                     && !all
                     && !department
@@ -188,12 +186,9 @@ impl Cop for RedundantCopDisableDirective {
                 // Those of an extension's cop that runs are unknown here.
                 let first_part = cop.split('/').next().unwrap_or(cop);
                 if department
-                    && cops.iter().any(|c| {
-                        c.extension
-                            && c.available
-                            && (c.configured_enabled || c.investigated)
-                            && c.name.starts_with(first_part)
-                    })
+                    && cops
+                        .iter()
+                        .any(|c| c.extension && c.investigated && c.name.starts_with(first_part))
                 {
                     continue;
                 }
@@ -219,10 +214,6 @@ impl Cop for RedundantCopDisableDirective {
                 }
             }
         }
-        // A deliberately closed, executable-empty source proof. Ordinary
-        // comment removals can change __LINE__, DATA, tracing, backtraces and
-        // directive attachment. Keep those findings without speculative edits.
-        let closed = cx.corrections_requested && comments_only(file);
         for d in cx.directives.records() {
             let Some(names) = redundant.get(&d.range.start) else {
                 continue;
@@ -237,6 +228,23 @@ impl Cop for RedundantCopDisableDirective {
                 d.names.iter().collect()
             };
             let entire = names.len() == raw.len();
+            let next = matches!(
+                d.mode,
+                "disable-next" | "todo-next" | "enable-next" | "next"
+            );
+            // RuboCop takes the names of a directive for no statement as
+            // written, and else those of the cops that they disable.
+            let detached = next && !cx.directives.attached(d);
+            let registered = |name: &str| {
+                known
+                    .iter()
+                    .find(|c| **c == name || !detached && c.rsplit('/').next() == Some(name))
+            };
+            let unknown = |name: &str| {
+                name != "all"
+                    && registered(name).is_none()
+                    && !known.iter().any(|c| department_of(c) == name)
+            };
             let describe = |name: &str| {
                 if name == "all" {
                     return "all cops".to_owned();
@@ -245,49 +253,45 @@ impl Cop for RedundantCopDisableDirective {
                 if known.iter().any(|c| department_of(c) == name) {
                     return format!("`{}` department", name.split('/').next().unwrap_or(name));
                 }
-                let resolved = known
-                    .iter()
-                    .find(|c| **c == name || c.rsplit('/').next() == Some(name));
-                if let Some(resolved) = resolved {
+                if let Some(resolved) = registered(name) {
                     return format!("`{resolved}`");
                 }
                 let base = name.rsplit('/').next().unwrap_or(name);
-                let similar = known
+                let names = file.cop_names();
+                let similar = names
                     .iter()
                     .find(|c| c.rsplit('/').next() == Some(base))
                     .copied()
-                    .or_else(|| name_similarity::find_similar_name(name, &known));
+                    .or_else(|| name_similarity::find_similar_name(name, names));
                 similar.map_or_else(
                     || format!("`{name}` (unknown cop)"),
                     |s| format!("`{name}` (did you mean `{s}`?)"),
                 )
             };
-            let mut correction = if closed {
-                removal(file, d, names, entire, &known)
-            } else {
-                None
-            };
             let enabling = d.mode == "enable-next";
-            let mut report = |start: usize, end: usize, descriptions: Vec<String>| {
-                let (line, col) = file.line_col(start);
+            let mut report = |range: Range<usize>, descriptions: Vec<String>, correction| {
+                let (line, col) = file.line_col(range.start);
                 out.push(Offense {
                     cop: NAME,
                     severity: self.severity(),
                     line,
                     col,
-                    end_line: file.line_of(end.saturating_sub(1).max(start)),
+                    end_line: file.line_of(range.end - 1),
                     message: format!(
                         "Unnecessary {} of {}.",
                         if enabling { "enabling" } else { "disabling" },
                         descriptions.join(", ")
                     ),
-                    correction: correction.take(),
+                    correction,
                 });
             };
             if entire {
+                // An unknown cop may be one that is not loaded, and a next
+                // directive at the end of a line is misplaced: only reported.
+                let correctable =
+                    !names.iter().any(|&i| unknown(raw[i])) && (!next || d.standalone);
                 report(
-                    d.range.start + m.start,
-                    d.range.start + m.end,
+                    d.range.start + m.start..d.range.start + m.end,
                     names
                         .iter()
                         .map(|&i| raw[i].as_str())
@@ -295,119 +299,148 @@ impl Cop for RedundantCopDisableDirective {
                         .into_iter()
                         .map(describe)
                         .collect(),
+                    correctable.then(|| comment_removal(file, d, &m)),
                 );
             } else {
-                for (index, token) in m.names.into_iter().enumerate() {
-                    if !names.contains(&index) {
-                        continue;
-                    }
-                    let name = if m.signed {
-                        token.trim_start_matches(['+', '-'])
-                    } else {
-                        token
-                    };
-                    let start = name.as_ptr() as usize - text.as_ptr() as usize + d.range.start;
-                    report(start, start + name.len(), vec![describe(name)]);
+                let tokens: Vec<_> = m
+                    .names
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| names.contains(index))
+                    .map(|(_, token)| {
+                        let name = if m.signed { &token[1..] } else { token };
+                        let start = name.as_ptr() as usize - text.as_ptr() as usize + d.range.start;
+                        (name, start..start + name.len())
+                    })
+                    .collect();
+                let ranges: Vec<_> = tokens.iter().map(|(_, range)| range.clone()).collect();
+                let removals = (tokens.iter().zip(&ranges).enumerate())
+                    .filter(|(_, ((name, _), _))| !unknown(name))
+                    .map(|(index, _)| list_removal(file, &ranges, index));
+                // The removals of a list may overlap, so the first offense
+                // with one makes them all.
+                let mut correction =
+                    crate::cops::style::correction::combine(file, merged(removals));
+                for (name, range) in tokens {
+                    let own = (!unknown(name)).then(|| {
+                        correction.take().unwrap_or_else(|| Correction {
+                            range: range.start..range.start,
+                            replacement: String::new(),
+                        })
+                    });
+                    report(range, vec![describe(name)], own);
                 }
             }
         }
     }
 }
 
-/// Prove absence of executable bytes from the owned main-parse comment spans,
-/// not by reparsing a candidate or walking the AST from a post callback.
-fn comments_only(file: &SourceFile) -> bool {
-    let mut end = 0;
-    for range in file.comments() {
-        if !file.bytes[end..range.start]
-            .iter()
-            .all(u8::is_ascii_whitespace)
-        {
-            return false;
-        }
-        let text = &file.bytes[range.clone()];
-        // No magic, shebang, block comment, free prose, encoding or editor key.
-        if !text.starts_with(b"#")
-            || crate::cops::style::correction::contains_magic_comment_key(text)
-        {
-            return false;
-        }
-        let matches = syntax::matches(text);
-        if matches.len() != 1 || matches[0].start != 0 {
-            return false;
-        }
-        let tail = text[matches[0].end..].trim_ascii();
-        if !tail.is_empty() && !tail.starts_with(b"--") {
-            return false;
-        }
-        end = range.end;
+/// The spaces and tabs before `pos`, and with `newlines` the line ends before
+/// those: where RuboCop's `range_with_surrounding_space` begins.
+fn space_before(bytes: &[u8], mut pos: usize, newlines: bool) -> usize {
+    while pos > 0 && matches!(bytes[pos - 1], b' ' | b'\t') {
+        pos -= 1;
     }
-    file.bytes[end..].iter().all(u8::is_ascii_whitespace)
+    while newlines && bytes[..pos].ends_with(b"\n") {
+        pos -= if bytes[..pos].ends_with(b"\r\n") {
+            2
+        } else {
+            1
+        };
+    }
+    pos
 }
 
-fn removal(
-    file: &SourceFile,
-    d: &DirectiveComment,
-    names: &BTreeSet<usize>,
-    entire: bool,
-    known: &[&str],
-) -> Option<Correction> {
-    let text = &file.bytes[d.range.clone()];
-    let m = syntax::matches(text).into_iter().next()?;
-    if d.embedded
-        || !d.standalone
-        || !names.iter().all(|&i| {
-            known
-                .iter()
-                .any(|c| hits(m.names[i].trim_start_matches(['+', '-']), c))
-        })
-    {
-        return None;
+/// The end of [`space_before`]'s counterpart after `pos`.
+fn space_after(bytes: &[u8], mut pos: usize, newlines: bool) -> usize {
+    while matches!(bytes.get(pos), Some(b' ' | b'\t')) {
+        pos += 1;
     }
-    if entire {
-        return Some(Correction {
-            range: file.line_start(d.line)..file.line_start(d.line + 1),
-            replacement: String::new(),
-        });
+    while newlines && matches!(&bytes[pos..], [b'\r', b'\n', ..] | [b'\n', ..]) {
+        pos += if bytes[pos] == b'\r' { 2 } else { 1 };
     }
-    if m.signed {
-        return None;
+    pos
+}
+
+/// RuboCop's `remove_entire_comment`: the directive with its `--` reason and
+/// the space before it, or after it below a blank line. Other text stays, as
+/// a comment.
+fn comment_removal(file: &SourceFile, d: &DirectiveComment, m: &syntax::Match<'_>) -> Correction {
+    let bytes = &file.bytes;
+    let text = &bytes[d.range.clone()];
+    let text = text.strip_suffix(b"\r").unwrap_or(text);
+    let start = d.range.start + m.start;
+    let end = if text[m.end..].trim_ascii_start().starts_with(b"--") {
+        d.range.start + text.len()
+    } else {
+        d.range.start + m.end
+    };
+    let directive = bytes[start..end].trim_ascii();
+    // RuboCop's buffer has the last line before the first.
+    let previous = if d.line == 1 {
+        bytes.rsplit(|&b| b == b'\n').next().unwrap_or_default()
+    } else {
+        &bytes[file.line_start(d.line - 1)..file.line_start(d.line)]
+    };
+    let range = if previous.trim_ascii().is_empty() && d.standalone && m.start == 0 {
+        start..space_after(bytes, end, true)
+    } else {
+        let first = matches!(&bytes[..start], b"" | b"\xef\xbb\xbf");
+        space_before(bytes, start, true)..space_after(bytes, end, first)
+    };
+    let mut free = text;
+    while let Some(rest) = free.strip_prefix(directive) {
+        free = rest;
     }
-    let tokens: Vec<_> = m
-        .names
-        .iter()
-        .enumerate()
-        .map(|(index, n)| {
-            let start = n.as_ptr() as usize - text.as_ptr() as usize;
-            (start, start + n.len(), names.contains(&index))
-        })
-        .collect();
-    let mut edits = Vec::new();
-    let mut i = 0;
-    while i < tokens.len() {
-        if !tokens[i].2 {
-            i += 1;
-            continue;
-        }
-        let first = i;
-        while i < tokens.len() && tokens[i].2 {
-            i += 1;
-        }
-        let (start, end) = if first == 0 {
-            (tokens[first].0, tokens.get(i)?.0)
+    Correction {
+        range,
+        replacement: if free.first().is_some_and(|&b| b != b'#') {
+            " # ".into()
         } else {
-            let previous = tokens[first - 1].1;
-            let comma = text[previous..tokens[first].0]
-                .iter()
-                .position(|b| *b == b',')?;
-            (previous + comma, tokens[i - 1].1)
-        };
-        edits.push(Correction {
-            range: d.range.start + start..d.range.start + end,
-            replacement: String::new(),
-        });
+            String::new()
+        },
     }
-    crate::cops::style::correction::combine(file, edits)
+}
+
+/// RuboCop's `directive_range_in_list`: the name at `index` of the redundant
+/// `ranges`, with the comma before it when no other name follows, and else the
+/// one after it.
+fn list_removal(file: &SourceFile, ranges: &[Range<usize>], index: usize) -> Range<usize> {
+    let bytes = &file.bytes;
+    let Range { mut start, mut end } = ranges[index].clone();
+    let last = &ranges[ranges.len() - 1];
+    let rest = &bytes[last.end..file.line_start(file.line_of(last.start) + 1)];
+    if rest.trim_ascii().is_empty()
+        && ranges[index..]
+            .windows(2)
+            .all(|pair| bytes[pair[0].end..pair[1].start].trim_ascii() == b",")
+    {
+        start = space_before(bytes, start, true);
+        while bytes[..start].ends_with(b",") {
+            start -= 1;
+        }
+    }
+    while bytes.get(end) == Some(&b',') {
+        end += 1;
+    }
+    start..space_after(bytes, end, false)
+}
+
+/// Deletions in order of their start, those that touch as one.
+fn merged(ranges: impl Iterator<Item = Range<usize>>) -> Vec<Correction> {
+    let mut edits: Vec<Correction> = Vec::new();
+    for range in ranges {
+        match edits.last_mut() {
+            Some(last) if range.start <= last.range.end => {
+                last.range.end = last.range.end.max(range.end);
+            }
+            _ => edits.push(Correction {
+                range,
+                replacement: String::new(),
+            }),
+        }
+    }
+    edits
 }
 
 #[cfg(test)]
@@ -448,7 +481,6 @@ mod tests {
                         .is_some_and(|pending| pending.iter().any(|p| p == name))
                         || (row["config"][name]["Enabled"] == "pending"
                             && row["config"]["AllCops"]["NewCops"] != "enable"),
-                    available: row["unavailable"].as_str() != Some(name),
                     extension: false,
                     investigated: row["unrun"].as_str() != Some(name),
                     completed: row["failed"].as_str() != Some(name)
@@ -552,14 +584,15 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
     }
     #[test]
-    fn incomplete_universe_retains_directives_and_configured_final_disable() {
+    fn a_failed_cop_retains_directives_and_one_that_did_not_run_does_not() {
         let names = serde_json::json!([NAME, "Lint/Debugger", "Style/For"]);
         for target in ["Lint/Debugger", "Lint", "all"] {
-            for field in ["unavailable", "failed", "unrun"] {
+            for (field, count) in [("failed", 0), ("unrun", 1)] {
                 let mut row = serde_json::json!({ "source": format!("# rubocop:disable {target}\n"), "disabled": [], "lifecycle": { "raw": [] } });
                 row[field] = "Lint/Debugger".into();
-                assert!(
-                    injected(&row, names.as_array().unwrap(), true).is_empty(),
+                assert_eq!(
+                    injected(&row, names.as_array().unwrap(), true).len(),
+                    count,
                     "{row}"
                 );
             }
@@ -608,9 +641,8 @@ mod tests {
                 found[0].message,
                 "Unnecessary disabling of `Lint/Debugger`."
             );
-            assert!(found[0].correction.is_none());
-            // The closed comments-only proof may delete just the selected
-            // occurrence, not every identical spelling or the whole comment.
+            // The correction deletes just the selected occurrence, not every
+            // identical spelling or the whole comment.
             let before = format!("# rubocop:disable {targets}\n");
             let row =
                 serde_json::json!({ "source": before, "disabled": [], "lifecycle": { "raw": [] } });
@@ -670,12 +702,6 @@ mod tests {
                                 out.iter().all(|o| o.cop != "Lint/Debugger"),
                                 "necessary suppression: {source}"
                             );
-                            assert_eq!(
-                                crate::corrections::apply(source.as_bytes(), &out)
-                                    .unwrap()
-                                    .bytes,
-                                source.as_bytes()
-                            );
                         }
                     }
                 }
@@ -708,13 +734,14 @@ mod tests {
                             assert_eq!((found[0].line, found[0].col), (1, col), "{source}");
                             assert_eq!(
                                 found[0].message,
-                                if identical || gap.is_empty() {
+                                if gap.is_empty() || targets == "Lint/Debugger, Lint/Debugger" {
                                     "Unnecessary disabling of `Lint/Debugger`."
+                                } else if identical {
+                                    "Unnecessary disabling of `Debugger` (did you mean `Lint/Debugger`?)."
                                 } else {
-                                    "Unnecessary disabling of `Lint/Debugger`, `Lint/Debugger`."
+                                    "Unnecessary disabling of `Debugger` (did you mean `Lint/Debugger`?), `Lint/Debugger`."
                                 }
                             );
-                            assert!(found[0].correction.is_none());
                         }
                     }
                 }
@@ -792,7 +819,6 @@ mod tests {
                             found[0].message,
                             "Unnecessary disabling of `Lint/Debugger`."
                         );
-                        assert!(found[0].correction.is_none());
                     }
                 }
             }
@@ -826,10 +852,9 @@ mod tests {
     }
 
     #[test]
-    fn dense_broad_selectors_preserve_incomplete_evidence() {
+    fn dense_broad_selectors_are_reported() {
         for target in ["all", "Lint"] {
             let source = format!("# rubocop:disable {target}\n").repeat(1000);
-            assert!(offenses(&source).is_empty());
             let names = serde_json::json!([NAME, "Lint/Void", "Lint/Debugger"]);
             let row =
                 serde_json::json!({ "source": source, "disabled": [], "lifecycle": { "raw": [] } });
@@ -866,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_comment_only_corrections_and_all_upstream_holds() {
+    fn upstream_corrections_and_holds() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/redundant_cop_disable_directive.json"
         ))
@@ -883,20 +908,7 @@ mod tests {
             }
             if let Some(after) = row["lifecycle"]["correction"].as_str() {
                 corrections += 1;
-                let canonical = matches!(
-                    row["spec_line"].as_u64().unwrap(),
-                    34 | 43 | 63 | 159 | 168 | 179 | 266 | 287 | 312 | 334 | 571
-                );
-                assert_eq!(
-                    out.iter().any(|o| o.correction.is_some()),
-                    canonical,
-                    "{row}"
-                );
-                if canonical {
-                    assert_eq!(applied.bytes, after.as_bytes(), "{row}");
-                } else {
-                    assert_eq!(applied.bytes, source.as_bytes(), "{row}");
-                }
+                assert_eq!(applied.bytes, after.as_bytes(), "{row}");
             }
         }
         assert_eq!((corrections, holds), (39, 8));
@@ -923,34 +935,30 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_runtime_source_and_encoding_edits_are_withheld() {
-        for source in [
-            "# rubocop:disable Lint/Debugger\nputs 1\n",
-            "# rubocop:disable Lint/Debugger\np __LINE__\n",
-            "# rubocop:disable Lint/Debugger\np DATA.read\n__END__\ndata\n",
-            "# rubocop:disable Lint/Debugger\nFile.read(__FILE__)\n",
-            "# rubocop:disable Lint/Debugger\nRubyVM::InstructionSequence.compile_file(__FILE__)\n",
-            "# rubocop:disable Lint/Debugger\np ObjectSpace.count_objects\n",
-            "# rubocop:disable Lint/Debugger\np binding.local_variables\n",
-            "# rubocop:disable Lint/Debugger\nputs <<~H\nhi\nH\n",
-            "\u{feff}# rubocop:disable Lint/Debugger\n",
-            "#!/usr/bin/env ruby\n# rubocop:disable Lint/Debugger\n",
-            "# coding: ascii\n# rubocop:disable Lint/Debugger\n",
-            "# rubocop:disable Lint/Debugger -- coding: ascii\n",
-            "# rubocop:disable UnknownCop\n",
+    fn the_removals_of_a_list_apply_together() {
+        for (targets, after) in [
+            ("Lint/Debugger, Style/For", "Style/For"),
+            ("Style/For, Lint/Debugger", "Style/For"),
+            ("Style/For, Lint/Debugger, Lint/Void", "Style/For"),
+            ("Lint/Void, Style/For, Lint/Debugger", "Style/For"),
+            (
+                "Lint/Void, Lint/Debugger, Style/For -- why",
+                "Style/For -- why",
+            ),
+            ("Style/For, Lint/Debugger -- why", "Style/For, -- why"),
+            ("Style/For, Lint/Debugger, Lint/Nope", "Style/ForLint/Nope"),
         ] {
-            let out = crate::pipeline::lint_str_with_corrections(
-                &[
-                    &RedundantCopDisableDirective,
-                    &super::super::Debugger::default(),
-                ],
-                source,
-            );
-            let found: Vec<_> = out.iter().filter(|o| o.cop == NAME).collect();
-            assert!(!found.is_empty(), "{source}");
-            assert!(
-                found.iter().all(|o| o.correction.is_none()),
-                "{source}: {found:?}"
+            let source = format!("foo # rubocop:disable {targets}\n");
+            let row = serde_json::json!({
+                "source": source, "disabled": [],
+                "lifecycle": { "raw": [{ "cop": "Style/For", "line": 1, "last": 1 }] }
+            });
+            let names = serde_json::json!([NAME, "Lint/Debugger", "Lint/Void", "Style/For"]);
+            let out = injected(&row, names.as_array().unwrap(), true);
+            let applied = crate::corrections::apply(source.as_bytes(), &out).unwrap();
+            assert_eq!(
+                String::from_utf8(applied.bytes).unwrap(),
+                format!("foo # rubocop:disable {after}\n")
             );
         }
     }

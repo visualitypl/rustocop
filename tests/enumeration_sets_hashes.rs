@@ -180,8 +180,7 @@ struct Case {
 #[test]
 fn all_100_pinned_calls_and_all_64_unsafe_correction_calls() {
     // Ported from the three assigned RuboCop specs (MIT, (c) 2012-26 Bozhidar Batsov).
-    // The native-invalid top-level yield example is wrapped in a def; both
-    // Ruby-2.5-only unsupported-Prism negatives are deliberately excluded.
+    // Both Ruby-2.5-only unsupported-Prism negatives are deliberately excluded.
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("fixtures/enumeration_sets_hashes_pinned.json")).unwrap();
     assert_eq!(cases.len(), 100);
@@ -232,14 +231,15 @@ fn all_100_pinned_calls_and_all_64_unsafe_correction_calls() {
             );
         }
     }
-    let invalid = "array.each_with_object({}) { |elem,hash| hash[elem.id] = yield elem }\n";
+    // RuboCop reads a top-level `yield`, which Ruby rejects.
+    let source = "array.each_with_object({}) { |elem,hash| hash[elem.id] = yield elem }\n";
     let o = unchanged(
         d.path(),
-        invalid.as_bytes(),
+        source.as_bytes(),
         &["--only", COPS[2], "--fix", "a.rb"],
-        2,
+        1,
     );
-    assert!(String::from_utf8_lossy(&o.stdout).contains("Invalid yield"));
+    assert!(String::from_utf8_lossy(&o.stdout).contains(COPS[2]));
 }
 #[test]
 fn source_envelopes_line_data_and_deferred_heredoc_membership() {

@@ -1,7 +1,7 @@
 //! `Style/ConcatArrayLiterals` — unsafe correction (mutation/dispatch).
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -38,7 +38,7 @@ impl Cop for ConcatArrayLiterals {
             return;
         };
         let end = crate::cops::bundler::ordered_gem_node::send_end(&call);
-        let current = single_line(&file.bytes[selector.start_offset()..end]);
+        let current = file.reference_source(&file.bytes[selector.start_offset()..end]);
         let mut elements = Vec::new();
         let mut dynamic = false;
         let mut percent_any = false;
@@ -101,7 +101,7 @@ impl Cop for ConcatArrayLiterals {
         } else {
             format!(
                 "Use `{}` instead of `{current}`.",
-                single_line(prefer.as_bytes())
+                file.reference_source(prefer.as_bytes())
             )
         };
         let (line, col) = file.line_col(selector.start_offset());
@@ -246,6 +246,10 @@ mod tests {
     #[test]
     fn pinned_multiline_comments_heredocs_and_empty_arrays() {
         use crate::cops::testing::correction_offenses;
+        assert_eq!(
+            offenses("arr.concat([foo(1,\n  2)])")[0].message,
+            "Use `push(foo(1,\n  2))` instead of `concat([foo(1,\n  2)])`."
+        );
         assert!(!ConcatArrayLiterals.safe_fixes());
         for (s, prefer, end) in [
             ("arr.concat([\n  foo,\n  bar\n])", "foo, bar", 4),

@@ -154,6 +154,8 @@ fn translate(
     let mut tokens: Vec<(&'static str, usize, usize)> = Vec::new();
     let mut quotes: Vec<&[u8]> = Vec::new();
     let mut comment_newline: Option<(usize, usize)> = None;
+    // Whether the last lambda token is a `->` that has no `{` or `do` yet.
+    let mut lambda_opens = false;
     let kind_at = |index: usize| lexed.get(index).map(|t| t.kind);
     let mut index = 0;
     while index < lexed.len() {
@@ -171,15 +173,11 @@ fn translate(
         let value = &bytes[token.start..token.end];
         let (mut start, mut end) = (token.start, token.end);
         match kind {
-            "kDO" => {
-                if tokens
-                    .iter()
-                    .rev()
-                    .find(|t| matches!(t.0, "kDO_LAMBDA" | "tLAMBDA" | "tLAMBEG"))
-                    .is_some_and(|t| t.0 == "tLAMBDA")
-                {
-                    kind = "kDO_LAMBDA";
-                }
+            "tLAMBDA" => lambda_opens = true,
+            "tLAMBEG" => lambda_opens = false,
+            "kDO" if lambda_opens => {
+                kind = "kDO_LAMBDA";
+                lambda_opens = false;
             }
             "tCOMMENT" if token.kind == sys::PM_TOKEN_EMBDOC_BEGIN => {
                 while index < lexed.len() - 1 && kind_at(index) != Some(sys::PM_TOKEN_EMBDOC_END) {

@@ -331,66 +331,10 @@ const PINNED: &[Pinned] = &[
     ),
 ];
 
-/// The examples rejected at Ruby 3.4 (top-level `break`, `next` and
-/// `yield`), replayed in a block or a method. `(source, wrapped, findings,
-/// correction)`.
-type Wrapped = (
-    &'static str,
-    &'static str,
-    &'static [(u32, u32)],
-    &'static str,
-);
-
-const NOT_RUBY34: &[Wrapped] = &[
-    (
-        "break\"\"\n",
-        "loop { break\"\" }\n",
-        &[(1, 8)],
-        "loop { break \"\" }\n",
-    ),
-    ("break(1)", "loop { break(1) }", &[], ""),
-    (
-        "next\"\"\n",
-        "loop { next\"\" }\n",
-        &[(1, 8)],
-        "loop { next \"\" }\n",
-    ),
-    ("next(1)", "loop { next(1) }", &[], ""),
-    ("(next)", "loop { (next) }", &[], ""),
-    ("next#comment", "loop { next#comment\n}", &[], ""),
-    (
-        "yield\"\"\n",
-        "def f\n  yield\"\"\nend\n",
-        &[(2, 3)],
-        "def f\n  yield \"\"\nend\n",
-    ),
-    ("yield(1)", "def f; yield(1); end", &[], ""),
-    ("!yield", "def f; !yield; end", &[], ""),
-    ("yield.method", "def f; yield.method; end", &[], ""),
-    ("!yield.method", "def f; !yield.method; end", &[], ""),
-    ("yield&.foo", "def f; yield&.foo; end", &[], ""),
-    ("yield[1]", "def f; yield[1]; end", &[], ""),
-];
-
 #[test]
 fn pinned_examples_match_the_fixed_replay() {
     assert_eq!(PINNED.len(), 118);
-    let mut replayed = 0;
     for &(line, source, expected, corrected) in PINNED {
-        if let Some(&(_, wrapped, expected, corrected)) =
-            NOT_RUBY34.iter().find(|row| row.0 == source)
-        {
-            assert!(
-                crate::parser::parse(source.as_bytes()).errors().count() > 0,
-                "{source:?}"
-            );
-            assert_eq!(positions(wrapped), expected, "{wrapped:?}");
-            if !expected.is_empty() {
-                assert_correction(&SpaceAroundKeyword::default(), wrapped, corrected);
-            }
-            replayed += 1;
-            continue;
-        }
         assert_eq!(positions(source), expected, "spec line {line} {source:?}");
         if expected.is_empty() {
             assert!(corrected.is_empty());
@@ -399,7 +343,6 @@ fn pinned_examples_match_the_fixed_replay() {
             assert_correction(&SpaceAroundKeyword::default(), source, corrected);
         }
     }
-    assert_eq!(replayed, NOT_RUBY34.len());
 }
 
 #[test]

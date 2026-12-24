@@ -2,7 +2,7 @@
 
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::{Location, Node};
@@ -39,7 +39,7 @@ impl Cop for ClassVars {
             severity: self.severity(),
             message: format!(
                 "Replace class var {} with a class instance var.",
-                single_line(location.as_slice())
+                file.reference_source(location.as_slice())
             ),
             line,
             col,

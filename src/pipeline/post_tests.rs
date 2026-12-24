@@ -81,7 +81,6 @@ fn post_distinguishes_unknown_names_from_registered_but_unavailable_cops() {
         .find(|c| c.name == "Lint/Debugger")
         .unwrap();
     assert!(debugger.configured_enabled);
-    assert!(!debugger.available);
     assert!(!debugger.investigated);
     assert!(!debugger.completed);
     assert!(
@@ -171,13 +170,12 @@ fn selected_snapshot(
 #[test]
 fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
     let settings = "[cops.Lint]\nenabled = false\n[cops.\"Lint/PostProbe\"]\nenabled = true\n";
-    for (source, only, except, available, ran) in [
-        ("binding.pry\n", vec![], vec![], true, false),
+    for (source, only, except, ran) in [
+        ("binding.pry\n", vec![], vec![], false),
         (
             "# rubocop:enable Debugger\nbinding.pry\n",
             vec![],
             vec![],
-            true,
             true,
         ),
         (
@@ -185,13 +183,11 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             vec![],
             vec![],
             true,
-            true,
         ),
         (
             "# rustocop:push +Debugger\nbinding.pry\n# rustocop:pop\nbinding.pry\n",
             vec![],
             vec![],
-            true,
             true,
         ),
         (
@@ -199,31 +195,27 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             vec![],
             vec!["Lint/Debugger"],
             false,
-            false,
         ),
         (
             "# rubocop:enable Debugger\nbinding.pry\n",
             vec!["Lint/PostProbe"],
             vec![],
             false,
-            false,
         ),
         // A department in `--only` runs only its cops that the configuration
         // enables, though a source `enable` can still switch the others on;
         // the cop's own name runs it regardless.
-        ("binding.pry\n", vec!["Lint"], vec![], true, false),
+        ("binding.pry\n", vec!["Lint"], vec![], false),
         (
             "# rubocop:enable Debugger\nbinding.pry\n",
             vec!["Lint"],
             vec![],
-            true,
             true,
         ),
         (
             "binding.pry\n",
             vec!["Lint/Debugger", "Lint/PostProbe"],
             vec![],
-            true,
             true,
         ),
     ] {
@@ -235,8 +227,8 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             .unwrap();
         assert!(!cop.configured_enabled);
         assert_eq!(
-            (cop.available, cop.investigated, cop.completed),
-            (available, ran, ran),
+            (cop.investigated, cop.completed),
+            (ran, ran),
             "{source} {only:?} {except:?}"
         );
         if ran {
@@ -250,7 +242,7 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             .iter()
             .find(|c| c.name == "Lint/ItWithoutArgumentsInBlock")
             .unwrap();
-        assert!(!inactive.available && !inactive.investigated && !inactive.completed);
+        assert!(!inactive.investigated && !inactive.completed);
     }
     let snapshot = selected_snapshot(
         "binding.pry\n",
@@ -281,7 +273,7 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             .find(|c| c.name == "Lint/TopLevelReturnWithArgument")
             .unwrap();
         assert!(cop.configured_enabled);
-        assert!(!cop.available && !cop.investigated && !cop.completed);
+        assert!(!cop.investigated && !cop.completed);
     }
 }
 
@@ -400,7 +392,7 @@ fn ordinary_failures_are_explicit_incomplete_evidence_and_skip_own_post() {
         .iter()
         .find(|c| c.name == "Lint/Failure")
         .unwrap();
-    assert!(failed.investigated && failed.available);
+    assert!(failed.investigated);
     assert!(!failed.completed);
 }
 

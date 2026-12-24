@@ -21,14 +21,14 @@
 //!
 //! The offense is reported at the variable name (a named capture's regexp).
 
-use std::ops::Range;
+use std::{cell::OnceCell, collections::HashSet, ops::Range};
 
 use ruby_prism::{Node, Visit};
 
 use crate::{
     cops::{
         Cop, NodeContext,
-        name_similarity::find_similar_name,
+        name_similarity::Dictionary,
         variables::{Assignment, AssignmentKind, ScopeAnalysis, ScopeId},
     },
     offense::{Correction, Offense},
@@ -70,8 +70,12 @@ impl Cop for UselessAssignment {
         // Assignments whose nested assignments are not reported (RuboCop's
         // `ignore_node`), across scopes, in RuboCop's checking order.
         let mut ignored: Vec<Range<usize>> = Vec::new();
+        // RuboCop reports one offense at a location: the first unused capture
+        // of a regexp.
+        let mut regexps = HashSet::new();
         for scope in analysis.scopes_in_exit_order() {
-            let mut similar_names: Option<Vec<String>> = None;
+            let names: OnceCell<Vec<String>> = OnceCell::new();
+            let dictionary: OnceCell<Dictionary<'_>> = OnceCell::new();
             for variable in analysis.scope(scope).variables() {
                 let variable = analysis.variable(variable);
                 if variable.should_be_unused() {
@@ -92,6 +96,11 @@ impl Cop for UselessAssignment {
                     if reads_in_loop_condition(assignment, variable.name, file) {
                         continue;
                     }
+                    if assignment.kind == AssignmentKind::NamedCapture
+                        && !regexps.insert(assignment.name_range.start)
+                    {
+                        continue;
+                    }
                     let name = reference_name(variable.name, file);
                     let mut message = format!("Useless assignment to variable - `{name}`.");
                     match assignment.kind {
@@ -108,15 +117,18 @@ impl Cop for UselessAssignment {
                             }
                         }
                         _ => {
-                            let names = similar_names.get_or_insert_with(|| {
-                                analysis
-                                    .variable_like_names(scope)
-                                    .into_iter()
-                                    .map(|name| reference_name(name, file))
-                                    .collect()
+                            let dictionary = dictionary.get_or_init(|| {
+                                let names = names.get_or_init(|| {
+                                    analysis
+                                        .variable_like_names(scope)
+                                        .into_iter()
+                                        .map(|name| reference_name(name, file))
+                                        .collect()
+                                });
+                                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                                Dictionary::new(&names)
                             });
-                            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                            if let Some(similar) = find_similar_name(&name, &names) {
+                            if let Some(similar) = dictionary.similar(&name).first() {
                                 message.push_str(&format!(" Did you mean `{similar}`?"));
                             }
                         }
@@ -205,7 +217,11 @@ fn correction(
             })
         }
         AssignmentKind::NamedCapture => {
-            let regexp = node.as_match_write_node()?.call().receiver()?;
+            let call = match node {
+                Node::MatchWriteNode { .. } => node.as_match_write_node()?.call(),
+                _ => node.as_call_node()?,
+            };
+            let regexp = call.receiver()?;
             let source = std::str::from_utf8(regexp.location().as_slice()).ok()?;
             let name = std::str::from_utf8(name).ok()?;
             Some(Correction {
@@ -441,6 +457,32 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_regexp_is_reported_once_for_its_first_unused_capture() {
+        let unused = |name| format!("Useless assignment to variable - `{name}`.");
+        for (regexp, name) in [
+            ("(?<S>.)", "S"),
+            ("(?<S>.)(?<t>.)", "S"),
+            ("(?<t>.)(?<S>.)", "t"),
+        ] {
+            assert_eq!(
+                found(&format!("def m(x)\n  /{regexp}/ =~ x\nend")),
+                [(2, 3, unused(name))],
+                "{regexp}"
+            );
+        }
+        assert_eq!(
+            found("def m(x)\n  /(?<t>.)(?<u>.)/ =~ x\n  t\nend"),
+            [(2, 3, unused("u"))]
+        );
+    }
+
+    #[test]
+    fn a_read_before_a_block_reassigns_the_variable_counts() {
+        assert_eq!(found("x = 1\nputs x\nfoo { x = 2 }"), []);
+        assert_eq!(found("foo { x = 2 }\nx = 1\nputs x").len(), 1);
+    }
+
     fn positions(source: &str) -> Vec<(u32, u32)> {
         offenses(source).iter().map(|o| (o.line, o.col)).collect()
     }
@@ -483,20 +525,16 @@ mod tests {
     }
 
     #[test]
-    fn parallel_rhs_captures_keep_target_values_live() {
-        // Ruby lexical binding evidence, not upstream's known
-        // VariableForce omission: these closures can observe the later value.
+    fn a_multiple_assignments_value_does_not_read_its_targets() {
+        // RuboCop knows the targets only after the value.
         for source in [
             "a, b = [-> { b }, 2]; p a.call",
             "a, b = [->(x = b) { x }, 2]; p a.call",
-            "a, b = [-> { -> { b } }, 2]; p a.call.call",
             "a, b = [proc { b }, 2]; p a.call",
-            "a, b = [-> { def (build(<<~TXT)).m; end }, 2]; p a\n#{b}\nTXT\n",
+            "a, b = b, 2; p a",
         ] {
-            assert!(offenses(source).is_empty(), "{source}: {:?}", found(source));
+            assert_eq!(positions(source), [(1, 4)], "{source}");
         }
-        // An eager RHS read must not keep the later assignment alive.
-        assert_eq!(positions("a, b = b, 2; p a"), [(1, 4)]);
         let source = "a, b = [->(b) { b }, 2]; p a";
         let result = found(source);
         assert_eq!(
@@ -513,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn eager_parallel_rhs_read_does_not_hide_unused_closure_writes() {
+    fn a_block_in_a_multiple_assignments_value_assigns_its_own_variable() {
         let source = "a, b = [b, -> { b = 3 }]; p a";
         assert_eq!(
             found(source),
@@ -533,17 +571,19 @@ mod tests {
             positions("a, b = [nil, -> { b = 3 }]; p a"),
             [(1, 4), (1, 19)]
         );
-        for source in [
-            "a, b = [b, -> { b = 3 }]; p b",
-            "a, b = [-> { b }, -> { b = 3 }]; p a",
-            "a, b = [->(x = b) { x }, -> { b = 3 }]; p a",
-            "a, b = [-> { binding }, -> { b = 3 }]; p a",
+        for (source, expected) in [
+            ("a, b = [b, -> { b = 3 }]; p b", [(1, 1), (1, 17)]),
+            ("a, b = [-> { b }, -> { b = 3 }]; p a", [(1, 4), (1, 24)]),
+            (
+                "a, b = [->(x = b) { x }, -> { b = 3 }]; p a",
+                [(1, 4), (1, 31)],
+            ),
+            (
+                "a, b = [-> { binding }, -> { b = 3 }]; p a",
+                [(1, 4), (1, 30)],
+            ),
         ] {
-            assert!(
-                !offenses(source).iter().any(|o| o.message.contains("`b`")),
-                "{source}: {:?}",
-                found(source)
-            );
+            assert_eq!(positions(source), expected, "{source}");
         }
     }
 
@@ -1068,8 +1108,6 @@ end
             offenses: &[],
         },
         Case {
-            // Intentional divergence: the only read precedes the
-            // write-only block, so it cannot observe that block's assignment.
             desc: "when a referenced variable is reassigned in a block accepts",
             source: r##"def some_method
   foo = 1
@@ -1079,7 +1117,7 @@ end
   end
 end
 "##,
-            offenses: &[(5, 5, "Useless assignment to variable - `foo`.")],
+            offenses: &[],
         },
         Case {
             desc: "when a block local variable is declared but not assigned accepts",

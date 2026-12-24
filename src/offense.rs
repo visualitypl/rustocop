@@ -274,14 +274,6 @@ pub fn space_left(source: &[u8], mut pos: usize) -> usize {
     pos
 }
 
-/// Source text quoted in a message, on one line: line breaks become
-/// spaces, as RuboCop's formatters print them.
-pub fn single_line(source: &[u8]) -> String {
-    String::from_utf8_lossy(source)
-        .replace("\r\n", " ")
-        .replace('\n', " ")
-}
-
 /// The department part of a full cop name (`Lint/Debugger` -> `Lint`).
 ///
 /// Unknown departments resolve to `Lint`; this is only a fallback for offense

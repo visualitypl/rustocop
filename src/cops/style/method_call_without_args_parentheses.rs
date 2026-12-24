@@ -60,9 +60,8 @@ impl Cop for MethodCallWithoutArgsParentheses {
             return;
         }
         let range = open.start_offset()..close.end_offset();
-        let comments = file.comments();
-        let first = comments.partition_point(|c| c.end <= range.start);
-        if comments.get(first).is_some_and(|c| c.start < range.end) {
+        // `contains_comment?` looks at the whole lines of the range.
+        if file.has_comment_in_lines(file.line_of(range.start)..file.line_of(range.end - 1) + 1) {
             return;
         }
         let literal_block = call.block().is_some_and(|n| n.as_block_node().is_some());
@@ -391,6 +390,8 @@ mod tests {
             "0.times { it() }",
             "def f(x = foo()); end",
             "obj.foo(\n # comment\n)",
+            "obj.foo() # comment",
+            "obj.foo(\n) + bar # comment",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }

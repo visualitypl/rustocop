@@ -113,7 +113,8 @@ fn allowable(node: &Node<'_>, key: &Node<'_>, cx: &NodeContext<'_, '_>, file: &S
     if let Some(parent) = ancestors.next() {
         if let Some(p) = parent.as_call_node() {
             if comparison(p.name().as_slice())
-                || (p.name().as_slice() == b"!" && p.call_operator_loc().is_none())
+                || (p.name().as_slice() == b"!"
+                    && p.message_loc().is_some_and(|l| l.as_slice() == b"!"))
             {
                 return true;
             }
@@ -239,6 +240,7 @@ impl ConditionGuards {
             if c.is_safe_navigation()
                 || comparison(c.name().as_slice())
                 || c.name().as_slice().ends_with(b"?")
+                || ast::is_match_with_lvasgn(&c)
             {
                 for child in c.receiver().into_iter().chain(args) {
                     guards.child(child);
@@ -364,6 +366,24 @@ mod tests {
         pipeline::lint_str,
     };
     #[test]
+    fn not_is_no_flag_and_a_regexp_match_guards_what_it_matches() {
+        for (source, cols) in [
+            ("!ENV['X']", &[][..]),
+            ("not ENV['X']", &[5]),
+            ("x if /x/ =~ ENV['X']", &[]),
+            ("ENV['X'] if /x/ =~ ENV['X']", &[]),
+            ("x if ENV['X'] =~ /x/", &[6]),
+            ("x if /#{x}/ =~ ENV['X']", &[16]),
+        ] {
+            let found: Vec<_> = lint_str(source)
+                .into_iter()
+                .filter(|o| o.cop == "Style/FetchEnvVar")
+                .map(|o| o.col)
+                .collect();
+            assert_eq!(found, cols, "{source}");
+        }
+    }
+    #[test]
     fn pinned_value_positions_and_canonical_corrections() {
         for (source, col) in [
             ("ENV['X']", 1),
@@ -440,7 +460,6 @@ mod tests {
     fn flags_chains_assignments_and_nonmatching_receivers_are_allowed() {
         for source in [
             "!ENV['X']",
-            "not ENV['X']",
             "ENV['X'].some_method",
             "ENV['X']&.some_method",
             "ENV['X'] == 1",

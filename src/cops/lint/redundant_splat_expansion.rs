@@ -281,9 +281,8 @@ mod tests {
         for row in data["rows"].as_array().unwrap() {
             let bytes: Vec<u8> = crate::fixture::value(&row["bytes"]);
             let file = SourceFile::new("example.rb".into(), bytes);
-            let parsed = ruby_prism::parse(&file.bytes);
-            if row.get("parser_rejection").is_some() || row.get("native_scope_rejection").is_some()
-            {
+            let parsed = crate::parser::parse(&file.bytes);
+            if row.get("parser_rejection").is_some() {
                 assert!(parsed.errors().count() > 0, "{row}");
                 continue;
             }

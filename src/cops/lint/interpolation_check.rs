@@ -144,18 +144,7 @@ fn valid_converted_literal(raw: &[u8], file: &SourceFile) -> bool {
     // this substitution, never Prism's decoded/escape-produced payload.
     let converted = reference_buffer_source(&converted);
     let parsed = crate::parser::parse_as(&converted, file.ruby_version());
-    // Prism::Translation::Parser uses partial_script:true. In pinned Prism1.9
-    // that ONLY suppresses parse_yield and parse_block_exit (break/next/redo),
-    // not retry or grammar errors. Match those four diagnostics locally rather
-    // than weakening the main parser or exposing another parser configuration.
-    if parsed.depth_error().is_some()
-        || parsed.errors().any(|e| {
-            !matches!(
-                e.message().as_ref(),
-                "Invalid yield" | "Invalid break" | "Invalid next" | "Invalid redo"
-            )
-        })
-    {
+    if parsed.depth_error().is_some() || parsed.errors().next().is_some() {
         return false;
     }
     let program = parsed.node().as_program_node().unwrap();
@@ -416,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn respects_reference_partial_script_but_not_retry_or_grammar_errors() {
+    fn accepts_block_exits_and_yield_but_not_retry_or_grammar_errors() {
         for body in [
             "yield", "break", "next", "redo", "yield 1", "break 1", "next 1",
         ] {
@@ -425,14 +414,6 @@ mod tests {
         for body in ["retry", "yield(", "break +", "redo 1", "class", "one +"] {
             assert!(offenses(&format!("'#{{{body}}}'")).is_empty(), "{body}");
         }
-        // This rule's validation-only partial-script compatibility never
-        // changes the ordinary main-source parser gate.
-        assert!(
-            crate::parser::parse(b"\"#{yield}\"")
-                .errors()
-                .next()
-                .is_some()
-        );
     }
 
     #[test]

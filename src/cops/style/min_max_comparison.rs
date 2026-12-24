@@ -1,7 +1,7 @@
 //! `Style/MinMaxComparison` — comparison branches; unsafe correction.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -120,8 +120,8 @@ impl Cop for MinMaxComparison {
             end_line: file.last_line_of(loc),
             message: format!(
                 "Use `[{}, {}].{method}` instead.",
-                single_line(lhs.location().as_slice()),
-                single_line(rhs.location().as_slice())
+                file.reference_source(lhs.location().as_slice()),
+                file.reference_source(rhs.location().as_slice())
             ),
             correction,
         });

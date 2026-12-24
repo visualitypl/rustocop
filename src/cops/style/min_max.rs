@@ -1,7 +1,7 @@
 //! `Style/MinMax` — combined min/max calls.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -83,8 +83,8 @@ impl Cop for MinMax {
             end_line: file.line_of(range.end.saturating_sub(1)),
             message: format!(
                 "Use `{}.minmax` instead of `{}`.",
-                single_line(receiver.location().as_slice()),
-                single_line(&file.bytes[range])
+                file.reference_source(receiver.location().as_slice()),
+                file.reference_source(&file.bytes[range])
             ),
             correction,
         });

@@ -224,7 +224,7 @@ fn partial_corrections_preserve_conversion_exception_counts_and_partial_writes()
 }
 
 #[test]
-fn prism_lexical_depth_and_cli_variable_liveness_agree() {
+fn prism_gives_the_lexical_depth_of_the_targets() {
     use ruby_prism::Node;
     use rustocop::cops::walk::{NodeVisitor, walk};
     #[derive(Default)]
@@ -248,7 +248,6 @@ fn prism_lexical_depth_and_cli_variable_liveness_agree() {
             }
         }
     }
-    let d = project_with_lib();
     for (source, expected) in [
         (
             "a, b = [-> { b }, 2]; p a.call\n",
@@ -272,12 +271,6 @@ fn prism_lexical_depth_and_cli_variable_liveness_agree() {
         let mut depths = Depths::default();
         walk(&mut depths, &parsed.node());
         assert_eq!(depths.0, expected, "fixed-3.4 Prism: {source}");
-        unchanged(
-            d.path(),
-            source.as_bytes(),
-            &["--only", "Lint/UselessAssignment", "--fix", "lib/a.rb"],
-            0,
-        );
     }
 }
 

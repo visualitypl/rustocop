@@ -726,6 +726,9 @@ fn version_options(source: &[u8], version: ruby_prism_sys::pm_options_version_t)
     let mut options = unsafe { std::mem::zeroed::<ruby_prism_sys::pm_options_t>() };
     options.line = 1;
     options.version = version;
+    // As Prism::Translation::Parser: `yield`, `break`, `next` and `redo` are
+    // accepted wherever they stand.
+    options.partial_script = true;
 
     // Non-null options otherwise suppress the null-options CRLF shebang warning.
     // Enable main_script only when pm_parser_init recognizes a Ruby shebang;

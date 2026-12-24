@@ -40,76 +40,52 @@ impl Cop for LambdaCall {
         let Some(root) = cx.ancestors().next_back() else {
             return;
         };
-        if ast::call_arguments(&call)
-            .iter()
-            .any(|arg| file.contains_heredoc(root, arg))
-        {
+        let arguments = ast::call_arguments(&call);
+        if arguments.iter().any(|arg| file.contains_heredoc(root, arg)) {
             return;
         }
-        let Some(open) = call.opening_loc() else {
+        let (Some(receiver), Some(dot)) = (call.receiver(), call.call_operator_loc()) else {
             return;
         };
-        let Some(close) = call.closing_loc() else {
-            return;
-        };
-        // A full send span intentionally gives the outer call priority for a
-        // chained sugar call, matching upstream's one-pass ignored-node rule.
-        // Unlike rebuilding arguments, retain every literal and physical line.
-        let mut bytes = file.bytes[start..open.start_offset()].to_vec();
+        // RuboCop's `prefer`.
+        let mut bytes = receiver.location().as_slice().to_vec();
+        bytes.extend_from_slice(dot.as_slice());
         bytes.extend_from_slice(b"call");
-        let empty =
-            call.arguments().is_none() && call.block().is_none_or(|b| b.as_block_node().is_some());
-        let interior = &file.bytes[open.end_offset()..close.start_offset()];
-        if !empty
-            || interior.iter().any(|b| matches!(b, b'\n' | b'\r'))
-            || !can_omit_empty_parens(file, close.end_offset())
-        {
-            bytes.extend_from_slice(&file.bytes[open.start_offset()..end]);
-        } else {
-            bytes.extend_from_slice(&file.bytes[close.end_offset()..end]);
+        if !arguments.is_empty() {
+            let sources: Vec<_> = arguments.iter().map(|a| a.location().as_slice()).collect();
+            bytes.push(b'(');
+            bytes.extend_from_slice(&sources.join(&b", "[..]));
+            bytes.push(b')');
         }
         let replacement = String::from_utf8_lossy(&bytes).into_owned();
         let (line, col) = file.line_col(start);
-        let edit = Correction {
-            range,
-            replacement: replacement.clone(),
-        };
+        let edit = Correction { range, replacement };
+        let end_line = file.line_of(end.saturating_sub(1));
+        let mut ignored = IGNORED.get(file, Default::default).lock().unwrap();
+        let nested = ignored.start <= start && end <= ignored.end;
         let correction = (cx.corrections_requested()
             && std::str::from_utf8(&bytes).is_ok()
-            && !file
-                .lambda_call_facts(root)
-                .suppressed
-                .contains(&(start, end)))
+            && !nested
+            && file.cop_enabled_for_lines(self.name(), line, end_line))
         .then_some(edit);
+        if correction.is_some() {
+            *ignored = start..end;
+        }
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             line,
             col,
-            end_line: file.line_of(end.saturating_sub(1)),
+            end_line,
             message: format!(
-                "Prefer the use of `{replacement}` over `{}`.",
-                String::from_utf8_lossy(&file.bytes[start..end])
+                "Prefer the use of `{}` over `{}`.",
+                file.reference_source(&bytes),
+                file.reference_source(&file.bytes[start..end])
             ),
             correction,
         });
     }
 }
-// A tight RHS/operator/index can otherwise become a command argument, and an
-// adjacent keyword can merge into `call`. Keep () unless the local terminator
-// proves omission harmless; never reparse each candidate or move a newline.
-fn can_omit_empty_parens(file: &SourceFile, end: usize) -> bool {
-    file.bytes[end..]
-        .iter()
-        .find(|b| !matches!(b, b' ' | b'\t'))
-        .is_none_or(|b| {
-            matches!(
-                b,
-                b'\n' | b'\r' | b';' | b',' | b')' | b']' | b'}' | b'.' | b'{' | b'#'
-            )
-        })
-}
-
 fn implicit_call(node: &Node<'_>) -> bool {
     node.as_call_node().is_some_and(|call| {
         call.receiver().is_some()
@@ -118,58 +94,10 @@ fn implicit_call(node: &Node<'_>) -> bool {
     })
 }
 
-/// Outermost sugar sends own the one-pass correction. Cache ownership in one
-/// complete main-AST walk, rather than scanning a deep chain's ancestors for
-/// every call. Literal blocks outside a send span are independent candidates.
-#[derive(Default)]
-pub(crate) struct Facts {
-    suppressed: std::collections::HashSet<(usize, usize)>,
-    #[cfg(test)]
-    pub(crate) visits: usize,
-}
-impl Facts {
-    pub(crate) fn build(root: &Node<'_>) -> Self {
-        #[derive(Default)]
-        struct Index {
-            facts: Facts,
-            end: usize,
-            stack: Vec<usize>,
-        }
-        impl<'pr> crate::cops::walk::NodeVisitor<'pr> for Index {
-            fn enter(&mut self, node: Node<'pr>) {
-                #[cfg(test)]
-                {
-                    self.facts.visits += 1;
-                }
-                self.stack.push(self.end);
-                if implicit_call(&node) {
-                    let end = ast::source_end(&node);
-                    if self.end >= end {
-                        self.facts
-                            .suppressed
-                            .insert((node.location().start_offset(), end));
-                    }
-                    self.end = self.end.max(end);
-                }
-            }
-            fn leave(&mut self) {
-                self.end = self.stack.pop().unwrap();
-            }
-        }
-        let mut index = Index::default();
-        crate::cops::walk::walk(&mut index, root);
-        index.facts
-    }
-}
-
-/// Correction-only ownership of nested sugar sends, indexed in linear work.
-pub(crate) static LAMBDA_CALL_FACTS: crate::source::Fact<Facts> = crate::source::Fact::new();
-
-impl crate::source::SourceFile {
-    pub(crate) fn lambda_call_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        LAMBDA_CALL_FACTS.get(self, || Facts::build(root))
-    }
-}
+/// The last corrected call, whose nested calls RuboCop leaves to the next
+/// pass (`part_of_ignored_node?`): they follow it in the walk.
+static IGNORED: crate::source::Fact<std::sync::Mutex<std::ops::Range<usize>>> =
+    crate::source::Fact::new();
 
 #[cfg(test)]
 mod tests {
@@ -234,18 +162,23 @@ mod tests {
         }
     }
     #[test]
-    fn empty_calls_keep_delimiters_when_omission_changes_token_binding() {
+    fn rebuilds_the_call_from_the_sources_of_its_parts() {
         for (before, after) in [
-            ("x.() +2", "x.call() +2"),
-            ("x.() -2", "x.call() -2"),
-            ("x.() *xs", "x.call() *xs"),
-            ("x.() [2]", "x.call() [2]"),
-            ("x.() ?true : false", "x.call() ?true : false"),
-            ("x.()and true", "x.call()and true"),
-            ("x.()do 1 end", "x.call()do 1 end"),
+            ("x.( 1,2 )\n", "x.call(1, 2)\n"),
+            ("x.(1,)\n", "x.call(1)\n"),
+            ("x.(&b)\n", "x.call(&b)\n"),
+            ("x\n  .(1,\n    k: 2)\n", "x.call(1, k: 2)\n"),
+            ("x.() +2\n", "x.call +2\n"),
+            ("x.()and true\n", "x.calland true\n"),
         ] {
             assert_correction(&LambdaCall, before, after);
         }
+        let found = lint_str("x.(1,\n   2)\n");
+        let found = found.iter().find(|o| o.cop == LambdaCall.name()).unwrap();
+        assert_eq!(
+            found.message,
+            "Prefer the use of `x.call(1, 2)` over `x.(1,\n   2)`."
+        );
     }
 
     #[test]
@@ -255,9 +188,12 @@ mod tests {
             ("x.(y.())", "x.call(y.())"),
             ("x.(a: y.())", "x.call(a: y.())"),
             ("(x.() { y.() }).()", "(x.() { y.() }).call"),
-            // An exempt outer send still owns its uncertain descendants, whose
-            // offenses remain visible but are individually not corrected.
-            ("x.(y.(), # keep\n z)", "x.(y.(), # keep\n z)"),
+            // A call that is not reported ignores no nested one.
+            ("x.(y.(), # keep\n z)", "x.(y.call, # keep\n z)"),
+            (
+                "x.(\n  y.()\n) # rubocop:disable Style/LambdaCall\n",
+                "x.(\n  y.call\n) # rubocop:disable Style/LambdaCall\n",
+            ),
         ] {
             assert_correction(&LambdaCall, before, after);
         }

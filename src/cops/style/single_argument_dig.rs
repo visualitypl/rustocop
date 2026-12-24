@@ -2,7 +2,7 @@
 use super::dig_chain::literal_block;
 use crate::{
     cops::{Companions, Cop, NodeContext, ast},
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -84,9 +84,9 @@ impl Cop for SingleArgumentDig {
                 range: start..node.location().end_offset(),
                 replacement: format!("{}[{}]", text(&receiver), text(argument)),
             });
-        let original = single_line(&file.bytes[start..end]);
-        let receiver = single_line(receiver.location().as_slice());
-        let argument = single_line(argument.location().as_slice());
+        let original = file.reference_source(&file.bytes[start..end]);
+        let receiver = file.reference_source(receiver.location().as_slice());
+        let argument = file.reference_source(argument.location().as_slice());
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),

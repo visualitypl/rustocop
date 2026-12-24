@@ -408,22 +408,12 @@ mod tests {
         let mut corrections = 0;
         for case in cases.as_array().unwrap() {
             let source = case["source"].as_str().unwrap();
-            // The pin includes two invalid top-level yield examples. Test them
-            // in a method as well, without changing Ruby's parser contract.
-            let invalid = ruby_prism::parse(source.as_bytes()).errors().count() > 0;
-            let wrapped = format!("def f\n{source}end\n");
-            let before = if invalid { &wrapped } else { source };
-            let found = offenses(before);
+            let found = offenses(source);
             let positions: Vec<_> = case["positions"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|p| {
-                    (
-                        p[0].as_u64().unwrap() as u32 + u32::from(invalid),
-                        p[1].as_u64().unwrap() as u32,
-                    )
-                })
+                .map(|p| (p[0].as_u64().unwrap() as u32, p[1].as_u64().unwrap() as u32))
                 .collect();
             assert_eq!(
                 found.iter().map(|o| (o.line, o.col)).collect::<Vec<_>>(),
@@ -435,15 +425,10 @@ mod tests {
             }
             if let Some(after) = case["correction"].as_str() {
                 corrections += 1;
-                let wrapped_after = format!("def f\n{after}end\n");
-                assert_correction(
-                    &TernaryParentheses::default(),
-                    before,
-                    if invalid { &wrapped_after } else { after },
-                );
+                assert_correction(&TernaryParentheses::default(), source, after);
             } else {
                 assert!(
-                    correction_offenses(&TernaryParentheses::default(), before)
+                    correction_offenses(&TernaryParentheses::default(), source)
                         .iter()
                         .all(|o| o.correction.is_none()),
                     "{case}"

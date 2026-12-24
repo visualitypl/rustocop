@@ -2,7 +2,7 @@
 
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
@@ -37,12 +37,12 @@ impl Cop for UnpackFirst {
         };
         let start = selector.start_offset();
         let end = ast::source_end(node);
-        let current = single_line(&file.bytes[start..end]);
+        let current = file.reference_source(&file.bytes[start..end]);
         let correction = cx
             .corrections_requested()
             .then(|| correction(&call, &unpack))
             .flatten();
-        let format = single_line(format.location().as_slice());
+        let format = file.reference_source(format.location().as_slice());
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),

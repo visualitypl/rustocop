@@ -1,14 +1,37 @@
-//! Real CLI/pipeline and independently authored native safety controls.
+//! `Lint/RedundantCopDisableDirective` through the CLI.
 //! RuboCop-derived directive forms: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
-use crate::support::cli::project_with_lib;
+use crate::support::cli::{project_with_lib, with_test_config};
 use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 const COP: &str = "Lint/RedundantCopDisableDirective";
-const SELECTED: &str = "Lint/RedundantCopDisableDirective,Lint/Debugger";
+/// A project that runs only this cop, Lint/Debugger and `cops`: the cop does
+/// nothing with `--only`, as in RuboCop.
+fn isolated(cops: &[&str]) -> tempfile::TempDir {
+    let dir = project_with_lib();
+    let mut config = String::new();
+    for department in [
+        "Bundler",
+        "Gemspec",
+        "Layout",
+        "Lint",
+        "Metrics",
+        "Migration",
+        "Naming",
+        "Security",
+        "Style",
+    ] {
+        config += &format!("[cops.{department}]\nenabled = false\n");
+    }
+    for cop in [COP, "Lint/Debugger"].iter().chain(cops) {
+        config += &format!("[cops.\"{cop}\"]\nenabled = true\n");
+    }
+    fs::write(dir.path().join("rustocop.toml"), with_test_config(config)).unwrap();
+    dir
+}
 fn cli(root: &Path, args: &[&str]) -> Output {
     crate::support::cli::command()
         .current_dir(root)
@@ -42,13 +65,19 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
     let source = b"# rubocop:disable Lint/Debugger\nputs 1\n";
     for (args, expected) in [
         (vec!["lib/a.rb"], 1),
-        (vec!["--only", SELECTED, "lib/a.rb"], 1),
-        (vec!["--only", COP, "lib/a.rb"], 0), // Debugger did not run.
+        // RuboCop does not look for redundant directives with `--only`.
         (
-            vec!["--only", SELECTED, "--except", "Lint/Debugger", "lib/a.rb"],
+            vec![
+                "--only",
+                "Lint/RedundantCopDisableDirective,Lint/Debugger",
+                "lib/a.rb",
+            ],
             0,
         ),
-        (vec!["--only", SELECTED, "--except", COP, "lib/a.rb"], 0),
+        (vec!["--only", "Lint", "lib/a.rb"], 0),
+        // A cop that did not run has no offenses.
+        (vec!["--except", "Lint/Debugger", "lib/a.rb"], 1),
+        (vec!["--except", COP, "lib/a.rb"], 0),
     ] {
         check(d.path(), source, &args, expected, source);
     }
@@ -62,7 +91,7 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
             "[cops.\"Lint/RedundantCopDisableDirective\"]\nenabled = false\n",
             0,
         ),
-        ("[cops.\"Lint/Debugger\"]\nexclude = [\"lib/**\"]\n", 0),
+        ("[cops.\"Lint/Debugger\"]\nexclude = [\"lib/**\"]\n", 1),
         (
             "[cops.\"Lint/RedundantCopDisableDirective\"]\nexclude = [\"lib/**\"]\n",
             0,
@@ -85,7 +114,7 @@ fn actual_defaults_selectors_config_precedence_paths_and_stdin() {
     for (path, expected) in [("lib/a.rb", 1), ("lib/skip.rb", 0)] {
         let mut child = crate::support::cli::command()
             .current_dir(d.path())
-            .args(["--only", SELECTED, "--stdin", path])
+            .args(["--stdin", path])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -127,8 +156,8 @@ fn actual_scopes_unknowns_inactive_paths_and_opt_ins() {
                 0,
             ),
             ("# P:disable Style/Void\n", 1),
-            ("# P:disable Lint/NonDeterministicRequireOrder\n", 0),
-            ("# P:disable Lint/UnusedPrivateMethod\n", 1), // Already configured-off.
+            ("# P:disable Lint/NonDeterministicRequireOrder\n", 1), // Up to Ruby 2.7.
+            ("# P:disable Lint/UnusedPrivateMethod\n", 1),          // Already configured-off.
             (
                 "# P:enable Lint/UnusedPrivateMethod\n# P:disable Lint/UnusedPrivateMethod\n",
                 0,
@@ -166,76 +195,77 @@ fn actual_scopes_unknowns_inactive_paths_and_opt_ins() {
     }
 }
 #[test]
-fn real_canonical_edits_no_write_holds_and_style_layout_composition() {
-    let d = project_with_lib();
-    for source in [
-        b"# rubocop:disable Lint/Debugger\n".as_slice(),
-        b"# rustocop:todo Lint/Debugger -- obsolete\r\n",
+fn a_redundant_directive_is_removed() {
+    let d = isolated(&[]);
+    for (source, after) in [
+        ("# rubocop:disable Lint/Debugger\n", ""),
+        ("# rustocop:todo Lint/Debugger -- obsolete\r\n", ""),
+        ("\n# rubocop:todo Lint/Debugger\r\n", "\n"),
+        ("# rubocop:disable Lint/Debugger\nputs 1\n", "puts 1\n"),
+        ("# rubocop:disable Lint/Debugger\nputs 1", "puts 1"),
+        ("# rubocop:todo Lint/Debugger\r\nputs 1\r\n", "puts 1\n"),
+        (
+            "puts 1 # rubocop:disable Lint/Debugger because\n",
+            "puts 1 # because\n",
+        ),
+        (
+            "\u{feff}# rubocop:disable Lint/Debugger\nputs 1\n",
+            "\u{feff}puts 1\n",
+        ),
+        (
+            "#!/usr/bin/env ruby\n# rubocop:disable Lint/Debugger\n",
+            "#!/usr/bin/env ruby\n",
+        ),
+        (
+            "# rubocop:disable Lint/Debugger\np DATA.pos\n__END__\na\n",
+            "p DATA.pos\n__END__\na\n",
+        ),
+        (
+            "# rubocop:disable Lint/Debugger\n# rubocop:enable Lint/Debugger\n",
+            "# rubocop:enable Lint/Debugger\n",
+        ),
     ] {
         check(
             d.path(),
-            source,
-            &["--only", SELECTED, "lib/a.rb"],
+            source.as_bytes(),
+            &["lib/a.rb"],
             1,
-            source,
+            source.as_bytes(),
         );
         check(
             d.path(),
-            source,
-            &["--only", SELECTED, "--fix", "lib/a.rb"],
+            source.as_bytes(),
+            &["--fix", "lib/a.rb"],
             0,
-            b"",
+            after.as_bytes(),
         );
     }
+    // An unknown cop may be one that is not loaded.
     for source in [
-        "# rubocop:disable Lint/Debugger\nputs 1\n",
         "# rubocop:disable UnknownCop\n",
         "# rubocop:disable Style/Void\n",
-        "\u{feff}# rubocop:disable Lint/Debugger\n",
-        "#!/usr/bin/env ruby\n# rubocop:disable Lint/Debugger\n",
-        "# coding: shift_jis\n# rubocop:disable Lint/Debugger\n",
-        "# rubocop:disable Lint/Debugger\np __LINE__\n",
-        "# rubocop:disable Lint/Debugger\np DATA.pos\n__END__\na\n",
-        "# rubocop:disable Lint/Debugger\np File.binread(__FILE__)\n",
-        "# rubocop:disable Lint/Debugger\np ObjectSpace.count_objects\n",
-        "# rubocop:disable Lint/Debugger\np RubyVM::InstructionSequence.of(-> {}).to_a\n",
     ] {
-        check(
-            d.path(),
-            source.as_bytes(),
-            &["--only", SELECTED, "--fix", "lib/a.rb"],
-            1,
-            source.as_bytes(),
-        );
+        let source = source.as_bytes();
+        check(d.path(), source, &["--fix", "lib/a.rb"], 1, source);
     }
-    // This cop's withheld edit does not suppress accepted Style/Layout fixes.
-    let source = b"# rubocop:disable Lint/Debugger\nx = 'value'  \n";
+    // What a directive disables is known once the other cops have corrected.
+    let d = isolated(&["Style/StringLiterals", "Layout/TrailingWhitespace"]);
     check(
         d.path(),
-        source,
-        &[
-            "--only",
-            "Lint/RedundantCopDisableDirective,Lint/Debugger,Style/StringLiterals,Layout/TrailingWhitespace",
-            "--fix",
-            "lib/a.rb",
-        ],
-        1,
-        b"# rubocop:disable Lint/Debugger\nx = \"value\"\n",
+        b"# rubocop:disable Lint/Debugger\nx = 'value'  \n",
+        &["--fix", "lib/a.rb"],
+        0,
+        b"x = \"value\"\n",
     );
 }
 #[test]
 fn invalid_input_is_fatal_and_symlink_atomic_controls_remain_shared() {
-    let d = project_with_lib();
+    let d = isolated(&[]);
     let path = d.path().join("lib/a.rb");
     let source = b"# rubocop:disable Lint/Debugger\ndef bad(\n";
     fs::write(&path, source).unwrap();
     let old = fs::metadata(&path).unwrap();
-    assert_eq!(
-        cli(d.path(), &["--only", SELECTED, "--fix", "lib/a.rb"])
-            .status
-            .code(),
-        Some(2)
-    );
+    assert_eq!(cli(d.path(), &["--fix", "lib/a.rb"]).status.code(), Some(2));
     assert_eq!(fs::read(&path).unwrap(), source);
     assert_eq!(
         old.modified().unwrap(),
@@ -247,7 +277,7 @@ fn invalid_input_is_fatal_and_symlink_atomic_controls_remain_shared() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         fs::write(&path, "# rubocop:disable Lint/Debugger\n").unwrap();
         symlink("a.rb", d.path().join("lib/link.rb")).unwrap();
-        let out = cli(d.path(), &["--only", SELECTED, "--fix", "lib/link.rb"]);
+        let out = cli(d.path(), &["--fix", "lib/link.rb"]);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         assert!(
             fs::symlink_metadata(d.path().join("lib/link.rb"))
@@ -261,56 +291,4 @@ fn invalid_input_is_fatal_and_symlink_atomic_controls_remain_shared() {
             0o640
         );
     }
-}
-#[test]
-fn authored_native_closed_comment_nil_vm_trace_heap_binding_proofs() {
-    let Ok(ruby) = crate::support::runtime::ruby() else {
-        return;
-    };
-    let native = |source: &str| {
-        Command::new(&ruby)
-            .args(["--parser=prism", "-w", "-e", source])
-            .output()
-            .unwrap()
-    };
-    let d = project_with_lib();
-    // Independently authored programs only, never the pinned spec/corpus inputs.
-    for (before, after) in [
-        ("# rustocop:disable Lint/Debugger -- retired\n", ""),
-        ("\n# rubocop:todo Lint/Debugger\r\n", "\n"),
-        (
-            "# rubocop:disable Lint/Debugger\n# rubocop:enable Lint/Debugger\n",
-            "# rubocop:enable Lint/Debugger\n",
-        ),
-    ] {
-        check(
-            d.path(),
-            before.as_bytes(),
-            &["--only", SELECTED, "--fix", "lib/a.rb"],
-            0,
-            after.as_bytes(),
-        );
-        for probe in [
-            "p [i.eval, i.to_a]",
-            "events = []; t = TracePoint.new(:line, :call, :return, :raise) { |e| events << [e.event,e.lineno] if e.path == 'authored.rb' }; t.enable; value = i.eval; t.disable; p [value,events]",
-            "b = binding; p [i.eval, b.local_variables]",
-            "GC.disable; i.eval; n = GC.stat(:total_allocated_objects); 100.times { i.eval }; p GC.stat(:total_allocated_objects) - n",
-        ] {
-            let run = |s| {
-                native(&format!(
-                    "i = RubyVM::InstructionSequence.compile({}, 'authored.rb', 'authored.rb', 1); {probe}",
-                    serde_json::to_string(s).unwrap()
-                ))
-            };
-            let a = run(before);
-            let b = run(after);
-            assert!(a.status.success() && b.status.success(), "{a:?} {b:?}");
-            assert_eq!(a.stdout, b.stdout, "{probe}");
-            assert_eq!(a.stderr, b.stderr, "{probe}");
-            assert!(a.stderr.is_empty());
-        }
-    }
-    let a = native("# rubocop:disable Lint/Debugger\np __LINE__");
-    let b = native("p __LINE__");
-    assert_ne!(a.stdout, b.stdout); // Ordinary upstream deletion is not safe.
 }

@@ -170,7 +170,8 @@ pub struct ResolvedConfig {
 pub struct ExtensionCops {
     /// From the extensions' default configs, in their order.
     pub cops: Vec<ExtensionCop>,
-    /// rustocop's cops, then `cops`: RuboCop's registry for the config.
+    /// rustocop's cops, then `cops` and, with `open`, the others that the
+    /// config has a section for: RuboCop's registry for the config.
     pub names: Vec<&'static str>,
     /// Whether an extension's cops could not be listed: its gem was not
     /// found, or it is a local file. Then a name outside rustocop's
@@ -191,10 +192,12 @@ pub struct ExtensionCop {
 impl ExtensionCops {
     /// Whether `name`, which names no cop of the registry, may name a cop of
     /// an extension whose cops are unknown: its department is not one of
-    /// rustocop's.
+    /// rustocop's, or the config has a section for it.
     pub fn may_name(&self, name: &str) -> bool {
+        let department = name.split('/').next().unwrap_or(name);
         self.open
-            && crate::offense::Department::parse(name.split('/').next().unwrap_or(name)).is_none()
+            && (crate::offense::Department::parse(department).is_none()
+                || self.names.contains(&name))
     }
 }
 
@@ -740,7 +743,7 @@ impl ResolvedConfig {
             }
         }
         if !registry.plugins().is_empty() {
-            extension_cops.names = registry.cops().iter().map(|cop| cop.name()).collect();
+            extension_cops.names = registry.cop_names();
             extension_cops
                 .names
                 .extend(extension_cops.cops.iter().map(|cop| cop.name));

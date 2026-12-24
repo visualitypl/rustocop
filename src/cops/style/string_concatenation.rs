@@ -1,6 +1,6 @@
 //! `Style/StringConcatenation` — aggressive mode; unsafe correction.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{Cop, NodeContext, ast, basic_literal::is_str},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -45,8 +45,8 @@ impl Cop for StringConcatenation {
             let (start, end) = (roots[root].1, roots[root].2);
             let arguments = ast::call_arguments(&part);
             if let (Some(receiver), [argument]) = (part.receiver(), arguments.as_slice())
-                && (static_string(&receiver) || static_string(argument))
-                && !line_end(&part, &receiver, argument)
+                && (is_str(&receiver, file) || is_str(argument, file))
+                && !line_end(&part, &receiver, argument, file)
             {
                 // RuboCop's CLI deduplicates same-position reports (e.g. a
                 // block-bearing inner plus and its outer concatenation).
@@ -254,13 +254,13 @@ fn plus<'pr>(node: &Node<'pr>) -> Option<CallNode<'pr>> {
 fn literal_block(call: &CallNode<'_>) -> bool {
     call.block().is_some_and(|b| b.as_block_node().is_some())
 }
-// RuboCop's matcher uses str_type?, NOT {str dstr}. Implicit literal
-// concatenation is dstr as well. __FILE__ is a synthetic str upstream.
-fn static_string(node: &Node<'_>) -> bool {
-    matches!(node, Node::StringNode { .. } | Node::SourceFileNode { .. })
-}
-fn line_end(call: &CallNode<'_>, receiver: &Node<'_>, argument: &Node<'_>) -> bool {
-    if !static_string(receiver) || !static_string(argument) {
+fn line_end(
+    call: &CallNode<'_>,
+    receiver: &Node<'_>,
+    argument: &Node<'_>,
+    file: &SourceFile,
+) -> bool {
+    if !is_str(receiver, file) || !is_str(argument, file) {
         return false;
     }
     let bytes = call.location().as_slice();
@@ -361,6 +361,10 @@ mod tests {
             &[(1, 1)],
         );
         assert_at("\"foo\" + <<~STR\n  text\nSTR\n", &[(1, 1)]);
+        // A string of several lines is a `dstr`.
+        assert_at("x + <<~STR\n  text\nSTR\n", &[(1, 1)]);
+        assert_at("x + <<~STR\n  text\n  more\nSTR\n", &[]);
+        assert_at("x + 'text\nmore'", &[]);
         assert_at(
             "'(' + values.map do |v|\n  v.titleize\nend.join(', ') + ')'",
             &[(1, 1)],

@@ -7,65 +7,64 @@
 /// The most similar of `names` to `target`, as RuboCop's
 /// `NameSimilarity.find_similar_name` picks it; `target` itself never is.
 pub fn find_similar_name<'a>(target: &str, names: &[&'a str]) -> Option<&'a str> {
-    let names: Vec<&'a str> = names
-        .iter()
-        .copied()
-        .filter(|&name| name != target)
-        .collect();
-    correct(target, &names).into_iter().next()
+    Dictionary::new(names).similar(target).into_iter().next()
 }
 
 /// All of `names` similar to `target`, most similar first, as RuboCop's
 /// `NameSimilarity.find_similar_names` gives them.
 pub fn find_similar_names<'a>(target: &str, names: &[&'a str]) -> Vec<&'a str> {
-    let names: Vec<&'a str> = names
-        .iter()
-        .copied()
-        .filter(|&name| name != target)
-        .collect();
-    correct(target, &names)
+    Dictionary::new(names).similar(target)
 }
 
-/// `DidYouMean::SpellChecker#correct`.
-fn correct<'a>(input: &str, dictionary: &[&'a str]) -> Vec<&'a str> {
-    let normalized_input = normalize(input);
-    let input_length = normalized_input.len();
-    let threshold = if input_length > 3 { 0.834 } else { 0.77 };
-    let mut words: Vec<&'a str> = dictionary
-        .iter()
-        .copied()
-        .filter(|word| jaro_winkler(&normalize(word), &normalized_input) >= threshold)
-        .filter(|&word| word != input)
-        .collect();
-    let word_chars = |word: &str| word.chars().collect::<Vec<char>>();
-    // Most similar first (a stable sort, then reversed, as Ruby does).
-    words.sort_by(|a, b| {
-        let a = jaro_winkler(&word_chars(a), &normalized_input);
-        let b = jaro_winkler(&word_chars(b), &normalized_input);
-        a.total_cmp(&b)
-    });
-    words.reverse();
+/// Names to look for similar ones in, for more than one target.
+pub(crate) struct Dictionary<'a>(Vec<(&'a str, Vec<char>)>);
 
-    // Mistypes.
-    let threshold = (input_length as f64 * 0.25).ceil() as usize;
-    let corrections: Vec<&'a str> = words
-        .iter()
-        .copied()
-        .filter(|word| levenshtein(&normalize(word), &normalized_input) <= threshold)
-        .collect();
-    if !corrections.is_empty() {
-        return corrections;
+impl<'a> Dictionary<'a> {
+    pub(crate) fn new(names: &[&'a str]) -> Self {
+        Dictionary(names.iter().map(|&name| (name, normalize(name))).collect())
     }
-    // Misspellings.
-    words
-        .into_iter()
-        .filter(|word| {
-            let word = normalize(word);
-            let length = input_length.min(word.len());
-            levenshtein(&word, &normalized_input) < length
-        })
-        .take(1)
-        .collect()
+
+    /// `DidYouMean::SpellChecker#correct`.
+    pub(crate) fn similar(&self, input: &str) -> Vec<&'a str> {
+        let normalized_input = normalize(input);
+        let input_length = normalized_input.len();
+        let threshold = if input_length > 3 { 0.834 } else { 0.77 };
+        let mut words: Vec<(f64, &'a str, &[char])> = (self.0.iter())
+            .filter(|(word, normalized)| {
+                jaro_winkler(normalized, &normalized_input) >= threshold && *word != input
+            })
+            .map(|(word, normalized)| {
+                let chars: Vec<char> = word.chars().collect();
+                let similarity = jaro_winkler(&chars, &normalized_input);
+                (similarity, *word, normalized.as_slice())
+            })
+            .collect();
+        // Most similar first (a stable sort, then reversed, as Ruby does).
+        words.sort_by(|a, b| a.0.total_cmp(&b.0));
+        words.reverse();
+
+        // Mistypes.
+        let distances: Vec<usize> = words
+            .iter()
+            .map(|(_, _, normalized)| levenshtein(normalized, &normalized_input))
+            .collect();
+        let threshold = (input_length as f64 * 0.25).ceil() as usize;
+        let corrections: Vec<&'a str> = (words.iter().zip(&distances))
+            .filter(|&(_, &distance)| distance <= threshold)
+            .map(|(&(_, word, _), _)| word)
+            .collect();
+        if !corrections.is_empty() {
+            return corrections;
+        }
+        // Misspellings.
+        (words.iter().zip(&distances))
+            .filter(|&((_, _, normalized), &distance)| {
+                distance < input_length.min(normalized.len())
+            })
+            .map(|(&(_, word, _), _)| word)
+            .take(1)
+            .collect()
+    }
 }
 
 /// Ruby String#downcase uses Unicode character mappings, not Rust str's

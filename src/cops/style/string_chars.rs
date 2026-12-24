@@ -40,7 +40,7 @@ impl Cop for StringChars {
         };
         let start = selector.start_offset();
         let end = crate::cops::ast::source_end(node);
-        let current = crate::offense::single_line(&file.bytes[start..end]);
+        let current = file.reference_source(&file.bytes[start..end]);
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),

@@ -18,7 +18,6 @@
   {"cop":"Lint/LiteralInInterpolation","before":"\"x #{1}\"\n","after":"\"x 1\"\n","boundary":"Applied as RuboCop's corrector applies it."},
   {"cop":"Lint/MultipleComparison","before":"x < y < z\n","after":"x < y && y < z\n","boundary":"Applied as RuboCop's corrector applies it."},
   {"cop":"Lint/ParenthesesAsGroupedExpression","before":"processor.call (value)\n","after":"processor.call(value)\n","held":"processor.call (first; second)\n","boundary":"Single grouped argument; sequence/assignment/block uncertainty held."},
-  {"cop":"Lint/RedundantCopDisableDirective","before":"# rubocop:disable Lint/Debugger\n","after":"","boundary":"Actual post-investigation empty ordinary finding set, comment-only deletion."},
   {"cop":"Lint/RedundantCopEnableDirective","before":"# rubocop:enable Lint/Debugger\n","after":"","boundary":"Unmatched enable comment only, no preceding disabled scope."},
   {"cop":"Lint/RedundantRegexpQuantifiers","before":"[defined?(/(?:a+)+/)]\n","after":"[defined?(/(?:a+)/)]\n","boundary":"Applied as RuboCop's corrector applies it."},
   {"cop":"Lint/RedundantSplatExpansion","before":"begin; nil; rescue *[First, Second]; end\n","after":"begin; nil; rescue First, Second; end\n","boundary":"Applied as RuboCop's corrector applies it."},

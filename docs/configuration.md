@@ -84,8 +84,8 @@ What rustocop leaves out, with a warning on stderr where the config uses it:
 - **An extension whose gem is not found**: its defaults are left out. A
   config that loads such an extension, or a local file with `require`, may
   name a cop that rustocop does not know, as a custom cop would, so that is
-  a warning instead of an error. Directives may then name any cop outside
-  rustocop's departments.
+  a warning instead of an error. Directives may then name that cop, and any
+  cop outside rustocop's departments.
 
 `inherit_gem`, `plugins` and `require` run `ruby` to find their gems, with
 Bundler when the project has a `Gemfile`, else with RubyGems. Without Ruby

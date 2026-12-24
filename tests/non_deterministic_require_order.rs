@@ -221,7 +221,7 @@ fn config_department_selectors_paths_and_all_source_force_scopes_preserve_the_ga
                 dir.path(),
                 &[
                     "--except",
-                    "Style,Layout,Security,Naming",
+                    "Style,Layout,Security,Naming,Lint/RedundantCopDisableDirective",
                     "--fix",
                     "lib/a.rb",
                 ],

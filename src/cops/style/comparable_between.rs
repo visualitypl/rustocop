@@ -1,7 +1,7 @@
 //! `Style/ComparableBetween` — inclusive logical comparisons; unsafe, detection only.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Offense, single_line},
+    offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -60,9 +60,9 @@ impl Cop for ComparableBetween {
             end_line: file.last_line_of(loc),
             message: format!(
                 "Prefer `{}.between?({}, {})` over logical comparison.",
-                single_line(value.location().as_slice()),
-                single_line(min.location().as_slice()),
-                single_line(max.location().as_slice())
+                file.reference_source(value.location().as_slice()),
+                file.reference_source(min.location().as_slice()),
+                file.reference_source(max.location().as_slice())
             ),
             correction,
         });

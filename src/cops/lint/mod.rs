@@ -246,7 +246,7 @@ pub use numeric_operation_with_constant_result::NumericOperationWithConstantResu
 pub use or_assignment_to_constant::OrAssignmentToConstant;
 pub use ordered_magic_comments::OrderedMagicComments;
 pub use out_of_range_regexp_ref::OutOfRangeRegexpRef;
-pub(crate) use out_of_range_regexp_ref::has_named_captures;
+pub(crate) use out_of_range_regexp_ref::{has_named_captures, named_captures};
 pub use parentheses_as_grouped_expression::ParenthesesAsGroupedExpression;
 pub use percent_string_array::PercentStringArray;
 pub use percent_symbol_array::PercentSymbolArray;

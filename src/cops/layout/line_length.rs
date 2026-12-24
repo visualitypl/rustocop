@@ -18,12 +18,13 @@
 //! - A shebang on the first line, and the data after `__END__`, are not
 //!   checked.
 //!
-//! Length is display width ([`unicode_width`]): wide characters (CJK, most
-//! emoji) take two columns and combining marks none, where RuboCop counts
-//! characters. Leading tabs take two columns each, as in RuboCop with its
-//! default indentation width; other tabs one. The `\r` of a CRLF line
-//! ending is not part of the line. The offense is reported at the first
-//! character that runs past the limit.
+//! Length is characters, as RuboCop counts them: a wide character or a
+//! combining mark is one. Each leading tab adds one more, as in RuboCop with
+//! its default indentation width; other tabs count one. The `\r` of a CRLF
+//! line ending is not part of the line. The offense is reported where
+//! RuboCop puts it: at the limit less the leading tabs' extra columns, or
+//! after a URI or name, there with those columns added, which can be on a
+//! later line.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -31,7 +32,6 @@ use std::{
 };
 
 use ruby_prism::Node;
-use unicode_width::UnicodeWidthStr;
 
 use crate::{
     cops::{
@@ -138,8 +138,8 @@ impl Cop for LineLength {
             if !may_exceed(text, self.max) {
                 continue;
             }
-            let measured = Measured::new(text);
-            let length = measured.width();
+            let measured = Measured::new(file, text);
+            let length = measured.length();
             if length <= self.max || (line == 1 && text.starts_with(b"#!")) {
                 continue;
             }
@@ -162,7 +162,7 @@ impl Cop for LineLength {
             // An endless method's line takes no exemption (`handle_endless_method_line`).
             let (length, excess_start, correction) =
                 if let Some(rewrite) = breaks.endless.get(&line) {
-                    (length, measured.crossing(self.max), rewrite.clone())
+                    (length, measured.limit(self.max), rewrite.clone())
                 } else {
                     let Some((length, excess_start)) = self.excess(file, line, &measured, length)
                     else {
@@ -174,7 +174,7 @@ impl Cop for LineLength {
                     });
                     (length, excess_start, correction)
                 };
-            let (line, col) = file.line_col(file.line_start(line) + excess_start);
+            let (line, col) = position(file, line, excess_start);
             out.push(Offense {
                 correction: correction.filter(|_| cx.corrections_requested()),
                 cop: self.name(),
@@ -189,8 +189,8 @@ impl Cop for LineLength {
 }
 
 impl LineLength {
-    /// For a line wider than the limit, the length to report and the byte
-    /// offset where the excess starts; `None` when an exemption applies.
+    /// For a line wider than the limit, the length to report and the
+    /// characters before the excess; `None` when an exemption applies.
     /// RuboCop's `check_directive_line` and `check_line_for_exemptions`.
     fn excess(
         &self,
@@ -202,12 +202,12 @@ impl LineLength {
         let text = measured.text;
         if has_directive_comment(file, line, text.len()) {
             let before = directives::marker_start(text).unwrap_or(text.len());
-            let length = measured.width_to(rstrip(&text[..before]).len());
-            return (length > self.max).then(|| (length, measured.crossing(self.max)));
+            let length = file.char_count(rstrip(&text[..before]));
+            return (length > self.max).then_some((length, self.max));
         }
         let uri = self.excessive_range(measured, last_uri(text));
         let name = self.excessive_range(measured, last_qualified_name(text));
-        let allowed = |range: &Excessive| range.begin < self.max && range.end == text.len();
+        let allowed = |range: &Excessive| range.begin < self.max && range.end == length;
         let accepted = match (&uri, &name) {
             (Some(uri), Some(name)) => allowed(uri) && allowed(name),
             (Some(range), None) | (None, Some(range)) => allowed(range),
@@ -218,7 +218,7 @@ impl LineLength {
         }
         let excess_start = match uri.or(name) {
             Some(range) if range.begin < self.max => range.end,
-            _ => measured.crossing(self.max),
+            _ => measured.limit(self.max),
         };
         Some((length, excess_start))
     }
@@ -232,18 +232,18 @@ impl LineLength {
         found: Option<Range<usize>>,
     ) -> Option<Excessive> {
         let found = found?;
-        let end = extend_end(measured.text, found.end);
-        let begin = measured.width_to(found.start);
-        if begin < self.max && measured.width_to(end) < self.max {
+        let begin = measured.column(found.start);
+        let end = measured.column(extend_end(measured.text, found.end));
+        if begin < self.max && end < self.max {
             return None;
         }
         Some(Excessive { begin, end })
     }
 }
 
-/// Width shared with prospective modifier-condition rendering.
-pub(crate) fn display_width(text: &[u8]) -> usize {
-    Measured::new(text).width()
+/// RuboCop's `line_length`, for the line `text` or one a cop would write.
+pub(crate) fn line_length(file: &SourceFile, text: &[u8]) -> usize {
+    Measured::new(file, text).length()
 }
 
 /// Existing modifier lines use StatementModifier's pattern, URI and directive
@@ -257,8 +257,9 @@ pub(crate) fn modifier_line_acceptable(
     allowed: &[regex::bytes::Regex],
 ) -> bool {
     let text = file.line_text(line);
-    let measured = Measured::new(text);
-    if measured.width() <= max || !file.line_length_enabled(line) {
+    let measured = Measured::new(file, text);
+    let length = measured.length();
+    if length <= max || !file.line_length_enabled(line) {
         return true;
     }
     if allowed.iter().any(|pattern| pattern.is_match(text)) {
@@ -266,92 +267,77 @@ pub(crate) fn modifier_line_acceptable(
     }
     if has_directive_comment(file, line, text.len()) {
         let before = directives::marker_start(text).unwrap_or(text.len());
-        return measured.width_to(rstrip(&text[..before]).len()) <= max;
+        return file.char_count(rstrip(&text[..before])) <= max;
     }
     LineLength::new(max)
         .excessive_range(&measured, last_uri(text))
-        .is_some_and(|range| range.begin < max && range.end == text.len())
+        .is_some_and(|range| range.begin < max && range.end == length)
 }
 
-/// A URI or qualified name that reaches past the limit.
+/// A URI or qualified name that reaches past the limit, by the columns it
+/// starts and ends at (0-based), the text stuck to it included.
 struct Excessive {
-    /// The column it starts at (0-based).
     begin: usize,
-    /// The byte offset it ends at, the text stuck to it included.
     end: usize,
 }
 
-/// Whether a line may be wider than `max` columns: no character takes
-/// more columns than it has UTF-8 bytes, except a leading tab.
+/// Whether a line may be longer than `max`: it has no more characters than
+/// bytes, and only leading tabs count more than one.
 fn may_exceed(text: &[u8], max: usize) -> bool {
-    text.len() > max
-        || (text.first() == Some(&b'\t') && text.len() + leading_tabs(text) * (TAB_WIDTH - 1) > max)
+    text.len() > max || (text.first() == Some(&b'\t') && text.len() + tab_columns(text) > max)
 }
 
-fn leading_tabs(text: &[u8]) -> usize {
-    text.iter().take_while(|&&byte| byte == b'\t').count()
+/// The columns that the leading tabs take beyond one each; none for a line
+/// of tabs alone (RuboCop's `indentation_difference`).
+fn tab_columns(text: &[u8]) -> usize {
+    text.iter().position(|&byte| byte != b'\t').unwrap_or(0) * (TAB_WIDTH - 1)
 }
 
-/// A line, measured in display columns.
+/// A line, measured as RuboCop's `LineLengthHelp` does.
 struct Measured<'a> {
+    file: &'a SourceFile,
     text: &'a [u8],
-    /// The line, if it is UTF-8 and not all ASCII. ASCII lines, and lines
-    /// that are not UTF-8, take one column per byte.
-    wide: Option<&'a str>,
-    leading_tabs: usize,
+    tab_columns: usize,
 }
 
 impl<'a> Measured<'a> {
-    fn new(text: &'a [u8]) -> Self {
-        let wide = if text.is_ascii() {
-            None
-        } else {
-            std::str::from_utf8(text).ok()
-        };
+    fn new(file: &'a SourceFile, text: &'a [u8]) -> Self {
         Measured {
+            file,
             text,
-            wide,
-            leading_tabs: leading_tabs(text),
+            tab_columns: tab_columns(text),
         }
     }
 
-    /// The columns the line takes.
-    fn width(&self) -> usize {
-        self.width_to(self.text.len())
+    fn length(&self) -> usize {
+        self.column(self.text.len())
     }
 
-    /// The columns `text[..end]` takes; `end` is on a character boundary.
-    fn width_to(&self, end: usize) -> usize {
-        let base = match self.wide {
-            Some(text) => text[..end].width(),
-            None => end,
-        };
-        base + self.leading_tabs.min(end) * (TAB_WIDTH - 1)
+    /// The characters of `text[..end]`, and the leading tabs' extra columns.
+    fn column(&self, end: usize) -> usize {
+        self.file.char_count(&self.text[..end]) + self.tab_columns
     }
 
-    /// The byte offset of the first character that runs past column `max`,
-    /// on a line wider than that.
-    fn crossing(&self, max: usize) -> usize {
-        match self.wide {
-            None => (0..self.text.len())
-                .find(|&at| self.width_to(at + 1) > max)
-                .unwrap_or(0),
-            Some(text) => {
-                // Bisect over character ends: widths of longer prefixes
-                // are never smaller, ligatures aside.
-                let ends: Vec<usize> = text
-                    .char_indices()
-                    .map(|(at, c)| at + c.len_utf8())
-                    .collect();
-                let first_past = ends.partition_point(|&end| self.width_to(end) <= max);
-                first_past
-                    .checked_sub(1)
-                    .and_then(|previous| ends.get(previous))
-                    .copied()
-                    .unwrap_or(0)
-            }
+    /// The characters before the excess of a line longer than `max`
+    /// (RuboCop's `highlight_start`).
+    fn limit(&self, max: usize) -> usize {
+        max.saturating_sub(self.tab_columns)
+    }
+}
+
+/// The position `chars` characters into `line`, which can be past its end:
+/// RuboCop adds the columns of leading tabs to an offset in the file.
+fn position(file: &SourceFile, mut line: u32, mut chars: usize) -> (u32, u32) {
+    let last = file.line_of(file.bytes.len());
+    while line < last {
+        let length = file.char_count(file.line_text(line));
+        if chars <= length {
+            break;
         }
+        chars -= length + 1;
+        line += 1;
     }
+    (line, chars as u32 + 1)
 }
 
 /// Whether a directive comment starts on `line` (RuboCop's
@@ -720,7 +706,7 @@ impl<'pr> NodeVisitor<'pr> for Collector<'_, 'pr> {
                         self.on_block(
                             &node,
                             call.receiver(),
-                            &block.opening_loc(),
+                            [block.opening_loc(), block.closing_loc()],
                             block.parameters(),
                             lambda,
                         );
@@ -730,12 +716,24 @@ impl<'pr> NodeVisitor<'pr> for Collector<'_, 'pr> {
                 Node::SuperNode { .. } => {
                     let block = node.as_super_node().unwrap().block();
                     if let Some(block) = block.and_then(|b| b.as_block_node()) {
-                        self.on_block(&node, None, &block.opening_loc(), block.parameters(), false);
+                        self.on_block(
+                            &node,
+                            None,
+                            [block.opening_loc(), block.closing_loc()],
+                            block.parameters(),
+                            false,
+                        );
                     }
                 }
                 Node::ForwardingSuperNode { .. } => {
                     if let Some(block) = node.as_forwarding_super_node().unwrap().block() {
-                        self.on_block(&node, None, &block.opening_loc(), block.parameters(), false);
+                        self.on_block(
+                            &node,
+                            None,
+                            [block.opening_loc(), block.closing_loc()],
+                            block.parameters(),
+                            false,
+                        );
                     }
                 }
                 Node::LambdaNode { .. } => {
@@ -743,7 +741,7 @@ impl<'pr> NodeVisitor<'pr> for Collector<'_, 'pr> {
                     self.on_block(
                         &node,
                         None,
-                        &lambda.opening_loc(),
+                        [lambda.opening_loc(), lambda.closing_loc()],
                         lambda.parameters(),
                         true,
                     );
@@ -787,11 +785,11 @@ impl<'pr> Collector<'_, 'pr> {
         &mut self,
         node: &Node<'pr>,
         receiver: Option<Node<'pr>>,
-        opening: &ruby_prism::Location<'pr>,
+        [opening, end]: [ruby_prism::Location<'pr>; 2],
         parameters: Option<Node<'pr>>,
         lambda: bool,
     ) {
-        if self.first_line(node) != self.last_line(node)
+        if self.file.line_of(opening.start_offset()) != self.file.line_of(end.start_offset())
             || receiver.is_some_and(|r| ast::is_heredoc(&r) || has_heredoc_descendant(&r))
         {
             return;
@@ -805,6 +803,7 @@ impl<'pr> Collector<'_, 'pr> {
             Some(closing) if !lambda => closing.end_offset(),
             _ => opening.end_offset(),
         };
+        // The line that the receiver starts on, where the block may not be.
         let line = self.first_line(node);
         self.breaks.at.insert(line, pos);
     }
@@ -1215,35 +1214,39 @@ mod tests {
     }
 
     #[test]
-    fn measures_wide_characters_by_display_width() {
-        // 2 + 59 * 2 = 120 columns, 61 characters.
-        assert!(found(&format!("# {}\n", "日".repeat(59))).is_empty());
-        // 122 columns: the 61st wide character ends past 120.
+    fn counts_characters_not_display_columns_or_bytes() {
+        assert!(found(&format!("# {}\n", "日".repeat(118))).is_empty());
+        for character in ["日", "😀", "\u{3000}", "é"] {
+            assert_eq!(
+                found(&format!("# {}\n", character.repeat(119))),
+                [at(1, 121, 121, 120)]
+            );
+        }
+        // A combining mark is a character of its own.
         assert_eq!(
-            found(&format!("# {}\n", "日".repeat(60))),
-            [at(1, 62, 122, 120)]
+            found(&format!("# {}\n", "e\u{301}".repeat(70))),
+            [at(1, 121, 142, 120)]
         );
+        // So is a BOM, here also in the column.
         assert_eq!(
-            found(&format!("x = \"{}\"\n", "😀".repeat(60))),
-            [at(1, 63, 126, 120)]
-        );
-        // A full-width space is wide too.
-        assert_eq!(
-            found(&format!("#{}\n", "\u{3000}".repeat(60))),
-            [at(1, 61, 121, 120)]
+            found_with(20, "\u{feff}x = 1 # aaaaaaaaaaaa\n"),
+            [at(1, 21, 21, 20)]
         );
     }
 
     #[test]
-    fn measures_combining_marks_as_zero_width() {
-        // 140 characters, 70 columns.
-        assert!(found(&format!("# {}\n", "e\u{301}".repeat(70))).is_empty());
-        // Multibyte but narrow: one column each.
-        assert!(found(&format!("# {}\n", "é".repeat(118))).is_empty());
-        assert_eq!(
-            found(&format!("# {}\n", "é".repeat(119))),
-            [at(1, 121, 121, 120)]
-        );
+    fn adds_the_columns_of_leading_tabs_to_where_a_uri_ends() {
+        let source = "\t\t\t\t\t# aaaaa http://foo.bar/baz and\nx = 1\ny = 2\n";
+        assert_eq!(found_with(20, source), [at(2, 1, 40, 20)]);
+        let source = "\t\t\t\t\t# aaaaa http://foo.bar/baz a\r\nx = 1\r\ny = 2\r\n";
+        assert_eq!(found_with(20, source), [at(2, 3, 38, 20)]);
+        let source = "\t\t\t\t\t# aaaaa http://foo.bar/baz a";
+        assert_eq!(found_with(20, source), [at(1, 37, 38, 20)]);
+        // Without a directive, only characters count.
+        let source = "\t\t\t\t\tfoo # aaaaaaaaaaaaaaaa # rubocop:disable Style/Not\n";
+        assert_eq!(found_with(20, source), [at(1, 21, 27, 20)]);
+        // Nor do the tabs of a line that has nothing else count double.
+        assert!(found_with(20, &format!("{}\n", "\t".repeat(19))).is_empty());
     }
 
     #[test]
@@ -1273,7 +1276,7 @@ mod tests {
         assert!(found_with(130, &format!("{}\n", "a".repeat(130))).is_empty());
         assert_eq!(
             found_with(1, "ab\n# \u{301}\n"),
-            [at(1, 2, 2, 1), at(2, 2, 2, 1)]
+            [at(1, 2, 2, 1), at(2, 2, 3, 1)]
         );
     }
 
@@ -1525,11 +1528,8 @@ mod tests {
         #[test]
         fn tab_indentation() {
             assert!(found_with(10, "\t\t\t123").is_empty());
-            // RuboCop reports column 1, a stopgap (per its source) for lines
-            // whose tabs alone run past the limit; rustocop reports the tab
-            // that does.
             let source = format!("{}1\n", "\t".repeat(12));
-            assert_eq!(found_with(10, &source), [at(1, 6, 25, 10)]);
+            assert_eq!(found_with(10, &source), [at(1, 1, 25, 10)]);
         }
 
         const COMMIT_URL: &str =
@@ -1740,9 +1740,8 @@ mod tests {
             assert_eq!(found_with(40, &source), [at(2, 41, 43, 40)]);
             let source = "foo(\n  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbb'\n)\n";
             assert_eq!(found_with(40, source), [at(2, 41, 46, 40)]);
-            // RuboCop counts characters: [44/40] at column 41.
             let source = "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaあbbbbb\"\n";
-            assert_eq!(found_with(40, source), [at(1, 40, 45, 40)]);
+            assert_eq!(found_with(40, source), [at(1, 41, 44, 40)]);
         }
     }
 
@@ -1765,6 +1764,11 @@ mod tests {
             (
                 "foo.select { |bar| 4444000039123123129993912312312999199291203123123 }\n",
                 "foo.select { |bar|\n 4444000039123123129993912312312999199291203123123 }\n",
+            ),
+            // Even when it stands below the long line.
+            (
+                "aaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  .select { |bar| 1 }\n",
+                "aaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n  .select { |bar|\n 1 }\n",
             ),
             // After a semicolon, before anything the tree offers.
             (

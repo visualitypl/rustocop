@@ -1,7 +1,7 @@
 //! `Style/DigChain` — collapse consecutive dig calls; unsafe correction.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::{Correction, Offense, single_line},
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::{CallNode, Node};
@@ -104,7 +104,7 @@ impl Cop for DigChain {
             .flatten();
         let arguments = arguments
             .iter()
-            .map(|arg| single_line(arg.location().as_slice()))
+            .map(|arg| file.reference_source(arg.location().as_slice()))
             .collect::<Vec<_>>()
             .join(", ");
         let end = ast::source_end(node);

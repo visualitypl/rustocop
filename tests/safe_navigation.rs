@@ -178,36 +178,17 @@ fn all_707_pinned_calls_and_493_unsafe_corrections_preserve_bytes_and_mtime() {
     let cases: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/safe_navigation_pinned.json")).unwrap();
     let mut corrections = 0;
-    let mut rejections = 0;
     for case in cases.as_array().unwrap() {
         let source = case["source"].as_str().unwrap();
-        let invalid = case["spec_line"] == 222 && source.contains("yield ");
-        let code = if invalid {
-            2
-        } else {
-            i32::from(!case["positions"].as_array().unwrap().is_empty())
-        };
         unchanged(
             d.path(),
             source.as_bytes(),
             &["--only", COP, "--fix", "a.rb"],
-            code,
+            i32::from(!case["positions"].as_array().unwrap().is_empty()),
         );
         corrections += usize::from(!case["correction"].is_null());
-        if invalid {
-            rejections += 1;
-            unchanged(
-                d.path(),
-                format!("def f\n{source}end\n").as_bytes(),
-                &["--only", COP, "--fix", "a.rb"],
-                0,
-            );
-        }
     }
-    assert_eq!(
-        (cases.as_array().unwrap().len(), corrections, rejections),
-        (707, 493, 6)
-    );
+    assert_eq!((cases.as_array().unwrap().len(), corrections), (707, 493));
 }
 #[test]
 fn bom_crlf_encodings_line_data_clean_and_parse_error_sources_are_never_written() {
