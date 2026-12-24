@@ -1487,9 +1487,36 @@ fn correct_files(
         SourceInput::DiskSnapshot(bytes, metadata) => (bytes, metadata),
         SourceInput::Memory(bytes) => (bytes, None),
     };
+    // The corrections are made in RuboCop's buffer, which has LF line endings.
+    let buffer = lf_line_endings(original.to_vec());
+    let correctable = |report: &FileReport| {
+        let mut offenses = report.result.offenses.iter().chain(&report.disabled);
+        offenses.any(|offense| offense.correction.is_some())
+    };
+    let normalized: Option<Vec<FileReport>> =
+        (buffer.len() != original.len() && reports.iter().any(correctable)).then(|| {
+            reports
+                .iter()
+                .map(|report| {
+                    lint_one_in_mode(
+                        read_path,
+                        &report.result.path,
+                        &report.result.shown,
+                        if from_disk {
+                            SourceInput::DiskSnapshot(&buffer, metadata)
+                        } else {
+                            SourceInput::Memory(&buffer)
+                        },
+                        active,
+                        config,
+                        CorrectionMode::Collect,
+                    )
+                })
+                .collect()
+        });
     let shown = reports[0].result.shown.clone();
     let max_passes = passes.max;
-    let mut seen = HashSet::from([content_key(original)]);
+    let mut seen = HashSet::from([content_key(&buffer)]);
     let mut accepted: Option<(Vec<u8>, Vec<FileReport>)> = None;
     let mut total = 0;
     let mut done = 0;
@@ -1516,9 +1543,11 @@ fn correct_files(
     loop {
         let (source, pending) = accepted
             .as_ref()
-            .map_or((original, &reports), |(bytes, pending)| {
-                (bytes.as_slice(), pending)
-            });
+            .map(|(bytes, pending)| (bytes.as_slice(), pending))
+            .or(normalized
+                .as_ref()
+                .map(|pending| (buffer.as_slice(), pending)))
+            .unwrap_or((original, &reports));
         let corrects = |offense: &&Offense| {
             !withheld.contains(&offense.cop)
                 && active.enabled.iter().chain(&active.disabled).any(|cop| {

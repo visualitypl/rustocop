@@ -2388,6 +2388,31 @@ fn bracket_spacing_preserves_raw_bytes_crlf_bom_and_data() {
     }
 }
 
+/// The corrections of a CRLF file are those of the same file with LF, as in
+/// RuboCop's buffer; a file without corrections keeps its line endings.
+#[test]
+fn a_crlf_file_is_corrected_as_its_lf_text() {
+    let source = "class Foo\n  attr_reader :a\n  attr_reader :b\nend\nif a\n  b # c\n\
+                  elsif %{lit}\n  d # e\nelse\n  f # g\nend\n";
+    let args = [
+        "--fix",
+        "--only",
+        "Style/AccessorGrouping,Lint/LiteralAsCondition",
+        "x.rb",
+    ];
+    let dir = project(&[("x.rb", &source.replace('\n', "\r\n"))]);
+    let path = dir.path().join("x.rb");
+    let fixed = rustocop(dir.path(), &args, "");
+    assert_eq!(fixed.status.code(), Some(0), "{fixed:?}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "class Foo\n  attr_reader :a, :b\nend\nif a\n  b # c\nelse\n  d # e # g\nend\n"
+    );
+    std::fs::write(&path, "a\r\nb\r\n").unwrap();
+    rustocop(dir.path(), &args, "");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\r\nb\r\n");
+}
+
 #[test]
 fn bracket_spacing_clean_files_are_not_written() {
     let selected = bracket_cops().join(",");
