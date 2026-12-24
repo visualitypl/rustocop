@@ -185,19 +185,35 @@ fn correction(
     let bytes = &file.bytes;
     let node = &assignment.node;
     let location = node.location();
+    if sequential
+        .iter()
+        .any(|r| r.start <= extent.start && extent.end <= r.end)
+    {
+        return None;
+    }
     match assignment.kind {
         AssignmentKind::Rescue => {
-            // From the end of the exception list (or `rescue`) on.
-            let mut start = location.start_offset();
-            while start > 0 && bytes[start - 1].is_ascii_whitespace() {
-                start -= 1;
-            }
-            start = start
+            // From the end of the exception list (or `rescue`) on, with the
+            // comments and line continuations between them.
+            let comments = file.comments();
+            let skip_back = |mut end: usize| {
+                loop {
+                    end = bytes[..end]
+                        .iter()
+                        .rposition(|b| !b.is_ascii_whitespace() && *b != b'\\')
+                        .map_or(0, |i| i + 1);
+                    let before = comments.partition_point(|c| c.start < end);
+                    match before.checked_sub(1).map(|i| &comments[i]) {
+                        Some(comment) if comment.end >= end => end = comment.start,
+                        _ => return end,
+                    }
+                }
+            };
+            let start = skip_back(location.start_offset());
+            let arrow = start
                 .checked_sub(2)
-                .filter(|&s| &bytes[s..s + 2] == b"=>")?;
-            while start > 0 && bytes[start - 1].is_ascii_whitespace() {
-                start -= 1;
-            }
+                .filter(|&s| &bytes[s..start] == b"=>")?;
+            let start = skip_back(arrow);
             Some(Correction {
                 range: start..location.end_offset(),
                 replacement: String::new(),
@@ -224,18 +240,20 @@ fn correction(
             let regexp = call.receiver()?;
             let source = std::str::from_utf8(regexp.location().as_slice()).ok()?;
             let name = std::str::from_utf8(name).ok()?;
+            // A regexp that calls or refers to the group is invalid without
+            // its name.
+            if ["\\g<", "\\k<"]
+                .iter()
+                .any(|reference| source.contains(&format!("{reference}{name}>")))
+            {
+                return None;
+            }
             Some(Correction {
                 range: regexp.location().start_offset()..regexp.location().end_offset(),
                 replacement: source.replacen(&format!("(?<{name}>"), "(?:", 1),
             })
         }
         AssignmentKind::Write => {
-            if sequential
-                .iter()
-                .any(|r| r.start <= extent.start && extent.end <= r.end)
-            {
-                return None;
-            }
             let write = node.as_local_variable_write_node()?;
             let value = write.value();
             let start = write.name_loc().start_offset();
@@ -275,18 +293,14 @@ fn sequential_writes(root: &Node<'_>) -> Vec<Range<usize>> {
     struct HasAssignment(bool);
     impl<'pr> NodeVisitor<'pr> for HasAssignment {
         fn enter(&mut self, node: Node<'pr>) {
-            self.0 |= matches!(
-                node,
-                Node::LocalVariableWriteNode { .. }
-                    | Node::InstanceVariableWriteNode { .. }
-                    | Node::ClassVariableWriteNode { .. }
-                    | Node::GlobalVariableWriteNode { .. }
-                    | Node::ConstantWriteNode { .. }
-                    | Node::LocalVariableOperatorWriteNode { .. }
-                    | Node::LocalVariableOrWriteNode { .. }
-                    | Node::LocalVariableAndWriteNode { .. }
-                    | Node::MultiWriteNode { .. }
-            );
+            self.0 |= crate::cops::ast::is_assignment(&node)
+                || matches!(node, Node::ForNode { .. })
+                || node
+                    .as_call_node()
+                    .is_some_and(|call| call.is_attribute_write())
+                || node
+                    .as_rescue_node()
+                    .is_some_and(|rescue| rescue.reference().is_some());
         }
     }
     impl<'pr> NodeVisitor<'pr> for Writes {
@@ -457,6 +471,28 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn corrections_that_would_break_the_code_are_left_out() {
+        use crate::cops::testing::{assert_correction, correction_offenses};
+        for source in [
+            "def f\n  x = [1, a.b = 2]\nend\n",
+            "def f\n  x = [1, a += 1]\nend\n",
+            "def f\n  x = 1, a[0] = 2\nend\n",
+            // The regexp still calls the group.
+            "/(?<s>a)\\g<s>/ =~ b\n",
+        ] {
+            let found = correction_offenses(&UselessAssignment, source);
+            assert!(!found.is_empty(), "{source}");
+            assert!(found.iter().all(|o| o.correction.is_none()), "{source}");
+        }
+        for rescue in ["rescue => # c\n  e", "rescue \\\n  => e", "rescue => e"] {
+            assert_correction(
+                &UselessAssignment,
+                &format!("def f\n  foo\n{rescue}\n  bar\nend\n"),
+                "def f\n  foo\nrescue\n  bar\nend\n",
+            );
+        }
+    }
     #[test]
     fn a_regexp_is_reported_once_for_its_first_unused_capture() {
         let unused = |name| format!("Useless assignment to variable - `{name}`.");

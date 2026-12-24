@@ -163,6 +163,8 @@ fn correction(
         None => None,
         // Upstream corrects only `block_type?`, not numbered/`it` blocks.
         Some(p) => match p.as_block_parameters_node()?.parameters() {
+            // Block-local variables are arguments too.
+            _ if !p.as_block_parameters_node()?.locals().is_empty() => return None,
             None => None,
             Some(list) => {
                 let total = list.requireds().len()
@@ -564,6 +566,15 @@ mod tests {
                 (line, col, end)
             );
         }
+    }
+    #[test]
+    fn a_block_with_block_local_variables_is_not_reduced() {
+        let found = crate::cops::testing::correction_offenses(
+            &super::UselessTimes,
+            "1.times do |; foo| 2 end\n",
+        );
+        assert_eq!(found.len(), 1);
+        assert!(found[0].correction.is_none());
     }
     #[test]
     fn ignores_noninteger_grouped_safe_navigation_and_argument_lookalikes() {
