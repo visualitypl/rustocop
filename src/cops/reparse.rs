@@ -130,10 +130,17 @@ impl<'e> Verifier<'e> {
     }
 }
 
+/// Whether nothing in a scope of `file` verifies, for the cops that decide
+/// without a reparse: see the CRs in [`Verifier::verified`].
+pub(crate) fn scopes_never_verify(file: &SourceFile) -> bool {
+    static CRLF: crate::source::Fact<bool> = crate::source::Fact::new();
+    *CRLF.get(file, || file.contains(b"\r\n"))
+}
+
 /// The innermost scope holding `span`. Scopes nest or are disjoint and are
 /// sorted by start: it is the last one starting at or before the span that
 /// holds it.
-fn innermost_scope<'a>(
+pub(crate) fn innermost_scope<'a>(
     scopes: &'a [Range<usize>],
     span: &Range<usize>,
 ) -> Option<&'a Range<usize>> {
@@ -177,10 +184,21 @@ fn verified_subset(
     accepted
 }
 
+/// Whether RuboCop verifies the candidates in `node` by parsing it alone.
+pub(crate) fn is_scope(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::DefNode { .. }
+            | Node::ClassNode { .. }
+            | Node::ModuleNode { .. }
+            | Node::SingletonClassNode { .. }
+    )
+}
+
 /// The byte ranges of every `def`, `class`, `module` and `class << x`,
 /// sorted by start (RuboCop's reparse scopes). One in a heredoc is not found
 /// from the node of the heredoc, whose range is its opener.
-fn reparse_scopes(program: &Node<'_>) -> Vec<Range<usize>> {
+pub(crate) fn reparse_scopes(program: &Node<'_>) -> Vec<Range<usize>> {
     #[derive(Default)]
     struct Scopes {
         found: Vec<Range<usize>>,
@@ -193,15 +211,7 @@ fn reparse_scopes(program: &Node<'_>) -> Vec<Range<usize>> {
             let heredoc = super::ast::is_heredoc(&node);
             self.open.push(heredoc);
             self.heredocs += usize::from(heredoc);
-            if self.heredocs == 0
-                && matches!(
-                    node,
-                    Node::DefNode { .. }
-                        | Node::ClassNode { .. }
-                        | Node::ModuleNode { .. }
-                        | Node::SingletonClassNode { .. }
-                )
-            {
+            if self.heredocs == 0 && is_scope(&node) {
                 let location = node.location();
                 self.found
                     .push(location.start_offset()..location.end_offset());

@@ -1,6 +1,6 @@
 //! Empty invocation parentheses, retaining syntactically significant delimiters.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{Cop, NodeContext, ast, reparse},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -60,6 +60,9 @@ impl Cop for MethodCallWithoutArgsParentheses {
             return;
         }
         let range = open.start_offset()..close.end_offset();
+        if reparse::scopes_never_verify(file) && cx.ancestors().any(reparse::is_scope) {
+            return;
+        }
         // `contains_comment?` looks at the whole lines of the range.
         if file.has_comment_in_lines(file.line_of(range.start)..file.line_of(range.end - 1) + 1) {
             return;
@@ -176,6 +179,12 @@ mod tests {
             .into_iter()
             .filter(|o| o.cop == "Style/MethodCallWithoutArgsParentheses")
             .collect()
+    }
+    #[test]
+    fn a_crlf_file_is_reported_outside_definitions_only() {
+        assert_eq!(offenses("x.foo()\r\n").len(), 1);
+        assert_eq!(offenses("def f\n  x.foo()\nend\n").len(), 1);
+        assert!(offenses("def f\r\n  x.foo()\r\nend\r\n").is_empty());
     }
     #[test]
     fn pinned_offense_and_canonical_correction() {

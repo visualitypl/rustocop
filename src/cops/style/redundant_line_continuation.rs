@@ -1,6 +1,6 @@
 //! `Style/RedundantLineContinuation` — remove only syntax-noise backslashes.
 use crate::{
-    cops::{Cop, NodeContext},
+    cops::{Cop, NodeContext, reparse},
     offense::{Correction, Offense},
     parser::Continuation,
     source::SourceFile,
@@ -430,11 +430,19 @@ impl Cop for RedundantLineContinuation {
             return;
         };
         let facts = facts.lock().unwrap();
+        let unverified = if reparse::scopes_never_verify(file) {
+            reparse::reparse_scopes(node)
+        } else {
+            Vec::new()
+        };
         for (i, record) in facts.records.iter().enumerate() {
-            if !facts.redundant[i] || !facts.stable_tokens[i] {
+            let offset = record.offset;
+            if !facts.redundant[i]
+                || !facts.stable_tokens[i]
+                || reparse::innermost_scope(&unverified, &(offset..offset + 1)).is_some()
+            {
                 continue;
             }
-            let offset = record.offset;
             let (line, col) = file.line_col(offset);
             out.push(Offense {
                 cop: self.name(),
@@ -480,6 +488,12 @@ mod tests {
             .into_iter()
             .filter(|o| o.cop == "Style/RedundantLineContinuation")
             .collect()
+    }
+    #[test]
+    fn a_crlf_file_is_reported_outside_definitions_only() {
+        assert_eq!(offenses("a = [ \\\r\n  1]\r\n").len(), 1);
+        assert_eq!(offenses("def f\n  a = [ \\\n    1]\nend\n").len(), 1);
+        assert!(offenses("def f\r\n  a = [ \\\r\n    1]\r\nend\r\n").is_empty());
     }
     #[test]
     fn bounded_main_dispatch_evidence_handles_many_required_and_redundant_escapes() {
@@ -951,6 +965,10 @@ mod tests {
                     ],
                 ),
             ] {
+                if nl == "\r\n" && header.starts_with("class") {
+                    // See `a_crlf_file_is_reported_outside_definitions_only`.
+                    continue;
+                }
                 for tail in tails {
                     let source = format!("{header} \\\n{tail}\n").replace('\n', nl);
                     assert_eq!(
@@ -987,6 +1005,10 @@ mod tests {
                 ("if foo", ";bar;end"),
                 ("while foo", ";bar;end"),
             ] {
+                if nl == "\r\n" && header.starts_with("class") {
+                    // See `a_crlf_file_is_reported_outside_definitions_only`.
+                    continue;
+                }
                 for trivia in [
                     "\\\n",
                     "\\\n  \\\n",

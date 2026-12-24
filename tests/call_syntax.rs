@@ -339,7 +339,7 @@ p $events
 fn heredoc_scope_corrections_preserve_headers_directives_excludes_and_raw_bytes() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
-    let body = "class C; foo=1; X=<<~TXT\n#{foo()} #{safe()} #{__LINE__}\nTXT\nend\n";
+    let body = "begin; foo=1; X=<<~TXT\n#{foo()} #{safe()} #{__LINE__}\nTXT\nend\n";
     for prefix in [
         "\u{feff}# encoding: UTF-8\r\n# café\r\n".as_bytes(),
         b"#!/usr/bin/env ruby\r\n# encoding: ISO-8859-1\r\n# caf\xe9\r\n".as_slice(),
