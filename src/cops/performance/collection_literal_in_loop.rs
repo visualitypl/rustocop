@@ -4,6 +4,7 @@
 //! (c) 2012-26 Bozhidar Batsov).
 use ruby_prism::Node;
 
+use super::ENUMERABLE_METHODS;
 use crate::{
     cops::{
         Cop, NodeContext, ast,
@@ -15,73 +16,6 @@ use crate::{
     offense::Offense,
     source::SourceFile,
 };
-
-/// `Enumerable.instance_methods + [:each]` of the Ruby RuboCop runs on
-/// (3.2, with `set` loaded).
-const ENUMERABLE_METHOD_NAMES: &[&str] = &[
-    "all?",
-    "any?",
-    "chain",
-    "chunk",
-    "chunk_while",
-    "collect",
-    "collect_concat",
-    "compact",
-    "count",
-    "cycle",
-    "detect",
-    "drop",
-    "drop_while",
-    "each",
-    "each_cons",
-    "each_entry",
-    "each_slice",
-    "each_with_index",
-    "each_with_object",
-    "entries",
-    "filter",
-    "filter_map",
-    "find",
-    "find_all",
-    "find_index",
-    "first",
-    "flat_map",
-    "grep",
-    "grep_v",
-    "group_by",
-    "include?",
-    "inject",
-    "lazy",
-    "map",
-    "max",
-    "max_by",
-    "member?",
-    "min",
-    "min_by",
-    "minmax",
-    "minmax_by",
-    "none?",
-    "one?",
-    "partition",
-    "reduce",
-    "reject",
-    "reverse_each",
-    "select",
-    "slice_after",
-    "slice_before",
-    "slice_when",
-    "sort",
-    "sort_by",
-    "sum",
-    "take",
-    "take_while",
-    "tally",
-    "to_a",
-    "to_h",
-    "to_set",
-    "uniq",
-    "zip",
-];
 
 const NONMUTATING_ARRAY_METHODS: &[&str] = &[
     "&",
@@ -298,13 +232,13 @@ impl Cop for CollectionLiteralInLoop {
         let (class, size) = match &literal {
             Node::ArrayNode { .. }
                 if listed(NONMUTATING_ARRAY_METHODS, method)
-                    || listed(ENUMERABLE_METHOD_NAMES, method) =>
+                    || listed(ENUMERABLE_METHODS, method) =>
             {
                 ("Array", literal.as_array_node().unwrap().elements().len())
             }
             Node::HashNode { .. }
                 if listed(NONMUTATING_HASH_METHODS, method)
-                    || listed(ENUMERABLE_METHOD_NAMES, method) =>
+                    || listed(ENUMERABLE_METHODS, method) =>
             {
                 ("Hash", literal.as_hash_node().unwrap().elements().len())
             }
@@ -409,7 +343,7 @@ fn is_loop(ancestor: &Node<'_>, literal: &Node<'_>, file: &SourceFile) -> bool {
             }
             // `receiver != node && !receiver&.descendants&.include?(node)`,
             // by structural equality.
-            listed(ENUMERABLE_METHOD_NAMES, name)
+            listed(ENUMERABLE_METHODS, name)
                 && call
                     .receiver()
                     .is_none_or(|receiver| !contains_equal(&receiver, literal, file))

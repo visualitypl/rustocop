@@ -23,6 +23,7 @@ mod end_with;
 mod fixed_size;
 mod flat_map;
 mod inefficient_hash_search;
+mod io_readlines;
 mod map_compact;
 mod map_method_chain;
 mod method_object_as_block;
@@ -75,6 +76,7 @@ pub use end_with::EndWith;
 pub use fixed_size::FixedSize;
 pub use flat_map::FlatMap;
 pub use inefficient_hash_search::InefficientHashSearch;
+pub use io_readlines::IoReadlines;
 pub use map_compact::MapCompact;
 pub use map_method_chain::MapMethodChain;
 pub use method_object_as_block::MethodObjectAsBlock;
@@ -166,6 +168,73 @@ pub const NAMES: &[&str] = &[
     "Performance/ZipWithoutBlock",
 ];
 
+/// `Enumerable.instance_methods + [:each]` of the Ruby RuboCop runs on
+/// (3.2, with `set` loaded).
+const ENUMERABLE_METHODS: &[&str] = &[
+    "all?",
+    "any?",
+    "chain",
+    "chunk",
+    "chunk_while",
+    "collect",
+    "collect_concat",
+    "compact",
+    "count",
+    "cycle",
+    "detect",
+    "drop",
+    "drop_while",
+    "each",
+    "each_cons",
+    "each_entry",
+    "each_slice",
+    "each_with_index",
+    "each_with_object",
+    "entries",
+    "filter",
+    "filter_map",
+    "find",
+    "find_all",
+    "find_index",
+    "first",
+    "flat_map",
+    "grep",
+    "grep_v",
+    "group_by",
+    "include?",
+    "inject",
+    "lazy",
+    "map",
+    "max",
+    "max_by",
+    "member?",
+    "min",
+    "min_by",
+    "minmax",
+    "minmax_by",
+    "none?",
+    "one?",
+    "partition",
+    "reduce",
+    "reject",
+    "reverse_each",
+    "select",
+    "slice_after",
+    "slice_before",
+    "slice_when",
+    "sort",
+    "sort_by",
+    "sum",
+    "take",
+    "take_while",
+    "tally",
+    "to_a",
+    "to_h",
+    "to_set",
+    "uniq",
+    "zip",
+];
+
 /// The department's cops.
 pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
     vec![
@@ -189,6 +258,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(FixedSize),
         Box::new(FlatMap::default()),
         Box::new(InefficientHashSearch),
+        Box::new(IoReadlines),
         Box::new(MapCompact),
         Box::new(MapMethodChain),
         Box::new(MethodObjectAsBlock),
