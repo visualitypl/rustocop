@@ -122,43 +122,92 @@ fn cops_correct_between_the_edits_of_other_cops() {
     }
 }
 
-/// RuboCop's cop fails on a correction that clashes with an earlier one of its
-/// own, and does not report that offense in the pass.
+/// What `rubocop -A` lists as corrected in all its passes, and the source it
+/// leaves. A correction that clashes with another of its cop is left to the next
+/// pass, and its offense is listed only there.
 #[test]
-fn an_offense_whose_correction_clashes_waits_for_the_next_pass() {
-    const REQUIRE: &str = "Style/RequireOrder: Sort `require` in alphabetical order.";
-    const START_WITH: &str = "Performance/StartWith: Use `String#start_with?` instead of a regex match anchored to the beginning of the string.";
-    for (cop, before, after, listed) in [
+fn an_offense_waits_with_its_correction_for_the_next_pass() {
+    const REQUIRE: &str = "Style/RequireOrder";
+    const START_WITH: &str = "Performance/StartWith";
+    const MAGIC_COMMENT: &str = "Style/FrozenStringLiteralComment";
+    const SLICE: &str = "Performance/ArraySemiInfiniteRangeSlice";
+    const BIG_DECIMAL: &str = "Performance/BigDecimalWithNumericArgument";
+    const QUANTIFIERS: &str = "Lint/RedundantRegexpQuantifiers";
+    const SPLAT: &str = "Performance/CaseWhenSplat";
+    const END: &str = "Layout/EndAlignment";
+    for (before, after, corrected) in [
         // Two that belong to one place do not clash.
         (
-            "Style/RequireOrder",
             "require 'c'\nrequire 'd'\nrequire 'b'\nrequire 'a'\n",
             "require 'a'\nrequire 'b'\nrequire 'c'\nrequire 'd'\n",
-            vec![(3, 1, REQUIRE), (4, 1, REQUIRE)],
+            &[(3, 1, REQUIRE), (4, 1, REQUIRE)][..],
         ),
         (
-            "Performance/StartWith",
             "/\\Aa/ =~ (x =~ /\\Ab/)\n",
             "(x.start_with?('b')).start_with?('a')\n",
-            vec![(1, 1, START_WITH), (1, 2, START_WITH)],
+            &[(1, 1, START_WITH), (1, 2, START_WITH)],
+        ),
+        // The outer slice first, although the inner one starts there too.
+        (
+            "a.slice(__LINE__..)[..2]\n",
+            "# frozen_string_literal: true\na.drop(2).take(3)\n",
+            &[(1, 1, SLICE), (1, 1, MAGIC_COMMENT), (2, 1, SLICE)],
+        ),
+        (
+            "1.5.to_d(BigDecimal(1.5))\n",
+            "# frozen_string_literal: true\nBigDecimal('1.5', BigDecimal('1.5'))\n",
+            &[
+                (1, 1, BIG_DECIMAL),
+                (1, 1, MAGIC_COMMENT),
+                (2, 30, BIG_DECIMAL),
+            ],
+        ),
+        // Two pairs of quantifiers, which both lose the last one.
+        (
+            "x(/(?:(?:a?)+)+/)\n",
+            "x(/(?:(?:a*))/)\n",
+            &[
+                (1, 11, QUANTIFIERS),
+                (1, 11, QUANTIFIERS),
+                (1, 13, QUANTIFIERS),
+            ],
+        ),
+        // The line break before `end` goes after the text of its line, which
+        // the branch that ends there clashes with.
+        (
+            "case a\nwhen *b\n  1\nwhen 2\n  1 end\n",
+            "# frozen_string_literal: true\ncase a\nwhen 2\n  1\nwhen *b\n  1 \nend\n",
+            &[
+                (1, 1, MAGIC_COMMENT),
+                (2, 1, SPLAT),
+                (3, 1, SPLAT),
+                (5, 5, END),
+            ],
         ),
     ] {
+        let mut cops: Vec<_> = corrected.iter().map(|(_, _, cop)| *cop).collect();
+        cops.dedup();
         let config = format!("plugins: rubocop-performance\n{CONFIG}");
         let dir = bare_project(&[(".rubocop.yml", &config), ("a.rb", before)]);
         let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
             .current_dir(dir.path())
-            .args(["-A", "--format", "emacs", "--only", cop, "a.rb"])
+            .args(["-A", "--format", "emacs", "--only", &cops.join(","), "a.rb"])
             .output()
             .unwrap();
-        let corrected = std::fs::read_to_string(dir.path().join("a.rb")).unwrap();
-        assert_eq!(corrected, after, "{out:?}");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let found: Vec<_> = (stdout.lines())
-            .map(|line| line.split_once("a.rb:").unwrap().1)
+        let listed = String::from_utf8(out.stdout).unwrap();
+        let expected: Vec<_> = (corrected.iter())
+            .map(|(line, col, cop)| format!("a.rb:{line}:{col}: [Corrected] {cop}"))
             .collect();
-        let listed: Vec<_> = (listed.into_iter())
-            .map(|(line, col, message)| format!("{line}:{col}: C: [Corrected] {message}"))
+        let listed: Vec<_> = (listed.lines())
+            .map(|line| {
+                let line = &line[line.rfind("a.rb:").unwrap()..];
+                let (place, rest) = line.split_once(": ").unwrap();
+                let cop = rest.split(": ").nth(1).unwrap();
+                format!("{place}: {cop}")
+            })
             .collect();
-        assert_eq!(found, listed);
+        assert_eq!(listed, expected, "{before}");
+        let source = std::fs::read_to_string(dir.path().join("a.rb")).unwrap();
+        assert_eq!(source, after);
     }
 }

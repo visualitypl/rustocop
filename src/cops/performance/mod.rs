@@ -9,6 +9,7 @@ mod big_decimal_with_numeric_argument;
 mod bind_call;
 mod block_given_with_explicit_block;
 mod caller;
+mod case_when_splat;
 mod casecmp;
 mod chain_array_allocation;
 mod collection_literal_in_loop;
@@ -63,6 +64,7 @@ pub use big_decimal_with_numeric_argument::BigDecimalWithNumericArgument;
 pub use bind_call::BindCall;
 pub use block_given_with_explicit_block::BlockGivenWithExplicitBlock;
 pub use caller::Caller;
+pub use case_when_splat::CaseWhenSplat;
 pub use casecmp::Casecmp;
 pub use chain_array_allocation::ChainArrayAllocation;
 pub use collection_literal_in_loop::CollectionLiteralInLoop;
@@ -248,6 +250,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(Caller),
         Box::new(ChainArrayAllocation),
         Box::new(Casecmp),
+        Box::new(CaseWhenSplat),
         Box::new(CollectionLiteralInLoop::default()),
         Box::new(CompareWithBlock),
         Box::new(ConcurrentMonotonicTime),

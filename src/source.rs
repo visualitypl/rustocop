@@ -679,19 +679,23 @@ impl SourceFile {
         }
     }
 
-    /// Whether a comment starts on one of `lines` (1-based, end-exclusive),
-    /// like RuboCop's `each_comment_in_lines`.
+    /// Whether a comment starts on one of `lines` (1-based, end-exclusive).
     pub fn has_comment_in_lines(&self, lines: Range<u32>) -> bool {
+        !self.comments_in_lines(lines).is_empty()
+    }
+
+    /// The comments that start on `lines` (1-based, end-exclusive), like
+    /// RuboCop's `each_comment_in_lines`.
+    pub(crate) fn comments_in_lines(&self, lines: Range<u32>) -> &[Range<usize>] {
         if lines.start >= lines.end {
-            return false;
+            return &[];
         }
         let start = self.line_start(lines.start);
         let end = self.line_start(lines.end);
         let comments = self.comments();
         let first = comments.partition_point(|comment| comment.start < start);
-        comments
-            .get(first)
-            .is_some_and(|comment| comment.start < end)
+        let count = comments[first..].partition_point(|comment| comment.start < end);
+        &comments[first..first + count]
     }
 
     /// Whether the source contains `needle` anywhere: a cheap prefilter for
