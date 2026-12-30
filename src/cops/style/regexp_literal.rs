@@ -110,7 +110,7 @@ impl Cop for RegexpLiteral {
             || self.style == Style::PercentR
             || (self.style == Style::Mixed && !single_line)
             || disallowed
-            || allowed_argument(node, cx, &regexp)
+            || allowed_argument(node, cx)
         {
             // `allowed_percent_r_literal?`.
             return;
@@ -317,15 +317,25 @@ fn balanced(bytes: impl Iterator<Item = u8>, (open, close): (u8, u8)) -> bool {
     }
     depth == 0
 }
-fn allowed_argument(node: &Node<'_>, cx: &NodeContext<'_, '_>, regexp: &Regexp<'_>) -> bool {
+/// The first byte of the regexp's `content`, in which a delimiter has lost its
+/// backslash.
+fn first_byte(node: &Node<'_>) -> Option<u8> {
+    if let Some(regexp) = node.as_regular_expression_node() {
+        return regexp.unescaped().first().copied();
+    }
+    (node
+        .as_interpolated_regular_expression_node()?
+        .parts()
+        .iter())
+    .filter_map(|part| part.as_string_node())
+    .find_map(|part| part.unescaped().first().copied())
+}
+fn allowed_argument(node: &Node<'_>, cx: &NodeContext<'_, '_>) -> bool {
     let mut ancestors = cx.ancestors();
     let Some(parent) = ancestors.next() else {
         return false;
     };
-    let first = regexp
-        .fragments
-        .first()
-        .and_then(|fragment| fragment.as_slice().first().copied());
+    let first = first_byte(node);
     if let Some(call) = parent.as_call_node() {
         let start = node.location().start_offset();
         return call
@@ -391,6 +401,9 @@ mod tests {
             "%r/ value/.match(info)\n",
             "%r/=value/.match?(info)\n",
             "%r/ value/ !~ info\n",
+            // The parser drops the backslash of an escaped delimiter.
+            "s.split(%r=\\==)\n",
+            "s.split(%r=\\=#{name}=)\n",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
         }
