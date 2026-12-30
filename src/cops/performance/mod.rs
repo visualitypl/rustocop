@@ -4,6 +4,7 @@
 use super::Cop;
 
 mod ancestors_include;
+mod array_semi_infinite_range_slice;
 mod bind_call;
 mod caller;
 mod casecmp;
@@ -54,6 +55,7 @@ mod uri_default_parser;
 mod zip_without_block;
 
 pub use ancestors_include::AncestorsInclude;
+pub use array_semi_infinite_range_slice::ArraySemiInfiniteRangeSlice;
 pub use bind_call::BindCall;
 pub use caller::Caller;
 pub use casecmp::Casecmp;
@@ -166,6 +168,7 @@ pub const NAMES: &[&str] = &[
 pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
     vec![
         Box::new(AncestorsInclude),
+        Box::new(ArraySemiInfiniteRangeSlice),
         Box::new(BindCall),
         Box::new(Caller),
         Box::new(ChainArrayAllocation),
