@@ -458,6 +458,10 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   default), where a return value of an unknown method or `super` keeps the
   cop quiet, or `"aggressive"`. Its `allowed_methods` (`["call"]`) and
   `allowed_patterns` name methods it leaves alone.
+- `Performance/Sum`: `only_sum_or_with_initial_value` (`false`) leaves
+  `inject(:+)` without an initial value alone, and `safe_auto_correct`
+  (`false`) lets `-a` make the cop's corrections, without those of `inject`
+  without an initial value, which `-A` then leaves out too.
 - `Style/AccessModifierDeclarations`: `allow_modifiers_on_symbols`,
   `allow_modifiers_on_attrs` and `allow_modifiers_on_alias_method` (`true`)
   accept `private :a`, `private attr_reader :a` and `private alias_method

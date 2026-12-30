@@ -1102,10 +1102,11 @@ module Oracle
       keys = values.keys
       keys |= defaults.keys | ours.keys if strict
       keys.each do |key|
-        next if INERT_KEYS.include?(key) && !(check_enabled && key == "Enabled")
+        declared = FixedPolicy.declared_setting(section, key)
+        # Performance/Sum reads SafeAutoCorrect.
+        next if INERT_KEYS.include?(key) && !declared && !(check_enabled && key == "Enabled")
 
         spec_value = values.fetch(key) { fallbacks[key] }
-        declared = FixedPolicy.declared_setting(section, key)
         readers = READ_BY_OTHER_COPS.dig(section, declared&.key)
         rustocop_value = if declared && (reader.nil? || readers == :all || Array(readers).include?(reader))
                            declared

@@ -248,3 +248,37 @@ fn a_nil_entry_removes_a_default_of_a_cop_table() {
         "{out:?}"
     );
 }
+
+#[test]
+fn a_safe_autocorrect_leaves_out_the_sums_without_an_initial_value() {
+    let yml = |sum: &str| format!("plugins:\n  - rubocop-performance\n{sum}");
+    let toml = "plugins = [\"rubocop-performance\"]\n[cops.\"Performance/Sum\"]\n";
+    let safe = "Performance/Sum:\n  SafeAutoCorrect: true\n";
+    let source = "x.inject(1, :+)\ny.inject(:+)\n";
+    let with_value = "x.sum(1)\ny.inject(:+)\n";
+    let both = "x.sum(1)\ny.sum\n";
+    for (name, config, a, all) in [
+        (".rubocop.yml", yml(""), source, both),
+        (".rubocop.yml", yml(safe), with_value, with_value),
+        (
+            ".rubocop.yml",
+            yml(&format!("Performance:\n  Safe: false\n{safe}")),
+            source,
+            both,
+        ),
+        ("rustocop.toml", toml.to_owned(), source, both),
+        (
+            "rustocop.toml",
+            format!("{toml}safe_auto_correct = true\n"),
+            with_value,
+            with_value,
+        ),
+    ] {
+        for (flag, expected) in [("-a", a), ("-A", all)] {
+            let dir = bare_project(&[(name, &config), ("a.rb", source)]);
+            run_unforced(dir.path(), &["--only", "Performance/Sum", flag]);
+            let corrected = std::fs::read_to_string(dir.path().join("a.rb")).unwrap();
+            assert_eq!(corrected, expected, "{flag}: {config}");
+        }
+    }
+}

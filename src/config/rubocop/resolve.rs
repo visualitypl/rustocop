@@ -281,7 +281,8 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
         // `safe_autocorrect?`: `cop_config.fetch('Safe', true) &&
         // cop_config.fetch('SafeAutoCorrect', true)`.
         let safe = |key| get(&badge, key).is_none_or(|value| truthy(Some(value)));
-        own.safe_autocorrect = Some(safe("Safe") && safe("SafeAutoCorrect"));
+        let safe_autocorrect = safe("Safe") && safe("SafeAutoCorrect");
+        own.safe_autocorrect = Some(safe_autocorrect);
         own.safe = Some(safe("Safe"));
         // `custom_severity`: a name, else a warning, when the cop reports,
         // and the cop's own.
@@ -324,6 +325,7 @@ pub fn resolve(loaded: Loaded, registry: &Registry) -> Result<ResolvedConfig> {
             match setting.name {
                 "allowed_methods" => value = allowed_methods(&badge, value),
                 "allowed_patterns" => value = allowed_patterns(&badge, value),
+                "safe_auto_correct" => value = Some(Node::Bool(safe_autocorrect)),
                 _ => {}
             }
             // A `nil` entry has removed a default one from the merged table

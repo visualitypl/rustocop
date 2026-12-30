@@ -37,6 +37,7 @@ mod sort_block;
 mod sort_reverse;
 mod start_with;
 mod string_replacement;
+mod sum;
 mod times_map;
 mod unfreeze_string;
 mod uri_default_parser;
@@ -73,6 +74,7 @@ pub use size::Size;
 pub use sort_reverse::SortReverse;
 pub use start_with::StartWith;
 pub use string_replacement::StringReplacement;
+pub use sum::Sum;
 pub use times_map::TimesMap;
 pub use unfreeze_string::UnfreezeString;
 pub use uri_default_parser::UriDefaultParser;
@@ -173,6 +175,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(SortReverse),
         Box::new(StartWith::default()),
         Box::new(StringReplacement),
+        Box::new(Sum::default()),
         Box::new(TimesMap),
         Box::new(UnfreezeString),
         Box::new(UriDefaultParser),

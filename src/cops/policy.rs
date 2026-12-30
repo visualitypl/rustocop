@@ -285,6 +285,7 @@ pub(crate) fn ruby_versions(name: &str) -> RubyVersions {
         | "Style/HashFetchChain"
         | "Style/SafeNavigation" => Some(RubyVersion(2, 3)),
         "Performance/RegexpMatch"
+        | "Performance/Sum"
         | "Style/CollectionCompact"
         | "Style/ComparableClamp"
         | "Style/DirEmpty"
