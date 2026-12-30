@@ -13,6 +13,14 @@ pub(crate) struct HeaderMagic {
 /// embedded-document prose). Keep those facts separate, as the callers do.
 pub(crate) fn parse(file: &SourceFile, text: &[u8]) -> HeaderMagic {
     let projected = file.match_pattern_source(text);
+    // Every form of a magic comment has a colon.
+    if !projected.contains(&b':') {
+        return HeaderMagic {
+            valid: false,
+            encoding: None,
+            frozen: false,
+        };
+    }
     let starts_hash = projected.starts_with(b"#");
     let emacs = memchr::memmem::find(&projected, b"-*-").is_some_and(|start| {
         memchr::memmem::rfind(&projected[start + 3..], b"-*-").is_some_and(|end| end > 0)

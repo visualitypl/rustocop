@@ -10,7 +10,7 @@ use crate::{
     source::SourceFile,
 };
 use ruby_prism::Node;
-use std::{collections::HashMap, mem::Discriminant};
+use std::{cell::LazyCell, collections::HashMap, mem::Discriminant};
 
 /// Detection-only argument shadowing at the fixed upstream defaults.
 pub struct ShadowedArgument;
@@ -33,9 +33,9 @@ impl Cop for ShadowedArgument {
             return;
         };
         let analysis = ScopeAnalysis::for_shadowed_arguments(&program, file);
-        let syntax = Syntax::of(node, file, &analysis);
+        // Few files assign to a parameter that they read.
+        let syntax = LazyCell::new(|| Syntax::of(node, file, &analysis));
         for scope in analysis.scopes_in_exit_order() {
-            let boundary = syntax.indices[&key(&analysis.scope(scope).node)];
             for id in analysis.scope(scope).variables() {
                 let argument = analysis.variable(id);
                 if !argument.is_parameter()
@@ -56,6 +56,7 @@ impl Cop for ShadowedArgument {
                     if syntax.uses(meta, argument.name, file) {
                         continue;
                     }
+                    let boundary = syntax.indices[&key(&analysis.scope(scope).node)];
                     if syntax.conditional(meta, boundary) {
                         known = false;
                         continue;

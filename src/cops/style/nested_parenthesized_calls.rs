@@ -47,15 +47,17 @@ impl Cop for NestedParenthesizedCalls {
         let Some(call) = node.as_call_node() else {
             return;
         };
-        let args = ast::call_arguments(&call);
-        if args.is_empty()
-            // A literal block wraps its send in RuboCop's AST, so this is
-            // not a direct call child of the outer invocation.
-            || call.block().is_some_and(|n| n.as_block_node().is_some())
+        // A literal block wraps its send in RuboCop's AST, so this is not a
+        // direct call child of the outer invocation.
+        if call.block().is_some_and(|n| n.as_block_node().is_some())
             || call.opening_loc().is_some()
             || call.equal_loc().is_some()
             || ast::is_operator_method(call.name().as_slice())
         {
+            return;
+        }
+        let args = ast::call_arguments(&call);
+        if args.is_empty() {
             return;
         }
         let Some(parent) = cx

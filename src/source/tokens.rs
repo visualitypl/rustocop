@@ -75,38 +75,42 @@ pub(super) fn collect(file: &SourceFile) -> Vec<Token> {
 const EXPR_BEG: u32 = sys::PM_LEX_STATE_BEG;
 const EXPR_LABEL: u32 = sys::PM_LEX_STATE_LABEL;
 
-const LPAREN_CONVERSION: &[&str] = &[
-    "kBREAK",
-    "tCARET",
-    "kCASE",
-    "tDIVIDE",
-    "kFOR",
-    "kIF",
-    "kNEXT",
-    "kRETURN",
-    "kUNTIL",
-    "kWHILE",
-    "tAMPER",
-    "tANDOP",
-    "tBANG",
-    "tCOMMA",
-    "tDOT2",
-    "tDOT3",
-    "tEQL",
-    "tLPAREN",
-    "tLPAREN2",
-    "tLPAREN_ARG",
-    "tLSHFT",
-    "tNL",
-    "tOP_ASGN",
-    "tOROP",
-    "tPIPE",
-    "tSEMI",
-    "tSTRING_DBEG",
-    "tUMINUS",
-    "tUPLUS",
-    "tLCURLY",
-];
+/// `LPAREN_CONVERSION_TOKEN_TYPES`: the tokens after which `(` is `tLPAREN`.
+fn converts_lparen(kind: &str) -> bool {
+    matches!(
+        kind,
+        "kBREAK"
+            | "tCARET"
+            | "kCASE"
+            | "tDIVIDE"
+            | "kFOR"
+            | "kIF"
+            | "kNEXT"
+            | "kRETURN"
+            | "kUNTIL"
+            | "kWHILE"
+            | "tAMPER"
+            | "tANDOP"
+            | "tBANG"
+            | "tCOMMA"
+            | "tDOT2"
+            | "tDOT3"
+            | "tEQL"
+            | "tLPAREN"
+            | "tLPAREN2"
+            | "tLPAREN_ARG"
+            | "tLSHFT"
+            | "tNL"
+            | "tOP_ASGN"
+            | "tOROP"
+            | "tPIPE"
+            | "tSEMI"
+            | "tSTRING_DBEG"
+            | "tUMINUS"
+            | "tUPLUS"
+            | "tLCURLY"
+    )
+}
 
 fn continuation(kind: Option<sys::pm_token_type>) -> bool {
     matches!(
@@ -221,11 +225,7 @@ fn translate(
                 start += 1;
             }
             "tLCURLY" if token.state == EXPR_BEG | EXPR_LABEL => kind = "tLBRACE",
-            "tLPAREN2"
-                if tokens
-                    .last()
-                    .is_none_or(|t| LPAREN_CONVERSION.contains(&t.0)) =>
-            {
+            "tLPAREN2" if tokens.last().is_none_or(|t| converts_lparen(t.0)) => {
                 kind = "tLPAREN";
             }
             "tSPACE" => {

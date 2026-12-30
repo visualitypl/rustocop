@@ -288,9 +288,10 @@ impl<'a> Alignment<'a> {
             .map(|line| {
                 let start = file.line_start(line as u32);
                 let end = start + file.line_text(line as u32).len();
-                file.character_offsets(start..end)
-                    .chain(std::iter::once(end))
-                    .collect()
+                let mut offsets = Vec::with_capacity(end - start + 1);
+                offsets.extend(file.character_offsets(start..end));
+                offsets.push(end);
+                offsets
             })
             .collect();
         let indents: Vec<_> = columns

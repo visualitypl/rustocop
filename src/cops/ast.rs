@@ -64,8 +64,11 @@ pub fn source_end(node: &Node<'_>) -> usize {
         // For `object[index] = value`, the closing `]` precedes the final
         // argument (the value). For unary calls, the receiver follows the
         // selector. Both still belong to the send highlight.
-        for argument in call_arguments(&call).iter().chain(call.receiver().iter()) {
-            end = end.max(argument.location().end_offset());
+        let arguments = call.arguments();
+        let arguments = arguments.iter().flat_map(|a| a.arguments().iter());
+        let block = (call.block()).filter(|block| block.as_block_argument_node().is_some());
+        for part in arguments.chain(block).chain(call.receiver()) {
+            end = end.max(part.location().end_offset());
         }
         return end;
     }

@@ -251,11 +251,11 @@ impl Debugger {
     /// call's `chained_method_name` is an entry.
     fn debugger_method(&self, call: &CallNode<'_>) -> bool {
         let name = call.name().as_slice();
-        if !self
-            .methods
-            .iter()
-            .any(|m| m.rsplit('.').next().unwrap_or(m).as_bytes() == name)
-        {
+        let last_name = |entry: &String| {
+            (entry.as_bytes().strip_suffix(name))
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with(b"."))
+        };
+        if !self.methods.iter().any(last_name) {
             return false;
         }
         let chain = chained_method_name(call);
@@ -750,6 +750,9 @@ mod tests {
         let found = |source: &str| crate::pipeline::lint_str_with(&[cop.as_ref()], source).len();
         assert_eq!(found("foo.bar\n"), 1);
         assert_eq!(found("byebug\n"), 0);
+        // The end of a method's name is not that method.
+        assert_eq!(found("foo.ar\n"), 0);
+        assert_eq!(found("ar\n"), 0);
         // Constants are matched by name, also with a leading `::`.
         assert_eq!(
             chained_method_name(

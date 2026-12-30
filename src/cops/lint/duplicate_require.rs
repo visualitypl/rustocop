@@ -212,13 +212,12 @@ impl<'pr> NodeVisitor<'pr> for Requires<'_, 'pr> {
         };
         if let Some(call) = node.as_call_node() {
             let method = call.name().as_slice();
-            let args = ast::call_arguments(&call);
             if !call.is_safe_navigation()
                 && matches!(method, b"require" | b"require_relative")
                 && call
                     .receiver()
                     .is_none_or(|r| ast::short_const_name(&r).as_deref() == Some("Kernel"))
-                && let [arg] = args.as_slice()
+                && let [arg] = ast::call_arguments(&call).as_slice()
             {
                 let parent = if call.block().is_some_and(|b| b.as_block_node().is_some()) {
                     id + 1

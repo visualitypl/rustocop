@@ -27,14 +27,13 @@ impl Cop for Attr {
         let Some(call) = node.as_call_node() else {
             return;
         };
+        if call.name().as_slice() != b"attr" {
+            return;
+        }
         let args = crate::cops::ast::call_arguments(&call);
         // In the reference AST the send is inside its own BlockNode. Prism
         // attaches that block to the call instead, so it is not an ancestor.
-        if call.receiver().is_some()
-            || call.name().as_slice() != b"attr"
-            || args.is_empty()
-            || super::accessors::literal_block(&call)
-        {
+        if call.receiver().is_some() || args.is_empty() || super::accessors::literal_block(&call) {
             return;
         }
         let mut ancestors = cx.ancestors();

@@ -135,12 +135,15 @@ fn correction(
 }
 
 fn endpoint(call: &CallNode<'_>) -> Option<bool> {
-    let args = ast::call_arguments(call);
+    let arguments = || ast::call_arguments(call);
     match call.name().as_slice() {
-        b"first" if args.is_empty() => Some(true),
-        b"last" if args.is_empty() => Some(false),
+        b"first" if arguments().is_empty() => Some(true),
+        b"last" if arguments().is_empty() => Some(false),
         b"[]" | b"at" | b"slice" => {
-            let [arg] = args.as_slice() else { return None };
+            let arguments = arguments();
+            let [arg] = arguments.as_slice() else {
+                return None;
+            };
             let n = integer_literal_value(arg)?;
             match n {
                 0 => Some(true),

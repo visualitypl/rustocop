@@ -57,11 +57,10 @@ impl Cop for UnpackFirst {
 }
 
 fn unpack_and_first<'pr>(call: &CallNode<'pr>) -> Option<(CallNode<'pr>, Node<'pr>)> {
-    let args = ast::call_arguments(call);
     let matches = match call.name().as_slice() {
-        b"first" => args.is_empty(),
+        b"first" => ast::call_arguments(call).is_empty(),
         b"[]" | b"slice" | b"at" => {
-            matches!(args.as_slice(), [n] if n.as_integer_node().is_some_and(|i| i.value().to_u32_digits().1.iter().all(|d| *d == 0)))
+            matches!(ast::call_arguments(call).as_slice(), [n] if n.as_integer_node().is_some_and(|i| i.value().to_u32_digits().1.iter().all(|d| *d == 0)))
         }
         _ => false,
     };

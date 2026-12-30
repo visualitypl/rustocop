@@ -9,7 +9,11 @@ use crate::{
     source::SourceFile,
 };
 use ruby_prism::Node;
-use std::{cell::RefCell, collections::HashMap, mem::Discriminant};
+use std::{
+    cell::{LazyCell, RefCell},
+    collections::HashMap,
+    mem::Discriminant,
+};
 
 /// Opt-in, detection-only local variable shadowing.
 pub struct ShadowingOuterLocalVariable;
@@ -32,7 +36,8 @@ impl Cop for ShadowingOuterLocalVariable {
             return;
         };
         let analysis = ScopeAnalysis::for_outer_shadowing(&program, file);
-        let syntax = Syntax::of(node);
+        // Few files have such a declaration.
+        let syntax = LazyCell::new(|| Syntax::of(node));
         for (inner, outer) in analysis.shadowing_declarations() {
             let variable = analysis.variable(inner);
             if variable.should_be_unused() {

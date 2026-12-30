@@ -39,6 +39,9 @@ impl ColumnIndex {
                 raw_start
             };
             let end = line_starts.get(line + 1).copied().unwrap_or(bytes.len());
+            if bytes[cursor..end].is_ascii() {
+                continue;
+            }
             while cursor < end {
                 let start = cursor;
                 let before = savings;

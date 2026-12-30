@@ -262,6 +262,21 @@ struct Entry {
     /// An `included` `block` under Active Support, which a scope skips.
     included: bool,
 }
+/// The entries that stand for a node.
+#[derive(Clone)]
+enum Projected {
+    One(usize),
+    /// Those of its children, for a node that RuboCop's AST does not have.
+    Many(Vec<usize>),
+}
+impl Projected {
+    fn ids(&self) -> &[usize] {
+        match self {
+            Projected::One(id) => std::slice::from_ref(id),
+            Projected::Many(ids) => ids,
+        }
+    }
+}
 struct Analysis<'a, 'pr> {
     raw: &'a [Raw<'pr>],
     method_creating_methods: &'a [String],
@@ -290,7 +305,7 @@ impl Facts {
             #[cfg(test)]
             visits: 0,
         };
-        let mut projected = vec![vec![]; tree.raw.len()];
+        let mut projected = vec![Projected::Many(vec![]); tree.raw.len()];
         let mut callbacks = vec![];
         for id in (0..tree.raw.len()).rev() {
             let raw = &tree.raw[id];
@@ -298,7 +313,7 @@ impl Facts {
             let mut children: Vec<_> = raw
                 .children
                 .iter()
-                .flat_map(|i| projected[*i].iter().copied())
+                .flat_map(|i| projected[*i].ids().iter().copied())
                 .collect();
             // parser_prism represents `unless` as if(predicate, else, body).
             if node.as_unless_node().is_some() && children.len() == 3 {
@@ -335,7 +350,7 @@ impl Facts {
                 _ => Some(Kind::Other),
             };
             let Some(kind) = kind else {
-                projected[id] = children;
+                projected[id] = Projected::Many(children);
                 continue;
             };
             let call = node.as_call_node();
@@ -347,7 +362,7 @@ impl Facts {
             // send (receiver/arguments) and block parameters/body siblings.
             let block_children = if block.is_some() {
                 let block_id = *raw.children.last().unwrap();
-                let n = projected[block_id].len();
+                let n = projected[block_id].ids().len();
                 children.split_off(children.len() - n)
             } else {
                 vec![]
@@ -403,7 +418,7 @@ impl Facts {
             } else {
                 send_id
             };
-            projected[id] = vec![final_id];
+            projected[id] = Projected::One(final_id);
             if kind == Kind::Scope
                 || block.is_some() && (analysis.entries[final_id].new_scope || included)
             {
@@ -433,7 +448,9 @@ impl Facts {
                                 .find(|j| same_node(&tree.raw[*j].node, &body))
                         })
                     });
-                    if let Some(body_id) = raw_body.and_then(|i| projected[i].first().copied()) {
+                    if let Some(body_id) =
+                        raw_body.and_then(|i| projected[i].ids().first().copied())
+                    {
                         callbacks.push(body_id);
                     }
                 }
@@ -441,7 +458,7 @@ impl Facts {
         }
         // Root `on_begin` only checks direct sends, and only a real begin
         // (a sequence or parentheses), never a lone modifier or kwbegin.
-        if let [id] = projected[0].as_slice()
+        if let [id] = projected[0].ids()
             && analysis.entries[*id].kind == Kind::Begin
         {
             for child in analysis.entries[*id].children.clone() {

@@ -25,9 +25,11 @@ impl Cop for MixinUsage {
         let Some(call) = node.as_call_node() else {
             return;
         };
+        if !mixin_call(&call) {
+            return;
+        }
         let args = crate::cops::ast::call_arguments(&call);
-        if !mixin_call(&call)
-            || args.is_empty()
+        if args.is_empty()
             || !args.iter().all(|arg| {
                 matches!(
                     arg,

@@ -72,7 +72,7 @@ impl<'a> MagicComment<'a> {
                 }
             }
             comment.kind = Kind::Emacs(tokens);
-        } else if !text.starts_with(b"#") {
+        } else if !text.starts_with(b"#") || !text.contains(&b':') {
             return comment;
         } else if let Some(parts) = VIM.captures(text) {
             let body = parts.get(1).unwrap().as_bytes();
@@ -114,6 +114,7 @@ impl<'a> MagicComment<'a> {
                 })
         };
         match &self.kind {
+            Kind::Simple(text) if !text.contains(&b':') => None,
             Kind::Simple(text) => SIMPLE.captures(text).and_then(|parts| {
                 key_matches(&parts[1], true).then(|| parts.get(2).unwrap().as_bytes())
             }),
