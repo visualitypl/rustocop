@@ -204,6 +204,9 @@ fn merge(
     })
 }
 fn near_miss(text: &[u8]) -> Option<String> {
+    if !text.contains(&b':') {
+        return None;
+    }
     static NEAR: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
         regex::bytes::Regex::new(r"\A\#+(?-u:\s*)([A-Za-z](?-u:[\w-]*))(?-u:\s*):(?-u:\s*)(?:disable-next|enable-next|todo-next|disable|enable|todo|next|push|pop)\b").unwrap()
     });

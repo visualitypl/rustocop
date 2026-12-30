@@ -861,15 +861,13 @@ struct CopSelection<'a> {
     // The other cops of the selection: those that the config turns off and,
     // as in RuboCop, those that need another Ruby.
     disabled: Vec<&'a dyn crate::cops::Cop>,
-    // Per cop of `enabled` and `disabled`, whether a path can bar it
-    // (`path_gated`). Files skip the path checks of every other cop.
-    enabled_gated: Vec<bool>,
-    disabled_gated: Vec<bool>,
+    // Per cop of `enabled` and `disabled`.
+    enabled_facts: Vec<SelectedFact>,
+    disabled_facts: Vec<SelectedFact>,
     directives: std::sync::Arc<crate::directives::DirectiveConfig>,
     // Full registered universe, not just the CLI-selected or Ruby-active set.
     universe: Vec<&'a dyn crate::cops::Cop>,
     universe_facts: Vec<UniverseFact>,
-    name_slots: HashMap<&'static str, usize>,
     // The config's extensions' cops, which never run: their facts for the
     // directive cops, and those the config turns off, which a source
     // `disable` finds already disabled.
@@ -879,6 +877,14 @@ struct CopSelection<'a> {
     judges_disables: bool,
     // Whether Lint/Syntax runs: not with `--except Lint`.
     checks_syntax: bool,
+}
+
+struct SelectedFact {
+    /// Whether a path can bar the cop (`path_gated`). Files skip the path
+    /// checks of every other cop.
+    gated: bool,
+    /// The slot of its name, as in [`UniverseFact`].
+    slot: usize,
 }
 
 struct UniverseFact {
@@ -941,18 +947,22 @@ impl<'a> CopSelection<'a> {
                 }
             })
             .collect();
-        let gated = |cops: &[&dyn crate::cops::Cop]| {
-            cops.iter().map(|cop| path_gated(*cop, config)).collect()
+        let facts = |cops: &[&dyn crate::cops::Cop]| {
+            cops.iter()
+                .map(|cop| SelectedFact {
+                    gated: path_gated(*cop, config),
+                    slot: name_slots[cop.name()],
+                })
+                .collect()
         };
         Self {
-            enabled_gated: gated(&enabled),
-            disabled_gated: gated(&disabled),
+            enabled_facts: facts(&enabled),
+            disabled_facts: facts(&disabled),
             enabled,
             disabled,
             directives: directives.into(),
             universe,
             universe_facts,
-            name_slots,
             extension: Vec::new(),
             extension_disabled: Vec::new(),
             judges_disables: true,
@@ -1200,10 +1210,11 @@ fn lint_file(
             && !pinned_excluded
             && !settings.is_some_and(|s| s.excludes.cop_excludes(&file, &cwd))
     };
-    // The same answer for a cop paired with its `path_gated` flag, without
-    // the lookups for the many cops that no path can bar.
-    let allowed = |(cop, gated): &(&&dyn crate::cops::Cop, &bool)| !**gated || eligible(cop);
-    let enabled = || active.enabled.iter().zip(&active.enabled_gated);
+    // The same answer without the lookups for the many cops that no path can
+    // bar.
+    let allowed =
+        |(cop, fact): &(&&dyn crate::cops::Cop, &SelectedFact)| !fact.gated || eligible(cop);
+    let enabled = || active.enabled.iter().zip(&active.enabled_facts);
     let from_disk = !matches!(input, SourceInput::Memory(_));
     let (bytes, metadata) = match input {
         SourceInput::Memory(bytes) => (bytes.to_vec(), None),
@@ -1329,17 +1340,17 @@ fn lint_file(
         report.fail(error.clone(), true);
         return report;
     }
-    let running: Vec<_> = enabled()
+    let (running, running_slots): (Vec<_>, Vec<_>) = enabled()
         .chain(
             active
                 .disabled
                 .iter()
-                .zip(&active.disabled_gated)
+                .zip(&active.disabled_facts)
                 .filter(|(c, _)| directives.opts_in(c.name())),
         )
         .filter(allowed)
-        .map(|(&cop, _)| cop)
-        .collect();
+        .map(|(&cop, fact)| (cop, fact.slot))
+        .unzip();
 
     let mut globals = Vec::new();
     let mut live = Vec::with_capacity(running.len());
@@ -1402,10 +1413,8 @@ fn lint_file(
 
     if running.iter().any(|cop| cop.wants_post_investigation()) {
         let mut investigated_slots = vec![false; active.universe.len()];
-        for cop in &running {
-            if let Some(&slot) = active.name_slots.get(cop.name()) {
-                investigated_slots[slot] = true;
-            }
+        for slot in running_slots {
+            investigated_slots[slot] = true;
         }
         let cops: Vec<_> = active
             .universe_facts
