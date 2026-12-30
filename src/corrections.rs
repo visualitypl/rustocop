@@ -143,7 +143,11 @@ pub(crate) fn apply_separate(
             offense.cop,
             source.len()
         );
-        if source[range.clone()] != *correction.replacement.as_bytes() {
+        // Edits that leave the source as it was between them still merge with
+        // those of other corrections.
+        if source[range.clone()] != *correction.replacement.as_bytes()
+            || (separate.iter()).any(|s| s.actions(source, offense.cop, correction).is_some())
+        {
             candidates.push((registry_rank(offense.cop), offense.cop, correction));
         }
     }
@@ -696,6 +700,25 @@ mod tests {
             ),
             ("wcdef".into(), 1)
         );
+    }
+
+    #[test]
+    fn edits_that_change_nothing_together_still_merge() {
+        // `ab` moves to the end, behind what another cop inserts there.
+        let moved = vec![
+            Edit::Replace(0..2, String::new()),
+            Edit::After(4..4, "ab".into()),
+        ];
+        let separate = SeparateEdits {
+            of: HashMap::from([(("Style/Semicolon", 0, 4), vec![moved])]),
+            new: Vec::new(),
+        };
+        let offenses = [
+            offense("Layout/ExtraSpacing", 4..4, "x"),
+            offense("Style/Semicolon", 0..4, "abab"),
+        ];
+        let applied = apply_separate(b"abab", &offenses, &[&separate]).unwrap();
+        assert_eq!(applied.bytes, b"abxab");
     }
 
     #[test]
