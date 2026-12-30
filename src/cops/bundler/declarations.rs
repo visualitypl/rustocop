@@ -156,8 +156,15 @@ fn blockless_gem(node: &Node<'_>, file: &SourceFile) -> Option<SendKey> {
 
 /// The conditional whose branches decide `conditional_declaration?`: the
 /// nearest ancestor that is not a parser `begin` must be an `if` (the root)
-/// or a `when` (its `case` is the root).
-pub(super) fn conditional_root<'a, 'pr>(ancestors: &'a [Node<'pr>]) -> Option<&'a Node<'pr>> {
+/// or a `when` (its `case` is the root). A call with a block has the `block`
+/// node as its nearest ancestor, so it has no such conditional.
+pub(super) fn conditional_root<'a, 'pr>(
+    call: &CallNode<'pr>,
+    ancestors: &'a [Node<'pr>],
+) -> Option<&'a Node<'pr>> {
+    if ast::has_literal_block(&call.as_node()) {
+        return None;
+    }
     let mut outward = ancestors.iter().rev();
     let parent = outward.find(|node| {
         !matches!(

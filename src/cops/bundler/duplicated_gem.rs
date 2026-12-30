@@ -36,7 +36,7 @@ impl Cop for DuplicatedGem {
         let mut conditionals: HashMap<(usize, usize), Rc<HashSet<SendKey>>> = HashMap::new();
         let declarations = receiverless_calls(&result.node(), b"gem", |call, ancestors| {
             let name = gem_name(call, file)?;
-            let branches = conditional_root(ancestors).map(|root| {
+            let branches = conditional_root(call, ancestors).map(|root| {
                 let span = (root.location().start_offset(), root.location().end_offset());
                 conditionals
                     .entry(span)
@@ -210,6 +210,12 @@ mod tests {
             "if x\n  group :a do\n    gem 'a'\n  end\nelse\n  gem 'a'\nend\n",
             &[(6, 3, "a", 3)],
         );
+        // So is that of a declaration with a block of its own.
+        expect(
+            "if x\n  gem('a') { 1 }\nelse\n  gem('a') { 1 }\nend\n",
+            &[(4, 3, "a", 2)],
+        );
+        expect("if x\n  gem 'a'\nelse\n  gem('a') { 1 }\nend\n", &[]);
     }
 
     #[test]
