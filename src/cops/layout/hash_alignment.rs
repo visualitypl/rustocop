@@ -606,7 +606,7 @@ fn correction(file: &SourceFile, element: &Element, deltas: &Deltas) -> Option<C
         } else {
             // Characters, not bytes.
             let line: Vec<usize> = file.character_offsets(line..offset).collect();
-            line[line.len().saturating_sub(width)]
+            (line.get(line.len().saturating_sub(width)).copied()).unwrap_or(offset)
         };
         Edit::Replace(start..offset, String::new())
     });
@@ -749,6 +749,12 @@ mod tests {
             "hash1 = {\n  a: 0,\n   bb: 1\n}\nhash2 = {\n  'ccc' => 2,\n 'dddd'  =>  2\n}\n",
             "hash1 = {\n  a: 0,\n  bb: 1\n}\nhash2 = {\n  'ccc' => 2,\n  'dddd' => 2\n}\n",
             &[(3, 4, 3, KEYS), (7, 2, 7, KEYS)],
+        );
+        // One of the edits after a character of several bytes moves nothing.
+        check(
+            "x = {\n  'a' => 1,\n  'é' =>  1,\n  'ccc' => 3\n}\n",
+            "x = {\n  'a' => 1,\n  'é' => 1,\n  'ccc' => 3\n}\n",
+            &[(3, 3, 3, KEYS)],
         );
         check(
             "hash = { a: 1, b: 2,\n        c: 3 }\n",
