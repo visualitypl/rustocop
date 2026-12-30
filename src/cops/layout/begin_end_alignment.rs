@@ -74,10 +74,11 @@ impl Cop for BeginEndAlignment {
             return;
         };
         let (line, col) = file.line_col(end.start_offset());
-        let correction = cx.corrections_requested().then(|| {
+        let correct = || {
             let indentation = " ".repeat(column(file, anchor.start));
             super::alignment::align_end(file, end.start_offset(), &indentation)
-        });
+        };
+        let correction = cx.corrections_requested().then(correct).flatten();
         out.push(Offense {
             correction,
             cop: self.name(),

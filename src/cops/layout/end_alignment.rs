@@ -77,14 +77,15 @@ impl Cop for EndAlignment {
         {
             return;
         }
-        let correction = cx.corrections_requested().then(|| {
+        let correct = || {
             let column = file.line_col(self.alignment(node, cx, file)).1;
             super::alignment::align_end(
                 file,
                 end.start_offset(),
                 &" ".repeat((column - 1) as usize),
             )
-        });
+        };
+        let correction = cx.corrections_requested().then(correct).flatten();
         out.push(Offense {
             correction,
             cop: self.name(),

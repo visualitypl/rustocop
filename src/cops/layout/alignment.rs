@@ -85,11 +85,12 @@ pub(super) fn start_line_range(file: &SourceFile, offset: usize) -> Range<usize>
 }
 
 /// RuboCop's `AlignmentCorrector.align_end`: the whitespace before `end`
-/// becomes `indentation`, or `end` moves to its own, indented line.
-pub(super) fn align_end(file: &SourceFile, end: usize, indentation: &str) -> Correction {
-    reindent(file, end, indentation).unwrap_or_else(|| Correction {
-        range: end..end,
-        replacement: format!("\n{indentation}"),
+/// becomes `indentation`, or `end` moves to its own, indented line, by an
+/// insertion after all that precedes it on this one.
+pub(super) fn align_end(file: &SourceFile, end: usize, indentation: &str) -> Option<Correction> {
+    reindent(file, end, indentation).or_else(|| {
+        let before = file.line_start(file.line_of(end))..end;
+        Correction::insert_after(file, before, format!("\n{indentation}"))
     })
 }
 

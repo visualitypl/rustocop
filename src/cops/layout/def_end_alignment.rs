@@ -99,6 +99,7 @@ impl Cop for DefEndAlignment {
                 let indentation = " ".repeat(column(file, target));
                 super::alignment::align_end(file, end.start_offset(), &indentation)
             })
+            .flatten()
             // The `end` can be at the parent call's column already.
             .filter(|edit| !(edit.range.is_empty() && edit.replacement.is_empty()));
         out.push(Offense {
