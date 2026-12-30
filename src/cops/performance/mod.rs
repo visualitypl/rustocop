@@ -39,6 +39,7 @@ mod select_map;
 mod size;
 mod sort_block;
 mod sort_reverse;
+mod squeeze;
 mod start_with;
 mod string_include;
 mod string_replacement;
@@ -81,6 +82,7 @@ pub use reverse_first::ReverseFirst;
 pub use select_map::SelectMap;
 pub use size::Size;
 pub use sort_reverse::SortReverse;
+pub use squeeze::Squeeze;
 pub use start_with::StartWith;
 pub use string_include::StringInclude;
 pub use string_replacement::StringReplacement;
@@ -187,6 +189,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(SelectMap),
         Box::new(Size),
         Box::new(SortReverse),
+        Box::new(Squeeze),
         Box::new(StartWith::default()),
         Box::new(StringInclude),
         Box::new(StringReplacement),

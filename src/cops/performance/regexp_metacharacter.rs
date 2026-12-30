@@ -60,6 +60,15 @@ pub(crate) fn deterministic(source: &str) -> bool {
     anchored(&DETERMINISTIC, source)
 }
 
+/// Squeeze's `repeating_literal?`, without its `+`: `LITERAL_REGEX\+`.
+pub(crate) fn repeated_literal(source: &str) -> Option<&str> {
+    static REPEATED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\A{LITERAL}\+\z")).unwrap());
+    source
+        .strip_suffix('+')
+        .filter(|_| anchored(&REPEATED, source))
+}
+
 /// `drop_start_metacharacter`: without its `\A` or `^`.
 pub(crate) fn drop_start_metacharacter(source: &str) -> &str {
     source.strip_prefix(r"\A").unwrap_or_else(|| {
