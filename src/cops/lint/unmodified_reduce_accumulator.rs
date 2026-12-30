@@ -541,7 +541,7 @@ fn accumulator_index(
 fn plain_send(node: &Node<'_>) -> bool {
     node.as_call_node().is_some_and(|n| {
         !n.is_safe_navigation() && !n.block().is_some_and(|b| b.as_block_node().is_some())
-    })
+    }) && ast::negated_numeric_literal(node).is_none()
 }
 fn variable_name<'pr>(node: &Node<'pr>, syntax: &SyntacticNames<'_>) -> Option<&'pr [u8]> {
     if let Some(name) = syntax.local_name(node) {
@@ -723,6 +723,7 @@ impl NodeVisitor<'_> for ExpressionValues<'_> {
             && !call.is_safe_navigation()
             && ast::call_arguments(&call).is_empty()
             && self.syntax.local_name(&node).is_none()
+            && ast::negated_numeric_literal(&node).is_none()
         {
             self.other = true;
         }

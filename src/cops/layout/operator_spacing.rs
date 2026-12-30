@@ -4,7 +4,10 @@ use std::{collections::HashSet, ops::Range};
 use ruby_prism::{Location, Node};
 
 use crate::{
-    cops::walk::{self, NodeVisitor},
+    cops::{
+        ast,
+        walk::{self, NodeVisitor},
+    },
     offense::Correction,
     source::SourceFile,
 };
@@ -168,7 +171,7 @@ impl<'pr> NodeVisitor<'pr> for Collector {
                     && rational
                     && call
                         .receiver()
-                        .is_some_and(|lhs| lhs.as_integer_node().is_some())
+                        .is_some_and(|lhs| ast::integer_literal(&lhs).is_some())
                 {
                     return;
                 }

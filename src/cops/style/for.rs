@@ -68,6 +68,7 @@ fn correction(node: &ruby_prism::ForNode<'_>) -> Option<Correction> {
     let parentheses = call
         .as_ref()
         .is_some_and(|c| !c.is_safe_navigation() && ast::is_operator_method(c.name().as_slice()))
+        && ast::negated_numeric_literal(&collection).is_none()
         || collection.as_range_node().is_some()
         || collection.as_and_node().is_some()
         || collection.as_or_node().is_some();

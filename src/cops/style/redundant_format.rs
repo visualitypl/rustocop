@@ -177,6 +177,13 @@ fn argument_value(node: &Node<'_>, file: &SourceFile) -> Result<Option<Value>, R
         let (re, im) = parse_complex(source).ok_or(Raise)?;
         return Ok(Some(Value::Complex(Box::new(re), Box::new(im))));
     }
+    if let Some(value) = ast::integer_literal(node) {
+        return Ok(Some(integer(value)));
+    }
+    let negated = ast::negated_numeric_literal(node);
+    if let Some(float) = negated.as_ref().and_then(Node::as_float_node) {
+        return Ok(Some(Value::Float(-float.value())));
+    }
     Ok(match node {
         Node::StringNode { .. } => Some(Value::Str(
             node.as_string_node().unwrap().unescaped().to_vec(),
@@ -185,7 +192,6 @@ fn argument_value(node: &Node<'_>, file: &SourceFile) -> Result<Option<Value>, R
         Node::SymbolNode { .. } => Some(Value::Sym(
             node.as_symbol_node().unwrap().unescaped().to_vec(),
         )),
-        Node::IntegerNode { .. } => Some(integer(node)),
         Node::FloatNode { .. } => Some(Value::Float(node.as_float_node().unwrap().value())),
         Node::SourceLineNode { .. } => Some(Value::Int(i128::from(
             file.line_of(node.location().start_offset()),
@@ -195,19 +201,7 @@ fn argument_value(node: &Node<'_>, file: &SourceFile) -> Result<Option<Value>, R
     })
 }
 
-/// `Integer#to_s` of an integer literal.
-pub(crate) fn integer_to_s(node: &Node<'_>) -> String {
-    match integer(node) {
-        Value::Int(n) => n.to_string(),
-        Value::Big(negative, text) if negative => format!("-{text}"),
-        Value::Big(_, text) => text,
-        _ => unreachable!("integer() returns Int or Big"),
-    }
-}
-
-fn integer(node: &Node<'_>) -> Value {
-    let value = node.as_integer_node().unwrap().value();
-    let (negative, digits) = value.to_u32_digits();
+fn integer((negative, digits): (bool, Vec<u32>)) -> Value {
     let mut n: Option<i128> = Some(0);
     for d in digits.iter().rev() {
         n = n.and_then(|n| n.checked_mul(1 << 32)?.checked_add(i128::from(*d)));
@@ -254,18 +248,27 @@ fn dstr_value(node: &Node<'_>) -> Vec<u8> {
 /// `rational_number?`: `rational`, `(send int :/ rational)`, or either in
 /// one `begin`.
 fn rational_literal(node: &Node<'_>) -> bool {
-    special_literal(node, b"/", &|n| n.as_rational_node().is_some())
+    special_literal(node, b"/", &|n| {
+        unsigned(n, |n| n.as_rational_node().is_some())
+    })
 }
 /// `complex_number?`, likewise for `complex` and `:+`.
 fn complex_literal(node: &Node<'_>) -> bool {
-    special_literal(node, b"+", &|n| n.as_imaginary_node().is_some())
+    special_literal(node, b"+", &|n| {
+        unsigned(n, |n| n.as_imaginary_node().is_some())
+    })
+}
+/// `test` of a number literal, or of the number of `- 1`.
+fn unsigned(node: &Node<'_>, test: impl Fn(&Node<'_>) -> bool) -> bool {
+    test(ast::negated_numeric_literal(node).as_ref().unwrap_or(node))
 }
 fn special_literal(node: &Node<'_>, operator: &[u8], literal: &dyn Fn(&Node<'_>) -> bool) -> bool {
     let shape = |n: &Node<'_>| {
         literal(n)
             || n.as_call_node().is_some_and(|c| {
                 c.name().as_slice() == operator
-                    && c.receiver().is_some_and(|r| r.as_integer_node().is_some())
+                    && c.receiver()
+                        .is_some_and(|r| ast::integer_literal(&r).is_some())
                     && c.block().is_none()
                     && matches!(ast::call_arguments(&c).as_slice(), [a] if literal(a))
             })
@@ -533,7 +536,7 @@ fn acceptable(node: &Node<'_>) -> bool {
             | Node::NilNode { .. }
             | Node::SourceFileNode { .. }
             | Node::SourceLineNode { .. }
-    )
+    ) || ast::negated_numeric_literal(node).is_some()
 }
 fn matches_field(field: &Field<'_>, node: &Node<'_>, facts: &mut NumericFacts) -> bool {
     match field.kind {
@@ -559,13 +562,16 @@ fn numeric(node: &Node<'_>, float: bool) -> bool {
                         // Upstream unwraps exactly one begin around rational/complex
                         // literals or its special integer / rational, integer + complex
                         // forms, not ordinary parenthesized ints/strings.
-                        (n.as_rational_node().is_some()
-                            || n.as_imaginary_node().is_some()
-                            || n.as_call_node().is_some())
-                            && numeric(&n, float)
+                        unsigned(&n, |n| {
+                            n.as_rational_node().is_some()
+                                || n.as_imaginary_node().is_some()
+                                || n.as_call_node().is_some()
+                        }) && numeric(&n, float)
                     })
             });
     }
+    let negated = ast::negated_numeric_literal(node);
+    let node = negated.as_ref().unwrap_or(node);
     match node {
         Node::IntegerNode { .. } | Node::RationalNode { .. } | Node::SourceLineNode { .. } => true,
         Node::FloatNode { .. } => float || node.as_float_node().unwrap().value().is_finite(),
@@ -584,12 +590,11 @@ fn numeric(node: &Node<'_>, float: bool) -> bool {
             };
             let [a] = args.as_slice() else { return false };
             (call.name().as_slice() == b"/"
-                && r.as_integer_node().is_some()
-                && a.as_rational_node().is_some())
+                && ast::integer_literal(&r).is_some()
+                && unsigned(a, |a| a.as_rational_node().is_some()))
                 || (call.name().as_slice() == b"+"
-                    && r.as_integer_node().is_some()
-                    && a.as_imaginary_node().is_some()
-                    && zero_imaginary(a))
+                    && ast::integer_literal(&r).is_some()
+                    && unsigned(a, zero_imaginary))
         }
         _ => false,
     }

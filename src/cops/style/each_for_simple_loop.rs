@@ -51,10 +51,10 @@ impl Cop for EachForSimpleLoop {
         let Some(range) = body.body().iter().next().and_then(|n| n.as_range_node()) else {
             return;
         };
-        let Some(min) = range.left().and_then(|n| n.as_integer_node()) else {
+        let Some(min) = range.left().and_then(|n| ast::integer_literal(&n)) else {
             return;
         };
-        let Some(max) = range.right().and_then(|n| n.as_integer_node()) else {
+        let Some(max) = range.right().and_then(|n| ast::integer_literal(&n)) else {
             return;
         };
         let start = call.location().start_offset();
@@ -62,8 +62,8 @@ impl Cop for EachForSimpleLoop {
         let correction = cx
             .corrections_requested()
             .then(|| {
-                let min = integer_value(min.value())?;
-                let max = integer_value(max.value())?;
+                let min = integer_value(&min)?;
+                let max = integer_value(&max)?;
                 let count = max
                     .checked_sub(min)?
                     .checked_add(i128::from(!range.is_exclude_end()))?;
@@ -89,8 +89,7 @@ impl Cop for EachForSimpleLoop {
 }
 // Prism's decoded integer limbs avoid reparsing radix/underscore spellings.
 // Larger-than-i128 endpoints/counts remain diagnosed but unedited.
-fn integer_value(value: ruby_prism::Integer<'_>) -> Option<i128> {
-    let (negative, digits) = value.to_u32_digits();
+fn integer_value((negative, digits): &(bool, Vec<u32>)) -> Option<i128> {
     if digits.len() > 4 {
         return None;
     }
@@ -98,11 +97,11 @@ fn integer_value(value: ruby_prism::Integer<'_>) -> Option<i128> {
         .iter()
         .rev()
         .fold(0u128, |n, digit| (n << 32) | u128::from(*digit));
-    if negative && magnitude == (1u128 << 127) {
+    if *negative && magnitude == (1u128 << 127) {
         return Some(i128::MIN);
     }
     let magnitude = i128::try_from(magnitude).ok()?;
-    Some(if negative { -magnitude } else { magnitude })
+    Some(if *negative { -magnitude } else { magnitude })
 }
 #[cfg(test)]
 mod tests {
@@ -191,7 +190,12 @@ mod tests {
     }
     #[test]
     fn signed_radix_and_descending_counts() {
-        for (range, n) in [("-3..2", "6"), ("0x2...0b101", "3"), ("7..3", "-3")] {
+        for (range, n) in [
+            ("-3..2", "6"),
+            ("- 3..2", "6"),
+            ("0x2...0b101", "3"),
+            ("7..3", "-3"),
+        ] {
             assert_correction(
                 &EachForSimpleLoop,
                 &format!("({range}).each {{}}"),

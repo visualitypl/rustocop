@@ -51,13 +51,15 @@ impl Cop for CollectionQuerying {
         let value = match args.as_slice() {
             [] => None,
             [arg] => {
-                let Some(int) = arg.as_integer_node() else {
+                let Some((negative, digits)) = ast::integer_literal(arg) else {
                     return;
                 };
-                match int.value().try_into() {
-                    Ok(0_i32) => Some(0),
-                    Ok(1_i32) => Some(1),
-                    _ => return,
+                if ast::is_integer_zero(arg) {
+                    Some(0)
+                } else if !negative && digits == [1] {
+                    Some(1)
+                } else {
+                    return;
                 }
             }
             _ => return,
@@ -167,6 +169,7 @@ mod tests {
             (" != 0", "!empty?", "any?"),
             (".zero?", "empty?", "none?"),
             (" == 0", "empty?", "none?"),
+            (" == - 0", "empty?", "none?"),
         ] {
             for receiver in ["x.", "x&.", "factory().", "x.lazy.", "(1...1)."] {
                 for block in [

@@ -118,36 +118,28 @@ impl Cop for Sample {
 fn text(n: &Node<'_>) -> String {
     String::from_utf8_lossy(n.location().as_slice()).into_owned()
 }
-fn small(n: &Node<'_>) -> Option<i32> {
-    n.as_integer_node()?.value().try_into().ok()
-}
 // Outer None means unknown. Inner None is upstream's scalar/nil sample size,
 // including its deliberately permissive zero/>2 argument cases.
 fn sample_size(args: &[Node<'_>]) -> Option<Option<String>> {
     match args {
         [n] => {
             if let Some(range) = n.as_range_node() {
-                if range.left().is_some_and(|n| small(&n) != Some(0)) {
+                if range.left().is_some_and(|n| !ast::is_integer_zero(&n)) {
                     return None;
                 }
-                let high = range.right()?.as_integer_node()?;
-                let value = high.value();
-                let (negative, digits) = value.to_u32_digits();
-                if negative && digits.iter().any(|d| *d != 0) {
+                let (negative, digits) = ast::integer_literal(&range.right()?)?;
+                if negative {
                     return None;
                 }
-                Some(Some(decimal(digits, !range.is_exclude_end(), false)))
-            } else if matches!(small(n), Some(0 | -1)) {
-                Some(None)
+                Some(Some(decimal(&digits, !range.is_exclude_end(), false)))
             } else {
-                None
+                let (negative, digits) = ast::integer_literal(n)?;
+                (ast::is_integer_zero(n) || negative && digits == [1]).then_some(None)
             }
         }
-        [low, high] if small(low) == Some(0) => {
-            let integer = high.as_integer_node()?;
-            let value = integer.value();
-            let (negative, digits) = value.to_u32_digits();
-            Some(Some(decimal(digits, false, negative)))
+        [low, high] if ast::is_integer_zero(low) => {
+            let (negative, digits) = ast::integer_literal(high)?;
+            Some(Some(decimal(&digits, false, negative)))
         }
         [_, _] => None,
         _ => Some(None),
@@ -201,6 +193,7 @@ mod tests {
         for (before, after) in [
             ("[1, 2, 3].shuffle.first\n", "[1, 2, 3].sample\n"),
             ("foo.shuffle[0..3]\n", "foo.sample(4)\n"),
+            ("foo.shuffle[- 1]\n", "foo.sample\n"),
             ("foo.shuffle.last(3)\n", "foo.sample(3)\n"),
         ] {
             crate::cops::testing::assert_correction(&super::Sample, before, after);

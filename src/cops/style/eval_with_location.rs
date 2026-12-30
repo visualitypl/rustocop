@@ -86,9 +86,10 @@ impl Cop for EvalWithLocation {
             // Upstream deliberately checks the last argument, even for invalid arity.
             let line = args.last().unwrap();
             if ast::is_variable(line)
-                || line
-                    .as_call_node()
-                    .is_some_and(|c| !c.is_safe_navigation() && c.name().as_slice() != b"+")
+                || ast::negated_numeric_literal(line).is_none()
+                    && line
+                        .as_call_node()
+                        .is_some_and(|c| !c.is_safe_navigation() && c.name().as_slice() != b"+")
             {
                 return;
             }

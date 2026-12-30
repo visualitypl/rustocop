@@ -142,6 +142,7 @@ fn message_source(message: &Node<'_>) -> Option<String> {
 fn require_parentheses(message: &Node<'_>) -> bool {
     if let Some(call) = message.as_call_node()
         && !call.block().is_some_and(|b| b.as_block_node().is_some())
+        && ast::negated_numeric_literal(message).is_none()
     {
         let name = call.name().as_slice();
         return name != b"[]"
@@ -165,7 +166,8 @@ fn require_parentheses(message: &Node<'_>) -> bool {
             | Node::SelfNode { .. }
             | Node::ParenthesesNode { .. }
             | Node::ArrayNode { .. }
-    ) || ast::is_variable(message))
+    ) || ast::negated_numeric_literal(message).is_some()
+        || ast::is_variable(message))
 }
 
 #[cfg(test)]

@@ -51,7 +51,7 @@ impl Cop for RandomWithOffset {
 struct Match<'pr> {
     random: CallNode<'pr>,
     bound: Node<'pr>,
-    offset: Option<Node<'pr>>,
+    offset: Option<(bool, Vec<u32>)>,
     subtract: bool,
     reflection: bool,
 }
@@ -65,14 +65,15 @@ fn offensive<'pr>(node: &Node<'pr>) -> Option<Match<'pr>> {
     let args = ast::call_arguments(&call);
     let name = call.name().as_slice();
     let (random, offset, reflection) = match (name, args.as_slice()) {
-        (b"+" | b"-", [offset]) if offset.as_integer_node().is_some() => {
-            (receiver, Some(offset.as_integer_node()?.as_node()), false)
+        (b"+" | b"-", [argument]) => {
+            if let Some(offset) = ast::integer_literal(argument) {
+                (receiver, Some(offset), false)
+            } else {
+                let offset = ast::integer_literal(&receiver)?;
+                let random = argument.as_call_node()?.as_node();
+                (random, Some(offset), name == b"-")
+            }
         }
-        (b"+" | b"-", [random]) if receiver.as_integer_node().is_some() => (
-            random.as_call_node()?.as_node(),
-            Some(receiver),
-            name == b"-",
-        ),
         (b"succ" | b"pred" | b"next", []) => (receiver, None, false),
         _ => return None,
     };
@@ -85,10 +86,11 @@ fn offensive<'pr>(node: &Node<'pr>) -> Option<Match<'pr>> {
         return None;
     }
     let bound = super::file_api::argument(&random)?;
-    if bound.as_integer_node().is_none()
+    if ast::integer_literal(&bound).is_none()
         && !bound.as_range_node().is_some_and(|r| {
-            r.left().is_some_and(|n| n.as_integer_node().is_some())
-                && r.right().is_some_and(|n| n.as_integer_node().is_some())
+            r.left().is_some_and(|n| ast::integer_literal(&n).is_some())
+                && r.right()
+                    .is_some_and(|n| ast::integer_literal(&n).is_some())
         })
     {
         return None;
@@ -103,8 +105,10 @@ fn offensive<'pr>(node: &Node<'pr>) -> Option<Match<'pr>> {
 }
 
 fn integer(node: &Node<'_>) -> Option<i128> {
-    let value = node.as_integer_node()?.value();
-    let (negative, digits) = value.to_u32_digits();
+    value(&ast::integer_literal(node)?)
+}
+
+fn value((negative, digits): &(bool, Vec<u32>)) -> Option<i128> {
     if digits.len() > 3 {
         return None;
     }
@@ -112,7 +116,7 @@ fn integer(node: &Node<'_>) -> Option<i128> {
         .iter()
         .rev()
         .fold(0_i128, |n, d| (n << 32) + i128::from(*d));
-    Some(if negative { -value } else { value })
+    Some(if *negative { -value } else { value })
 }
 impl Match<'_> {
     /// RuboCop's `corrected_*`.
@@ -127,7 +131,7 @@ impl Match<'_> {
         } else {
             (0, integer(&self.bound)? - 1)
         };
-        let offset = self.offset.as_ref().map_or(Some(1), integer)?;
+        let offset = self.offset.as_ref().map_or(Some(1), value)?;
         let (new_left, new_right) = match (self.reflection, self.subtract) {
             (true, _) => (offset - right, offset - left),
             (false, true) => (left - offset, right - offset),
@@ -158,6 +162,9 @@ mod tests {
             ("1 + rand(6)", "rand(1..6)"),
             ("rand(6).succ", "rand(1..6)"),
             ("rand(6) - 1", "rand(-1..4)"),
+            ("rand(6) + - 1", "rand(-1..4)"),
+            ("- 1 + rand(6)", "rand(-1..4)"),
+            ("rand(- 1..2) + 1", "rand(0..3)"),
             ("rand(6).pred", "rand(-1..4)"),
             ("rand(6).next", "rand(1..6)"),
             ("rand(0..6) + 1", "rand(1..7)"),

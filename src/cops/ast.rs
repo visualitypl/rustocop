@@ -1746,6 +1746,20 @@ pub(crate) fn negated_numeric_literal<'pr>(node: &Node<'pr>) -> Option<Node<'pr>
     .then_some(receiver)
 }
 
+/// The sign and the base-2^32 digits of an integer literal, `- 1` included.
+pub(crate) fn integer_literal(node: &Node<'_>) -> Option<(bool, Vec<u32>)> {
+    let negated = negated_numeric_literal(node);
+    let value = negated.as_ref().unwrap_or(node).as_integer_node()?.value();
+    let (negative, digits) = value.to_u32_digits();
+    let zero = digits.iter().all(|digit| *digit == 0);
+    Some((!zero && negative != negated.is_some(), digits.to_vec()))
+}
+
+/// Whether `node` is an integer literal for 0.
+pub(crate) fn is_integer_zero(node: &Node<'_>) -> bool {
+    integer_literal(node).is_some_and(|(_, digits)| digits.iter().all(|digit| *digit == 0))
+}
+
 /// RuboCop's `recursive_basic_literal?`: a literal built only from basic
 /// literals, possibly combined with comparison operators, `*`, `!`, `<=>`,
 /// `&&`/`||`, parentheses, collections, ranges, and interpolation of such.
@@ -3398,6 +3412,108 @@ mod tests {
                 vec!["BlockArgumentNode"],
             ]
         );
+    }
+
+    /// `- 1` is a number for the cops, as for RuboCop: offense counts and
+    /// corrected texts are RuboCop's.
+    #[test]
+    fn a_number_after_a_spaced_minus_is_a_literal() {
+        let registry = crate::cops::Registry::new();
+        for (name, source, count, corrected) in [
+            (
+                "Lint/RedundantSplatExpansion",
+                "a = *- 1\n",
+                1,
+                "a = [- 1]\n",
+            ),
+            (
+                "Lint/ArrayLiteralInRegexp",
+                "/#{[1, - 2]}/\n",
+                1,
+                "/(?:1|\\-2)/\n",
+            ),
+            (
+                "Lint/DeprecatedOpenSSLConstant",
+                "OpenSSL::Digest::SHA256.digest(- 1)\n",
+                1,
+                "OpenSSL::Digest.digest('SHA256', - 1)\n",
+            ),
+            (
+                "Lint/UnmodifiedReduceAccumulator",
+                "x.reduce { |a, e| e * - 1 }\n",
+                1,
+                "x.reduce { |a, e| e * - 1 }\n",
+            ),
+            (
+                "Layout/SpaceAroundOperators",
+                "- 1 / 48r\n",
+                0,
+                "- 1 / 48r\n",
+            ),
+            (
+                "Style/AccessorGrouping",
+                "class A\n  attr_reader :a\n  - 1\n  attr_reader :b\nend\n",
+                2,
+                "class A\n  attr_reader :a, :b\n  - 1\nend\n",
+            ),
+            (
+                "Style/ArrayIntersect",
+                "(a & b).size > - 0\n",
+                1,
+                "a.intersect?(b)\n",
+            ),
+            (
+                "Style/CaseEquality",
+                "Array === - 1\n",
+                1,
+                "- 1.is_a?(Array)\n",
+            ),
+            (
+                "Style/EvalWithLocation",
+                "eval 'a', b, __FILE__, - 1\n",
+                1,
+                "eval 'a', b, __FILE__, __LINE__\n",
+            ),
+            (
+                "Style/For",
+                "for i in - 1 do\n  p i\nend\n",
+                1,
+                "- 1.each do |i|\n  p i\nend\n",
+            ),
+            (
+                "Style/FormatString",
+                "'%d' % - 1\n",
+                1,
+                "format('%d', - 1)\n",
+            ),
+            ("Style/NilComparison", "- 1 == nil\n", 1, "- 1.nil?\n"),
+            ("Style/NonNilCheck", "- 1 != nil\n", 1, "!- 1.nil?\n"),
+            (
+                "Style/RedundantException",
+                "raise RuntimeError, - 1\n",
+                1,
+                "raise - 1.to_s\n",
+            ),
+            ("Style/RedundantFormat", "format('%d', - 1)\n", 1, "'-1'\n"),
+            (
+                "Style/RedundantFreeze",
+                "- 1.freeze\n(- 1).freeze\n",
+                2,
+                "- 1\n(- 1)\n",
+            ),
+            (
+                "Style/UnpackFirst",
+                "'a'.unpack('b')[- 0]\n",
+                1,
+                "'a'.unpack1('b')\n",
+            ),
+        ] {
+            let cop = registry.cops().iter().find(|c| c.name() == name).unwrap();
+            let offenses = crate::cops::testing::correction_offenses(&**cop, source);
+            assert_eq!(offenses.len(), count, "{name}");
+            let fixed = crate::cops::testing::fix_until_stable(&**cop, source);
+            assert_eq!(fixed, corrected, "{name}");
+        }
     }
 }
 

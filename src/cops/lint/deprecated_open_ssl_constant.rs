@@ -96,8 +96,9 @@ impl Cop for DeprecatedOpenSSLConstant {
         if arguments.iter().any(|a| {
             ast::is_variable(a)
                 || ast::is_const(a)
-                || a.as_call_node()
-                    .is_some_and(|c| c.block().is_none_or(|b| b.as_block_node().is_none()))
+                || ast::negated_numeric_literal(a).is_none()
+                    && a.as_call_node()
+                        .is_some_and(|c| c.block().is_none_or(|b| b.as_block_node().is_none()))
         }) {
             return;
         }

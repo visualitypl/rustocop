@@ -98,9 +98,7 @@ impl Cop for RedundantArgument {
     }
 }
 fn integer_value(node: &Node<'_>, expected: u32) -> bool {
-    node.as_integer_node().is_some_and(|i| {
-        let value = i.value();
-        let (negative, digits) = value.to_u32_digits();
+    crate::cops::ast::integer_literal(node).is_some_and(|(negative, digits)| {
         if expected == 0 {
             digits.iter().all(|d| *d == 0)
         } else {
@@ -197,7 +195,7 @@ mod tests {
     }
     #[test]
     fn negative_zero_is_the_default_sum_argument() {
-        for arg in ["-0", "-0x0", "-0b0", "-0o0", "-0d0", "-0_0"] {
+        for arg in ["-0", "- 0", "-0x0", "-0b0", "-0o0", "-0d0", "-0_0"] {
             let source = format!("foo.sum({arg})");
             let found = offenses(&source);
             assert_eq!(found.len(), 1, "{source}");

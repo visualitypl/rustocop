@@ -119,10 +119,11 @@ fn preferred_name(call: &ruby_prism::CallNode<'_>) -> Option<&'static str> {
     let [arg] = args.as_slice() else {
         return None;
     };
-    let value: i32 = arg.as_integer_node()?.value().try_into().ok()?;
-    match value {
-        0 => Some("first"),
-        -1 => Some("last"),
+    if ast::is_integer_zero(arg) {
+        return Some("first");
+    }
+    match ast::integer_literal(arg)? {
+        (true, digits) if digits == [1] => Some("last"),
         _ => None,
     }
 }
@@ -172,6 +173,8 @@ mod tests {
             ("arr&.[](-1)", 6, "last"),
             ("arr.[] -1", 5, "last"),
             ("arr&.[] -1", 6, "last"),
+            ("arr[- 1]", 4, "last"),
+            ("arr[- 0]", 4, "first"),
         ] {
             let o = offenses(s);
             assert_eq!(o.len(), 1, "{s}");

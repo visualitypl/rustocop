@@ -473,6 +473,17 @@ fn the_whole_method_is_reported() {
 }
 
 #[test]
+fn a_literal_or_a_match_as_the_value_of_a_shorthand_assignment_is_no_call() {
+    for (source, vector) in [
+        ("def m\n  y += - 1\nend\n", "<1, 0, 0> 1"),
+        ("def m\n  y += -x\nend\n", "<2, 2, 0> 2.83"),
+        ("def m\n  y ||= /a/ =~ x\nend\n", "<1, 1, 1> 1.73"),
+    ] {
+        assert_eq!(sizes(source)[0].3, vector, "{source}");
+    }
+}
+
+#[test]
 fn the_size_must_exceed_17_after_rounding() {
     let method = |body: &str| format!("def m\n{body}end\n");
     let calls = |n: usize| (0..n).map(|k| format!("  c{k}\n")).collect::<String>();

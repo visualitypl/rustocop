@@ -446,7 +446,7 @@ fn hash(elements: &NodeList<'_>, file: &SourceFile) -> Vec<u8> {
 }
 
 /// Ruby's `to_i.to_s` or `to_f.to_s` of an integer or float literal.
-fn number(node: &Node<'_>) -> Option<String> {
+pub(super) fn number(node: &Node<'_>) -> Option<String> {
     let negated = crate::cops::ast::negated_numeric_literal(node);
     let number = negated.as_ref().unwrap_or(node);
     if let Some(integer) = number.as_integer_node() {

@@ -74,6 +74,7 @@ pub(super) fn compares_nil(call: &ruby_prism::CallNode<'_>) -> bool {
 pub(super) fn operator_expression(node: &Node<'_>, index_is_operator: bool) -> bool {
     node.as_call_node().is_some_and(|c| {
         ast::is_operator_method(c.name().as_slice())
+            && ast::negated_numeric_literal(node).is_none()
             && (index_is_operator || !matches!(c.name().as_slice(), b"[]" | b"[]="))
     }) || matches!(
         node,

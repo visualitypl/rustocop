@@ -25,7 +25,11 @@ use ruby_prism::{
 };
 use std::collections::HashSet;
 
-use crate::{cops::Cop, offense::Offense, source::SourceFile};
+use crate::{
+    cops::{Cop, ast},
+    offense::Offense,
+    source::SourceFile,
+};
 
 /// A method definition measured by the complexity cops.
 pub(super) struct Method<'pr> {
@@ -549,6 +553,12 @@ fn lvar_name<'pr>(node: &Node<'pr>) -> Option<&'pr [u8]> {
     }
 }
 
+/// Prism's parser translation folds `- 1` into a numeric literal and builds
+/// `/re/ =~ x` as `match_with_lvasgn`, neither a send.
+fn is_send(call: &CallNode<'_>) -> bool {
+    !ast::is_match_with_lvasgn(call) && ast::negated_numeric_literal(&call.as_node()).is_none()
+}
+
 /// The parser `send`/`csend` of a Prism call.
 fn send_of<'pr>(call: &CallNode<'pr>) -> Send<'pr> {
     Send {
@@ -575,7 +585,9 @@ fn read_send<'pr>(receiver: Option<Node<'pr>>, csend: bool, name: &[u8]) -> Send
 /// setter. A call or `super` with a literal block is a `block` node.
 fn dispatch_value(value: &Node<'_>) -> bool {
     if let Some(call) = value.as_call_node() {
-        call.equal_loc().is_none() && !call.block().is_some_and(|b| b.as_block_node().is_some())
+        is_send(&call)
+            && call.equal_loc().is_none()
+            && !call.block().is_some_and(|b| b.as_block_node().is_some())
     } else if let Some(sup) = value.as_super_node() {
         !sup.block().is_some_and(|b| b.as_block_node().is_some())
     } else if let Some(sup) = value.as_forwarding_super_node() {
@@ -755,26 +767,7 @@ impl<'pr, F: FnMut(Event<'_, 'pr>)> Visit<'pr> for Walker<F> {
     }
 
     fn visit_call_node(&mut self, node: &CallNode<'pr>) {
-        // Prism's parser translation folds `- 1` into a numeric literal and
-        // builds `/re/ =~ x` as `match_with_lvasgn`, neither a send.
-        let receiver = node.receiver();
-        let operator = node.call_operator_loc().is_none();
-        let name = node.name().as_slice();
-        let literal_minus = name == b"-@"
-            && receiver.as_ref().is_some_and(|r| {
-                matches!(
-                    r,
-                    Node::IntegerNode { .. }
-                        | Node::FloatNode { .. }
-                        | Node::RationalNode { .. }
-                        | Node::ImaginaryNode { .. }
-                )
-            });
-        let match_op = name == b"=~"
-            && receiver
-                .as_ref()
-                .is_some_and(|r| r.as_regular_expression_node().is_some());
-        let send = (!(operator && (literal_minus || match_op))).then(|| send_of(node));
+        let send = is_send(node).then(|| send_of(node));
         self.call(node, send);
     }
 

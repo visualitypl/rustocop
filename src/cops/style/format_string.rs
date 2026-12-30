@@ -261,6 +261,7 @@ fn requires_parentheses(arg: &Node<'_>) -> bool {
     }
     arg.as_call_node().is_some_and(|call| {
         !call.is_safe_navigation()
+            && ast::negated_numeric_literal(arg).is_none()
             && ast::is_operator_method(call.name().as_slice())
             && call.closing_loc().is_none_or(|l| l.as_slice() != b")")
     })
@@ -290,13 +291,14 @@ fn autocorrectable(n: &Node<'_>) -> bool {
             | Node::NilNode { .. }
             | Node::TrueNode { .. }
             | Node::FalseNode { .. }
-    ) || n.as_call_node().is_some_and(|c| {
-        !c.block().is_some_and(|b| b.as_block_node().is_some())
-            && matches!(
-                c.name().as_slice(),
-                b"to_d" | b"to_f" | b"to_h" | b"to_i" | b"to_r" | b"to_s" | b"to_sym"
-            )
-    })
+    ) || ast::negated_numeric_literal(n).is_some()
+        || n.as_call_node().is_some_and(|c| {
+            !c.block().is_some_and(|b| b.as_block_node().is_some())
+                && matches!(
+                    c.name().as_slice(),
+                    b"to_d" | b"to_f" | b"to_h" | b"to_i" | b"to_r" | b"to_s" | b"to_sym"
+                )
+        })
 }
 #[cfg(test)]
 mod tests {

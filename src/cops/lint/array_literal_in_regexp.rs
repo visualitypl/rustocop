@@ -94,19 +94,10 @@ impl Cop for ArrayLiteralInRegexp {
 /// Whether the value's `to_s` is one character, and that `to_s` (rubocop-ast's
 /// `value`, or the source of `true`, `false` and `nil`).
 fn literal_value(node: &Node<'_>, file: &SourceFile) -> Option<(bool, String)> {
+    if let Some(number) = super::literal_in_interpolation::number(node) {
+        return Some((number.len() == 1, number));
+    }
     match node {
-        Node::IntegerNode { .. } => {
-            let value = node.as_integer_node().unwrap().value();
-            let (negative, words) = value.to_u32_digits();
-            Some((
-                words.len() == 1 && (words[0] == 0 || (!negative && words[0] < 10)),
-                crate::cops::style::redundant_format::integer_to_s(node),
-            ))
-        }
-        Node::FloatNode { .. } => Some((
-            false,
-            crate::cops::ast::float_to_s(node.as_float_node().unwrap().value()),
-        )),
         Node::TrueNode { .. } | Node::FalseNode { .. } | Node::NilNode { .. } => Some((
             false,
             String::from_utf8_lossy(node.location().as_slice()).into_owned(),

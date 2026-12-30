@@ -88,10 +88,9 @@ pub(super) fn groupable(child: &Node<'_>, previous: Option<&Node<'_>>, file: &So
     if previous_node.as_lambda_node().is_some() {
         return !annotations.rbs_lines.contains(&first_line) && line > first_line + 1;
     }
-    let Some(previous) = previous_node
-        .as_call_node()
-        .filter(|c| !c.is_safe_navigation())
-    else {
+    let Some(previous) = previous_node.as_call_node().filter(|c| {
+        !c.is_safe_navigation() && ast::negated_numeric_literal(previous_node).is_none()
+    }) else {
         return true;
     };
     let prev_line = file.line_of(ast::source_end(previous_node).saturating_sub(1));

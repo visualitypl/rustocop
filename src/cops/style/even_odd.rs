@@ -100,10 +100,11 @@ fn candidate<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<(Node<'pr>, &'s
 /// than the appended call, so it is wrapped in parentheses.
 fn correct(node: &Node<'_>, base: &Node<'_>, method: &str) -> Option<Correction> {
     let source = std::str::from_utf8(base.location().as_slice()).ok()?;
-    let operator = base.as_call_node().is_some_and(|c| {
-        let name = c.name().as_slice();
-        name != b"[]" && crate::cops::ast::is_operator_method(name)
-    });
+    let operator = ast::negated_numeric_literal(base).is_none()
+        && base.as_call_node().is_some_and(|c| {
+            let name = c.name().as_slice();
+            name != b"[]" && ast::is_operator_method(name)
+        });
     let source = if operator {
         format!("({source})")
     } else {
@@ -125,6 +126,7 @@ mod tests {
         assert_correction(&EvenOdd, "x % 2 == 0\n", "x.even?\n");
         assert_correction(&EvenOdd, "(x - y) % 2 != 0\n", "(x - y).odd?\n");
         assert_correction(&EvenOdd, "-1 % 2 == 1\n", "-1.odd?\n");
+        assert_correction(&EvenOdd, "- 1 % 2 == 1\n", "- 1.odd?\n");
     }
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)

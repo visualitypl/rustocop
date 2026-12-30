@@ -29,6 +29,7 @@ fn correct(node: &Node<'_>) -> Option<Correction> {
                 !c.is_safe_navigation()
                     && !c.block().is_some_and(|b| b.as_block_node().is_some())
                     && ast::is_operator_method(c.name().as_slice())
+                    && ast::negated_numeric_literal(n).is_none()
             });
         let source = text(n)?;
         Some(if wrap { format!("({source})") } else { source })

@@ -86,9 +86,18 @@ fn immutable(n: &Node<'_>, file: &SourceFile) -> bool {
             || n.as_string_node().is_some()
             || n.as_interpolated_string_node()
                 .is_some_and(|s| s.parts().iter().all(|p| p.as_string_node().is_some()))))
+        || ast::negated_numeric_literal(n).is_some()
+}
+/// `{float int}`.
+fn number(n: &Node<'_>) -> bool {
+    let negated = ast::negated_numeric_literal(n);
+    matches!(
+        negated.as_ref().unwrap_or(n),
+        Node::IntegerNode { .. } | Node::FloatNode { .. } | Node::SourceLineNode { .. }
+    )
 }
 fn numeric(n: &Node<'_>) -> bool {
-    if matches!(n, Node::IntegerNode { .. } | Node::FloatNode { .. }) {
+    if number(n) {
         return true;
     }
     if let Some(inner) = strip(n) {
@@ -127,13 +136,13 @@ fn operation(n: &Node<'_>) -> bool {
     let Some(lhs) = c.receiver() else {
         return false;
     };
-    (matches!(lhs, Node::FloatNode { .. } | Node::IntegerNode { .. })
+    (number(&lhs)
         && matches!(
             c.name().as_slice(),
             b"+" | b"-" | b"*" | b"**" | b"/" | b"%" | b"<<"
         ))
         || (numeric(&lhs)
-            && matches!(rhs, Node::FloatNode { .. } | Node::IntegerNode { .. })
+            && number(rhs)
             && matches!(
                 c.name().as_slice(),
                 b"+" | b"-" | b"*" | b"**" | b"/" | b"%"

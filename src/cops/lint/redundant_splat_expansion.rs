@@ -31,8 +31,9 @@ impl Cop for RedundantSplatExpansion {
             return;
         };
         let array = value.as_array_node();
+        let negated = crate::cops::ast::negated_numeric_literal(&value);
         let literal = matches!(
-            value,
+            negated.as_ref().unwrap_or(&value),
             Node::StringNode { .. }
                 | Node::InterpolatedStringNode { .. }
                 | Node::IntegerNode { .. }

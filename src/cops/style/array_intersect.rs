@@ -103,10 +103,7 @@ fn predicate_intersection<'pr>(call: &CallNode<'pr>, active_support: bool) -> Op
                 let [arg] = args.as_slice() else {
                     return None;
                 };
-                if !arg
-                    .as_integer_node()
-                    .is_some_and(|i| i.value().to_u32_digits().1.iter().all(|v| *v == 0))
-                {
+                if !ast::is_integer_zero(arg) {
                     return None;
                 }
                 name == b"=="
