@@ -43,7 +43,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, HashSet},
     ops::Range,
 };
 
@@ -587,11 +587,40 @@ pub struct Scope<'pr> {
     /// The variables declared here, in declaration order; a redeclared
     /// name keeps its place and points to the newest variable.
     variables: Vec<(&'pr [u8], VariableId)>,
-    /// The places in `variables`, by the name as `Analyzer::key` gives it.
+    /// The names of `variables`, as `Analyzer::key` gives them.
+    keys: Vec<Cow<'pr, [u8]>>,
+    /// The places in `keys`, when they are too many to scan.
     index: HashMap<Cow<'pr, [u8]>, usize>,
 }
 
+/// Up to this many names, scanning them is faster than hashing one.
+const SCANNED_NAMES: usize = 8;
+
 impl<'pr> Scope<'pr> {
+    /// The place in `variables` of the name with `key`.
+    fn place(&self, key: &[u8]) -> Option<usize> {
+        if self.keys.len() <= SCANNED_NAMES {
+            self.keys.iter().position(|known| **known == *key)
+        } else {
+            self.index.get(key).copied()
+        }
+    }
+
+    /// Declares the variable `id`, in the place of a namesake if there is one.
+    fn declare(&mut self, key: Cow<'pr, [u8]>, name: &'pr [u8], id: VariableId) {
+        if let Some(place) = self.place(&key) {
+            self.variables[place].1 = id;
+            return;
+        }
+        self.variables.push((name, id));
+        self.keys.push(key);
+        if self.keys.len() > SCANNED_NAMES {
+            let unindexed = self.index.len()..self.keys.len();
+            self.index
+                .extend(unindexed.map(|place| (self.keys[place].clone(), place)));
+        }
+    }
+
     /// The variables declared in this scope, in declaration order.
     pub fn variables(&self) -> impl Iterator<Item = VariableId> + '_ {
         self.variables.iter().map(|&(_, id)| id)
@@ -1142,6 +1171,7 @@ impl<'pr> Analyzer<'_, 'pr> {
             node,
             parent: self.scope_stack.last().copied(),
             variables: Vec::new(),
+            keys: Vec::new(),
             index: HashMap::new(),
         });
         self.scope_stack.push(id);
@@ -1188,16 +1218,7 @@ impl<'pr> Analyzer<'_, 'pr> {
             captured_by_block: false,
         });
         let key = self.key(name);
-        let Scope {
-            variables, index, ..
-        } = &mut self.out.scopes[scope.0];
-        match index.entry(key) {
-            Entry::Occupied(place) => variables[*place.get()].1 = id,
-            Entry::Vacant(place) => {
-                place.insert(variables.len());
-                variables.push((name, id));
-            }
-        }
+        self.out.scopes[scope.0].declare(key, name, id);
         id
     }
 
@@ -1233,7 +1254,7 @@ impl<'pr> Analyzer<'_, 'pr> {
         } else if depth == 0 {
             let scope = self.current_scope();
             let key = self.key(name);
-            if !self.out.scopes[scope.0].index.contains_key(&key) {
+            if self.out.scopes[scope.0].place(&key).is_none() {
                 self.declare(name, declaration, at);
             }
         } else {
@@ -1251,7 +1272,7 @@ impl<'pr> Analyzer<'_, 'pr> {
         let key = self.key(name);
         for &scope in self.scope_stack.iter().rev() {
             let scope = &self.out.scopes[scope.0];
-            if let Some(&place) = scope.index.get(&key) {
+            if let Some(place) = scope.place(&key) {
                 return Some(scope.variables[place].1);
             }
             if !scope.kind.is_block() {
@@ -2999,6 +3020,29 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_scope_finds_its_names_scanned_or_indexed() {
+        for others in [0, SCANNED_NAMES - 2, SCANNED_NAMES - 1, SCANNED_NAMES + 3] {
+            let names: Vec<_> = (0..others).map(|n| format!("a{n}")).collect();
+            // `_` keeps its place and points to the second parameter.
+            let source = format!(
+                "def f(_, {}); end",
+                [&names[..], &["_".into()]].concat().join(", ")
+            );
+            let parsed = ruby_prism::parse(source.as_bytes());
+            let program = parsed.node().as_program_node().unwrap();
+            let analysis = ScopeAnalysis::of(&program);
+            let scope = analysis.scopes.last().unwrap();
+            assert_eq!(scope.variables.len(), others + 1, "{source}");
+            assert_eq!(scope.place(b"_"), Some(0), "{source}");
+            assert_eq!(scope.variables[0].1.0, others + 1, "{source}");
+            for (n, name) in names.iter().enumerate() {
+                assert_eq!(scope.place(name.as_bytes()), Some(n + 1), "{source}");
+            }
+            assert_eq!(scope.place(b"b"), None, "{source}");
+        }
     }
 
     #[test]
