@@ -31,6 +31,7 @@ mod reverse_each;
 mod reverse_first;
 mod size;
 mod sort_block;
+mod sort_reverse;
 mod start_with;
 mod string_replacement;
 mod times_map;
@@ -63,6 +64,7 @@ pub use regexp_match::RegexpMatch;
 pub use reverse_each::ReverseEach;
 pub use reverse_first::ReverseFirst;
 pub use size::Size;
+pub use sort_reverse::SortReverse;
 pub use start_with::StartWith;
 pub use string_replacement::StringReplacement;
 pub use times_map::TimesMap;
@@ -159,6 +161,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(ReverseEach),
         Box::new(ReverseFirst),
         Box::new(Size),
+        Box::new(SortReverse),
         Box::new(StartWith::default()),
         Box::new(StringReplacement),
         Box::new(TimesMap),
