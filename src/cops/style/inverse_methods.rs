@@ -214,11 +214,18 @@ impl Cop for InverseMethods {
             {
                 return;
             }
-            if cx.corrections_requested() {
-                negation_edits(&call, &candidate, method, cx, &mut edits);
-                if let Some(selector) = candidate.message_loc() {
-                    edits.push((range(&selector), inverse.to_owned()));
+            match negation_edits(&call, &candidate, method, cx) {
+                Some(negation) => edits = negation,
+                None => {
+                    let start = file.line_of(node.location().start_offset());
+                    let end = file.last_line_of(node.location());
+                    if file.cop_enabled_for_lines(self.name(), start, end) {
+                        return;
+                    }
                 }
+            }
+            if let Some(selector) = candidate.message_loc() {
+                edits.push((range(&selector), inverse.to_owned()));
             }
             Some((method, inverse))
         } else {
@@ -253,17 +260,17 @@ fn range(location: &ruby_prism::Location<'_>) -> std::ops::Range<usize> {
     location.start_offset()..location.end_offset()
 }
 
-/// `remove_negation`.
+/// `remove_negation`. `None` for most calls written `x.!`: the range up to the
+/// receiver covers the call to correct, so RuboCop's corrections clash, and it
+/// reports nothing.
 fn negation_edits(
     node: &CallNode<'_>,
     method_call: &CallNode<'_>,
     method: &[u8],
     cx: &NodeContext<'_, '_>,
-    edits: &mut Vec<(std::ops::Range<usize>, String)>,
-) {
-    let (Some(selector), Some(receiver)) = (node.message_loc(), node.receiver()) else {
-        return;
-    };
+) -> Option<Vec<(std::ops::Range<usize>, String)>> {
+    let (selector, receiver) = (node.message_loc()?, node.receiver()?);
+    let mut edits = Vec::new();
     let receiver_begin = receiver.as_parentheses_node().is_some();
     let parenthesized = node.opening_loc().is_some();
     // keep_parentheses?: the parser parent (Prism's arguments list is not one).
@@ -283,6 +290,9 @@ fn negation_edits(
                 })
         });
     let call_start = method_call.location().start_offset();
+    if !(keep && parenthesized) && selector.start_offset() > call_start {
+        return None;
+    }
     if !keep {
         edits.push((selector.start_offset()..call_start, String::new()));
         if matches!(
@@ -301,6 +311,7 @@ fn negation_edits(
             String::new(),
         ));
     }
+    Some(edits)
 }
 fn is_not(node: &Node<'_>) -> bool {
     node.as_call_node()
@@ -600,6 +611,18 @@ mod tests {
         }
         assert_eq!(offenses("!(klass < FOO_BAR)").len(), 1);
         assert_eq!(offenses("!foo&.even?").len(), 1);
+    }
+
+    #[test]
+    fn a_negation_after_its_receiver_is_reported_only_where_rubocop_corrects_it() {
+        for source in ["x.any?.!\n", "x.any? { |y| y == 1 }.!\n", "(x == y).!\n"] {
+            assert!(offenses(source).is_empty(), "{source}");
+        }
+        crate::cops::testing::assert_correction(
+            &InverseMethods::default(),
+            "b + (x == y).!()\n",
+            "b + (x != y).()\n",
+        );
     }
 
     #[test]
