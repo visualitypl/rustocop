@@ -121,6 +121,36 @@ pub(crate) fn local_use<'pr>(node: &Node<'pr>, pattern: bool) -> Option<(&'pr [u
     })
 }
 
+/// Whether `root`, or a node inside it (nested scopes included), is an
+/// `lvasgn` of `name` in RuboCop's AST.
+pub(crate) fn assigns_local(root: &Node<'_>, name: &[u8]) -> bool {
+    use super::walk::{NodeVisitor, walk};
+    struct Search<'a> {
+        name: &'a [u8],
+        /// What [`binds_pattern`] says of the open nodes.
+        patterns: Vec<bool>,
+        found: bool,
+    }
+    impl<'pr> NodeVisitor<'pr> for Search<'_> {
+        fn enter(&mut self, node: Node<'pr>) {
+            let pattern = binds_pattern(&node, self.patterns.last() == Some(&true));
+            self.found |= is_local_assignment(&node)
+                && local_use(&node, pattern).is_some_and(|(name, _)| name == self.name);
+            self.patterns.push(pattern);
+        }
+        fn leave(&mut self) {
+            self.patterns.pop();
+        }
+    }
+    let mut search = Search {
+        name,
+        patterns: Vec::new(),
+        found: false,
+    };
+    walk(&mut search, root);
+    search.found
+}
+
 /// Whether a local assigned inside `condition` is explicitly read inside
 /// `branch`. This is the syntactic descendant-name test used by GuardClause,
 /// not value liveness: it deliberately includes nested scopes and excludes

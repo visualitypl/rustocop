@@ -7,6 +7,7 @@ mod ancestors_include;
 mod array_semi_infinite_range_slice;
 mod big_decimal_with_numeric_argument;
 mod bind_call;
+mod block_given_with_explicit_block;
 mod caller;
 mod casecmp;
 mod chain_array_allocation;
@@ -60,6 +61,7 @@ pub use ancestors_include::AncestorsInclude;
 pub use array_semi_infinite_range_slice::ArraySemiInfiniteRangeSlice;
 pub use big_decimal_with_numeric_argument::BigDecimalWithNumericArgument;
 pub use bind_call::BindCall;
+pub use block_given_with_explicit_block::BlockGivenWithExplicitBlock;
 pub use caller::Caller;
 pub use casecmp::Casecmp;
 pub use chain_array_allocation::ChainArrayAllocation;
@@ -242,6 +244,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(ArraySemiInfiniteRangeSlice),
         Box::new(BigDecimalWithNumericArgument),
         Box::new(BindCall),
+        Box::new(BlockGivenWithExplicitBlock),
         Box::new(Caller),
         Box::new(ChainArrayAllocation),
         Box::new(Casecmp),

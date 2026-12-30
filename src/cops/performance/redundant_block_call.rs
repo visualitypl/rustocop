@@ -6,6 +6,7 @@ use ruby_prism::Node;
 use crate::{
     cops::{
         Cop, NodeContext, ast,
+        variables::assigns_local,
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -51,20 +52,18 @@ impl Cop for RedundantBlockCall {
         let Some(body) = def.body() else {
             return;
         };
-        if shadowed(&body, name) {
+        if shadowed(&body, name) || assigns_local(&body, name) {
             return;
         }
-        // `(send (lvar name) :call ...)` and `(lvasgn name ...)` anywhere in
-        // the body, nested scopes included.
+        // `(send (lvar name) :call ...)` anywhere in the body, nested scopes
+        // included.
         let mut search = Search {
             name,
-            ancestors: Vec::new(),
             calls: Vec::new(),
-            assigned: false,
             block_pass: false,
         };
         walk(&mut search, &body);
-        if search.assigned || search.block_pass {
+        if search.block_pass {
             return;
         }
         let message = format!(
@@ -115,17 +114,14 @@ struct BlockCall {
     parentheses: bool,
 }
 
-struct Search<'a, 'pr> {
+struct Search<'a> {
     name: &'a [u8],
-    ancestors: Vec<Node<'pr>>,
     calls: Vec<BlockCall>,
-    /// `(lvasgn name ...)` somewhere: the parameter may hold another proc.
-    assigned: bool,
     /// One of the calls passes a block argument.
     block_pass: bool,
 }
 
-impl<'pr> NodeVisitor<'pr> for Search<'_, 'pr> {
+impl<'pr> NodeVisitor<'pr> for Search<'_> {
     fn enter(&mut self, node: Node<'pr>) {
         if let Some(call) = node.as_call_node()
             && call.name().as_slice() == b"call"
@@ -167,55 +163,6 @@ impl<'pr> NodeVisitor<'pr> for Search<'_, 'pr> {
                 parentheses: false,
             });
         }
-        if self.assigns(&node) {
-            self.assigned = true;
-        }
-        self.ancestors.push(node);
-    }
-
-    fn leave(&mut self) {
-        self.ancestors.pop();
-    }
-}
-
-impl Search<'_, '_> {
-    /// An `lvasgn` of the name in RuboCop's AST: a local write, or a
-    /// multiple-assignment, `for` or `rescue =>` target; a pattern or named
-    /// capture binds a `match_var` or `match_with_lvasgn` instead.
-    fn assigns(&self, node: &Node<'_>) -> bool {
-        let name = match node {
-            Node::LocalVariableWriteNode { .. } => {
-                node.as_local_variable_write_node().unwrap().name()
-            }
-            Node::LocalVariableOrWriteNode { .. } => {
-                node.as_local_variable_or_write_node().unwrap().name()
-            }
-            Node::LocalVariableAndWriteNode { .. } => {
-                node.as_local_variable_and_write_node().unwrap().name()
-            }
-            Node::LocalVariableOperatorWriteNode { .. } => {
-                node.as_local_variable_operator_write_node().unwrap().name()
-            }
-            Node::LocalVariableTargetNode { .. } => {
-                let owner =
-                    self.ancestors.iter().rev().find(|p| {
-                        !matches!(p, Node::SplatNode { .. } | Node::MultiTargetNode { .. })
-                    });
-                if !matches!(
-                    owner,
-                    Some(
-                        Node::MultiWriteNode { .. }
-                            | Node::ForNode { .. }
-                            | Node::RescueNode { .. }
-                    )
-                ) {
-                    return false;
-                }
-                node.as_local_variable_target_node().unwrap().name()
-            }
-            _ => return false,
-        };
-        name.as_slice() == self.name
     }
 }
 
