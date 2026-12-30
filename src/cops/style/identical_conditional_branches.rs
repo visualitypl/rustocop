@@ -278,11 +278,11 @@ fn duplicated(expressions: &[&Node<'_>], condition: Option<&Node<'_>>, file: &So
     // Detection uses the same parser-value equality as CaseLikeIf (including
     // evaluated __LINE__, numeric values and explicit ! sends), never a proof
     // that hoisting preserves Ruby behavior.
-    let key = ast::fingerprint_for_case_subject(first, file);
+    let key = ast::fingerprint_for_duplicate(first, file);
     if !expressions
         .iter()
         .skip(1)
-        .all(|n| ast::fingerprint_for_case_subject(n, file) == key)
+        .all(|n| ast::fingerprint_for_duplicate(n, file) == key)
     {
         return false;
     }

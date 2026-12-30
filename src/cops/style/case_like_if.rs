@@ -87,7 +87,7 @@ impl Cop for CaseLikeIf {
         let Some(target) = find_target(first.predicate()) else {
             return;
         };
-        let target_key = ast::fingerprint_for_case_subject(&target, file);
+        let target_key = ast::fingerprint_for_detection(&target, file);
         let mut branches = Vec::new();
         for predicate in predicates {
             let end = predicate.location().end_offset();
@@ -204,13 +204,11 @@ fn find_target(mut node: Node<'_>) -> Option<Node<'_>> {
             let argument = argument?;
             if ast::is_literal(&argument)
                 || argument.as_source_encoding_node().is_some()
-                || ast::negated_numeric_literal(&argument).is_some()
                 || constant_reference(&argument)
             {
                 Some(receiver)
             } else if ast::is_literal(&receiver)
                 || receiver.as_source_encoding_node().is_some()
-                || ast::negated_numeric_literal(&receiver).is_some()
                 || constant_reference(&receiver)
             {
                 Some(argument)
@@ -239,7 +237,7 @@ fn convertible(
     file: &SourceFile,
     conditions: &mut Vec<String>,
 ) -> bool {
-    let same = |n: &Node<'_>| ast::fingerprint_for_case_subject(n, file) == *target;
+    let same = |n: &Node<'_>| ast::fingerprint_for_detection(n, file) == *target;
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
         #[cfg(test)]

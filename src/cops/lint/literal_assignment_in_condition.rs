@@ -1,6 +1,9 @@
 //! `Lint/LiteralAssignmentInCondition` — literal equals-assignments in predicates.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{
+        Cop, NodeContext,
+        ast::{self, Profile},
+    },
     offense::Offense,
     source::SourceFile,
 };
@@ -85,8 +88,7 @@ fn all_literals(node: &Node<'_>, file: &SourceFile) -> bool {
                         &s.parts().iter().collect::<Vec<_>>(),
                         opening,
                         "str",
-                        file,
-                        LiteralProfile::Scope
+                        Profile::value(file)
                     ),
                     ScopeLiteral::Str(_)
                 );
@@ -123,7 +125,7 @@ fn all_literals(node: &Node<'_>, file: &SourceFile) -> bool {
     !matches!(
         node,
         Node::XStringNode { .. } | Node::InterpolatedXStringNode { .. }
-    ) && (ast::is_literal(node) || ast::negated_numeric_literal(node).is_some())
+    ) && ast::is_literal(node)
 }
 
 // Port of the pinned Prism-to-parser compiler's static str token emission
@@ -137,6 +139,9 @@ fn emitted_strings(
     emitted_literal(s.content_loc().as_slice(), s.unescaped(), opening, file)
 }
 fn emitted_literal(raw: &[u8], value: &[u8], opening: &[u8], file: &SourceFile) -> Vec<Vec<u8>> {
+    if raw == value && !raw.contains(&b'\n') && (raw.is_ascii() || file.is_utf8()) {
+        return vec![value.to_vec()];
+    }
     let escaped = file.match_pattern_source(raw);
     let escaped: Vec<_> = escaped
         .iter()
@@ -227,7 +232,7 @@ fn heredoc_literal(parts: &[Node<'_>], opening: &[u8], file: &SourceFile) -> boo
         return false;
     }
     matches!(
-        composed_literal(parts, opening, "str", file, LiteralProfile::Scope),
+        composed_literal(parts, opening, "str", Profile::value(file)),
         ScopeLiteral::Str(_)
     )
 }
@@ -240,97 +245,6 @@ pub(crate) enum ScopeLiteral {
     Sym(Vec<u8>),
     Compound(&'static str, Vec<ScopeLiteral>),
     Ruby(ast::Fingerprint<'static>),
-    Complex(ComplexValue),
-}
-impl ScopeLiteral {
-    pub(crate) fn same_ast_value(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Complex(a), Self::Complex(b)) => a.same_value(b),
-            (Self::Ruby(a), Self::Ruby(b)) => a.conditional_scope_eq(b),
-            (Self::Compound(a, left), Self::Compound(b, right)) => {
-                a == b
-                    && left.len() == right.len()
-                    && left.iter().zip(right).all(|(a, b)| a.same_ast_value(b))
-            }
-            _ => self == other,
-        }
-    }
-}
-
-/// Complex components use Ruby numeric ==, unlike the distinct int/float/rational
-/// AST node kinds. Retain exact ratios; converting all components to f64 would
-/// silently equate different large integers or nearby rationals.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct ComplexValue {
-    exact: Option<(bool, Vec<u32>, Vec<u32>)>,
-    rounded: u64,
-}
-impl ComplexValue {
-    fn new(node: &Node<'_>) -> Self {
-        let integer = |n: ruby_prism::Integer<'_>| {
-            let (negative, digits) = n.to_u32_digits();
-            let mut digits = digits.to_vec();
-            while digits.last() == Some(&0) {
-                digits.pop();
-            }
-            (negative && !digits.is_empty(), digits)
-        };
-        if let Some(n) = node.as_integer_node() {
-            let (negative, digits) = integer(n.value());
-            return Self {
-                rounded: rounded_integer(negative, &digits).to_bits(),
-                exact: Some((negative, digits, vec![1])),
-            };
-        }
-        if let Some(n) = node.as_rational_node() {
-            let (negative, numerator) = integer(n.numerator());
-            let (_, denominator) = integer(n.denominator());
-            // Rational literals are decimal or integral base-prefixed numerals.
-            // Decimal parsing gives the correctly rounded value even when both
-            // the exact numerator and denominator overflow f64 separately.
-            let text = String::from_utf8_lossy(n.location().as_slice())
-                .trim_end_matches('r')
-                .replace('_', "");
-            let rounded = if denominator == [1] {
-                rounded_integer(negative, &numerator)
-            } else {
-                text.parse::<f64>().expect("decimal rational literal")
-            };
-            return Self {
-                exact: Some((negative, numerator, denominator)),
-                rounded: rounded.to_bits(),
-            };
-        }
-        Self {
-            exact: None,
-            rounded: node.as_float_node().unwrap().value().to_bits(),
-        }
-    }
-    fn same_value(&self, other: &Self) -> bool {
-        match (&self.exact, &other.exact) {
-            (Some(a), Some(b)) => a == b,
-            // Complex's f_eqeq_p converts BOTH components to double if either
-            // is Float, unlike ordinary Integer#== Float. This also means its
-            // equality is not transitive; never use this as a Hash/Eq key.
-            _ => f64::from_bits(self.rounded) == f64::from_bits(other.rounded),
-        }
-    }
-}
-fn rounded_integer(negative: bool, digits: &[u32]) -> f64 {
-    let Some(last) = digits.last() else {
-        return 0.0;
-    };
-    let bits = (digits.len() - 1) * 32 + (32 - last.leading_zeros()) as usize;
-    let shift = bits.saturating_sub(53);
-    let bit = |i: usize| digits[i / 32] & (1 << (i % 32)) != 0;
-    let mut mantissa = (shift..bits)
-        .rev()
-        .fold(0_u64, |n, i| (n << 1) | u64::from(bit(i)));
-    if shift > 0 && bit(shift - 1) && (mantissa % 2 == 1 || (0..shift - 1).any(bit)) {
-        mantissa += 1;
-    }
-    let value = mantissa as f64 * 2_f64.powi(shift.min(i32::MAX as usize) as i32);
-    if negative { -value } else { value }
 }
 fn compose(kind: &'static str, mut parts: Vec<ScopeLiteral>) -> ScopeLiteral {
     if kind != "xstr"
@@ -355,21 +269,13 @@ fn compose(kind: &'static str, mut parts: Vec<ScopeLiteral>) -> ScopeLiteral {
         parts,
     )
 }
-#[derive(Clone, Copy)]
-enum LiteralProfile<'a> {
-    Scope,
-    Duplicate(ast::DuplicateEquality),
-    Gemspec(&'a std::collections::HashSet<(usize, usize)>),
-    SelfAssignment(Option<&'a std::collections::HashSet<(usize, usize)>>),
-}
-
 fn composed_literal(
     parts: &[Node<'_>],
     opening: &[u8],
     kind: &'static str,
-    file: &SourceFile,
-    profile: LiteralProfile<'_>,
+    profile: Profile<'_>,
 ) -> ScopeLiteral {
+    let file = profile.file;
     let heredoc = opening.starts_with(b"<<");
     let mut children = Vec::new();
     for part in parts {
@@ -377,7 +283,7 @@ fn composed_literal(
             // Concatenated complete quoted literals are separate AST children;
             // interpolation fragments instead emit physical str tokens directly.
             if s.opening_loc().is_some() && !heredoc {
-                vec![literal_with_profile(part, file, profile).unwrap()]
+                vec![literal_with_profile(part, profile).unwrap()]
             } else {
                 emitted_strings(&s, opening, file)
                     .into_iter()
@@ -386,8 +292,7 @@ fn composed_literal(
             }
         } else {
             vec![
-                literal_with_profile(part, file, profile)
-                    .unwrap_or_else(|| ScopeLiteral::Ruby(embedded_ruby(part, file, profile))),
+                literal_with_profile(part, profile).unwrap_or_else(|| embedded_ruby(part, profile)),
             ]
         };
         for item in items {
@@ -410,12 +315,15 @@ fn composed_literal(
 // Buffer CRLF normalization can join two main-parse percent-array words:
 // a \\ CR CR LF becomes the escaped CRLF of one word, retaining a cooked LF.
 // Join only the proven main-parse edge; no rescanning Ruby grammar or reparsing.
+fn embedded_ruby(node: &Node<'_>, profile: Profile<'_>) -> ScopeLiteral {
+    ScopeLiteral::Ruby(ast::fingerprint_with_profile(node, profile).into_owned())
+}
 fn percent_words(
     a: &ruby_prism::ArrayNode<'_>,
     opening: &[u8],
-    file: &SourceFile,
-    profile: LiteralProfile<'_>,
+    profile: Profile<'_>,
 ) -> Vec<ScopeLiteral> {
+    let file = profile.file;
     enum Part {
         Text(usize, usize, Vec<u8>),
         Ruby(ast::Fingerprint<'static>),
@@ -450,7 +358,7 @@ fn percent_words(
                     if let Some(s) = p.as_string_node() {
                         text(s.content_loc(), s.unescaped())
                     } else {
-                        Part::Ruby(embedded_ruby(&p, file, profile))
+                        Part::Ruby(ast::fingerprint_with_profile(&p, profile).into_owned())
                     }
                 })
                 .collect()
@@ -533,87 +441,13 @@ fn percent_words(
         })
         .collect()
 }
-fn embedded_ruby(
-    node: &Node<'_>,
-    file: &SourceFile,
-    profile: LiteralProfile<'_>,
-) -> ast::Fingerprint<'static> {
-    let key = match profile {
-        LiteralProfile::Scope => ast::fingerprint_for_conditional_scope(node, file),
-        LiteralProfile::Duplicate(ast::DuplicateEquality::Hash) => {
-            ast::fingerprint_for_duplicate(node, file)
-        }
-        LiteralProfile::Duplicate(ast::DuplicateEquality::Value) => {
-            ast::fingerprint_for_duplicate_condition(node, file)
-        }
-        LiteralProfile::SelfAssignment(locals) => {
-            ast::fingerprint_for_self_assignment(node, file, locals)
-        }
-        LiteralProfile::Gemspec(locals) => ast::fingerprint_for_gemspec_key(node, file, locals),
-    };
-    key.into_owned()
-}
-
 pub(crate) fn scope_literal(node: &Node<'_>, file: &SourceFile) -> Option<ScopeLiteral> {
-    scope_literal_with_profile(node, file, None)
+    literal_with_profile(node, Profile::value(file))
 }
 
-/// Duplicate-only profiles propagate through every compound/embedded literal.
-/// The ordinary conditional-scope projection is deliberately unchanged.
-pub(crate) fn scope_literal_with_profile(
-    node: &Node<'_>,
-    file: &SourceFile,
-    profile: Option<ast::DuplicateEquality>,
-) -> Option<ScopeLiteral> {
-    literal_with_profile(
-        node,
-        file,
-        profile.map_or(LiteralProfile::Scope, LiteralProfile::Duplicate),
-    )
-}
-
-/// Preserve exact literal emission while carrying the Gemspec-only AST profile
-/// through embedded Ruby, including grouping and cached local/source facts.
-/// Other literal/fingerprint/correction consumers keep their existing profile.
-pub(crate) fn gemspec_literal(
-    node: &Node<'_>,
-    file: &SourceFile,
-    locals: &std::collections::HashSet<(usize, usize)>,
-) -> Option<ScopeLiteral> {
-    literal_with_profile(node, file, LiteralProfile::Gemspec(locals))
-}
-
-/// Reuse exact main-parse literal/source-character alignment, carrying
-/// SelfAssignment's detection-only parser AST equality into embedded Ruby.
-pub(crate) fn self_assignment_literal(
-    node: &Node<'_>,
-    file: &SourceFile,
-    locals: Option<&std::collections::HashSet<(usize, usize)>>,
-) -> Option<ScopeLiteral> {
-    literal_with_profile(node, file, LiteralProfile::SelfAssignment(locals))
-}
-
-fn literal_with_profile(
-    node: &Node<'_>,
-    file: &SourceFile,
-    profile: LiteralProfile<'_>,
-) -> Option<ScopeLiteral> {
-    if let Some(n) = node.as_imaginary_node() {
-        return Some(
-            if matches!(
-                profile,
-                LiteralProfile::Duplicate(ast::DuplicateEquality::Hash)
-                    | LiteralProfile::Gemspec(_)
-            ) {
-                // A typed numeric child gives Complex#eql? identity: int/rational/
-                // float stay distinct, exact ratios reduce, floating signed zeros
-                // agree. Do not replace Elsif's non-transitive Complex#== key.
-                ScopeLiteral::Ruby(ast::fingerprint_for_detection(node, file).into_owned())
-            } else {
-                ScopeLiteral::Complex(ComplexValue::new(&n.numeric()))
-            },
-        );
-    }
+/// The literal `node` with the Ruby in it by `profile`.
+pub(crate) fn literal_with_profile(node: &Node<'_>, profile: Profile<'_>) -> Option<ScopeLiteral> {
+    let file = profile.file;
     if let Some(a) = node.as_array_node() {
         let opening = a.opening_loc();
         let opening = opening.as_ref().map_or(b"".as_slice(), |o| o.as_slice());
@@ -623,15 +457,14 @@ fn literal_with_profile(
         {
             return Some(ScopeLiteral::Compound(
                 "array",
-                percent_words(&a, opening, file, profile),
+                percent_words(&a, opening, profile),
             ));
         }
         let children = a
             .elements()
             .iter()
             .map(|n| {
-                literal_with_profile(&n, file, profile)
-                    .unwrap_or_else(|| ScopeLiteral::Ruby(embedded_ruby(&n, file, profile)))
+                literal_with_profile(&n, profile).unwrap_or_else(|| embedded_ruby(&n, profile))
             })
             .collect();
         return Some(ScopeLiteral::Compound("array", children));
@@ -645,13 +478,7 @@ fn literal_with_profile(
         let opening = s.opening_loc();
         let opening = opening.as_ref().map_or(b"".as_slice(), |o| o.as_slice());
         if opening.starts_with(b"<<") {
-            return Some(composed_literal(
-                &[s.as_node()],
-                opening,
-                "str",
-                file,
-                profile,
-            ));
+            return Some(composed_literal(&[s.as_node()], opening, "str", profile));
         }
         let parts = if opening.starts_with(b"%") && s.unescaped().is_empty() {
             Vec::new()
@@ -724,7 +551,6 @@ fn literal_with_profile(
         &parts.iter().collect::<Vec<_>>(),
         opening.as_ref().map_or(b"".as_slice(), |o| o.as_slice()),
         kind,
-        file,
         profile,
     ))
 }
@@ -812,9 +638,7 @@ fn compute_scope_body(parent: &Node<'_>, child: &Node<'_>, file: &SourceFile) ->
             None
         };
         return same_location(&body, child)
-            || ast::fingerprint_for_conditional_scope(&body, file).conditional_scope_eq(
-                &ast::fingerprint_for_conditional_scope(candidate.as_ref().unwrap_or(child), file),
-            );
+            || ast::same_ast(&body, candidate.as_ref().unwrap_or(child), file);
     }
     if let Some(call) = parent.as_super_node()
         && let Some(block) = literal_block(parent)
@@ -843,10 +667,10 @@ fn compute_scope_body(parent: &Node<'_>, child: &Node<'_>, file: &SourceFile) ->
                 .unwrap_or_default();
             return body.block().is_none()
                 && left.len() == right.len()
-                && left.iter().zip(&right).all(|(a, b)| {
-                    ast::fingerprint_for_conditional_scope(a, file)
-                        .conditional_scope_eq(&ast::fingerprint_for_conditional_scope(b, file))
-                });
+                && left
+                    .iter()
+                    .zip(&right)
+                    .all(|(a, b)| ast::same_ast(a, b, file));
         }
     }
     // ForwardingSuperNode (:zsuper) has only a block child, so there is no
@@ -873,15 +697,14 @@ fn compute_scope_body(parent: &Node<'_>, child: &Node<'_>, file: &SourceFile) ->
                 && call.is_safe_navigation() == body.is_safe_navigation()
                 && match (call.receiver(), body.receiver()) {
                     (None, None) => true,
-                    (Some(a), Some(b)) => ast::fingerprint_for_conditional_scope(&a, file)
-                        .conditional_scope_eq(&ast::fingerprint_for_conditional_scope(&b, file)),
+                    (Some(a), Some(b)) => ast::same_ast(&a, &b, file),
                     _ => false,
                 }
                 && left.len() == right.len()
-                && left.iter().zip(right.iter()).all(|(a, b)| {
-                    ast::fingerprint_for_conditional_scope(a, file)
-                        .conditional_scope_eq(&ast::fingerprint_for_conditional_scope(b, file))
-                });
+                && left
+                    .iter()
+                    .zip(right.iter())
+                    .all(|(a, b)| ast::same_ast(a, b, file));
         }
     }
     false
@@ -915,7 +738,7 @@ mod tests {
             .collect()
     }
     #[test]
-    fn static_quoted_labels_have_one_symbol_payload_in_every_detection_profile() {
+    fn static_quoted_labels_have_one_symbol_payload() {
         for (body, expected) in [
             (r#"{"": 1}"#, ""),
             (r#"{'': 1}"#, ""),
@@ -946,18 +769,11 @@ mod tests {
                 .next()
                 .unwrap();
             let key = pair.as_assoc_node().unwrap().key();
-            for profile in [
-                LiteralProfile::Scope,
-                LiteralProfile::Duplicate(ast::DuplicateEquality::Hash),
-                LiteralProfile::Duplicate(ast::DuplicateEquality::Value),
-                LiteralProfile::SelfAssignment(None),
-            ] {
-                assert_eq!(
-                    literal_with_profile(&key, &file, profile),
-                    Some(ScopeLiteral::Sym(expected.as_bytes().to_vec())),
-                    "{body}"
-                );
-            }
+            assert_eq!(
+                scope_literal(&key, &file),
+                Some(ScopeLiteral::Sym(expected.as_bytes().to_vec())),
+                "{body}"
+            );
         }
     }
 
@@ -1150,52 +966,6 @@ mod tests {
             offenses("if foo(x = 1, \"a\nb\") { foo(x = 1, \"a\\nb\") }; end").len(),
             1
         );
-    }
-    #[test]
-    fn exact_scope_literal_keys_do_not_change_any_existing_fingerprint_mode() {
-        let file = SourceFile::new("example.rb".into(), b"foo(\"a\nb\", \"a\\nb\")".to_vec());
-        let parsed = crate::parser::parse(&file.bytes);
-        file.record_encoding(&parsed);
-        let program = parsed.node().as_program_node().unwrap();
-        let call = program.statements().body().iter().next().unwrap();
-        let args = ast::call_arguments(&call.as_call_node().unwrap());
-        assert_eq!(ast::fingerprint(&args[0]), ast::fingerprint(&args[1]));
-        assert_eq!(
-            ast::fingerprint_for_branch(&args[0], &file),
-            ast::fingerprint_for_branch(&args[1], &file)
-        );
-        assert_ne!(
-            ast::fingerprint_for_conditional_scope(&args[0], &file),
-            ast::fingerprint_for_conditional_scope(&args[1], &file)
-        );
-    }
-    #[test]
-    fn complex_numeric_equality_is_confined_to_conditional_scope_comparisons() {
-        let source = b"foo(1i, 1.0i, 1ri)";
-        let file = SourceFile::new("example.rb".into(), source.to_vec());
-        let parsed = crate::parser::parse(&file.bytes);
-        let program = parsed.node().as_program_node().unwrap();
-        let call = program.statements().body().iter().next().unwrap();
-        let args = ast::call_arguments(&call.as_call_node().unwrap());
-        for right in &args[1..] {
-            assert!(
-                ast::fingerprint_for_conditional_scope(&args[0], &file)
-                    .conditional_scope_eq(&ast::fingerprint_for_conditional_scope(right, &file))
-            );
-            assert_ne!(ast::fingerprint(&args[0]), ast::fingerprint(right));
-            assert_ne!(
-                ast::fingerprint_for_branch(&args[0], &file),
-                ast::fingerprint_for_branch(right, &file)
-            );
-            assert_ne!(
-                ast::fingerprint_for_comparison(&args[0], &file),
-                ast::fingerprint_for_comparison(right, &file)
-            );
-            assert_ne!(
-                ast::fingerprint_ignoring_grouping(&args[0], &file.bytes),
-                ast::fingerprint_ignoring_grouping(right, &file.bytes)
-            );
-        }
     }
     #[test]
     fn many_assignments_share_two_cached_scope_edges_without_predicate_rescans() {

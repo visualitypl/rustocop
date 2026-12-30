@@ -92,8 +92,7 @@ impl Cop for BitwisePredicate {
     }
 }
 fn same_flags(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
-    ast::fingerprint_with_integer_source_lines(a, file)
-        == ast::fingerprint_with_integer_source_lines(b, file)
+    ast::same_ast(a, b, file)
 }
 #[cfg(test)]
 mod tests {

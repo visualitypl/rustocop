@@ -97,6 +97,9 @@ pub(crate) fn parts(raw: &[u8], value: &[u8], single: bool, file: &SourceFile) -
 /// spellings (including hex/Unicode/control escapes) otherwise unchanged.
 /// Source alignment for Require and Gemspec keys only.
 pub(crate) fn regexp_source(value: &[u8], file: &SourceFile) -> Vec<u8> {
+    if value.is_ascii() || file.is_utf8() {
+        return value.to_vec();
+    }
     let mut out = Vec::new();
     let mut i = 0;
     while i < value.len() {

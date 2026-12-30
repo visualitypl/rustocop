@@ -135,7 +135,6 @@ impl<'pr> Tracker<'_, 'pr> {
         let origin = if let Some(name) = read_name(rhs) {
             self.state.get(name).copied().unwrap_or(0)
         } else if ast::is_literal(rhs)
-            || ast::negated_numeric_literal(rhs).is_some()
             || rhs.as_call_node().is_some_and(|c| {
                 !c.is_safe_navigation()
                     && c.name().as_slice() == b"new"

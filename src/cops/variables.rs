@@ -57,7 +57,7 @@ use ruby_prism::{
     UntilNode, Visit, WhileNode,
 };
 
-use crate::cops::ast::{Fingerprint, fingerprint};
+use crate::cops::ast::{Fingerprint, fingerprint, fingerprint_for_detection};
 
 #[cfg(test)]
 thread_local! {
@@ -1763,8 +1763,11 @@ impl<'pr> Analyzer<'_, 'pr> {
             self.fingerprints.resize(self.out.assignments.len(), None);
         }
         if self.fingerprints[id.0].is_none() {
-            self.fingerprints[id.0] =
-                assignment_value(&self.out.assignments[id.0]).map(|value| fingerprint(&value));
+            let value = assignment_value(&self.out.assignments[id.0]);
+            self.fingerprints[id.0] = value.map(|value| match self.source_file {
+                Some(file) => fingerprint_for_detection(&value, file),
+                None => fingerprint(&value),
+            });
         }
     }
 

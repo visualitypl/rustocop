@@ -82,10 +82,8 @@ impl Cop for NonAtomicFileOperation {
                     // Project BEFORE equality: two raw vcalls can differ in the
                     // reference buffer when a declaration lies between them.
                     let spans = locals.projected.then_some(&locals.spans);
-                    ast::fingerprint_for_file_operation(a, file, spans).source_buffer_scope_eq(
-                        &ast::fingerprint_for_file_operation(b, file, spans),
-                        file,
-                    )
+                    ast::fingerprint_with_locals(a, file, spans)
+                        == ast::fingerprint_with_locals(b, file, spans)
                 }
                 _ => false,
             };
@@ -421,31 +419,6 @@ mod tests {
             .collect()
     }
     #[test]
-    fn source_buffer_equality_is_opt_in_and_never_relaxes_old_keys() {
-        use crate::{cops::ast, source::SourceFile};
-        let source = "# coding: UTF8-MAC\nname(e\u{301}); name(é)\n";
-        let file = SourceFile::new("example.rb".into(), source.as_bytes().to_vec());
-        let parsed = ruby_prism::parse(source.as_bytes());
-        let nodes: Vec<_> = parsed
-            .node()
-            .as_program_node()
-            .unwrap()
-            .statements()
-            .body()
-            .iter()
-            .collect();
-        let a = ast::fingerprint_for_conditional_scope(&nodes[0], &file);
-        let b = ast::fingerprint_for_conditional_scope(&nodes[1], &file);
-        assert_ne!(a, b);
-        assert!(!a.conditional_scope_eq(&b));
-        assert!(a.source_buffer_scope_eq(&b, &file));
-        assert!(!ast::same_node(&nodes[0], &nodes[1]));
-        assert_ne!(
-            ast::fingerprint_for_branch(&nodes[0], &file),
-            ast::fingerprint_for_branch(&nodes[1], &file)
-        );
-    }
-    #[test]
     fn local_projection_never_changes_raw_parse_old_keys_or_explicit_calls() {
         use crate::{
             cops::{
@@ -476,26 +449,10 @@ mod tests {
                 (loc.start_offset(), loc.end_offset())
             })
             .collect();
-        let projected = ast::fingerprint_for_file_operation(call, &file, Some(&spans));
-        assert!(projected.source_buffer_scope_eq(
-            &ast::fingerprint_for_file_operation(read, &file, Some(&spans)),
-            &file
-        ));
-        assert!(!projected.source_buffer_scope_eq(
-            &ast::fingerprint_for_file_operation(explicit, &file, Some(&spans)),
-            &file
-        ));
-        assert!(!ast::same_node(call, read));
-        assert_ne!(
-            ast::fingerprint_for_branch(call, &file),
-            ast::fingerprint_for_branch(read, &file)
-        );
-        assert!(
-            !ast::fingerprint_for_conditional_scope(call, &file).source_buffer_scope_eq(
-                &ast::fingerprint_for_conditional_scope(read, &file),
-                &file
-            )
-        );
+        let key = |node| ast::fingerprint_with_locals(node, &file, Some(&spans));
+        assert_eq!(key(call), key(read));
+        assert_ne!(key(call), key(explicit));
+        assert!(!ast::same_ast(call, read, &file));
         // Exercise the complete main-parse walk as well: raw kinds remain intact.
         #[derive(Default)]
         struct Kinds {

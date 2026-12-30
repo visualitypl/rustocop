@@ -220,9 +220,7 @@ fn separate(
         ));
         // `arg == node.first_argument` compares nodes structurally: a repeat
         // of the first argument is not indented either.
-        let first = index == 0
-            || crate::cops::ast::fingerprint(argument)
-                == crate::cops::ast::fingerprint(&arguments[0]);
+        let first = index == 0 || crate::cops::ast::same_ast(argument, &arguments[0], file);
         for line in block {
             lines.push(if first {
                 line

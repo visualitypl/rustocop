@@ -88,6 +88,7 @@ fn variable(node: &Node<'_>) -> bool {
 fn is_send(node: &Node<'_>) -> bool {
     node.as_call_node()
         .is_some_and(|c| c.block().is_none_or(|b| b.as_block_node().is_none()))
+        && ast::negated_numeric_literal(node).is_none()
 }
 /// `simple_comparison`: the compared variable and value. Without
 /// `allow_method_comparison`, a method call on the left (or, when the left
@@ -144,7 +145,7 @@ fn collect<'pr>(
             continue;
         }
         // RuboCop's value-based numeric AST equality.
-        let key = ast::fingerprint_with_integer_source_lines(&var, file);
+        let key = ast::fingerprint_for_duplicate(&var, file);
         if first.is_none() {
             first = Some(var);
             fingerprint = Some(key.clone());

@@ -101,9 +101,7 @@ fn conditional_clamp<'pr>(
     let (c2, b, x) = parts(&rest)?;
     let (l1, r1, less1) = comparison(&c1)?;
     let (l2, r2, less2) = comparison(&c2)?;
-    let eq = |a: &Node<'_>, b: &Node<'_>| {
-        ast::fingerprint_with_source_lines(a, file) == ast::fingerprint_with_source_lines(b, file)
-    };
+    let eq = |a: &Node<'_>, b: &Node<'_>| ast::same_ast(a, b, file);
     // `x < low` / `low > x`, followed by either upper-bound orientation;
     // or the same two comparisons in the opposite branch order.
     let first_low = (less1 && eq(&l1, &x) && eq(&r1, &a)) || (!less1 && eq(&r1, &x) && eq(&l1, &a));

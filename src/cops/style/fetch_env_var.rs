@@ -137,8 +137,10 @@ fn allowable(node: &Node<'_>, key: &Node<'_>, cx: &NodeContext<'_, '_>, file: &S
     let mut cache = file.fetch_env_conditions().lock().unwrap();
     let guards = cache
         .entry((location.start_offset(), location.end_offset()))
-        .or_insert_with(|| ConditionGuards::build(&condition));
-    guards.keys.contains(&ast::fingerprint(key))
+        .or_insert_with(|| ConditionGuards::build(&condition, file));
+    guards
+        .keys
+        .contains(&ast::fingerprint_for_detection(key, file))
 }
 
 pub(crate) type Conditions = HashMap<(usize, usize), ConditionGuards>;
@@ -150,10 +152,11 @@ pub(crate) struct ConditionGuards {
     keys: HashSet<ast::Fingerprint<'static>>,
 }
 impl ConditionGuards {
-    fn key(&mut self, key: &Node<'_>) {
-        self.keys.insert(ast::fingerprint(key).into_owned());
+    fn key(&mut self, key: &Node<'_>, file: &SourceFile) {
+        self.keys
+            .insert(ast::fingerprint_for_detection(key, file).into_owned());
     }
-    fn child(&mut self, node: Node<'_>) {
+    fn child(&mut self, node: Node<'_>, file: &SourceFile) {
         #[cfg(test)]
         CONDITION_CHILD_VISITS.with(|count| count.set(count.get() + 1));
         let Some(call) = node.as_call_node() else {
@@ -166,22 +169,22 @@ impl ConditionGuards {
         {
             let args = ast::call_arguments(&call);
             if let [key] = args.as_slice() {
-                self.key(key);
+                self.key(key, file);
             }
         }
     }
-    fn statements(&mut self, node: Node<'_>, single: bool) {
+    fn statements(&mut self, node: Node<'_>, single: bool, file: &SourceFile) {
         if let Some(body) = node.as_statements_node() {
             if !single || body.body().len() == 1 {
                 for child in body.body().iter() {
-                    self.child(child);
+                    self.child(child, file);
                 }
             }
         } else {
-            self.child(node);
+            self.child(node, file);
         }
     }
-    fn build(condition: &Node<'_>) -> Self {
+    fn build(condition: &Node<'_>, file: &SourceFile) -> Self {
         let mut guards = Self::default();
         if let Some(c) = condition.as_call_node() {
             let args = ast::call_arguments(&c);
@@ -193,10 +196,10 @@ impl ConditionGuards {
                     && env_receiver(c.receiver())
                     && let [key] = args.as_slice()
                 {
-                    guards.key(key);
+                    guards.key(key, file);
                 }
                 if let Some(body) = block.body() {
-                    guards.statements(body, true);
+                    guards.statements(body, true, file);
                 }
                 return guards;
             }
@@ -206,7 +209,7 @@ impl ConditionGuards {
                 && (args.len() == 1 || c.name().as_slice() == b"[]=")
                 && let Some(key) = args.first()
             {
-                guards.key(key);
+                guards.key(key, file);
             }
             if c.is_safe_navigation()
                 || comparison(c.name().as_slice())
@@ -214,24 +217,24 @@ impl ConditionGuards {
                 || ast::is_match_with_lvasgn(&c)
             {
                 for child in c.receiver().into_iter().chain(args) {
-                    guards.child(child);
+                    guards.child(child, file);
                 }
             }
             return guards;
         }
         if let Some(c) = condition.as_and_node() {
-            guards.child(c.left());
-            guards.child(c.right());
+            guards.child(c.left(), file);
+            guards.child(c.right(), file);
             return guards;
         }
         if let Some(c) = condition.as_or_node() {
-            guards.child(c.left());
-            guards.child(c.right());
+            guards.child(c.left(), file);
+            guards.child(c.right(), file);
             return guards;
         }
         macro_rules! values {
             ($($access:ident),*) => { $(if let Some(n) = condition.$access() {
-                guards.child(n.value()); return guards;
+                guards.child(n.value(), file); return guards;
             })* };
         }
         values!(
@@ -266,16 +269,16 @@ impl ConditionGuards {
             // A plain casgn exposes its namespace directly; compound writes
             // instead expose the synthetic casgn LHS, not that LHS's children.
             if let Some(parent) = n.target().parent() {
-                guards.child(parent);
+                guards.child(parent, file);
             }
-            guards.child(n.value());
+            guards.child(n.value(), file);
             return guards;
         }
         macro_rules! indices {
             ($($access:ident),*) => { $(if let Some(n) = condition.$access() {
-                guards.child(n.value());
+                guards.child(n.value(), file);
                 let args: Vec<_> = n.arguments().map(|a| a.arguments().iter().collect()).unwrap_or_default();
-                if env_receiver(n.receiver()) && let [key] = args.as_slice() { guards.key(key); }
+                if env_receiver(n.receiver()) && let [key] = args.as_slice() { guards.key(key, file); }
                 return guards;
             })* };
         }
@@ -286,26 +289,26 @@ impl ConditionGuards {
         );
         if let Some(c) = condition.as_array_node() {
             for child in c.elements().iter() {
-                guards.child(child);
+                guards.child(child, file);
             }
         } else if let Some(c) = condition.as_range_node() {
             for child in [c.left(), c.right()].into_iter().flatten() {
-                guards.child(child);
+                guards.child(child, file);
             }
         } else if let Some(c) = condition.as_flip_flop_node() {
             for child in [c.left(), c.right()].into_iter().flatten() {
-                guards.child(child);
+                guards.child(child, file);
             }
         } else if let Some(c) = condition.as_defined_node() {
-            guards.child(c.value());
+            guards.child(c.value(), file);
         } else if let Some(c) = condition.as_parentheses_node() {
             if let Some(body) = c.body() {
-                guards.statements(body, false);
+                guards.statements(body, false, file);
             }
         } else if let Some(c) = condition.as_begin_node()
             && let Some(body) = c.statements()
         {
-            guards.statements(body.as_node(), false);
+            guards.statements(body.as_node(), false, file);
         }
         guards
     }

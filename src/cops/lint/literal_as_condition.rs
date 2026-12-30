@@ -881,6 +881,13 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_apart_from_its_number_is_part_of_the_literal() {
+        assert_eq!(found("if - 1\n  top\nend\n"), [at(1, 4, "- 1")]);
+        assert_eq!(found("!- 1.5\n"), [at(1, 2, "- 1.5")]);
+        assert!(offenses("if -(1)\n  top\nend\n").is_empty());
+    }
+
+    #[test]
     fn flags_falsey_literals_as_rubocop_does() {
         check_templates(&FALSEY, FALSEY_OFFENSES, FALSEY_NO_OFFENSES);
     }

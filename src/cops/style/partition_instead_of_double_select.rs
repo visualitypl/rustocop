@@ -181,18 +181,8 @@ fn assignment_value<'pr>(node: &Node<'pr>) -> Option<Node<'pr>> {
     );
     None
 }
-fn same_node(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
-    ast::fingerprint_with_source_lines(a, file) == ast::fingerprint_with_source_lines(b, file)
-}
-fn same_optional_node(a: Option<&Node<'_>>, b: Option<&Node<'_>>, file: &SourceFile) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => same_node(a, b, file),
-        (None, None) => true,
-        _ => false,
-    }
-}
 fn matching(first: &CallNode<'_>, second: &CallNode<'_>, file: &SourceFile) -> bool {
-    if !same_optional_node(first.receiver().as_ref(), second.receiver().as_ref(), file) {
+    if !ast::same_optional_ast(first.receiver().as_ref(), second.receiver().as_ref(), file) {
         return false;
     }
     let a = first.name().as_slice();
@@ -207,13 +197,13 @@ fn matching(first: &CallNode<'_>, second: &CallNode<'_>, file: &SourceFile) -> b
             }
             let lb = l.body();
             let rb = r.body();
-            (complementary && same_optional_node(lb.as_ref(), rb.as_ref(), file))
+            (complementary && ast::same_optional_ast(lb.as_ref(), rb.as_ref(), file))
                 || (a == b
                     && (negated(l.body(), r.body(), file) || negated(r.body(), l.body(), file)))
         }
         (Some(block), None) => complementary && symbol_proc(&block, &right),
         (None, Some(block)) => complementary && symbol_proc(&block, &left),
-        (None, None) => complementary && same_node(&left, &right, file),
+        (None, None) => complementary && ast::same_ast(&left, &right, file),
     }
 }
 fn same_parameters(a: &BlockNode<'_>, b: &BlockNode<'_>, file: &SourceFile) -> bool {
@@ -232,7 +222,7 @@ fn same_parameters(a: &BlockNode<'_>, b: &BlockNode<'_>, file: &SourceFile) -> b
         parts[0] = block
             .locals()
             .iter()
-            .map(|n| ast::fingerprint_with_source_lines(&n, file))
+            .map(|n| ast::fingerprint_for_detection(&n, file))
             .collect();
         if let Some(p) = block.parameters() {
             for (i, list) in [p.requireds(), p.optionals(), p.posts(), p.keywords()]
@@ -241,7 +231,7 @@ fn same_parameters(a: &BlockNode<'_>, b: &BlockNode<'_>, file: &SourceFile) -> b
             {
                 parts[i + 1] = list
                     .iter()
-                    .map(|n| ast::fingerprint_with_source_lines(&n, file))
+                    .map(|n| ast::fingerprint_for_detection(&n, file))
                     .collect();
             }
             // Parser's args omit Prism's implicit rest for `|x,|`.
@@ -255,7 +245,7 @@ fn same_parameters(a: &BlockNode<'_>, b: &BlockNode<'_>, file: &SourceFile) -> b
             {
                 parts[i + 5] = n
                     .iter()
-                    .map(|n| ast::fingerprint_with_source_lines(n, file))
+                    .map(|n| ast::fingerprint_for_detection(n, file))
                     .collect();
             }
         }
@@ -276,7 +266,7 @@ fn negated(left: Option<Node<'_>>, right: Option<Node<'_>>, file: &SourceFile) -
     };
     !call.is_safe_navigation()
         && call.name().as_slice() == b"!"
-        && same_optional_node(call.receiver().as_ref(), single_body(right).as_ref(), file)
+        && ast::same_optional_ast(call.receiver().as_ref(), single_body(right).as_ref(), file)
 }
 fn symbol_proc(block: &BlockNode<'_>, pass: &Node<'_>) -> bool {
     let Some(symbol) = pass

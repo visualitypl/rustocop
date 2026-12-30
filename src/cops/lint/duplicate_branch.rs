@@ -119,7 +119,7 @@ impl Cop for DuplicateBranch {
             {
                 continue;
             }
-            let key = ast::fingerprint_for_branch(&body, file);
+            let key = ast::fingerprint_for_duplicate(&body, file);
             if previous.insert(key) {
                 continue;
             }

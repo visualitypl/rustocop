@@ -12,7 +12,7 @@
 use ruby_prism::Node;
 
 use crate::{
-    cops::{Cop, NodeContext, ast::fingerprint_for_duplicate_condition},
+    cops::{Cop, NodeContext, ast::same_ast},
     offense::Offense,
     source::SourceFile,
 };
@@ -72,31 +72,19 @@ impl Cop for BinaryOperatorWithIdenticalOperands {
             let Some(first) = arguments.arguments().iter().next() else {
                 return;
             };
-            if same_operand(&receiver, &first, file) {
+            if same_ast(&receiver, &first, file) {
                 self.report(node, name, file, out);
             }
         } else if let Some(and) = node.as_and_node() {
-            if same_operand(&and.left(), &and.right(), file) {
+            if same_ast(&and.left(), &and.right(), file) {
                 self.report(node, and.operator_loc().as_slice(), file, out);
             }
         } else if let Some(or) = node.as_or_node()
-            && same_operand(&or.left(), &or.right(), file)
+            && same_ast(&or.left(), &or.right(), file)
         {
             self.report(node, or.operator_loc().as_slice(), file, out);
         }
     }
-}
-
-// Use the existing reference-value detection key, never correction equivalence.
-fn same_operand(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
-    // `a && b && c`: a longer chain costs a walk of the rest for each operator.
-    if a.as_and_node().is_some() != b.as_and_node().is_some()
-        || a.as_or_node().is_some() != b.as_or_node().is_some()
-    {
-        return false;
-    }
-    fingerprint_for_duplicate_condition(a, file)
-        .source_buffer_scope_eq(&fingerprint_for_duplicate_condition(b, file), file)
 }
 
 #[cfg(test)]

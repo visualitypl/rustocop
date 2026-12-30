@@ -84,7 +84,7 @@ impl Cop for TimesMap {
         }
         let count_source =
             &file.bytes[count.location().start_offset()..count.location().end_offset()];
-        let literal = ast::is_literal(&count) || negated.is_some();
+        let literal = ast::is_literal(&count);
         let message = format!(
             "Use `Array.new({})` with a block instead of `.times.{method}`{}.",
             file.reference_source(count_source),

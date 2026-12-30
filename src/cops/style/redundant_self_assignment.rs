@@ -72,7 +72,11 @@ impl Cop for RedundantSelfAssignment {
                     && get.block().is_none()
                     && get.name().as_slice()
                         == lhs.name().as_slice().strip_suffix(b"=").unwrap_or_default()
-                    && ast::same_optional_node(lhs.receiver().as_ref(), get.receiver().as_ref())
+                    && ast::same_optional_ast(
+                        lhs.receiver().as_ref(),
+                        get.receiver().as_ref(),
+                        file,
+                    )
             })
         };
         if !same {

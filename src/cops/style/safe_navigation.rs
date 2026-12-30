@@ -600,7 +600,7 @@ fn matching(left: &Node<'_>, right: &Node<'_>, file: &SourceFile) -> bool {
             && a.block().map(|n| ast::fingerprint_for_detection(&n, file))
                 == b.block().map(|n| ast::fingerprint_for_detection(&n, file))
     } else {
-        ast::fingerprint_for_detection(left, file) == ast::fingerprint_for_detection(right, file)
+        ast::same_ast(left, right, file)
     }
 }
 fn candidate_call<'pr>(

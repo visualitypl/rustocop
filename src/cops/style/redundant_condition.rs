@@ -60,20 +60,22 @@ impl Cop for RedundantCondition {
         matches.insert((node.location().start_offset(), node.location().end_offset()));
         drop(matches);
         let ternary = node.as_if_node().filter(|n| n.if_keyword_loc().is_none());
-        let (start, end) = ternary.filter(|_| !branches.same_methods()).map_or_else(
-            || (node.location().start_offset(), node.location().end_offset()),
-            |n| {
-                (
-                    n.then_keyword_loc().unwrap().start_offset(),
-                    n.subsequent()
-                        .unwrap()
-                        .as_else_node()
-                        .unwrap()
-                        .else_keyword_loc()
-                        .end_offset(),
-                )
-            },
-        );
+        let (start, end) = ternary
+            .filter(|_| !branches.same_methods(file))
+            .map_or_else(
+                || (node.location().start_offset(), node.location().end_offset()),
+                |n| {
+                    (
+                        n.then_keyword_loc().unwrap().start_offset(),
+                        n.subsequent()
+                            .unwrap()
+                            .as_else_node()
+                            .unwrap()
+                            .else_keyword_loc()
+                            .end_offset(),
+                    )
+                },
+            );
         let (line, col) = file.line_col(start);
         out.push(Offense {
             cop: self.name(),
@@ -140,7 +142,7 @@ fn correction(
     {
         return None;
     }
-    let same_methods = branches.same_methods();
+    let same_methods = branches.same_methods(file);
     if let Some(n) = ternary.as_ref().filter(|_| !same_methods) {
         let question = n.then_keyword_loc()?;
         let colon = n.subsequent()?.as_else_node()?.else_keyword_loc();
@@ -385,7 +387,7 @@ fn redundant<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<Branches<'pr>> 
         }
     }
     let truthy = branches.truthy.as_ref()?;
-    let synonymous = ast::same_node(&branches.condition, truthy)
+    let synonymous = ast::same_ast(&branches.condition, truthy, file)
         || (node.as_unless_node().is_none()
             && truthy.as_true_node().is_some()
             && branches
@@ -400,18 +402,22 @@ fn redundant<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<Branches<'pr>> 
         || branches.falsy.as_ref().is_some_and(|falsy| {
             if let (Some((name, value)), Some((other, _))) = (assignment(truthy), assignment(falsy))
                 && name == other
-                && ast::same_node(&branches.condition, &value)
+                && ast::same_ast(&branches.condition, &value, file)
             {
                 return true;
             }
-            branches.same_methods()
-                && ast::same_node(&branches.condition, &method_argument(truthy).unwrap().1)
+            branches.same_methods(file)
+                && ast::same_ast(
+                    &branches.condition,
+                    &method_argument(truthy).unwrap().1,
+                    file,
+                )
         });
     synonymous.then_some(branches)
 }
 
 impl Branches<'_> {
-    fn same_methods(&self) -> bool {
+    fn same_methods(&self, file: &SourceFile) -> bool {
         let Some((yes, _)) = self.truthy.as_ref().and_then(method_argument) else {
             return false;
         };
@@ -419,7 +425,7 @@ impl Branches<'_> {
             return false;
         };
         yes.name().as_slice() == no.name().as_slice()
-            && ast::same_optional_node(yes.receiver().as_ref(), no.receiver().as_ref())
+            && ast::same_optional_ast(yes.receiver().as_ref(), no.receiver().as_ref(), file)
     }
 }
 

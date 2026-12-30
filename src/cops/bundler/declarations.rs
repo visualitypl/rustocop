@@ -129,29 +129,29 @@ pub(crate) fn str_value(node: &Node<'_>, file: &SourceFile) -> Option<Vec<u8>> {
 /// block excluded), compared structurally like RuboCop's `Node#==`.
 pub(super) type SendKey = Vec<Fingerprint<'static>>;
 
-pub(super) fn send_key(call: &CallNode<'_>) -> SendKey {
+pub(super) fn send_key(call: &CallNode<'_>, file: &SourceFile) -> SendKey {
     let mut key: SendKey = call
         .arguments()
         .iter()
         .flat_map(|arguments| arguments.arguments().iter())
-        .map(|argument| ast::fingerprint(&argument).into_owned())
+        .map(|argument| ast::fingerprint_for_detection(&argument, file).into_owned())
         .collect();
     if let Some(block) = call.block()
         && block.as_block_argument_node().is_some()
     {
-        key.push(ast::fingerprint(&block).into_owned());
+        key.push(ast::fingerprint_for_detection(&block, file).into_owned());
     }
     key
 }
 
 /// The receiverless `gem` send a node is in the pinned AST, if any (a call
 /// with a literal block is a `block` node there).
-fn blockless_gem(node: &Node<'_>) -> Option<SendKey> {
+fn blockless_gem(node: &Node<'_>, file: &SourceFile) -> Option<SendKey> {
     let call = node.as_call_node()?;
     (call.receiver().is_none()
         && call.name().as_slice() == b"gem"
         && call.block().is_none_or(|b| b.as_block_node().is_none()))
-    .then(|| send_key(&call))
+    .then(|| send_key(&call, file))
 }
 
 /// The conditional whose branches decide `conditional_declaration?`: the
@@ -226,7 +226,7 @@ fn branches<'pr>(root: &Node<'pr>) -> Vec<Parser<'pr>> {
 }
 
 /// `child_nodes` of a pinned node, where it can matter for a `gem` send.
-fn children(node: Parser<'_>) -> Vec<Parser<'_>> {
+fn children<'pr>(node: Parser<'pr>, file: &SourceFile) -> Vec<Parser<'pr>> {
     let node = match node {
         Parser::Begin(list) => return list.into_iter().map(Parser::Node).collect(),
         Parser::Send(_) => return Vec::new(),
@@ -252,7 +252,7 @@ fn children(node: Parser<'_>) -> Vec<Parser<'_>> {
     } else if let Some(call) = node.as_call_node()
         && let Some(block) = call.block().and_then(|b| b.as_block_node())
     {
-        if let Some(key) = blockless_send_part(&call) {
+        if let Some(key) = blockless_send_part(&call, file) {
             out.push(Parser::Send(key));
         }
         out.extend(body(block.body()));
@@ -308,8 +308,8 @@ fn children(node: Parser<'_>) -> Vec<Parser<'_>> {
 }
 
 /// The `send` child of a receiverless `gem` call that carries a block.
-fn blockless_send_part(call: &CallNode<'_>) -> Option<SendKey> {
-    (call.receiver().is_none() && call.name().as_slice() == b"gem").then(|| send_key(call))
+fn blockless_send_part(call: &CallNode<'_>, file: &SourceFile) -> Option<SendKey> {
+    (call.receiver().is_none() && call.name().as_slice() == b"gem").then(|| send_key(call, file))
 }
 
 /// The direct Prism children of a node.
@@ -333,10 +333,10 @@ impl<'pr> NodeVisitor<'pr> for Direct<'pr> {
 
 /// The send keys `IfNode#branches`/`CaseNode#branches` contain as a branch
 /// or as a branch's direct child (`within_conditional?`).
-pub(super) fn branch_keys(root: &Node<'_>) -> HashSet<SendKey> {
+pub(super) fn branch_keys(root: &Node<'_>, file: &SourceFile) -> HashSet<SendKey> {
     let mut keys = HashSet::new();
     let mut insert = |candidate: &Parser<'_>| match candidate {
-        Parser::Node(node) => keys.extend(blockless_gem(node)),
+        Parser::Node(node) => keys.extend(blockless_gem(node, file)),
         Parser::Send(key) => {
             keys.insert(key.clone());
         }
@@ -344,7 +344,7 @@ pub(super) fn branch_keys(root: &Node<'_>) -> HashSet<SendKey> {
     };
     for branch in branches(root) {
         insert(&branch);
-        for child in children(branch) {
+        for child in children(branch, file) {
             insert(&child);
         }
     }

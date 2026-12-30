@@ -184,6 +184,7 @@ mod tests {
             positions("{ __ENCODING__ => 1, __ENCODING__ => 2 }\n"),
             vec![(1, 22)]
         );
+        assert_eq!(positions("{ - 1 => 1, -1 => 2 }\n"), vec![(1, 13)]);
     }
 
     #[test]

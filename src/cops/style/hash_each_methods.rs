@@ -280,7 +280,7 @@ impl Facts {
             .copied()
             .unwrap_or(false)
     }
-    pub(crate) fn build(root: &Node<'_>) -> Self {
+    pub(crate) fn build(root: &Node<'_>, file: &SourceFile) -> Self {
         #[derive(Default)]
         struct Builder<'pr> {
             stack: Vec<(Node<'pr>, usize)>,
@@ -358,7 +358,7 @@ impl Facts {
         let mut mutations: HashMap<ast::Fingerprint<'_>, Vec<usize>> = HashMap::new();
         for (receiver, pos) in b.mutations {
             mutations
-                .entry(ast::fingerprint(&receiver))
+                .entry(ast::fingerprint_for_detection(&receiver, file))
                 .or_default()
                 .push(pos);
         }
@@ -370,7 +370,7 @@ impl Facts {
             root_mutations.push(if mutations.is_empty() {
                 None
             } else {
-                mutations.get(&ast::fingerprint(root))
+                mutations.get(&ast::fingerprint_for_detection(root, file))
             });
         }
         for (call, root_id, subtree) in b.candidates {
@@ -445,7 +445,7 @@ pub(crate) static HASH_EACH_FACTS: crate::source::Fact<Facts> = crate::source::F
 
 impl crate::source::SourceFile {
     pub(crate) fn hash_each_facts(&self, root: &ruby_prism::Node<'_>) -> &Facts {
-        HASH_EACH_FACTS.get(self, || Facts::build(root))
+        HASH_EACH_FACTS.get(self, || Facts::build(root, self))
     }
 }
 

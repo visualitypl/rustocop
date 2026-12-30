@@ -492,39 +492,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_symbol_require_identity_does_not_change_other_fingerprint_modes() {
-        use crate::{cops::ast, source::SourceFile};
-        for source in ["[:\"\"]; [:\"\\u{}\"]", "{\"\": 1}; {:\"\" => 1}"] {
-            let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = crate::parser::parse(&file.bytes);
-            assert!(parsed.errors().next().is_none());
-            file.record_encoding(&parsed);
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            let raw = (ast::fingerprint(&a), ast::fingerprint(&b));
-            let correction = (
-                ast::fingerprint_with_source_lines(&a, &file),
-                ast::fingerprint_with_source_lines(&b, &file),
-            );
-            assert_eq!(raw.0, raw.1);
-            assert_eq!(correction.0, correction.1);
-            assert_ne!(
-                ast::fingerprint_for_require(&a, &file, None),
-                ast::fingerprint_for_require(&b, &file, None)
-            );
-            assert_eq!(raw, (ast::fingerprint(&a), ast::fingerprint(&b)));
-            assert_eq!(
-                correction,
-                (
-                    ast::fingerprint_with_source_lines(&a, &file),
-                    ast::fingerprint_with_source_lines(&b, &file)
-                )
-            );
-        }
-    }
-
-    #[test]
     fn escaped_source_glyphs_have_reference_buffer_identity() {
         use crate::{cops::run_cops, source::SourceFile};
         for (encoding, glyph, unicode) in [
@@ -704,53 +671,6 @@ mod tests {
     }
 
     #[test]
-    fn source_name_projection_does_not_relax_other_modes_or_numeric_metadata() {
-        use crate::{cops::ast, source::SourceFile};
-        for (a, b) in [
-            ("ae\u{301}", "aé"),
-            ("/\\e\u{301}/", "/\\é/"),
-            ("->(ae\u{301}) { ae\u{301} }", "->(aé) { aé }"),
-        ] {
-            let file = SourceFile::new(
-                "lib/a.rb".into(),
-                format!("# coding: UTF8-MAC\n{a}; {b}\n").into_bytes(),
-            );
-            let parsed = crate::parser::parse(&file.bytes);
-            assert!(parsed.errors().next().is_none());
-            file.record_encoding(&parsed);
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            let raw = (ast::fingerprint(&a), ast::fingerprint(&b));
-            let correction = (
-                ast::fingerprint_with_source_lines(&a, &file),
-                ast::fingerprint_with_source_lines(&b, &file),
-            );
-            assert_ne!(raw.0, raw.1);
-            assert_ne!(correction.0, correction.1);
-            assert_eq!(
-                ast::fingerprint_for_require(&a, &file, None),
-                ast::fingerprint_for_require(&b, &file, None)
-            );
-            assert_eq!(raw, (ast::fingerprint(&a), ast::fingerprint(&b)));
-            assert_eq!(
-                correction,
-                (
-                    ast::fingerprint_with_source_lines(&a, &file),
-                    ast::fingerprint_with_source_lines(&b, &file)
-                )
-            );
-        }
-        for source in [
-            "require(0.0); require(-0.0)",
-            "require(128); require(256)",
-            "require(1i); require(1.0i)",
-        ] {
-            assert!(offenses(&format!("# coding: UTF8-MAC\n{source}\n")).is_empty());
-        }
-    }
-
-    #[test]
     fn implicit_regexp_conditions_normalize_delimiters_and_option_sets() {
         for (a, b) in [
             ("if /x/im; y; end", "if /x/mi; y; end"),
@@ -812,55 +732,6 @@ mod tests {
             include_str!("../../../tests/fixtures/duplicate_require_identity.json"),
             232,
         );
-    }
-
-    #[test]
-    fn regexp_and_rescue_require_normalization_leaves_other_modes_unchanged() {
-        use crate::{cops::ast, source::SourceFile};
-        for source in [
-            "if /x/im; y; end; if /x/mi; y; end",
-            "if /x#{z}/im; y; end; if %r{x#{z}}mi; y; end",
-            "begin; x; rescue; y; else; end; begin; x; rescue; y; end",
-        ] {
-            let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = crate::parser::parse(&file.bytes);
-            assert!(parsed.errors().next().is_none());
-            file.record_encoding(&parsed);
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            let raw = (ast::fingerprint(&a), ast::fingerprint(&b));
-            let correction = (
-                ast::fingerprint_with_source_lines(&a, &file),
-                ast::fingerprint_with_source_lines(&b, &file),
-            );
-            assert_ne!(raw.0, raw.1, "{source}");
-            assert_ne!(correction.0, correction.1, "{source}");
-            // Branch/scope consumers retain their prior keys.
-            assert_ne!(
-                ast::fingerprint_for_branch(&a, &file),
-                ast::fingerprint_for_branch(&b, &file),
-                "{source}"
-            );
-            assert_ne!(
-                ast::fingerprint_for_conditional_scope(&a, &file),
-                ast::fingerprint_for_conditional_scope(&b, &file),
-                "{source}"
-            );
-            assert_eq!(
-                ast::fingerprint_for_require(&a, &file, None),
-                ast::fingerprint_for_require(&b, &file, None),
-                "{source}"
-            );
-            assert_eq!(raw, (ast::fingerprint(&a), ast::fingerprint(&b)));
-            assert_eq!(
-                correction,
-                (
-                    ast::fingerprint_with_source_lines(&a, &file),
-                    ast::fingerprint_with_source_lines(&b, &file)
-                )
-            );
-        }
     }
 
     #[test]

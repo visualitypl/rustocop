@@ -13,10 +13,11 @@
 //! `['a']`), keyword hashes vs braced hashes (`foo(a: 1)`/`foo({a: 1})`),
 //! and implicit keyword values (`foo(a:)`/`foo(a: a)`).
 //!
-//! The approximation errs towards "different": any other two spellings of
-//! the same value that Prism keeps apart (e.g. `x.!` vs `!x`)
-//! compare unequal, so a cop built on it can miss a duplicate but
-//! never invents one.
+//! [`fingerprint`] errs towards "different" for the other spellings of one
+//! node (`x.!` and `!x`). To compare as RuboCop does, use `same_ast`,
+//! `fingerprint_for_detection` or, for nodes RuboCop keeps in a `Hash` or a
+//! `Set`, `fingerprint_for_duplicate`: those are of the parser gem's tree,
+//! where `b if a` is `if a then b end` and `->{}` is `lambda {}`.
 
 use std::{
     hash::{Hash, Hasher},
@@ -32,6 +33,8 @@ use crate::{
     cops::walk::{NodeVisitor, walk},
     source::SourceFile,
 };
+
+use super::lint::literal_assignment_in_condition::{ScopeLiteral, literal_with_profile};
 
 /// The receiver of a `def` as RuboCop's AST has it: without its syntactic
 /// parentheses, but with any further grouping.
@@ -112,66 +115,6 @@ pub fn source_end(node: &Node<'_>) -> usize {
 pub struct Fingerprint<'pr>(Vec<Token>, PhantomData<&'pr ()>);
 
 impl Fingerprint<'_> {
-    /// Ruby Complex#== compares its numeric components across numeric kinds.
-    /// This is deliberately separate from Eq/Hash: mixed Rational/Float equality
-    /// can be non-transitive, and must not weaken any existing fingerprint mode.
-    pub(crate) fn conditional_scope_eq(&self, other: &Self) -> bool {
-        self.0.len() == other.0.len()
-            && self
-                .0
-                .iter()
-                .zip(&other.0)
-                .all(|(left, right)| match (left, right) {
-                    (Token::ConditionalScopeLiteral(a), Token::ConditionalScopeLiteral(b)) => {
-                        a.same_ast_value(b)
-                    }
-                    _ => left == right,
-                })
-    }
-
-    /// Detection-only scope equality in the reference source buffer. UTF8-MAC
-    /// conversion applies to identifier/selector tokens too, not just literals.
-    /// Opt-in for NonAtomicFileOperation; no old fingerprint keys or correction
-    /// equivalence claims change. Complex components use Ruby numeric equality.
-    pub(crate) fn source_buffer_scope_eq(&self, other: &Self, file: &SourceFile) -> bool {
-        use super::lint::literal_assignment_in_condition::ScopeLiteral;
-        fn literal_eq(a: &ScopeLiteral, b: &ScopeLiteral, file: &SourceFile) -> bool {
-            match (a, b) {
-                (ScopeLiteral::Ruby(a), ScopeLiteral::Ruby(b)) => a.source_buffer_scope_eq(b, file),
-                (ScopeLiteral::Compound(ak, a), ScopeLiteral::Compound(bk, b)) => {
-                    ak == bk
-                        && a.len() == b.len()
-                        && a.iter().zip(b).all(|(a, b)| literal_eq(a, b, file))
-                }
-                _ => a.same_ast_value(b),
-            }
-        }
-        self.0.len() == other.0.len()
-            && self.0.iter().zip(&other.0).all(|(a, b)| match (a, b) {
-                (Token::Leaf(ak, a), Token::Leaf(bk, b)) => {
-                    // Numeric limbs/bits, offsets and arities are not encoded
-                    // source characters, even when their bytes are valid UTF-8.
-                    ak == bk
-                        && (a == b
-                            || (!matches!(
-                                ak,
-                                Kind::Integer
-                                    | Kind::Float
-                                    | Kind::Rational
-                                    | Kind::SourceLine
-                                    | Kind::NumberedParameters
-                            ) && file.match_pattern_source(a) == file.match_pattern_source(b)))
-                }
-                (Token::Close(a), Token::Close(b)) => {
-                    file.match_pattern_source(a) == file.match_pattern_source(b)
-                }
-                (Token::ConditionalScopeLiteral(a), Token::ConditionalScopeLiteral(b)) => {
-                    literal_eq(a, b, file)
-                }
-                _ => a == b,
-            })
-    }
-
     /// Fingerprints own all their tokens, so source-local caches can retain them
     /// without borrowing the parse tree.
     pub(crate) fn into_owned(self) -> Fingerprint<'static> {
@@ -187,9 +130,91 @@ enum Token {
     Close(Vec<u8>),
     /// A leaf node and its value.
     Leaf(Kind, Vec<u8>),
-    /// Exact literal AST shape for LiteralAssignmentInCondition's scope edges
-    /// only.
-    ConditionalScopeLiteral(Box<super::lint::literal_assignment_in_condition::ScopeLiteral>),
+    /// An imaginary literal, as `Complex#==` compares it.
+    Complex(ComplexValue),
+}
+
+/// The number of an imaginary literal. `Complex#==` compares its parts by
+/// value across the number kinds, exactly unless one of them is a float.
+#[derive(Debug, Clone)]
+struct ComplexValue {
+    /// The sign, numerator and denominator of an integer or a rational.
+    exact: Option<(bool, Vec<u32>, Vec<u32>)>,
+    rounded: f64,
+}
+
+impl ComplexValue {
+    fn new(node: &Node<'_>, negated: bool) -> Self {
+        let digits = |n: ruby_prism::Integer<'_>| {
+            let (negative, digits) = n.to_u32_digits();
+            let mut digits = digits.to_vec();
+            while digits.last() == Some(&0) {
+                digits.pop();
+            }
+            ((negative != negated) && !digits.is_empty(), digits)
+        };
+        if let Some(n) = node.as_float_node() {
+            let value = n.value();
+            return Self {
+                exact: None,
+                rounded: if negated { -value } else { value },
+            };
+        }
+        let (numerator, denominator) = match node.as_rational_node() {
+            Some(n) => (n.numerator(), digits(n.denominator()).1),
+            None => (node.as_integer_node().unwrap().value(), vec![1]),
+        };
+        let (negative, numerator) = digits(numerator);
+        // The literal's own text rounds right even when both the exact
+        // numerator and the denominator overflow a float.
+        let rounded = if denominator == [1] {
+            rounded_integer(negative, &numerator)
+        } else {
+            let text = String::from_utf8_lossy(node.location().as_slice()).replace('_', "");
+            let text = text.trim_start_matches('-').trim_end_matches('r');
+            let value = text.parse::<f64>().expect("decimal rational literal");
+            if negative { -value } else { value }
+        };
+        Self {
+            exact: Some((negative, numerator, denominator)),
+            rounded,
+        }
+    }
+}
+
+impl PartialEq for ComplexValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.exact, &other.exact) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.rounded == other.rounded,
+        }
+    }
+}
+
+impl Eq for ComplexValue {}
+
+impl Hash for ComplexValue {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Without the sign of a zero.
+        (self.rounded + 0.0).to_bits().hash(state);
+    }
+}
+
+fn rounded_integer(negative: bool, digits: &[u32]) -> f64 {
+    let Some(last) = digits.last() else {
+        return 0.0;
+    };
+    let bits = (digits.len() - 1) * 32 + (32 - last.leading_zeros()) as usize;
+    let shift = bits.saturating_sub(53);
+    let bit = |i: usize| digits[i / 32] & (1 << (i % 32)) != 0;
+    let mut mantissa = (shift..bits)
+        .rev()
+        .fold(0_u64, |n, i| (n << 1) | u64::from(bit(i)));
+    if shift > 0 && bit(shift - 1) && (mantissa % 2 == 1 || (0..shift - 1).any(bit)) {
+        mantissa += 1;
+    }
+    let value = mantissa as f64 * 2_f64.powi(shift.min(i32::MAX as usize) as i32);
+    if negative { -value } else { value }
 }
 
 /// A node kind, with kinds the parser gem does not tell apart merged.
@@ -206,27 +231,34 @@ enum Kind {
     Rational,
     NumberedParameters,
     String,
+    Symbol,
+    Array,
+    ArrayPattern,
     SourceLine,
     InterpolatedString,
     InterpolatedSymbol,
-    /// Require-specific xstr shape, shared by static and interpolated commands.
-    RequireXString,
     ConstantRead,
     ConstantPath,
-    /// Opt-in lexical projection: a reference-buffer local read.
-    FileOperationLocal,
-    /// Detection-only arrow / bare `lambda` block equivalence.
+    // The kinds below are only of fingerprints with a [`Profile`].
+    /// A command, with interpolation or not.
+    XString,
+    /// `lvar`: a read of a local variable, `it` included.
+    Local,
+    /// The block of `->` or of a bare `lambda`.
     Lambda,
-    /// Detection-only if/unless/ternary, ordered by predicate truth value.
+    /// `if`, `unless` and `?:`, in the order of RuboCop's `if`: the condition,
+    /// then the branch for true.
     Conditional,
-    /// Detection-only case kinds, with clause delimiters omitted.
     Case,
     CaseMatch,
-    /// Detection-only implicit rescue / rescue-modifier and handler shapes.
+    /// `begin`: parentheses, `#{}` and the statements of a body of several.
+    Begin,
+    /// `kwbegin`.
+    KeywordBegin,
+    Ensure,
+    /// `rescue` and `resbody`, of the clause and of the modifier.
     Rescue,
     RescueBody,
-    /// Gemspec-only parser begin shape: grouping/interpolation owns its body.
-    GemspecBegin,
 }
 
 /// A `Hasher` that keeps the bytes hashed instead of mixing them: hashing a
@@ -255,6 +287,9 @@ fn kind(node: &Node<'_>) -> Kind {
         Node::RationalNode { .. } => Kind::Rational,
         Node::NumberedParametersNode { .. } => Kind::NumberedParameters,
         Node::StringNode { .. } => Kind::String,
+        Node::SymbolNode { .. } => Kind::Symbol,
+        Node::ArrayNode { .. } => Kind::Array,
+        Node::ArrayPatternNode { .. } => Kind::ArrayPattern,
         Node::InterpolatedStringNode { .. } => Kind::InterpolatedString,
         Node::InterpolatedSymbolNode { .. } => Kind::InterpolatedSymbol,
         Node::SourceLineNode { .. } => Kind::SourceLine,
@@ -270,331 +305,169 @@ fn kind(node: &Node<'_>) -> Kind {
 
 /// Compute the structural fingerprint of `node`.
 pub fn fingerprint<'pr>(node: &Node<'pr>) -> Fingerprint<'pr> {
-    structural_fingerprint(node, None, None)
+    build(node, None, None)
 }
 
-/// SelfAssignment's detection-only parser AST equality, including numeric
-/// values, branch child slots, regexp option sets and exact literal/local
-/// source-buffer projection. Raw fingerprints/correction keys never opt in.
-pub(crate) fn fingerprint_for_self_assignment<'pr>(
+fn build<'pr>(
     node: &Node<'pr>,
-    file: &SourceFile,
-    locals: Option<&std::collections::HashSet<(usize, usize)>>,
-) -> Fingerprint<'pr> {
-    structural_fingerprint(node, locals, Some(file))
-}
-
-fn structural_fingerprint<'pr>(
-    node: &Node<'pr>,
-    locals: Option<&std::collections::HashSet<(usize, usize)>>,
-    self_assignment_file: Option<&SourceFile>,
+    regrouping: Option<&'pr [u8]>,
+    profile: Option<Profile<'_>>,
 ) -> Fingerprint<'pr> {
     let mut builder = FingerprintBuilder {
-        self_assignment_file,
-        gemspec_keys: false,
-        duplicate_equality: None,
-        file_operation_locals: locals,
         tokens: Vec::new(),
         frames: Vec::new(),
-        regrouping: None,
-        line_file: self_assignment_file,
-        require_literals: false,
-        conditional_scope_literals: false,
-        numeric_zero_equality: self_assignment_file.is_some(),
-        case_subject_equality: self_assignment_file.is_some(),
-        loop_collection_equality: self_assignment_file.is_some(),
-        normalize_branches: self_assignment_file.is_some(),
-    };
-    walk(&mut builder, node);
-    let key = Fingerprint(builder.tokens, PhantomData);
-    if self_assignment_file.is_some() {
-        integer_source_lines(key)
-    } else {
-        key
-    }
-}
-
-/// Like [`fingerprint`], but compare `__LINE__` by its evaluated line number.
-/// Uses the file's cached line index without relaxing grouping equality.
-pub(crate) fn fingerprint_with_source_lines<'pr>(
-    node: &Node<'pr>,
-    file: &SourceFile,
-) -> Fingerprint<'pr> {
-    let mut builder = FingerprintBuilder {
-        self_assignment_file: None,
-        duplicate_equality: None,
-        file_operation_locals: None,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: None,
-        line_file: Some(file),
-        require_literals: false,
-        conditional_scope_literals: false,
-        numeric_zero_equality: false,
-        case_subject_equality: false,
-        loop_collection_equality: false,
-        normalize_branches: false,
-        gemspec_keys: false,
+        regrouping,
+        profile,
     };
     walk(&mut builder, node);
     Fingerprint(builder.tokens, PhantomData)
 }
 
-/// Detection-only equality for numeric node patterns: RuboCop represents
-/// `__LINE__` as an Integer and compares Rational values and signed float zeros
-/// by value, including inside compound/imaginary bit flag expressions.
-pub(crate) fn fingerprint_with_integer_source_lines<'pr>(
-    node: &Node<'pr>,
-    file: &SourceFile,
-) -> Fingerprint<'pr> {
-    integer_source_lines(fingerprint_for_comparison(node, file))
+/// What a fingerprint compares as RuboCop compares the nodes of its AST: the
+/// tree that the parser gem's builder makes, not the one of Prism.
+#[derive(Clone, Copy)]
+pub(crate) struct Profile<'a> {
+    pub(crate) file: &'a SourceFile,
+    equality: Equality,
+    /// The spans of the bare calls to read as local variables, where the
+    /// source buffer composes their names (UTF8-MAC).
+    locals: Option<&'a std::collections::HashSet<(usize, usize)>>,
 }
 
-/// Detection-only subject equality for `Style/CaseLikeIf`. The pinned parser
-/// represents `__ENCODING__` as `Encoding::UTF_8` (even in legacy source files)
-/// and explicit `x.!` as the same send as `!x`. Do not use these source/dispatch
-/// normalizations to prove correction safety.
-pub(crate) fn fingerprint_for_case_subject<'pr>(
-    node: &Node<'pr>,
-    file: &SourceFile,
-) -> Fingerprint<'pr> {
-    let mut builder = FingerprintBuilder {
-        self_assignment_file: None,
-        duplicate_equality: None,
-        file_operation_locals: None,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: None,
-        line_file: Some(file),
-        require_literals: false,
-        numeric_zero_equality: true,
-        conditional_scope_literals: false,
-        case_subject_equality: true,
-        loop_collection_equality: false,
-        normalize_branches: false,
-        gemspec_keys: false,
-    };
-    walk(&mut builder, node);
-    integer_source_lines(Fingerprint(builder.tokens, PhantomData))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Equality {
+    /// `==`.
+    Value,
+    /// `eql?`, as in a `Hash`, a `Set` or `uniq`: `1i` is not `1.0i`.
+    Hash,
+    /// The text of `AST#to_s`.
+    Text,
 }
 
-/// Detection-only structural equality for collection and assignment dependency
-/// matching. Compare call selectors rather than their bracket/operator spelling,
-/// numeric and source-line values, and regexp options as sets.
+impl<'a> Profile<'a> {
+    /// `==` in `file`.
+    pub(crate) fn value(file: &'a SourceFile) -> Self {
+        Profile {
+            file,
+            equality: Equality::Value,
+            locals: None,
+        }
+    }
+
+    /// `text` as the source buffer has it.
+    fn project(&self, text: Vec<u8>) -> Vec<u8> {
+        match self.file.match_pattern_source(&text) {
+            std::borrow::Cow::Owned(projected) => projected,
+            std::borrow::Cow::Borrowed(_) => text,
+        }
+    }
+}
+
+pub(crate) fn fingerprint_with_profile<'pr>(
+    node: &Node<'pr>,
+    profile: Profile<'_>,
+) -> Fingerprint<'pr> {
+    build(node, None, Some(profile))
+}
+
+/// A fingerprint for RuboCop's `==` of two nodes.
 pub(crate) fn fingerprint_for_detection<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
 ) -> Fingerprint<'pr> {
-    let mut builder = FingerprintBuilder {
-        self_assignment_file: None,
-        duplicate_equality: None,
-        file_operation_locals: None,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: None,
-        line_file: Some(file),
-        require_literals: false,
-        numeric_zero_equality: true,
-        conditional_scope_literals: false,
-        case_subject_equality: false,
-        loop_collection_equality: true,
-        normalize_branches: false,
-        gemspec_keys: false,
-    };
-    walk(&mut builder, node);
-    integer_source_lines(Fingerprint(builder.tokens, PhantomData))
+    fingerprint_with_profile(node, Profile::value(file))
 }
 
-/// Detection-only branch-body equality for `Lint/DuplicateBranch`: combine
-/// parser-value constants/unary sends with selector and regexp normalization.
-/// Canonicalize parser child shapes and truth-value order, not source spelling:
-/// empty/missing else, unless inversion, elsif nesting, loop test position and
-/// def/defs slots. Grouping and structurally distinct children remain distinct.
-pub(crate) fn fingerprint_for_branch<'pr>(node: &Node<'pr>, file: &SourceFile) -> Fingerprint<'pr> {
-    let mut builder = FingerprintBuilder {
-        gemspec_keys: false,
-        self_assignment_file: None,
-        duplicate_equality: None,
-        file_operation_locals: None,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: None,
-        line_file: Some(file),
-        require_literals: false,
-        numeric_zero_equality: true,
-        conditional_scope_literals: false,
-        case_subject_equality: true,
-        loop_collection_equality: true,
-        normalize_branches: true,
-    };
-    walk(&mut builder, node);
-    integer_source_lines(Fingerprint(builder.tokens, PhantomData))
+/// Whether RuboCop's `==` holds for `a` and `b`.
+pub(crate) fn same_ast(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
+    // Calls of two methods, the common case: nothing to walk.
+    if let (Some(a), Some(b)) = (a.as_call_node(), b.as_call_node())
+        && a.name().as_slice() != b.name().as_slice()
+        && file.is_utf8()
+    {
+        return false;
+    }
+    // `a && b && c`: a longer chain costs a walk of the rest for each operator.
+    if a.as_and_node().is_some() != b.as_and_node().is_some()
+        || a.as_or_node().is_some() != b.as_or_node().is_some()
+    {
+        return false;
+    }
+    fingerprint_for_detection(a, file) == fingerprint_for_detection(b, file)
 }
 
-/// LiteralAssignmentInCondition compares actual block/def child AST shapes.
-/// Its literal-token projection is deliberately isolated from old consumers,
-/// especially source corrections and DuplicateRequire's different identity.
-pub(crate) fn fingerprint_for_conditional_scope<'pr>(
-    node: &Node<'pr>,
+/// [`same_ast`] of two optional nodes, as `nil == nil` holds.
+pub(crate) fn same_optional_ast(
+    a: Option<&Node<'_>>,
+    b: Option<&Node<'_>>,
     file: &SourceFile,
-) -> Fingerprint<'pr> {
-    fingerprint_for_file_operation(node, file, None)
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_ast(a, b, file),
+        _ => false,
+    }
 }
 
-/// Private detection projection for NonAtomicFileOperation. The supplied spans
-/// are actual local reads/projected vcalls and their ancestor subtrees, collected
-/// with real scope edges. No old fingerprint consumer or correction key opts in.
-pub(crate) fn fingerprint_for_file_operation<'pr>(
+/// [`fingerprint_for_detection`], with the bare calls at `locals` read as
+/// local variables.
+pub(crate) fn fingerprint_with_locals<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
     locals: Option<&std::collections::HashSet<(usize, usize)>>,
 ) -> Fingerprint<'pr> {
-    file_operation_fingerprint(node, file, locals, None)
+    let equality = Equality::Value;
+    fingerprint_with_profile(
+        node,
+        Profile {
+            file,
+            equality,
+            locals,
+        },
+    )
 }
 
-/// Existing duplicate cops need reference-buffer names/regexp options as well
-/// as exact literal shapes. Other modes and correction keys remain unchanged.
-/// Hash-backed consumers preserve numeric component kinds in Complex#eql?.
+/// A fingerprint for nodes that RuboCop keeps in a `Hash` or a `Set`.
 pub(crate) fn fingerprint_for_duplicate<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
 ) -> Fingerprint<'pr> {
-    file_operation_fingerprint(node, file, None, Some(DuplicateEquality::Hash))
+    fingerprint_for_gemspec_key(node, file, None)
 }
 
-/// Gemspec keys compare pinned ASTs, not runtime binding identities: implicit
-/// `it` and ordinary local `it` are both lvar(:it). Regexp text uses the existing
-/// source alignment (composition precedes escape lexing). The helper supplies
-/// local/regexp/control ancestor spans so literal fast paths cannot hide these
-/// projections, including protected rescue's absent/empty else child slot.
-/// Interpolation/grouping begin boundaries and exact literal emission propagate
-/// through literal fast paths too. Other duplicate/correction profiles do not opt in.
+/// [`fingerprint_for_duplicate`], with the bare calls at `locals` read as
+/// local variables.
 pub(crate) fn fingerprint_for_gemspec_key<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
-    locals: &std::collections::HashSet<(usize, usize)>,
-) -> Fingerprint<'pr> {
-    let mut builder = file_operation_builder(file, Some(locals), Some(DuplicateEquality::Hash));
-    builder.gemspec_keys = true;
-    walk(&mut builder, node);
-    integer_source_lines(Fingerprint(builder.tokens, PhantomData))
-}
-
-/// Elsif uses Array#include? / Complex#==, not hash equality.
-pub(crate) fn fingerprint_for_duplicate_condition<'pr>(
-    node: &Node<'pr>,
-    file: &SourceFile,
-) -> Fingerprint<'pr> {
-    file_operation_fingerprint(node, file, None, Some(DuplicateEquality::Value))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DuplicateEquality {
-    Hash,
-    Value,
-}
-
-fn file_operation_fingerprint<'pr>(
-    node: &Node<'pr>,
-    file: &SourceFile,
     locals: Option<&std::collections::HashSet<(usize, usize)>>,
-    duplicate_equality: Option<DuplicateEquality>,
 ) -> Fingerprint<'pr> {
-    let mut builder = file_operation_builder(file, locals, duplicate_equality);
-    walk(&mut builder, node);
-    integer_source_lines(Fingerprint(builder.tokens, PhantomData))
+    let equality = Equality::Hash;
+    fingerprint_with_profile(
+        node,
+        Profile {
+            file,
+            equality,
+            locals,
+        },
+    )
 }
 
-fn file_operation_builder<'a, 'pr>(
-    file: &'a SourceFile,
-    locals: Option<&'a std::collections::HashSet<(usize, usize)>>,
-    duplicate_equality: Option<DuplicateEquality>,
-) -> FingerprintBuilder<'a, 'pr> {
-    FingerprintBuilder {
-        self_assignment_file: None,
-        gemspec_keys: false,
-        duplicate_equality,
-        file_operation_locals: locals,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: None,
-        line_file: Some(file),
-        require_literals: false,
-        conditional_scope_literals: true,
-        numeric_zero_equality: true,
-        case_subject_equality: true,
-        loop_collection_equality: true,
-        normalize_branches: true,
-    }
-}
-
-/// DuplicateRequire keys arguments by AST#to_s, not Ruby numeric equality.
-/// Reuse parser-shape normalization but preserve the sign of floating zero.
-/// Source names/regexp text follow the reference buffer; supplied local spans
-/// come from genuine VariableForce declarations and lexical order, once per file.
-/// This detection-only key must never be used to prove correction safety.
+/// DuplicateRequire keys arguments by AST#to_s, not by equality.
 pub(crate) fn fingerprint_for_require<'pr>(
     node: &Node<'pr>,
     file: &SourceFile,
     locals: Option<&std::collections::HashSet<(usize, usize)>>,
 ) -> Fingerprint<'pr> {
-    let mut builder = FingerprintBuilder {
-        self_assignment_file: None,
-        duplicate_equality: None,
-        file_operation_locals: locals,
-        gemspec_keys: false,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: None,
-        line_file: Some(file),
-        require_literals: true,
-        conditional_scope_literals: false,
-        numeric_zero_equality: false,
-        case_subject_equality: true,
-        loop_collection_equality: true,
-        normalize_branches: true,
-    };
-    walk(&mut builder, node);
-    integer_source_lines(Fingerprint(builder.tokens, PhantomData))
-}
-
-fn integer_source_lines(mut fingerprint: Fingerprint<'_>) -> Fingerprint<'_> {
-    for token in &mut fingerprint.0 {
-        if let Token::Leaf(kind @ Kind::SourceLine, value) = token {
-            *kind = Kind::Integer;
-            // SourceFile's line numbers are nonzero u32s; the Integer encoding
-            // is a sign byte followed by little-endian u32 magnitude digits.
-            value.insert(0, 0);
-        }
-    }
-    fingerprint
-}
-
-/// Detection-only AST equality matching Ruby's numeric zero and exact Rational
-/// equality, including inside compound subjects. Keep ordinary fingerprints bit-exact: signed Float
-/// zero is observable, so correction safety must not use this normalization.
-pub(crate) fn fingerprint_for_comparison<'pr>(
-    node: &Node<'pr>,
-    file: &SourceFile,
-) -> Fingerprint<'pr> {
-    let mut builder = FingerprintBuilder {
-        self_assignment_file: None,
-        duplicate_equality: None,
-        file_operation_locals: None,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: None,
-        line_file: Some(file),
-        require_literals: false,
-        numeric_zero_equality: true,
-        conditional_scope_literals: false,
-        case_subject_equality: false,
-        loop_collection_equality: false,
-        normalize_branches: false,
-        gemspec_keys: false,
-    };
-    walk(&mut builder, node);
-    Fingerprint(builder.tokens, PhantomData)
+    let equality = Equality::Text;
+    fingerprint_with_profile(
+        node,
+        Profile {
+            file,
+            equality,
+            locals,
+        },
+    )
 }
 
 /// A fingerprint that is blind to grouping, for checking that removing
@@ -611,24 +484,7 @@ pub(crate) fn fingerprint_for_comparison<'pr>(
 ///
 /// Unlike [`fingerprint`], meant for comparing whole trees of two parses.
 pub fn fingerprint_ignoring_grouping<'pr>(node: &Node<'pr>, source: &'pr [u8]) -> Fingerprint<'pr> {
-    let mut builder = FingerprintBuilder {
-        self_assignment_file: None,
-        duplicate_equality: None,
-        file_operation_locals: None,
-        tokens: Vec::new(),
-        frames: Vec::new(),
-        regrouping: Some(source),
-        gemspec_keys: false,
-        line_file: None,
-        conditional_scope_literals: false,
-        require_literals: false,
-        numeric_zero_equality: false,
-        case_subject_equality: false,
-        loop_collection_equality: false,
-        normalize_branches: false,
-    };
-    walk(&mut builder, node);
-    Fingerprint(builder.tokens, PhantomData)
+    build(node, Some(source), None)
 }
 
 /// [`fingerprint`] with every string concatenation folded to a canonical
@@ -779,10 +635,13 @@ struct Frame<'pr> {
     ignore_own_text: bool,
     /// Detection-only canonical selector or regexp options, when requested.
     canonical_own_text: Option<Vec<u8>>,
-    /// Direct regexp parts in the Require/Gemspec source-alignment profiles.
-    source_regexp_parts: bool,
-    /// Explicit protected begins retain kwbegin, but rescue else is a child slot.
-    protected_rescue_else: bool,
+    /// Whether this is a regexp, whose text keeps its escapes.
+    regexp: bool,
+    /// Of a `BeginNode` with a [`Profile`]: the closing tokens of the nodes
+    /// that it stands for inside the outermost, the innermost last, and
+    /// whether that is a `rescue`.
+    inner: Vec<Vec<u8>>,
+    in_rescue: bool,
     /// Direct emitted child boundaries for an unless. The complete walk emits
     /// predicate/body/else in Prism order; at close we rotate just the two body
     /// token spans into parser's predicate/true/false order. No subtree rescan.
@@ -790,9 +649,6 @@ struct Frame<'pr> {
     /// A def target's outer receiver parentheses are target syntax, not a
     /// grouping expression. Only that exact wrapper is transparent.
     receiver_parentheses: Option<(usize, usize)>,
-    /// A bare kwbegin owns its statements directly in parser's AST, unlike
-    /// bodies of blocks/defs or a protected rescue/ensure body.
-    flat_kwbegin: bool,
     /// Count the modifier's direct children to wrap its second child in a
     /// synthetic resbody during the same walk, without shifting token spans.
     rescue_modifier_children: Option<usize>,
@@ -816,8 +672,8 @@ enum Slot<'pr> {
     /// A node that emits nothing and has no children (empty block
     /// parameters).
     Silent,
-    /// A scope-literal subtree already emitted by its exact local projection.
-    ConditionalScopeLiteral,
+    /// A node whose subtree is emitted already.
+    Emitted,
     /// An implicit keyword value; its child belongs to the nearest open
     /// ancestor and its source location also includes the label's colon.
     Implicit,
@@ -833,140 +689,126 @@ struct FingerprintBuilder<'a, 'pr> {
     frames: Vec<Slot<'pr>>,
     /// For [`fingerprint_ignoring_grouping`]: the parsed source.
     regrouping: Option<&'pr [u8]>,
-    /// Optional cached physical-line lookup, independent of grouping handling.
-    line_file: Option<&'a SourceFile>,
-    require_literals: bool,
-    conditional_scope_literals: bool,
-    self_assignment_file: Option<&'a SourceFile>,
-    duplicate_equality: Option<DuplicateEquality>,
-    numeric_zero_equality: bool,
-    case_subject_equality: bool,
-    loop_collection_equality: bool,
-    normalize_branches: bool,
-    file_operation_locals: Option<&'a std::collections::HashSet<(usize, usize)>>,
-    /// Only the Gemspec AST-key profile unifies implicit and ordinary `it` reads.
-    gemspec_keys: bool,
+    /// To follow RuboCop's AST rather than Prism's.
+    profile: Option<Profile<'a>>,
 }
 
 impl<'pr> FingerprintBuilder<'_, 'pr> {
-    fn scope_literal(&mut self, node: &Node<'pr>) -> bool {
-        // Compound literals must carry this profile into embedded Ruby keys;
-        // ordinary scope/correction consumers retain their original identity.
-        let location = node.location();
-        if self.gemspec_keys
-            && node.as_string_node().is_some()
-            && matches!(self.frames.last(), Some(Slot::Open(frame)) if frame.source_regexp_parts)
-        {
-            // Regexp text needs source alignment, not the ordinary string-value
-            // fast path. Embedded Ruby keeps its own frames/component kinds.
+    /// Emit a node of one value in RuboCop's AST, whatever its spelling: a
+    /// number, `- 1` included, a string, a symbol, a command or `%w[]`.
+    fn literal(&mut self, node: &Node<'pr>) -> bool {
+        let Some(profile) = self.profile else {
             return false;
-        }
-        if (self.conditional_scope_literals || self.self_assignment_file.is_some())
-            && !self.file_operation_locals.is_some_and(|locals| {
-                locals.contains(&(location.start_offset(), location.end_offset()))
-                    // A shorthand label's SymbolNode shares its span with the
-                    // implicit local read. Only that read needs projection;
-                    // the symbol must retain the same literal token as `x: x`.
-                    && (!self.gemspec_keys || node.as_symbol_node().is_none())
-            })
-            && let Some(literal) = if let Some(file) = self.self_assignment_file {
-                super::lint::literal_assignment_in_condition::self_assignment_literal(
-                    node,
-                    file,
-                    self.file_operation_locals,
-                )
-            } else if self.gemspec_keys {
-                super::lint::literal_assignment_in_condition::gemspec_literal(
-                    node,
-                    self.line_file.unwrap(),
-                    self.file_operation_locals.unwrap(),
-                )
-            } else {
-                super::lint::literal_assignment_in_condition::scope_literal_with_profile(
-                    node,
-                    self.line_file.unwrap(),
-                    self.duplicate_equality,
-                )
-            }
-        {
-            self.record_heredoc_body(node);
+        };
+        if let Some(tokens) = numeric_literal(node, profile) {
             self.record_child(node);
-            self.tokens
-                .push(Token::ConditionalScopeLiteral(Box::new(literal)));
+            self.tokens.extend(tokens);
             return true;
         }
-        false
+        if profile.equality == Equality::Text
+            || matches!(self.frames.last(), Some(Slot::Open(frame)) if frame.regexp)
+        {
+            return false;
+        }
+        // The elements of `[]` are nodes of their own.
+        if (node.as_array_node()).is_some_and(|a| {
+            a.opening_loc()
+                .is_none_or(|o| !o.as_slice().starts_with(b"%"))
+        }) {
+            return false;
+        }
+        let Some(literal) = literal_with_profile(node, profile) else {
+            return false;
+        };
+        self.record_heredoc_body(node);
+        self.record_child(node);
+        self.emit(literal);
+        true
     }
 
-    fn file_operation_local(&mut self, node: &Node<'pr>) -> bool {
-        let Some(locals) = self.file_operation_locals else {
+    fn emit(&mut self, literal: ScopeLiteral) {
+        match literal {
+            ScopeLiteral::Str(value) => self.tokens.push(Token::Leaf(Kind::String, value)),
+            ScopeLiteral::Sym(value) => self.tokens.push(Token::Leaf(Kind::Symbol, value)),
+            ScopeLiteral::Ruby(key) => self.tokens.extend(key.0),
+            ScopeLiteral::Compound(kind, children) => {
+                self.tokens.push(Token::Open(match kind {
+                    "array" => Kind::Array,
+                    "dstr" => Kind::InterpolatedString,
+                    "dsym" => Kind::InterpolatedSymbol,
+                    _ => Kind::XString,
+                }));
+                for child in children {
+                    self.emit(child);
+                }
+                self.tokens.push(Token::Close(Vec::new()));
+            }
+        }
+    }
+
+    fn local_read(&mut self, node: &Node<'pr>) -> bool {
+        let Some(profile) = self.profile else {
             return false;
         };
         let location = node.location();
         let name = if let Some(read) = node.as_local_variable_read_node() {
             read.name().as_slice()
-        } else if self.gemspec_keys && node.as_it_local_variable_read_node().is_some() {
+        } else if node.as_it_local_variable_read_node().is_some() {
             &b"it"[..]
         } else if let Some(call) = node.as_call_node()
             && call.is_variable_call()
             && call.receiver().is_none()
             && call.arguments().is_none()
             && call.block().is_none()
-            && locals.contains(&(location.start_offset(), location.end_offset()))
+            && (profile.locals).is_some_and(|locals| {
+                locals.contains(&(location.start_offset(), location.end_offset()))
+            })
         {
             call.name().as_slice()
         } else {
             return false;
         };
         self.record_child(node);
-        let name = if self.require_literals || self.duplicate_equality.is_some() {
-            self.line_file
-                .unwrap()
-                .match_pattern_source(name)
-                .into_owned()
-        } else {
-            name.to_vec()
-        };
-        self.tokens
-            .push(Token::Leaf(Kind::FileOperationLocal, name));
+        let name = profile.file.match_pattern_source(name).into_owned();
+        self.tokens.push(Token::Leaf(Kind::Local, name));
         true
     }
 
-    fn branch_equality(&self) -> bool {
-        self.normalize_branches
-    }
-
-    fn branch_transparent(&self, node: &Node<'pr>) -> bool {
-        if let Some(statements) = node.as_statements_node() {
-            // A bare kwbegin owns these direct children, not a nested begin.
-            // Do not flatten through parentheses: their sequence is a child.
-            return statements.body().len() == 1
-                || matches!(self.frames.last(), Some(Slot::Open(frame))
-                    if frame.flat_kwbegin || (self.gemspec_keys && frame.kind == Kind::GemspecBegin));
+    /// Whether RuboCop's AST has no node for `node`, or its parent's.
+    fn is_absent(&self, node: &Node<'pr>) -> bool {
+        let parent = match self.frames.last() {
+            Some(Slot::Open(frame)) => Some(frame),
+            _ => None,
+        };
+        match node {
+            // Several statements make a `begin`, which parentheses are too.
+            Node::StatementsNode { .. } => {
+                node.as_statements_node().unwrap().body().len() == 1
+                    || parent.is_some_and(|frame| {
+                        frame.kind == Kind::Begin
+                            || (frame.kind == Kind::KeywordBegin && frame.inner.is_empty())
+                    })
+            }
+            Node::ParenthesesNode { .. } => {
+                let location = node.location();
+                parent.is_some_and(|frame| {
+                    frame.receiver_parentheses
+                        == Some((location.start_offset(), location.end_offset()))
+                })
+            }
+            Node::BlockNode { .. } => parent.is_some_and(|frame| frame.kind == Kind::Lambda),
+            Node::ElseNode { .. } => parent.is_some_and(|frame| {
+                matches!(frame.kind, Kind::Conditional | Kind::Case) || frame.in_rescue
+            }),
+            Node::EnsureNode { .. } => parent.is_some(),
+            _ => false,
         }
-        if let Some(paren) = node.as_parentheses_node() {
-            // Ordinary branch profiles elide the wrapper on `(a; b)`. Gemspec
-            // instead flattens its implicit Statements child, retaining this
-            // begin boundary even when nested under interpolation/grouping.
-            let location = paren.location();
-            return matches!(self.frames.last(), Some(Slot::Open(frame))
-                if frame.receiver_parentheses == Some((location.start_offset(), location.end_offset())))
-                || (!self.gemspec_keys
-                    && paren.body().is_some_and(|body| {
-                        body.as_statements_node()
-                            .is_some_and(|s| s.body().len() > 1)
-                    }));
-        }
-        (node.as_block_node().is_some()
-            && matches!(self.frames.last(), Some(Slot::Open(frame)) if frame.kind == Kind::Lambda))
-            || (node.as_else_node().is_some()
-                && matches!(self.frames.last(), Some(Slot::Open(frame)) if matches!(frame.kind, Kind::Conditional | Kind::Case | Kind::Rescue) || frame.protected_rescue_else))
     }
 
     fn record_child(&mut self, node: &Node<'pr>) {
         let start = self.tokens.len();
         let mut open_rescue_body = false;
-        if self.branch_equality()
+        if self.profile.is_some()
             && let Some(parent) = self.nearest_open_frame()
         {
             if let Some(children) = &mut parent.inverted_children {
@@ -1061,10 +903,7 @@ impl<'pr> FingerprintBuilder<'_, 'pr> {
     fn nearest_open_frame(&mut self) -> Option<&mut Frame<'pr>> {
         self.frames.iter_mut().rev().find_map(|slot| match slot {
             Slot::Open(frame) => Some(frame),
-            Slot::Silent
-            | Slot::ConditionalScopeLiteral
-            | Slot::Implicit
-            | Slot::Transparent { .. } => None,
+            Slot::Silent | Slot::Emitted | Slot::Implicit | Slot::Transparent { .. } => None,
         })
     }
 
@@ -1084,168 +923,142 @@ impl<'pr> FingerprintBuilder<'_, 'pr> {
         }
     }
 
+    /// The own text of a node of RuboCop's AST: what tells it from others
+    /// with the same children, without its spelling.
     fn canonical_own_text(&self, node: &Node<'pr>) -> Option<Vec<u8>> {
-        if self.gemspec_keys
-            && matches!(
-                node,
-                Node::StatementsNode { .. }
-                    | Node::ParenthesesNode { .. }
-                    | Node::EmbeddedStatementsNode { .. }
-            )
-        {
-            // Parser's begin(builder.compstmt(...)) flattens only the implicit
-            // statement list, never an explicit grouped begin within it.
-            return Some(Vec::new());
-        }
-        if self.branch_equality() {
-            // Presence belongs to the truth-value slots, not the spelling of
-            // an Else wrapper. An empty else and no else are both absent;
-            // explicit nil is a present child. Keep then-if distinct from elsif.
-            if let Some(n) = node.as_if_node() {
+        let profile = self.profile?;
+        let name = |name: ruby_prism::ConstantId<'_>, mark: u8| {
+            let mut own = vec![mark];
+            own.extend_from_slice(&profile.file.match_pattern_source(name.as_slice()));
+            own
+        };
+        Some(match node {
+            // A missing branch and an empty `else` are both nil.
+            Node::IfNode { .. } => {
+                let n = node.as_if_node().unwrap();
                 let has_else = n.subsequent().is_some_and(|next| {
                     next.as_else_node().is_none_or(|e| e.statements().is_some())
                 });
-                return Some(vec![u8::from(n.statements().is_some()), u8::from(has_else)]);
+                vec![u8::from(n.statements().is_some()), u8::from(has_else)]
             }
-            if let Some(n) = node.as_unless_node() {
-                return Some(vec![
+            Node::UnlessNode { .. } => {
+                let n = node.as_unless_node().unwrap();
+                vec![
                     u8::from(n.else_clause().is_some_and(|e| e.statements().is_some())),
                     u8::from(n.statements().is_some()),
-                ]);
+                ]
             }
-            if let Some(n) = node.as_case_node() {
+            Node::CaseNode { .. } => {
+                let n = node.as_case_node().unwrap();
                 let mut shape = vec![
                     u8::from(n.predicate().is_some()),
                     u8::from(n.else_clause().is_some_and(|e| e.statements().is_some())),
                 ];
                 shape.extend_from_slice(&n.conditions().len().to_le_bytes());
-                return Some(shape);
+                shape
             }
-            if let Some(n) = node.as_case_match_node() {
-                // Unlike case/when, case/in preserves an empty_else node.
+            // Unlike `case`/`when`, it keeps an empty `else`.
+            Node::CaseMatchNode { .. } => {
+                let n = node.as_case_match_node().unwrap();
                 let mut shape = vec![
                     u8::from(n.predicate().is_some()),
                     u8::from(n.else_clause().is_some()),
                 ];
                 shape.extend_from_slice(&n.conditions().len().to_le_bytes());
-                return Some(shape);
+                shape
             }
-            if let Some(n) = node.as_when_node() {
+            Node::WhenNode { .. } => {
+                let n = node.as_when_node().unwrap();
                 let mut shape = vec![u8::from(n.statements().is_some())];
                 shape.extend_from_slice(&n.conditions().len().to_le_bytes());
-                return Some(shape);
+                shape
             }
-            if let Some(n) = node.as_in_node() {
-                return Some(vec![u8::from(n.statements().is_some())]);
+            Node::InNode { .. } => {
+                vec![u8::from(node.as_in_node().unwrap().statements().is_some())]
             }
-            if let Some(n) = node.as_begin_node()
-                && (n.begin_keyword_loc().is_none() || self.require_literals || self.gemspec_keys)
-                && n.rescue_clause().is_some()
-            {
-                // Pinned Require/Gemspec AST equality omits empty rescue else
-                // even in kwbegin; neither profile drops explicit grouping.
-                // Keep the explicit Begin kind and present nil/grouping children.
-                return Some(vec![
-                    u8::from(n.statements().is_some()),
-                    u8::from(n.else_clause().is_some_and(|e| e.statements().is_some())),
-                    u8::from(n.ensure_clause().is_some()),
-                ]);
-            }
-            if node.as_rescue_modifier_node().is_some() {
-                return Some(vec![1, 0, 0]);
-            }
-            if let Some(n) = node.as_rescue_node() {
-                return Some(rescue_body_shape(
+            Node::RescueModifierNode { .. } => vec![1, 0],
+            Node::RescueNode { .. } => {
+                let n = node.as_rescue_node().unwrap();
+                rescue_body_shape(
                     n.exceptions().len(),
                     n.reference().is_some(),
                     n.statements().is_some(),
                     n.subsequent().is_some(),
-                ));
+                )
             }
-            // Keyword/modifier and optional `do` are layout. Begin-modifier
-            // loops are distinct post-test node kinds in parser's AST.
-            if let Some(n) = node.as_while_node() {
-                return Some(vec![u8::from(n.is_begin_modifier())]);
+            // `begin … end while x` is a `while_post`.
+            Node::WhileNode { .. } => {
+                vec![u8::from(node.as_while_node().unwrap().is_begin_modifier())]
             }
-            if let Some(n) = node.as_until_node() {
-                return Some(vec![u8::from(n.is_begin_modifier())]);
+            Node::UntilNode { .. } => {
+                vec![u8::from(node.as_until_node().unwrap().is_begin_modifier())]
             }
-            if node.as_for_node().is_some() {
-                return Some(Vec::new());
-            }
-            if let Some(n) = node.as_def_node() {
-                // Normal/endless def and defs differ only in delimiters. Keep
-                // the name and all optional child slots (especially receiver).
+            Node::DefNode { .. } => {
+                let n = node.as_def_node().unwrap();
                 let mut shape = vec![
                     u8::from(n.receiver().is_some()),
                     u8::from(n.parameters().is_some()),
-                    u8::from(n.body().is_some()),
                 ];
-                if self.require_literals {
-                    shape.extend_from_slice(
-                        &self
-                            .line_file
-                            .unwrap()
-                            .match_pattern_source(n.name().as_slice()),
-                    );
-                } else {
-                    shape.extend_from_slice(n.name().as_slice());
-                }
-                return Some(shape);
+                shape.extend(name(n.name(), u8::from(n.body().is_some())));
+                shape
             }
-        }
-        if self.branch_equality()
-            && (matches!(
-                node,
-                Node::ElseNode { .. }
-                    | Node::LambdaNode { .. }
-                    | Node::BlockParametersNode { .. }
-                    | Node::ArgumentsNode { .. }
-            ) || is_bare_lambda_block(node))
-        {
-            // Child nodes retain structure and ordering. Conditional keywords
-            // vs `?:`, lambda/parameter delimiters and argument punctuation
-            // (including the `] =` inside index-write Arguments) are layout.
-            return Some(Vec::new());
-        }
-        if (self.duplicate_equality.is_some() || self.require_literals)
-            && let Some(regexp) = node.as_interpolated_match_last_line_node()
-        {
-            return Some(regexp_options(regexp.closing_loc().as_slice()));
-        }
-        if self.loop_collection_equality {
-            if let Some(call) = node.as_call_node() {
-                // Child tokens retain receiver/argument/block structure; keep
-                // safe navigation distinct but discard selector punctuation.
-                let mut selector = vec![u8::from(call.is_safe_navigation())];
-                if self.require_literals {
-                    selector.extend_from_slice(
-                        &self
-                            .line_file
-                            .unwrap()
-                            .match_pattern_source(call.name().as_slice()),
-                    );
-                } else {
-                    selector.extend_from_slice(call.name().as_slice());
-                }
-                return Some(selector);
+            Node::ForNode { .. }
+            | Node::StatementsNode { .. }
+            | Node::ParenthesesNode { .. }
+            | Node::EmbeddedStatementsNode { .. }
+            | Node::ElseNode { .. }
+            | Node::LambdaNode { .. }
+            | Node::BlockParametersNode { .. }
+            | Node::ArgumentsNode { .. } => Vec::new(),
+            Node::CallNode { .. } if is_bare_lambda_block(node) => Vec::new(),
+            Node::CallNode { .. } => {
+                let n = node.as_call_node().unwrap();
+                // A `match_with_lvasgn` is no `send`.
+                let mark =
+                    u8::from(n.is_safe_navigation()) + 2 * u8::from(is_match_with_lvasgn(&n));
+                name(n.name(), mark)
             }
-            if let Some(regexp) = node.as_interpolated_regular_expression_node() {
-                return Some(regexp_options(regexp.closing_loc().as_slice()));
+            Node::CallTargetNode { .. } => {
+                let n = node.as_call_target_node().unwrap();
+                name(n.name(), u8::from(n.is_safe_navigation()))
             }
-        }
-        if self.case_subject_equality
-            && node.as_call_node().is_some_and(|call| {
-                call.name().as_slice() == b"!"
-                    && call.receiver().is_some()
-                    && !call.is_safe_navigation()
-                    && call.arguments().is_none()
-                    && call.block().is_none()
-            })
-        {
-            return Some(vec![0, b'!']);
-        }
-        None
+            Node::CallOrWriteNode { .. } => {
+                let n = node.as_call_or_write_node().unwrap();
+                name(n.read_name(), u8::from(n.is_safe_navigation()))
+            }
+            Node::CallAndWriteNode { .. } => {
+                let n = node.as_call_and_write_node().unwrap();
+                name(n.read_name(), u8::from(n.is_safe_navigation()))
+            }
+            Node::CallOperatorWriteNode { .. } => {
+                let n = node.as_call_operator_write_node().unwrap();
+                let mut own = name(n.read_name(), u8::from(n.is_safe_navigation()));
+                own.push(0);
+                own.extend_from_slice(n.binary_operator().as_slice());
+                own
+            }
+            Node::HashPatternNode { .. } => {
+                let n = node.as_hash_pattern_node().unwrap();
+                vec![u8::from(n.constant().is_some())]
+            }
+            Node::ArrayPatternNode { .. } => {
+                let n = node.as_array_pattern_node().unwrap();
+                vec![u8::from(n.constant().is_some())]
+            }
+            Node::FindPatternNode { .. } => {
+                let n = node.as_find_pattern_node().unwrap();
+                vec![u8::from(n.constant().is_some())]
+            }
+            Node::InterpolatedRegularExpressionNode { .. } => {
+                let n = node.as_interpolated_regular_expression_node().unwrap();
+                regexp_options(n.closing_loc().as_slice())
+            }
+            Node::InterpolatedMatchLastLineNode { .. } => {
+                let n = node.as_interpolated_match_last_line_node().unwrap();
+                regexp_options(n.closing_loc().as_slice())
+            }
+            _ => return None,
+        })
     }
 
     /// Cut the open node's own tokens whose spelling RuboCop's AST does not
@@ -1300,240 +1113,27 @@ fn rescue_body_shape(exceptions: usize, reference: bool, body: bool, subsequent:
     shape
 }
 
-impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
-    fn enter(&mut self, node: Node<'pr>) {
-        if matches!(self.frames.last(), Some(Slot::ConditionalScopeLiteral)) {
-            self.record_heredoc_body(&node);
-            self.frames.push(Slot::ConditionalScopeLiteral);
-            return;
-        }
-        if self.scope_literal(&node) {
-            self.frames.push(Slot::ConditionalScopeLiteral);
-            return;
-        }
-        if self.file_operation_local(&node) {
-            self.frames.push(Slot::Silent);
-            return;
-        }
-        let location = node.location();
-        // Empty block parameters (`-> () {}`, `{ || }`) are layout, as in
-        // RuboCop's AST: keep the `||` out of the block's own text, emit
-        // nothing.
-        if is_empty_block_parameters(&node) {
-            self.record_range(&location, Cut::Layout);
-            self.frames.push(Slot::Silent);
-            return;
-        }
-        self.record_heredoc_body(&node);
-        // Prism wraps shorthand keyword values in an ImplicitNode; RuboCop
-        // sees only the underlying local/constant read or method call. Let
-        // that child supply both its tokens and its range in the pair.
-        if node.as_implicit_node().is_some() {
-            self.frames.push(Slot::Implicit);
-            return;
-        }
-        if self.branch_equality() && self.branch_transparent(&node) {
-            self.frames.push(Slot::Transparent { paren: false });
-            return;
-        }
-        if self.regrouping.is_some() && self.is_transparent(&node) {
-            let paren = node.as_parentheses_node().is_some();
-            if !paren {
-                // A flattened operator: its spelling is layout.
-                self.record_own_spellings(&node);
-            }
-            self.frames.push(Slot::Transparent { paren });
-            return;
-        }
-        self.record_child(&node);
-        let node_kind = if self.gemspec_keys
-            && matches!(
-                node,
-                Node::StatementsNode { .. }
-                    | Node::ParenthesesNode { .. }
-                    | Node::EmbeddedStatementsNode { .. }
-            ) {
-            Kind::GemspecBegin
-        } else if self.require_literals && node.as_interpolated_x_string_node().is_some() {
-            Kind::RequireXString
-        } else if self.branch_equality()
-            && (node.as_lambda_node().is_some() || is_bare_lambda_block(&node))
-        {
-            Kind::Lambda
-        } else if self.branch_equality()
-            && matches!(node, Node::IfNode { .. } | Node::UnlessNode { .. })
-        {
-            Kind::Conditional
-        } else if self.branch_equality() && node.as_case_node().is_some() {
-            Kind::Case
-        } else if self.branch_equality() && node.as_case_match_node().is_some() {
-            Kind::CaseMatch
-        } else if self.branch_equality()
-            && (node.as_rescue_modifier_node().is_some()
-                || node.as_begin_node().is_some_and(|n| {
-                    n.begin_keyword_loc().is_none() && n.rescue_clause().is_some()
-                }))
-        {
-            Kind::Rescue
-        } else if self.branch_equality() && node.as_rescue_node().is_some() {
-            Kind::RescueBody
-        } else {
-            kind(&node)
-        };
-        self.tokens.push(Token::Open(node_kind));
-        let source = location.as_slice();
-        let source = if matches!(self.frames.last(), Some(Slot::Implicit)) {
-            source.strip_suffix(b":").unwrap_or(source)
-        } else {
-            source
-        };
-        self.frames.push(Slot::Open(Frame {
-            kind: node_kind,
-            source,
-            start: location.start_offset(),
-            children: Vec::new(),
-            canonical_own_text: self.canonical_own_text(&node),
-            source_regexp_parts: (self.require_literals || self.gemspec_keys)
-                && (node.as_interpolated_regular_expression_node().is_some()
-                    || node.as_interpolated_match_last_line_node().is_some()),
-            protected_rescue_else: (self.require_literals || self.gemspec_keys)
-                && node
-                    .as_begin_node()
-                    .is_some_and(|n| n.rescue_clause().is_some()),
-            inverted_children: (self.branch_equality() && node.as_unless_node().is_some())
-                .then(Vec::new),
-            receiver_parentheses: if self.branch_equality() {
-                node.as_def_node().and_then(|n| n.receiver()).map(|r| {
-                    let loc = r.location();
-                    (loc.start_offset(), loc.end_offset())
-                })
-            } else {
-                None
-            },
-            flat_kwbegin: self.branch_equality()
-                && node.as_begin_node().is_some_and(|n| {
-                    n.begin_keyword_loc().is_some()
-                        && n.rescue_clause().is_none()
-                        && n.ensure_clause().is_none()
-                }),
-            rescue_modifier_children: (self.branch_equality()
-                && node.as_rescue_modifier_node().is_some())
-            .then_some(0),
-            // Delimiters and separators only: `"…"` vs `%Q(…)`, `#{…}`,
-            // `#@var`, `[a, b]` vs `%w[a b]`, `{ a: 1 }` vs `a: 1`.
-            ignore_own_text: matches!(
-                node,
-                Node::InterpolatedStringNode { .. }
-                    | Node::InterpolatedSymbolNode { .. }
-                    | Node::InterpolatedXStringNode { .. }
-                    | Node::EmbeddedStatementsNode { .. }
-                    | Node::EmbeddedVariableNode { .. }
-                    | Node::ArrayNode { .. }
-                    | Node::HashNode { .. }
-                    | Node::KeywordHashNode { .. }
-            ),
-        }));
-        self.record_own_spellings(&node);
-    }
-
-    fn leave(&mut self) {
-        let Some(Slot::Open(frame)) = self.frames.pop() else {
-            return;
-        };
-        if let Some(children) = &frame.inverted_children
-            && let [_, body, else_body] = children.as_slice()
-        {
-            self.tokens[*body..].rotate_left(else_body - body);
-        }
-        if let Some(children) = frame.rescue_modifier_children {
-            debug_assert_eq!(children, 2);
-            self.tokens
-                .push(Token::Close(rescue_body_shape(0, false, true, false)));
-        }
-        let own = if let Some(text) = frame.canonical_own_text {
-            text
-        } else if frame.ignore_own_text {
-            Vec::new()
-        } else {
-            let own = own_text(&frame);
-            if self.require_literals {
-                // Canonical shape/numeric bytes and decoded escape results are
-                // not source text. Only the remaining owned source is projected.
-                self.line_file
-                    .unwrap()
-                    .match_pattern_source(&own)
-                    .into_owned()
-            } else {
-                own
-            }
-        };
-        let own = if self.duplicate_equality.is_some() {
-            self.line_file
-                .unwrap()
-                .match_pattern_source(&own)
-                .into_owned()
-        } else {
-            own
-        };
-        self.tokens.push(Token::Close(own));
-    }
-
-    fn leaf(&mut self, node: Node<'pr>) {
-        if self.gemspec_keys && node.as_implicit_rest_node().is_some() {
-            // `|s,|` and `|s|` translate to the same args(arg(:s)) AST.
-            // This matters for enclosing specification hash equality too.
-            self.record_range(&node.location(), Cut::Layout);
-            return;
-        }
-        if matches!(self.frames.last(), Some(Slot::ConditionalScopeLiteral)) {
-            self.record_heredoc_body(&node);
-            return;
-        }
-        if self.scope_literal(&node) || self.file_operation_local(&node) {
-            return;
-        }
-        self.record_heredoc_body(&node);
-        self.record_child(&node);
-        if self.require_literals
-            && let Some(string) = node.as_x_string_node()
-        {
+impl<'pr> FingerprintBuilder<'_, 'pr> {
+    /// Emit a literal without interpolation as `AST#to_s` shows it.
+    fn text_literal(&mut self, node: &Node<'pr>, file: &SourceFile) -> bool {
+        if let Some(string) = node.as_x_string_node() {
             // Parser always wraps command text in xstr, including zero/one
             // parts. Static Prism commands still retain physical line parts.
-            self.tokens.push(Token::Open(Kind::RequireXString));
+            self.tokens.push(Token::Open(Kind::XString));
             let raw = string.content_loc();
             let raw = raw.as_slice();
             // A single-line nonempty token (e.g. an empty Unicode escape)
             // still supplies str(""); truly empty/multiline-empty content
             // supplies no children. Keep the xstr wrapper in either case.
             if !raw.is_empty() && (!raw.contains(&b'\n') || !string.unescaped().is_empty()) {
-                for value in
-                    require_literal::parts(raw, string.unescaped(), false, self.line_file.unwrap())
-                {
+                for value in require_literal::parts(raw, string.unescaped(), false, file) {
                     self.tokens.push(Token::Leaf(Kind::String, value));
                 }
             }
             self.tokens.push(Token::Close(Vec::new()));
-            return;
+            return true;
         }
-        if (self.require_literals || self.gemspec_keys)
-            && let Some(string) = node.as_string_node()
-            && matches!(self.frames.last(), Some(Slot::Open(frame)) if frame.source_regexp_parts)
-        {
-            let value = require_literal::regexp_source(string.unescaped(), self.line_file.unwrap());
-            // Require retains translator physical-line tokens. Gemspec keeps
-            // its existing part shape and changes source alignment only.
-            if self.require_literals && string.content_loc().as_slice().contains(&b'\n') {
-                for line in value.split_inclusive(|&b| b == b'\n') {
-                    self.tokens.push(Token::Leaf(Kind::String, line.to_vec()));
-                }
-            } else {
-                self.tokens.push(Token::Leaf(Kind::String, value));
-            }
-            return;
-        }
-        if self.require_literals
-            && let Some(string) = node.as_string_node()
-        {
+        if let Some(string) = node.as_string_node() {
             let opening = string.opening_loc();
             let single = opening.as_ref().is_some_and(|o| {
                 o.as_slice().starts_with(b"'")
@@ -1544,7 +1144,7 @@ impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
                 string.content_loc().as_slice(),
                 string.unescaped(),
                 single,
-                self.line_file.unwrap(),
+                file,
             );
             // Empty quoted strings are str(""); empty percent/heredoc
             // literals are zero-child dstrs. For multiline content the pinned
@@ -1569,19 +1169,16 @@ impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
             if dynamic {
                 self.tokens.push(Token::Close(Vec::new()));
             }
-            return;
+            return true;
         }
-        if self.require_literals
-            && let Some(symbol) = node.as_symbol_node()
-        {
+        if let Some(symbol) = node.as_symbol_node() {
             let opening = symbol.opening_loc();
             let single = opening.as_ref().is_some_and(|o| {
                 matches!(o.as_slice(), b":'" | b"'") || o.as_slice().starts_with(b"%s")
             });
             let raw = symbol.value_loc();
             let raw = raw.as_ref().map_or(symbol.unescaped(), |r| r.as_slice());
-            let mut parts =
-                require_literal::parts(raw, symbol.unescaped(), single, self.line_file.unwrap());
+            let mut parts = require_literal::parts(raw, symbol.unescaped(), single, file);
             // Assoc labels bypass visit_symbol_node in the pinned translator:
             // pair_keyword/pair_quoted keep one static symbol even for empty
             // or multiline text. Project source glyphs as usual, but do not
@@ -1590,8 +1187,8 @@ impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
                 .closing_loc()
                 .is_some_and(|c| c.as_slice().ends_with(b":"))
             {
-                self.tokens.push(Token::Leaf(kind(&node), parts.concat()));
-                return;
+                self.tokens.push(Token::Leaf(kind(node), parts.concat()));
+                return true;
             }
             // The pinned translator composes a quoted/percent symbol from
             // zero children when its source payload is empty, or when its
@@ -1609,136 +1206,270 @@ impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
             }
             for value in parts {
                 self.tokens.push(Token::Leaf(
-                    if dynamic { Kind::String } else { kind(&node) },
+                    if dynamic { Kind::String } else { kind(node) },
                     value,
                 ));
             }
             if dynamic {
                 self.tokens.push(Token::Close(Vec::new()));
             }
-            return;
+            return true;
         }
-        if self.branch_equality() && node.as_source_file_node().is_some() {
+        if node.as_source_file_node().is_some() {
             // The parser's value is the supplied input name, not its rebased
             // display path or a canonicalized disk/symlink target.
-            let path = self
-                .line_file
-                .expect("branch equality requires a source file")
-                .source_path();
+            let path = file.source_path();
             self.tokens.push(Token::Leaf(
                 Kind::String,
                 path.as_os_str().as_encoded_bytes().to_vec(),
             ));
+            return true;
+        }
+        false
+    }
+}
+
+/// The nodes of RuboCop's AST for a `BeginNode`, outermost first, each with
+/// its own text: a `kwbegin`, an `ensure` and a `rescue`.
+fn begin_nodes(node: &ruby_prism::BeginNode<'_>) -> Vec<(Kind, Vec<u8>)> {
+    let mut nodes = Vec::new();
+    let body = node.statements().is_some();
+    if node.begin_keyword_loc().is_some() {
+        nodes.push((Kind::KeywordBegin, Vec::new()));
+    }
+    if let Some(ensure) = node.ensure_clause() {
+        let shape = vec![
+            u8::from(body || node.rescue_clause().is_some()),
+            u8::from(ensure.statements().is_some()),
+        ];
+        nodes.push((Kind::Ensure, shape));
+    }
+    if node.rescue_clause().is_some() {
+        let has_else = (node.else_clause()).is_some_and(|e| e.statements().is_some());
+        nodes.push((Kind::Rescue, vec![u8::from(body), u8::from(has_else)]));
+    }
+    nodes
+}
+
+impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
+    fn enter(&mut self, node: Node<'pr>) {
+        if matches!(self.frames.last(), Some(Slot::Emitted)) {
+            self.record_heredoc_body(&node);
+            self.frames.push(Slot::Emitted);
             return;
         }
-        if self.case_subject_equality && node.as_source_encoding_node().is_some() {
-            // Exactly the ordinary fingerprint of the unqualified constant
-            // path Encoding::UTF_8. Qualified ::Encoding stays distinct.
-            self.tokens.extend([
-                Token::Open(Kind::ConstantPath),
-                Token::Leaf(Kind::ConstantRead, b"Encoding".to_vec()),
-                Token::Close(b"\0::UTF_8".to_vec()),
-            ]);
+        if self.literal(&node) || self.local_read(&node) {
+            self.frames.push(Slot::Emitted);
             return;
         }
-        let value = match (self.line_file, self.regrouping, &node) {
-            (Some(file), _, Node::SourceLineNode { .. }) => file
-                .line_of(node.location().start_offset())
-                .to_le_bytes()
-                .to_vec(),
+        let location = node.location();
+        // Empty block parameters (`-> () {}`, `{ || }`) are layout, as in
+        // RuboCop's AST: keep the `||` out of the block's own text, emit
+        // nothing.
+        if is_empty_block_parameters(&node) {
+            self.record_range(&location, Cut::Layout);
+            self.frames.push(Slot::Silent);
+            return;
+        }
+        self.record_heredoc_body(&node);
+        // Prism wraps shorthand keyword values in an ImplicitNode; RuboCop
+        // sees only the underlying local/constant read or method call. Let
+        // that child supply both its tokens and its range in the pair.
+        if let Some(implicit) = node.as_implicit_node()
+            // `in {a:}` is a `match_var` without the pair of `in {a: a}`.
+            && (self.profile.is_none()
+                || implicit.value().as_local_variable_target_node().is_none())
+        {
+            self.frames.push(Slot::Implicit);
+            return;
+        }
+        if self.profile.is_some() && self.is_absent(&node) {
+            // The `ensure` clause is outside the `rescue` of the same node.
+            if node.as_ensure_node().is_some()
+                && let Some(Slot::Open(frame)) = self.frames.last_mut()
+                && std::mem::take(&mut frame.in_rescue)
+            {
+                let own = frame.inner.pop().expect("a rescue in an ensure");
+                self.tokens.push(Token::Close(own));
+            }
+            self.frames.push(Slot::Transparent { paren: false });
+            return;
+        }
+        if self.regrouping.is_some() && self.is_transparent(&node) {
+            let paren = node.as_parentheses_node().is_some();
+            if !paren {
+                // A flattened operator: its spelling is layout.
+                self.record_own_spellings(&node);
+            }
+            self.frames.push(Slot::Transparent { paren });
+            return;
+        }
+        self.record_child(&node);
+        let profile = self.profile.is_some();
+        let mut node_kind = match node {
+            _ if !profile => kind(&node),
+            Node::StatementsNode { .. }
+            | Node::ParenthesesNode { .. }
+            | Node::EmbeddedStatementsNode { .. } => Kind::Begin,
+            Node::InterpolatedXStringNode { .. } => Kind::XString,
+            Node::LambdaNode { .. } => Kind::Lambda,
+            Node::CallNode { .. } if is_bare_lambda_block(&node) => Kind::Lambda,
+            Node::IfNode { .. } | Node::UnlessNode { .. } => Kind::Conditional,
+            Node::CaseNode { .. } => Kind::Case,
+            Node::CaseMatchNode { .. } => Kind::CaseMatch,
+            Node::RescueModifierNode { .. } => Kind::Rescue,
+            Node::RescueNode { .. } => Kind::RescueBody,
+            _ => kind(&node),
+        };
+        let mut canonical_own_text = self.canonical_own_text(&node);
+        let (mut inner, mut in_rescue) = (Vec::new(), false);
+        let mut nodes = match node.as_begin_node() {
+            Some(begin) if profile => begin_nodes(&begin),
+            _ => Vec::new(),
+        }
+        .into_iter();
+        if let Some((kind, own)) = nodes.next() {
+            node_kind = kind;
+            canonical_own_text = Some(own);
+            in_rescue = kind == Kind::Rescue;
+        }
+        self.tokens.push(Token::Open(node_kind));
+        for (kind, own) in nodes {
+            self.tokens.push(Token::Open(kind));
+            inner.push(own);
+            in_rescue = kind == Kind::Rescue;
+        }
+        let source = location.as_slice();
+        let source = if matches!(self.frames.last(), Some(Slot::Implicit)) {
+            source.strip_suffix(b":").unwrap_or(source)
+        } else {
+            source
+        };
+        self.frames.push(Slot::Open(Frame {
+            kind: node_kind,
+            source,
+            start: location.start_offset(),
+            children: Vec::new(),
+            canonical_own_text,
+            regexp: matches!(
+                node,
+                Node::InterpolatedRegularExpressionNode { .. }
+                    | Node::InterpolatedMatchLastLineNode { .. }
+            ),
+            inner,
+            in_rescue,
+            inverted_children: (profile && node.as_unless_node().is_some()).then(Vec::new),
+            receiver_parentheses: (node.as_def_node().filter(|_| profile))
+                .and_then(|n| n.receiver())
+                .map(|r| (r.location().start_offset(), r.location().end_offset())),
+            rescue_modifier_children: (profile && node.as_rescue_modifier_node().is_some())
+                .then_some(0),
+            // Delimiters and separators only: `"…"` vs `%Q(…)`, `#{…}`,
+            // `#@var`, `[a, b]` vs `%w[a b]`, `{ a: 1 }` vs `a: 1`.
+            ignore_own_text: matches!(
+                node,
+                Node::InterpolatedStringNode { .. }
+                    | Node::InterpolatedSymbolNode { .. }
+                    | Node::InterpolatedXStringNode { .. }
+                    | Node::EmbeddedStatementsNode { .. }
+                    | Node::EmbeddedVariableNode { .. }
+                    | Node::ArrayNode { .. }
+                    | Node::HashNode { .. }
+                    | Node::KeywordHashNode { .. }
+            ),
+        }));
+        self.record_own_spellings(&node);
+    }
+
+    fn leave(&mut self) {
+        let Some(Slot::Open(mut frame)) = self.frames.pop() else {
+            return;
+        };
+        if let Some(children) = &frame.inverted_children
+            && let [_, body, else_body] = children.as_slice()
+        {
+            self.tokens[*body..].rotate_left(else_body - body);
+        }
+        if let Some(children) = frame.rescue_modifier_children {
+            debug_assert_eq!(children, 2);
+            self.tokens
+                .push(Token::Close(rescue_body_shape(0, false, true, false)));
+        }
+        let inner = std::mem::take(&mut frame.inner);
+        self.tokens
+            .extend(inner.into_iter().rev().map(Token::Close));
+        let own = if let Some(text) = frame.canonical_own_text {
+            text
+        } else if frame.ignore_own_text {
+            Vec::new()
+        } else {
+            let own = own_text(&frame);
+            match self.profile {
+                Some(profile) => profile.project(own),
+                None => own,
+            }
+        };
+        self.tokens.push(Token::Close(own));
+    }
+
+    fn leaf(&mut self, node: Node<'pr>) {
+        if matches!(self.frames.last(), Some(Slot::Emitted)) {
+            self.record_heredoc_body(&node);
+            return;
+        }
+        // `|a,|` is `|a|`, and `a, = b` has one target. Only a pattern tells
+        // `in a,` from `in [a]`.
+        if self.profile.is_some()
+            && node.as_implicit_rest_node().is_some()
+            && !matches!(self.frames.last(), Some(Slot::Open(frame)) if frame.kind == Kind::ArrayPattern)
+        {
+            self.record_range(&node.location(), Cut::Layout);
+            return;
+        }
+        if self.literal(&node) || self.local_read(&node) {
+            return;
+        }
+        self.record_heredoc_body(&node);
+        self.record_child(&node);
+        if let Some(profile) = self.profile {
+            if let Some(string) = node.as_string_node()
+                && matches!(self.frames.last(), Some(Slot::Open(frame)) if frame.regexp)
+            {
+                let value = require_literal::regexp_source(string.unescaped(), profile.file);
+                self.tokens.push(Token::Leaf(Kind::String, value));
+                return;
+            }
+            if profile.equality == Equality::Text && self.text_literal(&node, profile.file) {
+                return;
+            }
+            if node.as_source_encoding_node().is_some() {
+                // Exactly the ordinary fingerprint of the unqualified constant
+                // path Encoding::UTF_8. Qualified ::Encoding stays distinct.
+                self.tokens.extend([
+                    Token::Open(Kind::ConstantPath),
+                    Token::Leaf(Kind::ConstantRead, b"Encoding".to_vec()),
+                    Token::Close(b"\0::UTF_8".to_vec()),
+                ]);
+                return;
+            }
+        }
+        let value = match (self.profile, self.regrouping, &node) {
             (_, Some(source), Node::SourceLineNode { .. }) => {
                 let offset = node.location().start_offset();
                 let line = memchr::memchr_iter(b'\n', &source[..offset]).count() + 1;
                 line.to_le_bytes().to_vec()
             }
-            _ if (self.numeric_zero_equality || self.branch_equality())
-                && node.as_rational_node().is_some() =>
-            {
-                // Prism already reduces this exact ratio, independently of its
-                // decimal/base spelling. Do not pass through f64 (large and
-                // closely spaced rationals must remain distinct).
-                let rational = node.as_rational_node().unwrap();
-                let numerator = rational.numerator();
-                let zero = numerator.to_u32_digits().1.iter().all(|&d| d == 0);
-                let mut value = integer_value(numerator);
-                if zero {
-                    value[0] = 0;
-                }
-                let mut ratio = value.len().to_le_bytes().to_vec();
-                ratio.extend(value);
-                ratio.extend(integer_value(rational.denominator()));
-                ratio
-            }
-            _ if (self.duplicate_equality.is_some() || self.require_literals)
-                && node.as_match_last_line_node().is_some() =>
-            {
-                let regexp = node.as_match_last_line_node().unwrap();
-                let mut value = if self.require_literals || self.gemspec_keys {
-                    require_literal::regexp_source(regexp.unescaped(), self.line_file.unwrap())
-                } else {
-                    self.line_file
-                        .unwrap()
-                        .match_pattern_source(regexp.unescaped())
-                        .into_owned()
-                };
-                value.push(0);
-                value.extend(regexp_options(regexp.closing_loc().as_slice()));
-                value
-            }
-            _ if self.loop_collection_equality && node.as_regular_expression_node().is_some() => {
+            (Some(profile), _, Node::RegularExpressionNode { .. }) => {
                 let regexp = node.as_regular_expression_node().unwrap();
-                let mut value = if self.require_literals || self.gemspec_keys {
-                    require_literal::regexp_source(regexp.unescaped(), self.line_file.unwrap())
-                } else if self.duplicate_equality.is_some() {
-                    self.line_file
-                        .unwrap()
-                        .match_pattern_source(regexp.unescaped())
-                        .into_owned()
-                } else {
-                    regexp.unescaped().to_vec()
-                };
-                value.push(0);
-                value.extend(regexp_options(regexp.closing_loc().as_slice()));
-                value
+                regexp_value(regexp.unescaped(), &regexp.closing_loc(), profile.file)
             }
-            _ if self.duplicate_equality.is_some()
-                && (is_variable(&node) || node.as_constant_read_node().is_some()) =>
-            {
-                self.line_file
-                    .unwrap()
-                    .match_pattern_source(&leaf_value(&node))
-                    .into_owned()
+            (Some(profile), _, Node::MatchLastLineNode { .. }) => {
+                let regexp = node.as_match_last_line_node().unwrap();
+                regexp_value(regexp.unescaped(), &regexp.closing_loc(), profile.file)
             }
-            _ if self.require_literals
-                && !matches!(
-                    node,
-                    Node::IntegerNode { .. }
-                        | Node::FloatNode { .. }
-                        | Node::RationalNode { .. }
-                        | Node::NumberedParametersNode { .. }
-                        | Node::ItParametersNode { .. }
-                ) =>
-            {
-                // Remaining leaves contain source names/tokens, not binary
-                // numeric or arity metadata. Literals took their path above.
-                self.line_file
-                    .unwrap()
-                    .match_pattern_source(&leaf_value(&node))
-                    .into_owned()
-            }
-            _ => leaf_value(&node),
-        };
-        let value = if ((self.numeric_zero_equality || self.branch_equality())
-            && node
-                .as_integer_node()
-                .is_some_and(|n| n.value().to_u32_digits().1.iter().all(|&digit| digit == 0)))
-            || (self.numeric_zero_equality
-                && node.as_float_node().is_some_and(|n| n.value() == 0.0))
-        {
-            // Node kinds remain distinct: integer 0 does not match float 0.0.
-            vec![0]
-        } else {
-            value
+            // The arity is no text.
+            (_, _, Node::NumberedParametersNode { .. }) | (None, ..) => leaf_value(&node),
+            (Some(profile), ..) => profile.project(leaf_value(&node)),
         };
         let value = if matches!(self.frames.last(), Some(Slot::Implicit)) {
             value.strip_suffix(b":").unwrap_or(&value).to_vec()
@@ -1747,6 +1478,77 @@ impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
         };
         self.tokens.push(Token::Leaf(kind(&node), value));
     }
+}
+
+fn regexp_value(text: &[u8], closing: &Location<'_>, file: &SourceFile) -> Vec<u8> {
+    let mut value = require_literal::regexp_source(text, file);
+    value.push(0);
+    value.extend(regexp_options(closing.as_slice()));
+    value
+}
+
+/// The tokens of a number. The builder reads `- 1` as `-1`, and `__LINE__` as
+/// its number.
+fn numeric_literal(node: &Node<'_>, profile: Profile<'_>) -> Option<Vec<Token>> {
+    if node.as_source_line_node().is_some() {
+        let line = profile.file.line_of(node.location().start_offset());
+        let mut value = vec![0];
+        value.extend(line.to_le_bytes());
+        return Some(vec![Token::Leaf(Kind::Integer, value)]);
+    }
+    let negated = negated_numeric_literal(node);
+    let number = negated.as_ref().unwrap_or(node);
+    let negated = negated.is_some();
+    let Some(imaginary) = number.as_imaginary_node() else {
+        let (kind, value) = numeric_value(number, negated, profile.equality)?;
+        return Some(vec![Token::Leaf(kind, value)]);
+    };
+    let number = imaginary.numeric();
+    if profile.equality == Equality::Value {
+        return Some(vec![Token::Complex(ComplexValue::new(&number, negated))]);
+    }
+    let (kind, value) = numeric_value(&number, negated, profile.equality)?;
+    Some(vec![
+        Token::Open(self::kind(&imaginary.as_node())),
+        Token::Leaf(kind, value),
+        Token::Close(Vec::new()),
+    ])
+}
+
+fn numeric_value(node: &Node<'_>, negated: bool, equality: Equality) -> Option<(Kind, Vec<u8>)> {
+    let integer = |n: ruby_prism::Integer<'_>| {
+        let mut value = integer_value(n);
+        if value[1..].iter().all(|&byte| byte == 0) {
+            return vec![0];
+        }
+        value[0] ^= u8::from(negated);
+        value
+    };
+    Some(match node {
+        Node::IntegerNode { .. } => (
+            Kind::Integer,
+            integer(node.as_integer_node().unwrap().value()),
+        ),
+        Node::FloatNode { .. } => {
+            let value = node.as_float_node().unwrap().value();
+            let value = if negated { -value } else { value };
+            let value = match value {
+                0.0 if equality != Equality::Text => vec![0],
+                _ => value.to_bits().to_le_bytes().to_vec(),
+            };
+            (Kind::Float, value)
+        }
+        // Prism has reduced the ratio.
+        Node::RationalNode { .. } => {
+            let rational = node.as_rational_node().unwrap();
+            let numerator = integer(rational.numerator());
+            let mut ratio = numerator.len().to_le_bytes().to_vec();
+            ratio.extend(numerator);
+            ratio.extend(integer_value(rational.denominator()));
+            (Kind::Rational, ratio)
+        }
+        _ => return None,
+    })
 }
 
 /// Prism represents an arrow directly, but parser represents both forms as
@@ -2060,7 +1862,7 @@ pub fn is_literal(node: &Node<'_>) -> bool {
             | Node::NilNode { .. }
             | Node::SourceFileNode { .. }
             | Node::SourceLineNode { .. }
-    )
+    ) || negated_numeric_literal(node).is_some()
 }
 
 /// RuboCop's `basic_literal?`: a literal that is not composite (no
@@ -2079,7 +1881,7 @@ pub fn is_basic_literal(node: &Node<'_>) -> bool {
             | Node::NilNode { .. }
             | Node::SourceFileNode { .. }
             | Node::SourceLineNode { .. }
-    )
+    ) || negated_numeric_literal(node).is_some()
 }
 
 /// RuboCop's `operator_method?`, for Prism's method names (`-@`, `!`, `[]`,
@@ -2747,61 +2549,274 @@ mod tests {
         same_node(&first, &second)
     }
 
+    /// Pairs of statements, and whether RuboCop's nodes for them are equal
+    /// by `==`, by `eql?` and by `to_s`.
     #[test]
-    fn gemspec_interpolation_begins_preserve_grouping_without_changing_old_profiles() {
-        for source in [
-            r##"["#{x; y}"]; ["#{(x; y)}"]"##,
-            r##"{k: "#{x; y}"}; {k: "#{(x; y)}"}"##,
-            r##"[/#{x; y}/]; [/#{(x; y)}/]"##,
+    fn nodes_are_equal_as_in_rubocop() {
+        for (source, value, hash, text) in [
+            ("if a then b end; b if a", true, true, true),
+            ("if a\nb\nend; a ? b : nil", false, false, false),
+            ("a ? b : c; if a then b else c end", true, true, true),
+            ("unless a; b; else; c; end; a ? c : b", true, true, true),
+            ("unless a; b; end; if a; else; b; end", true, true, true),
+            ("if a; b; else; end; if a; b; end", true, true, true),
+            (
+                "if a; elsif b; c; end; if a; else; if b; c; end; end",
+                true,
+                true,
+                true,
+            ),
+            ("if a then b end; if a then (b) end", false, false, false),
+            (
+                "if a then b end; if !a then else b end",
+                false,
+                false,
+                false,
+            ),
+            ("if a then b end; a && b", false, false, false),
+            ("a && b; a and b", true, true, true),
+            ("a && b && c; a && (b && c)", false, false, false),
+            ("!x; not x", true, true, true),
+            ("foo(!x); foo(x.!)", true, true, true),
+            ("!(a == b); a != b", false, false, false),
+            ("while a; b; end; b while a", true, true, true),
+            ("b while a; begin; b; end while a", false, false, false),
+            ("until a; b; end; b until a", true, true, true),
+            ("until a; b; end; while !a; b; end", false, false, false),
+            (
+                "for a in xs; f(a); end; for a in xs do f(a) end",
+                true,
+                true,
+                true,
+            ),
+            ("def f(a); a; end; def f(a) = a", true, true, true),
+            ("def self.f(a); a; end; def self.f(a) = a", true, true, true),
+            (
+                "def f; a; rescue; b; end; def f = a rescue b",
+                true,
+                true,
+                true,
+            ),
+            ("def f; a; end; def f; (a); end", false, false, false),
+            (
+                "case x; when 1; a; end; case x; when 1 then a end",
+                true,
+                true,
+                true,
+            ),
+            (
+                "case x; when 1; a; end; case x; when 1; a; else; end",
+                true,
+                true,
+                true,
+            ),
+            (
+                "case x; in [a]; a; end; case x; in a, then a end",
+                false,
+                false,
+                false,
+            ),
+            (
+                "case x; in [a, b]; a; end; case x; in a, b then a end",
+                true,
+                true,
+                true,
+            ),
+            (
+                "case x; in Foo(a) then a end; case x; in Foo[a] then a end",
+                true,
+                true,
+                true,
+            ),
+            (
+                "case x; in {k: 1} then a end; case x; in k: 1 then a end",
+                true,
+                true,
+                true,
+            ),
+            (
+                "case x; in {a:} then 1 end; case x; in {a: a} then 1 end",
+                false,
+                false,
+                false,
+            ),
+            ("foo { a }; foo do a end", true, true, true),
+            ("foo { a; b }; foo { (a; b) }", true, true, true),
+            ("foo { |x| a }; foo { |x,| a }", true, true, true),
+            ("->{ a }; lambda { a }", true, true, true),
+            ("->(a) { a }; lambda { |a| a }", true, true, true),
+            ("->{ a }; proc { a }", false, false, false),
+            ("->{ _1 }; lambda { _1 }", true, true, true),
+            ("foo { a }; foo(&a)", false, false, false),
+            (
+                "begin; x; rescue; y; else; end; begin; x; rescue; y; end",
+                true,
+                true,
+                true,
+            ),
+            (
+                "begin; x; rescue; y; end; begin; x rescue y; end",
+                true,
+                true,
+                true,
+            ),
+            ("begin; x; rescue; y; end; x rescue y", false, false, false),
+            (
+                "begin; x; ensure; end; begin; x; ensure; nil; end",
+                false,
+                false,
+                false,
+            ),
+            ("[\"#{x; y}\"]; [\"#{(x; y)}\"]", false, false, false),
+            ("(a; b); begin; a; b; end", false, false, false),
+            ("a.b; a::b", true, true, true),
+            ("a.b; a&.b", false, false, false),
+            ("a.call(1); a.(1)", true, true, true),
+            ("foo(a); foo a", true, true, true),
+            ("foo(a); foo((a))", false, false, false),
+            ("foo; foo()", true, true, true),
+            ("foo; self.foo", false, false, false),
+            ("items[0]; items.[](0)", true, true, true),
+            ("obj[1] = 2; obj.[]=(1, 2)", true, true, true),
+            ("a.b = 1; a.b=(1)", false, false, false),
+            ("a + b; a.+(b)", true, true, true),
+            ("foo(a: 1); foo({a: 1})", true, true, true),
+            ("x += 1; x = x + 1", false, false, false),
+            ("a::B; a.B", false, false, false),
+            ("x, y = 1, 2; x, y = [1, 2]", true, true, true),
+            ("/a/ =~ b; /a/.=~(b)", false, false, false),
+            ("{k: 1}; {:k => 1}", true, true, true),
+            (r#"{k: 1}; {"k": 1}"#, true, true, true),
+            (r#"{k: 1}; {"k" => 1}"#, false, false, false),
+            ("{x:}; {x: x}", true, true, true),
+            ("{a: 1, b: 2}; {b: 2, a: 1}", false, false, false),
+            (r#"%w[a b]; ["a", "b"]"#, true, true, true),
+            ("%i[a b]; [:a, :b]", true, true, true),
+            ("%w[a b]; %w(a  b)", true, true, true),
+            ("-1; - 1", true, true, true),
+            ("-1.5; - 1.5", true, true, true),
+            ("-1r; - 1r", true, true, true),
+            ("-1i; - 1i", true, true, true),
+            ("1; 0b1", true, true, true),
+            ("1; +1", true, true, true),
+            ("1; + 1", false, false, false),
+            ("-1; -(1)", false, false, false),
+            ("-1; (-1)", false, false, false),
+            ("-1; 1.-@", false, false, false),
+            ("1; 1.0", false, false, false),
+            ("[0.0]; [-0.0]", true, true, false),
+            ("[0.0]; [- 0.0]", true, true, false),
+            ("[1r]; [1.0r]", true, true, true),
+            ("[1i]; [1ri]", true, false, false),
+            ("[1i]; [1.0i]", true, false, false),
+            ("[0.0i]; [-0.0i]", true, true, false),
+            ("[1ri]; [1.0ri]", true, true, true),
+            ("-1.abs; - 1.abs", false, false, false),
+            ("186657005489253; 142714875718083", false, false, false),
+            (
+                "1.0414461810403506; 1.0316890681957467",
+                false,
+                false,
+                false,
+            ),
+            ("9007199254740993i; 9007199254740992.0i", true, false, false),
+            (
+                "9007199254740994i; 9007199254740992.0i",
+                false,
+                false,
+                false,
+            ),
+            ("9007199254740993i; 9007199254740992i", false, false, false),
+            ("flags(__LINE__); flags(1)", true, true, true),
+            ("flags(__LINE__)\nflags(__LINE__)", false, false, false),
+            ("__ENCODING__; Encoding::UTF_8", true, true, true),
+            ("__ENCODING__; ::Encoding::UTF_8", false, false, false),
+            (
+                "# coding: ISO-8859-1\nfoo(Encoding::UTF_8); foo(__ENCODING__)",
+                true,
+                true,
+                true,
+            ),
+            (r#"[__FILE__]; ["test.rb"]"#, true, true, true),
+            ("\"a\\nb\"; \"a\nb\"", false, false, false),
+            ("\"a\nb\"; 'a\nb'", true, true, true),
+            (r#""a"; 'a'"#, true, true, true),
+            (r#""a"; ?a"#, true, true, true),
+            (r#""a"; %q(a)"#, true, true, true),
+            (r#""a"; "\u0061""#, true, true, true),
+            (r#""ab"; "a" "b""#, false, false, false),
+            ("\"ab\"; \"#{\"ab\"}\"", false, false, false),
+            (r#"""; %q()"#, false, false, false),
+            ("%q(); %Q()", true, true, true),
+            ("\"\"; \"\\\n\"", false, false, false),
+            (r#""a#{b}"; %(a#{b})"#, true, true, true),
+            (r#""a#{b}"; "a#{(b)}""#, false, false, false),
+            ("<<X; \"a\\n\"\na\nX\n", true, true, true),
+            ("<<X; <<~X\na\nX\n  a\nX\n", true, true, true),
+            ("<<X; \"a\\nb\\n\"\na\nb\nX\n", false, false, false),
+            (r#":a; :"a""#, true, true, true),
+            (":\"a\nb\"; :\"a\\nb\"", false, false, false),
+            ("{\"a\nb\": 1}; {\"a\\nb\": 1}", true, true, true),
+            ("`a`; %x(a)", true, true, true),
+            (r#"[:""]; [:"\u{}"]"#, false, false, false),
+            (r#"{"": 1}; {:"" => 1}"#, false, false, false),
+            (r#"{"": 1}; {:"\u{}" => 1}"#, true, true, true),
+            ("/a/; %r{a}", true, true, true),
+            ("/a/im; /a/mi", true, true, true),
+            ("/a/im; /a/iim", true, true, true),
+            ("/a#{x}/im; /a#{x}/mi", true, true, true),
+            ("/a/; /a/i", false, false, false),
+            (r#"/a/; "a""#, false, false, false),
+            ("/a\\/b/; %r{a/b}", true, true, true),
+            ("if /x/im; y; end; if /x/mi; y; end", true, true, true),
+            (
+                "if /x#{z}/im; y; end; if %r{x#{z}}mi; y; end",
+                true,
+                true,
+                true,
+            ),
+            ("# coding: UTF8-MAC\n\"é\"; \"e\u{301}\"", true, true, true),
+            (
+                "# coding: UTF8-MAC\n\"é\"; \"\\u0065\\u0301\"",
+                false,
+                false,
+                false,
+            ),
+            (
+                "# coding: UTF8-MAC\n/\\e\u{301}/im; /\\é/mi",
+                true,
+                true,
+                true,
+            ),
+            ("# coding: UTF8-MAC\nae\u{301}; aé", true, true, true),
+            (
+                "# coding: UTF8-MAC\n->(ae\u{301}) { ae\u{301} }; ->(aé) { aé }",
+                true,
+                true,
+                true,
+            ),
         ] {
             let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = ruby_prism::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let nodes: Vec<_> = parsed
-                .node()
-                .as_program_node()
-                .unwrap()
-                .statements()
-                .body()
-                .iter()
-                .collect();
-            let spans = std::collections::HashSet::new();
-            let old_keys = |node| {
-                vec![
-                    fingerprint(node),
-                    fingerprint_with_source_lines(node, &file),
-                    fingerprint_with_integer_source_lines(node, &file),
-                    fingerprint_for_duplicate(node, &file),
-                    fingerprint_for_duplicate_condition(node, &file),
-                    fingerprint_for_file_operation(node, &file, Some(&spans)),
-                    fingerprint_for_require(node, &file, Some(&spans)),
-                    fingerprint_for_self_assignment(node, &file, Some(&spans)),
-                    fingerprint_for_comparison(node, &file),
-                    fingerprint_for_detection(node, &file),
-                    fingerprint_for_case_subject(node, &file),
-                    fingerprint_for_conditional_scope(node, &file),
-                    fingerprint_for_branch(node, &file),
-                    fingerprint_ignoring_grouping(node, source.as_bytes()),
-                ]
-            };
-            let before: Vec<_> = nodes.iter().map(&old_keys).collect();
-            // Existing branch/scope profiles elide this boundary; the ordinary
-            // structural/correction profiles already distinguish parentheses.
-            for (i, (a, b)) in before[0].iter().zip(&before[1]).enumerate() {
-                assert_eq!(
-                    a == b,
-                    matches!(i, 3..=7 | 11..=13),
-                    "profile {i}: {source}"
-                );
-            }
-            assert_ne!(
-                fingerprint_for_gemspec_key(&nodes[0], &file, &spans),
-                fingerprint_for_gemspec_key(&nodes[1], &file, &spans),
-                "{source}"
+            let parsed = crate::parser::parse(source.as_bytes());
+            assert_eq!(parsed.errors().count(), 0, "{source}");
+            file.record_encoding(&parsed);
+            let body = parsed.node().as_program_node().unwrap().statements().body();
+            let (a, b) = (body.iter().next().unwrap(), body.iter().nth(1).unwrap());
+            assert_eq!(same_ast(&a, &b, &file), value, "==: {source}");
+            assert_eq!(
+                fingerprint_for_duplicate(&a, &file) == fingerprint_for_duplicate(&b, &file),
+                hash,
+                "eql?: {source}"
             );
-            assert_eq!(before, nodes.iter().map(old_keys).collect::<Vec<_>>());
+            assert_eq!(
+                fingerprint_for_require(&a, &file, None)
+                    == fingerprint_for_require(&b, &file, None),
+                text,
+                "to_s: {source}"
+            );
         }
     }
+
     #[test]
     fn gemspec_shorthand_symbols_do_not_inherit_local_span_projection() {
         struct Spans(std::collections::HashSet<(usize, usize)>);
@@ -2834,7 +2849,7 @@ mod tests {
         assert_eq!(old[0], old[1]);
         let keys: Vec<_> = nodes
             .iter()
-            .map(|n| fingerprint_for_gemspec_key(n, &file, &spans.0))
+            .map(|n| fingerprint_for_gemspec_key(n, &file, Some(&spans.0)))
             .collect();
         assert_eq!(keys[0], keys[1]);
         assert_ne!(keys[0], keys[2]);
@@ -2848,7 +2863,7 @@ mod tests {
         );
     }
     #[test]
-    fn gemspec_it_key_identity_does_not_relax_existing_fingerprints() {
+    fn an_it_read_as_a_local_equals_one() {
         struct Keys<'pr> {
             arrays: Vec<Node<'pr>>,
             spans: std::collections::HashSet<(usize, usize)>,
@@ -2873,295 +2888,13 @@ mod tests {
         };
         walk(&mut keys, &parsed.node());
         assert_eq!(keys.arrays.len(), 3);
-        let old_keys = |node| {
-            vec![
-                fingerprint(node),
-                fingerprint_with_source_lines(node, &file),
-                fingerprint_with_integer_source_lines(node, &file),
-                fingerprint_for_duplicate(node, &file),
-                fingerprint_for_duplicate_condition(node, &file),
-                fingerprint_for_file_operation(node, &file, Some(&keys.spans)),
-                fingerprint_for_require(node, &file, Some(&keys.spans)),
-                fingerprint_for_self_assignment(node, &file, Some(&keys.spans)),
-                fingerprint_for_comparison(node, &file),
-                fingerprint_for_detection(node, &file),
-                fingerprint_for_case_subject(node, &file),
-                fingerprint_for_conditional_scope(node, &file),
-                fingerprint_for_branch(node, &file),
-                fingerprint_ignoring_grouping(node, source.as_bytes()),
-            ]
-        };
-        let before: Vec<_> = keys.arrays.iter().map(&old_keys).collect();
-        for (a, b) in before[0].iter().zip(&before[1]) {
-            assert_ne!(a, b);
-        }
         let projected: Vec<_> = keys
             .arrays
             .iter()
-            .map(|node| fingerprint_for_gemspec_key(node, &file, &keys.spans))
+            .map(|node| fingerprint_for_gemspec_key(node, &file, Some(&keys.spans)))
             .collect();
         assert_eq!(projected[0], projected[1]);
         assert_ne!(projected[0], projected[2]);
-        assert_eq!(before, keys.arrays.iter().map(old_keys).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn gemspec_regexp_source_alignment_is_opt_in_including_literal_wrappers() {
-        struct Spans(std::collections::HashSet<(usize, usize)>);
-        impl<'pr> NodeVisitor<'pr> for Spans {
-            fn enter(&mut self, node: Node<'pr>) {
-                let loc = node.location();
-                self.0.insert((loc.start_offset(), loc.end_offset()));
-            }
-            fn leave(&mut self) {}
-        }
-        for (a, b) in [
-            ("/\\e\u{301}/im", "/\\é/mi"),
-            ("[/\\e\u{301}/im]", "[/\\é/mi]"),
-            ("{x: /\\e\u{301}#{z}/im}", "{x: /\\é#{z}/mi}"),
-        ] {
-            let source = format!("# coding: UTF8-MAC\n{a}; {b}");
-            let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
-            let parsed = ruby_prism::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let nodes: Vec<_> = parsed
-                .node()
-                .as_program_node()
-                .unwrap()
-                .statements()
-                .body()
-                .iter()
-                .collect();
-            let mut spans = Spans(Default::default());
-            walk(&mut spans, &parsed.node());
-            let old_keys = |node| {
-                vec![
-                    fingerprint(node),
-                    fingerprint_with_source_lines(node, &file),
-                    fingerprint_with_integer_source_lines(node, &file),
-                    fingerprint_for_duplicate(node, &file),
-                    fingerprint_for_duplicate_condition(node, &file),
-                    fingerprint_for_file_operation(node, &file, Some(&spans.0)),
-                    fingerprint_for_require(node, &file, Some(&spans.0)),
-                    fingerprint_for_self_assignment(node, &file, Some(&spans.0)),
-                    fingerprint_for_comparison(node, &file),
-                    fingerprint_for_detection(node, &file),
-                    fingerprint_for_case_subject(node, &file),
-                    fingerprint_for_conditional_scope(node, &file),
-                    fingerprint_for_branch(node, &file),
-                    fingerprint_ignoring_grouping(node, source.as_bytes()),
-                ]
-            };
-            let before: Vec<_> = nodes.iter().map(&old_keys).collect();
-            for (i, (left, right)) in before[0].iter().zip(&before[1]).enumerate() {
-                // Require already had this alignment; none of the other old
-                // profiles gains Gemspec's new equality (especially fixes).
-                assert_eq!(left == right, i == 6, "profile {i}: {source}");
-            }
-            assert_eq!(
-                fingerprint_for_gemspec_key(&nodes[0], &file, &spans.0),
-                fingerprint_for_gemspec_key(&nodes[1], &file, &spans.0)
-            );
-            assert_eq!(before, nodes.iter().map(old_keys).collect::<Vec<_>>());
-        }
-    }
-
-    #[test]
-    fn gemspec_protected_rescue_slots_are_opt_in_through_literal_wrappers() {
-        struct Spans(std::collections::HashSet<(usize, usize)>);
-        impl<'pr> NodeVisitor<'pr> for Spans {
-            fn enter(&mut self, node: Node<'pr>) {
-                let loc = node.location();
-                self.0.insert((loc.start_offset(), loc.end_offset()));
-            }
-            fn leave(&mut self) {}
-        }
-        for template in ["EXPR", "[EXPR]", "{x: [EXPR]}"] {
-            let a = template.replace("EXPR", "begin; x; rescue; y; else; end");
-            let b = template.replace("EXPR", "begin; x; rescue; y; end");
-            let source = format!("{a}; {b}");
-            let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
-            let parsed = ruby_prism::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let nodes: Vec<_> = parsed
-                .node()
-                .as_program_node()
-                .unwrap()
-                .statements()
-                .body()
-                .iter()
-                .collect();
-            let mut spans = Spans(Default::default());
-            walk(&mut spans, &parsed.node());
-            let old_keys = |node| {
-                vec![
-                    fingerprint(node),
-                    fingerprint_with_source_lines(node, &file),
-                    fingerprint_with_integer_source_lines(node, &file),
-                    fingerprint_for_duplicate(node, &file),
-                    fingerprint_for_duplicate_condition(node, &file),
-                    fingerprint_for_file_operation(node, &file, Some(&spans.0)),
-                    fingerprint_for_require(node, &file, Some(&spans.0)),
-                    fingerprint_for_self_assignment(node, &file, Some(&spans.0)),
-                    fingerprint_for_comparison(node, &file),
-                    fingerprint_for_detection(node, &file),
-                    fingerprint_for_case_subject(node, &file),
-                    fingerprint_for_conditional_scope(node, &file),
-                    fingerprint_for_branch(node, &file),
-                    fingerprint_ignoring_grouping(node, source.as_bytes()),
-                ]
-            };
-            let before: Vec<_> = nodes.iter().map(&old_keys).collect();
-            for (i, (left, right)) in before[0].iter().zip(&before[1]).enumerate() {
-                assert_eq!(left == right, i == 6, "profile {i}: {source}");
-            }
-            assert_eq!(
-                fingerprint_for_gemspec_key(&nodes[0], &file, &spans.0),
-                fingerprint_for_gemspec_key(&nodes[1], &file, &spans.0)
-            );
-            assert_eq!(before, nodes.iter().map(old_keys).collect::<Vec<_>>());
-        }
-    }
-
-    #[test]
-    fn duplicate_buffer_normalization_does_not_change_other_modes() {
-        let source = "if /x/im; elsif /x/mi; end";
-        let file = SourceFile::new("test.rb".into(), source.into());
-        let parsed = ruby_prism::parse(source.as_bytes());
-        let head = parsed
-            .node()
-            .as_program_node()
-            .unwrap()
-            .statements()
-            .body()
-            .iter()
-            .next()
-            .unwrap()
-            .as_if_node()
-            .unwrap();
-        let first = head.predicate();
-        let second = head.subsequent().unwrap().as_if_node().unwrap().predicate();
-        assert_ne!(fingerprint(&first), fingerprint(&second));
-        assert_ne!(
-            fingerprint_for_conditional_scope(&first, &file),
-            fingerprint_for_conditional_scope(&second, &file)
-        );
-        assert_eq!(
-            fingerprint_for_duplicate(&first, &file),
-            fingerprint_for_duplicate(&second, &file)
-        );
-    }
-
-    #[test]
-    fn duplicate_compound_profiles_are_isolated_from_scope_and_correction_keys() {
-        for (source, scope_equal, hash_equal) in [
-            ("[1i]; [1ri]", true, false),
-            ("[0.0i]; [-0.0i]", false, true),
-            (
-                "# coding: UTF8-MAC\n[[/e\u{301}/im]]; [[/é/mi]]",
-                false,
-                true,
-            ),
-            (
-                "# coding: UTF8-MAC\n\"#{e\u{301}.f}\"; \"#{é.f}\"",
-                false,
-                true,
-            ),
-        ] {
-            let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = ruby_prism::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            assert_ne!(fingerprint(&a), fingerprint(&b), "{source}");
-            assert_ne!(
-                fingerprint_with_source_lines(&a, &file),
-                fingerprint_with_source_lines(&b, &file),
-                "{source}"
-            );
-            assert_eq!(
-                fingerprint_for_conditional_scope(&a, &file)
-                    == fingerprint_for_conditional_scope(&b, &file),
-                scope_equal,
-                "{source}"
-            );
-            assert_eq!(
-                fingerprint_for_duplicate(&a, &file) == fingerprint_for_duplicate(&b, &file),
-                hash_equal,
-                "{source}"
-            );
-            assert!(
-                fingerprint_for_duplicate_condition(&a, &file)
-                    .source_buffer_scope_eq(&fingerprint_for_duplicate_condition(&b, &file), &file),
-                "{source}"
-            );
-        }
-    }
-
-    #[test]
-    fn self_assignment_literal_projection_leaves_old_correction_keys_unchanged() {
-        for (body, raw_equal, detection_equal) in [
-            (r#"[%q()]; [""]"#, true, false),
-            (r#"[%q()]; [%Q()]"#, true, true),
-            (r#"[{"": 1}]; [{:"" => 1}]"#, true, false),
-            (r#"[{"": 1}]; [{:"\u{}" => 1}]"#, true, true),
-            (r#"[{'': 1}]; [{:"\u{}" => 1}]"#, true, true),
-            ("[\"é\"]; [\"e\u{301}\"]", false, true),
-            (r#"["é"]; ["\u0065\u0301"]"#, false, false),
-            (r#"["\u00e9"]; ["\u0065\u0301"]"#, false, false),
-            ("[186657005489253]; [142714875718083]", false, false),
-            ("[1.0414461810403506]; [1.0316890681957467]", false, false),
-            ("[186657005489253r]; [142714875718083r]", false, false),
-            ("[1r]; [1.0r]", false, true),
-            (r#"[1i]; [1ri]"#, false, true),
-            (r#"[1i]; [1.0i]"#, false, true),
-            (r#"[0.0]; [-0.0]"#, false, true),
-            (r#"[(x ? 1 : 2)]; [(if x; 1; else; 2; end)]"#, false, true),
-            (r#"[/a/im]; [/a/mi]"#, false, true),
-            (r#"[/a/im]; [/a/iim]"#, false, true),
-            (r#"[/a#{x}/im]; [/a#{x}/mi]"#, false, true),
-            (r#"[0]; [0.0]"#, false, false),
-            (r#"[/a/im]; [/a/i]"#, false, false),
-            (r#"[(x ? 1 : 2)]; [(x ? 2 : 1)]"#, false, false),
-        ] {
-            let source = format!("# coding: UTF8-MAC\n{body}\n");
-            let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
-            let parsed = ruby_prism::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let nodes: Vec<_> = parsed
-                .node()
-                .as_program_node()
-                .unwrap()
-                .statements()
-                .body()
-                .iter()
-                .collect();
-            let (a, b) = (&nodes[0], &nodes[1]);
-            let raw = (fingerprint(a), fingerprint(b));
-            let correction = (
-                fingerprint_with_source_lines(a, &file),
-                fingerprint_with_source_lines(b, &file),
-            );
-            assert_eq!(raw.0 == raw.1, raw_equal, "{source}");
-            assert_eq!(correction.0 == correction.1, raw_equal, "{source}");
-            assert_eq!(
-                fingerprint_for_self_assignment(a, &file, None).source_buffer_scope_eq(
-                    &fingerprint_for_self_assignment(b, &file, None),
-                    &file
-                ),
-                detection_equal,
-                "{source}"
-            );
-            assert_eq!(raw, (fingerprint(a), fingerprint(b)));
-            assert_eq!(
-                correction,
-                (
-                    fingerprint_with_source_lines(a, &file),
-                    fingerprint_with_source_lines(b, &file)
-                )
-            );
-        }
     }
 
     #[test]
@@ -3172,224 +2905,6 @@ mod tests {
         assert!(same("foo()\nfoo\n"));
         assert!(same("x && y\nx  &&  y\n"));
         assert!(same("[1,\n 2]\n[1, 2]\n"));
-    }
-
-    #[test]
-    fn numeric_source_line_equality_is_detection_only() {
-        let source = "flags(__LINE__); flags(1); flags(__LINE__)\nflags(__LINE__)";
-        let file = SourceFile::new("test.rb".into(), source.into());
-        let parsed = ruby_prism::parse(source.as_bytes());
-        let nodes: Vec<_> = parsed
-            .node()
-            .as_program_node()
-            .unwrap()
-            .statements()
-            .body()
-            .iter()
-            .collect();
-        for b in &nodes[1..3] {
-            assert_eq!(
-                fingerprint_with_integer_source_lines(&nodes[0], &file),
-                fingerprint_with_integer_source_lines(b, &file)
-            );
-        }
-        assert_ne!(
-            fingerprint_with_integer_source_lines(&nodes[0], &file),
-            fingerprint_with_integer_source_lines(&nodes[3], &file)
-        );
-        assert_ne!(
-            fingerprint_with_source_lines(&nodes[0], &file),
-            fingerprint_with_source_lines(&nodes[1], &file)
-        );
-        assert_ne!(fingerprint(&nodes[0]), fingerprint(&nodes[2]));
-    }
-
-    #[test]
-    fn loop_syntax_normalization_does_not_relax_correction_fingerprints() {
-        for source in [
-            "items[0]; items.[](0)",
-            "each_slice(/a/im); each_slice(/a/mi)",
-            "each_slice(/#{pattern}/im); each_slice(/#{pattern}/mi)",
-        ] {
-            let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = crate::parser::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            assert_eq!(
-                fingerprint_for_detection(&a, &file),
-                fingerprint_for_detection(&b, &file),
-                "{source}"
-            );
-            assert_ne!(fingerprint(&a), fingerprint(&b));
-            assert_ne!(
-                fingerprint_with_source_lines(&a, &file),
-                fingerprint_with_source_lines(&b, &file)
-            );
-            assert_ne!(
-                fingerprint_with_integer_source_lines(&a, &file),
-                fingerprint_with_integer_source_lines(&b, &file)
-            );
-            assert!(!same_ignoring_grouping(
-                std::str::from_utf8(a.location().as_slice()).unwrap(),
-                std::str::from_utf8(b.location().as_slice()).unwrap()
-            ));
-        }
-    }
-
-    #[test]
-    fn branch_normalization_does_not_relax_other_fingerprints() {
-        for source in [
-            "if a; b; else; c; end; a ? b : c",
-            "->(a) { a }; lambda { |a| a }",
-            "obj[1] = 2; obj.[]=(1, 2)",
-            "foo { a; b }; foo { (a; b) }",
-            "[__FILE__]; ['test.rb']",
-            "unless a; b; else; c; end; a ? c : b",
-            "unless a; b; end; if a; else; b; end",
-            "if a; b; else; end; if a; b; end",
-            "if a; elsif b; c; end; if a; else; if b; c; end; end",
-            "if a; b; elsif c; d; end; if a; b; else; if c; d; end; end",
-            "while a; b; end; b while a",
-            "until a; b; end; b until a",
-            "for a in xs; f(a); end; for a in xs do f(a) end",
-            "unless a; b; end; b unless a",
-            "while a; b; end; while a do b end",
-            "until a; b; end; until a do b end",
-            "def f(a); a; end; def f(a) = a",
-            "def self.f(a); a; end; def self.f(a) = a",
-            "case x; when 1; a; end; case x; when 1 then a end",
-            "case x; in [a]; a; end; case x; in [a] then a end",
-            "case x; when 1; a; end; case x; when 1; a; else; end",
-            "def f; a; rescue; b; end; def f = a rescue b",
-        ] {
-            let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = crate::parser::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            assert_eq!(
-                fingerprint_for_branch(&a, &file),
-                fingerprint_for_branch(&b, &file),
-                "{source}"
-            );
-            assert_ne!(fingerprint(&a), fingerprint(&b), "{source}");
-            assert_ne!(
-                fingerprint_with_source_lines(&a, &file),
-                fingerprint_with_source_lines(&b, &file),
-                "{source}"
-            );
-            assert_ne!(
-                fingerprint_for_detection(&a, &file),
-                fingerprint_for_detection(&b, &file),
-                "{source}"
-            );
-            assert_ne!(
-                fingerprint_for_case_subject(&a, &file),
-                fingerprint_for_case_subject(&b, &file),
-                "{source}"
-            );
-            assert_ne!(
-                fingerprint_for_comparison(&a, &file),
-                fingerprint_for_comparison(&b, &file),
-                "{source}"
-            );
-            assert_ne!(
-                fingerprint_with_integer_source_lines(&a, &file),
-                fingerprint_with_integer_source_lines(&b, &file),
-                "{source}"
-            );
-            // Grouping-blind mode already flattens this sequence pair by
-            // design. None of the new control-structure normalizations apply.
-            if source != "foo { a; b }; foo { (a; b) }" {
-                assert_ne!(
-                    fingerprint_ignoring_grouping(&a, source.as_bytes()),
-                    fingerprint_ignoring_grouping(&b, source.as_bytes()),
-                    "{source}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn case_subject_normalization_does_not_relax_other_fingerprints() {
-        for source in [
-            "foo(Encoding::UTF_8); foo(__ENCODING__)",
-            "# coding: ISO-8859-1\nfoo(Encoding::UTF_8); foo(__ENCODING__)",
-            "foo(!x); foo(x.!)",
-            "foo(not x); foo(x.!())",
-        ] {
-            let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = crate::parser::parse(source.as_bytes());
-            assert_eq!(parsed.errors().count(), 0);
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            assert_eq!(
-                fingerprint_for_case_subject(&a, &file),
-                fingerprint_for_case_subject(&b, &file),
-                "{source}"
-            );
-            assert_ne!(fingerprint(&a), fingerprint(&b));
-            assert_ne!(
-                fingerprint_with_source_lines(&a, &file),
-                fingerprint_with_source_lines(&b, &file)
-            );
-            assert_ne!(
-                fingerprint_with_integer_source_lines(&a, &file),
-                fingerprint_with_integer_source_lines(&b, &file)
-            );
-            assert!(!same_ignoring_grouping(
-                std::str::from_utf8(a.location().as_slice()).unwrap(),
-                std::str::from_utf8(b.location().as_slice()).unwrap()
-            ));
-        }
-    }
-
-    #[test]
-    fn rational_value_equality_does_not_relax_correction_fingerprints() {
-        for source in ["flags(1r); flags(1.0r)", "flags(1ri); flags(1.0ri)"] {
-            let file = SourceFile::new("test.rb".into(), source.into());
-            let parsed = ruby_prism::parse(source.as_bytes());
-            let body = parsed.node().as_program_node().unwrap().statements().body();
-            let a = body.iter().next().unwrap();
-            let b = body.iter().nth(1).unwrap();
-            assert_eq!(
-                fingerprint_with_integer_source_lines(&a, &file),
-                fingerprint_with_integer_source_lines(&b, &file)
-            );
-            assert_ne!(fingerprint(&a), fingerprint(&b));
-            assert_ne!(
-                fingerprint_with_source_lines(&a, &file),
-                fingerprint_with_source_lines(&b, &file)
-            );
-        }
-    }
-
-    #[test]
-    fn numeric_zero_equality_is_detection_only() {
-        let source = "obj.f(0.0); obj.f(-0.0)";
-        let file = SourceFile::new("test.rb".into(), source.into());
-        let parsed = ruby_prism::parse(source.as_bytes());
-        let body = parsed.node().as_program_node().unwrap().statements().body();
-        let a = body.iter().next().unwrap();
-        let b = body.iter().nth(1).unwrap();
-        assert_eq!(
-            fingerprint_for_comparison(&a, &file),
-            fingerprint_for_comparison(&b, &file)
-        );
-        assert_eq!(
-            fingerprint_with_integer_source_lines(&a, &file),
-            fingerprint_with_integer_source_lines(&b, &file)
-        );
-        assert_ne!(fingerprint(&a), fingerprint(&b));
-        assert_ne!(
-            fingerprint_with_source_lines(&a, &file),
-            fingerprint_with_source_lines(&b, &file)
-        );
-        assert!(!same_ignoring_grouping("0.0", "-0.0"));
     }
 
     /// Whether two programs parse to equal trees, grouping aside.

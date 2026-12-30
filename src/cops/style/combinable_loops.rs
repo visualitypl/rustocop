@@ -173,7 +173,7 @@ fn combinable(node: &Node<'_>, sibling: &Node<'_>, file: &SourceFile) -> bool {
         return false;
     }
     if let (Some(a), Some(b)) = (node.as_for_node(), sibling.as_for_node()) {
-        return same_node(&a.index(), &b.index(), file);
+        return ast::same_ast(&a.index(), &b.index(), file);
     }
     let (Some(a), Some(b)) = (block(node), block(sibling)) else {
         return false;
@@ -217,7 +217,7 @@ fn same_parameters(a: Option<Node<'_>>, b: Option<Node<'_>>, file: &SourceFile) 
     }
     match (kind(&a), kind(&b)) {
         (Kind::Plain(None), Kind::Plain(None)) | (Kind::It, Kind::It) => true,
-        (Kind::Plain(Some(x)), Kind::Plain(Some(y))) => same_node(x, y, file),
+        (Kind::Plain(Some(x)), Kind::Plain(Some(y))) => ast::same_ast(x, y, file),
         (Kind::Numbered(x), Kind::Numbered(y)) => x == y,
         _ => false,
     }
@@ -276,7 +276,7 @@ fn same_loops(left: &Node<'_>, right: &Node<'_>, file: &SourceFile) -> bool {
     if let (Some(left), Some(right)) = (left.as_for_node(), right.as_for_node()) {
         return left.statements().is_some()
             && right.statements().is_some()
-            && same_node(&left.collection(), &right.collection(), file);
+            && ast::same_ast(&left.collection(), &right.collection(), file);
     }
     let (Some(left), Some(right)) = (left.as_call_node(), right.as_call_node()) else {
         return false;
@@ -292,26 +292,12 @@ fn same_loops(left: &Node<'_>, right: &Node<'_>, file: &SourceFile) -> bool {
             .block()
             .and_then(|b| b.as_block_node())
             .is_some_and(|b| b.body().is_some())
-        && same_optional(left.receiver(), right.receiver(), file)
-        && same_optional(
-            left.arguments().map(|n| n.as_node()),
-            right.arguments().map(|n| n.as_node()),
+        && ast::same_optional_ast(left.receiver().as_ref(), right.receiver().as_ref(), file)
+        && ast::same_optional_ast(
+            left.arguments().map(|n| n.as_node()).as_ref(),
+            right.arguments().map(|n| n.as_node()).as_ref(),
             file,
         )
-}
-
-fn same_optional(left: Option<Node<'_>>, right: Option<Node<'_>>, file: &SourceFile) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(left), Some(right)) => same_node(&left, &right, file),
-        _ => false,
-    }
-}
-
-fn same_node(left: &Node<'_>, right: &Node<'_>, file: &SourceFile) -> bool {
-    // Detection-only parser equality, including selector spellings, regexp
-    // option sets, numeric values and cached __LINE__ values.
-    ast::fingerprint_for_detection(left, file) == ast::fingerprint_for_detection(right, file)
 }
 
 #[cfg(test)]

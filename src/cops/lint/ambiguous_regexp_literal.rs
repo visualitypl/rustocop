@@ -65,7 +65,7 @@ impl Cop for AmbiguousRegexpLiteral {
         {
             return;
         }
-        let correction = match offense_node(node, cx) {
+        let correction = match offense_node(node, cx, file) {
             Target::Call(call) => correction::add_parentheses(call, file),
             Target::Wrap(range) => correction::wrap(file, range, "(", ")"),
             Target::Block(end) => Some(Correction {
@@ -105,7 +105,11 @@ enum Target<'a, 'pr> {
 /// RuboCop's `find_offense_node`: from the regexp's parent, up through the
 /// calls on it, to the first call that takes a regexp first or whose
 /// receiver the chain is not.
-fn offense_node<'a, 'pr>(regexp: &Node<'pr>, cx: &NodeContext<'a, 'pr>) -> Target<'a, 'pr> {
+fn offense_node<'a, 'pr>(
+    regexp: &Node<'pr>,
+    cx: &NodeContext<'a, 'pr>,
+    file: &SourceFile,
+) -> Target<'a, 'pr> {
     let wrap = |node: &Node<'_>| {
         let location = node.location();
         Target::Wrap(location.start_offset()..location.end_offset())
@@ -139,7 +143,7 @@ fn offense_node<'a, 'pr>(regexp: &Node<'pr>, cx: &NodeContext<'a, 'pr>) -> Targe
     let chained = |receiver: Option<Node<'pr>>| {
         receiver
             .and_then(|receiver| receiver.as_call_node()?.receiver())
-            .is_some_and(|receiver| ast::same_node(&receiver, regexp))
+            .is_some_and(|receiver| ast::same_ast(&receiver, regexp, file))
     };
     loop {
         let call = node.as_call_node().unwrap();

@@ -196,6 +196,11 @@ mod tests {
                 "x.start_with?(a, b, \"c\")",
             ),
             (
+                "(a ? b : c).start_with?(a) || (if a then b else c end).start_with?(B)",
+                "(a ? b : c).start_with?(a, B)",
+                "(a ? b : c).start_with?(a, B)",
+            ),
+            (
                 "x.end_with?(a, b) || x.end_with?(\"c\")",
                 "x.end_with?(a, b, \"c\")",
                 "x.end_with?(a, b, \"c\")",

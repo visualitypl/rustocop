@@ -58,15 +58,18 @@ impl Cop for CombinableDefined {
         let subjects: Vec<_> = terms
             .iter()
             .map(|n| (n, n.as_defined_node().unwrap().value()))
-            .filter(|(_, n)| ast::is_const(n) || n.as_call_node().is_some())
+            .filter(|(_, n)| {
+                ast::is_const(n)
+                    || n.as_call_node().is_some() && ast::negated_numeric_literal(n).is_none()
+            })
             .collect();
         let namespaces: HashSet<_> = subjects
             .iter()
             .filter_map(|(_, subject)| namespace(subject))
-            .map(|n| ast::fingerprint_with_integer_source_lines(&n, file))
+            .map(|n| ast::fingerprint_for_detection(&n, file))
             .collect();
         let Some((term, _)) = subjects.iter().find(|(_, subject)| {
-            namespaces.contains(&ast::fingerprint_with_integer_source_lines(subject, file))
+            namespaces.contains(&ast::fingerprint_for_detection(subject, file))
         }) else {
             return;
         };

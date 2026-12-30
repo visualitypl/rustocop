@@ -10,7 +10,10 @@
 use ruby_prism::{CallNode, ConstantPathNode, Node};
 
 use crate::{
-    cops::{Cop, NodeContext, ast::fingerprint_for_self_assignment},
+    cops::{
+        Cop, NodeContext,
+        ast::{fingerprint_with_locals, negated_numeric_literal},
+    },
     offense::Offense,
     source::SourceFile,
 };
@@ -91,10 +94,7 @@ impl Comparison<'_, '_> {
 
 fn same_node(a: &Node<'_>, b: &Node<'_>, file: &Comparison<'_, '_>) -> bool {
     let locals = file.projected_locals();
-    fingerprint_for_self_assignment(a, file.file, locals).source_buffer_scope_eq(
-        &fingerprint_for_self_assignment(b, file.file, locals),
-        file.file,
-    )
+    fingerprint_with_locals(a, file.file, locals) == fingerprint_with_locals(b, file.file, locals)
 }
 
 fn same_optional_node(
@@ -291,6 +291,7 @@ fn has_call_key(arguments: &[Node<'_>], file: &Comparison<'_, '_>) -> bool {
             // call_type? key, unlike an ordinary send/csend or block pass.
             call.block()
                 .is_none_or(|block| block.as_block_node().is_none())
+                && negated_numeric_literal(argument).is_none()
         })
     })
 }

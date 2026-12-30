@@ -274,6 +274,7 @@ mod tests {
         assert_eq!(positions("Set[1, 2, 1]\n"), vec![(1, 11)]);
         assert_eq!(positions("Set[nil, nil]\n"), vec![(1, 10)]);
         assert_eq!(positions("Set[[a], [a]]\n"), vec![(1, 10)]);
+        assert_eq!(positions("Set[- 1, -1]\n"), vec![(1, 10)]);
     }
 
     #[test]

@@ -28,16 +28,16 @@ impl Cop for DuplicatedAssignment {
             .specifications
             .iter()
             .map(|node| {
-                let key = ast::fingerprint_for_gemspec_key(node, file, &assignments.key_locals);
+                let key =
+                    ast::fingerprint_for_gemspec_key(node, file, Some(&assignments.key_locals));
                 let next = groups.len();
                 *groups.entry(key).or_insert(next)
             })
             .collect();
         for a in assignments.nodes {
-            let index = a
-                .index
-                .as_ref()
-                .map(|key| ast::fingerprint_for_gemspec_key(key, file, &assignments.key_locals));
+            let index = a.index.as_ref().map(|key| {
+                ast::fingerprint_for_gemspec_key(key, file, Some(&assignments.key_locals))
+            });
             let key = (
                 a.specification.map(|id| specifications[id]),
                 a.attribute.clone(),

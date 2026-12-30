@@ -32,8 +32,9 @@ impl Cop for ComparableBetween {
         else {
             return;
         };
+        // RuboCop finds the value with `&`, which compares by hash.
         let eq = |a: &Node<'_>, b: &Node<'_>| {
-            ast::fingerprint_for_comparison(a, file) == ast::fingerprint_for_comparison(b, file)
+            ast::fingerprint_for_duplicate(a, file) == ast::fingerprint_for_duplicate(b, file)
         };
         // Prefer the min-first match, just as the pinned matcher does.
         let (value, min, max) = if eq(&greater1, &less2) {

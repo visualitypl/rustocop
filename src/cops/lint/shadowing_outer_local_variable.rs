@@ -270,11 +270,11 @@ impl<'pr> Syntax<'pr> {
         }
         let mut fingerprints = self.fingerprints.borrow_mut();
         for i in [a, b] {
-            fingerprints.entry(i).or_insert_with(|| {
-                ast::fingerprint_for_file_operation(&self.entries[i].node, file, None)
-            });
+            fingerprints
+                .entry(i)
+                .or_insert_with(|| ast::fingerprint_for_detection(&self.entries[i].node, file));
         }
-        fingerprints[&a].source_buffer_scope_eq(&fingerprints[&b], file)
+        fingerprints[&a] == fingerprints[&b]
     }
     fn exclusive(&self, scope: usize, outer: usize, file: &SourceFile) -> bool {
         if let (Some(a), Some(b)) = (

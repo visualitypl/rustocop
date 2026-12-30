@@ -66,10 +66,10 @@ impl Cop for MinMaxComparison {
         };
         let args = ast::call_arguments(&compare);
         let [rhs] = args.as_slice() else { return };
-        let lhs_fingerprint = ast::fingerprint_with_source_lines(&lhs, file);
-        let rhs_fingerprint = ast::fingerprint_with_source_lines(rhs, file);
-        let yes = ast::fingerprint_with_source_lines(&yes, file);
-        let no = ast::fingerprint_with_source_lines(&no, file);
+        let lhs_fingerprint = ast::fingerprint_for_detection(&lhs, file);
+        let rhs_fingerprint = ast::fingerprint_for_detection(rhs, file);
+        let yes = ast::fingerprint_for_detection(&yes, file);
+        let no = ast::fingerprint_for_detection(&no, file);
         let normal = if lhs_fingerprint == yes && rhs_fingerprint == no {
             true
         } else if lhs_fingerprint == no && rhs_fingerprint == yes {

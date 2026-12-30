@@ -9,7 +9,7 @@
 use ruby_prism::{IfNode, Node};
 
 use crate::{
-    cops::{Cop, NodeContext, ast::fingerprint_for_duplicate_condition},
+    cops::{Cop, NodeContext, ast::fingerprint_for_detection},
     offense::Offense,
     source::SourceFile,
 };
@@ -47,13 +47,8 @@ impl Cop for DuplicateElsifCondition {
         let mut current = Some(head);
         while let Some(branch) = current {
             let condition = branch.predicate();
-            let key = fingerprint_for_duplicate_condition(&condition, file);
-            if seen
-                .iter()
-                .any(|previous: &crate::cops::ast::Fingerprint<'_>| {
-                    previous.source_buffer_scope_eq(&key, file)
-                })
-            {
+            let key = fingerprint_for_detection(&condition, file);
+            if seen.contains(&key) {
                 let (line, col) = file.reference_line_col(condition.location().start_offset());
                 // A nested chain is walked from the outer `if` too; report
                 // each condition once (RuboCop keeps one offense per range).

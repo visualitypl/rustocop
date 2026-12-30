@@ -269,10 +269,8 @@ fn macro_scope<'pr>(
                     };
                     super::non_atomic_file_operation::projected_local_spans(parent, &context, file)
                 });
-                ast::fingerprint_for_file_operation(a, file, spans.as_ref()).source_buffer_scope_eq(
-                    &ast::fingerprint_for_file_operation(b, file, spans.as_ref()),
-                    file,
-                )
+                ast::fingerprint_with_locals(a, file, spans.as_ref())
+                    == ast::fingerprint_with_locals(b, file, spans.as_ref())
             })
         },
     )
@@ -302,10 +300,7 @@ pub(super) fn method_modifier_scope(
                 .entry(key)
                 .or_insert_with(|| {
                     conditional_macro_child_with(child, predicate, body, subsequent, |a, b| {
-                        ast::fingerprint_for_conditional_scope(a, file).source_buffer_scope_eq(
-                            &ast::fingerprint_for_conditional_scope(b, file),
-                            file,
-                        )
+                        ast::same_ast(a, b, file)
                     })
                 })
         },

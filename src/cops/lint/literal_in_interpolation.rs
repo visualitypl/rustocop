@@ -336,9 +336,11 @@ fn ends_line(
 /// RuboCop's `autocorrected_value`: the text that replaces the
 /// interpolation.
 fn rendered(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
+    if let Some(number) = number(node) {
+        return number.into_bytes();
+    }
     let source = node.location().as_slice();
     match node {
-        Node::IntegerNode { .. } | Node::FloatNode { .. } => number(node).into_bytes(),
         Node::StringNode { .. } if !crate::cops::basic_literal::is_dstr(node, file) => {
             let string = node.as_string_node().unwrap();
             let unescaped = string.unescaped();
@@ -371,8 +373,10 @@ fn rendered(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
 /// RuboCop's `autocorrected_value_in_hash`: strings and symbols as Ruby
 /// inspects them.
 fn in_hash(node: &Node<'_>, file: &SourceFile) -> Vec<u8> {
+    if let Some(number) = number(node) {
+        return number.into_bytes();
+    }
     match node {
-        Node::IntegerNode { .. } | Node::FloatNode { .. } => number(node).into_bytes(),
         Node::StringNode { .. } if !crate::cops::basic_literal::is_dstr(node, file) => {
             let mut inspected = Vec::new();
             super::duplicate_match_pattern::inspect_source(
@@ -441,19 +445,23 @@ fn hash(elements: &NodeList<'_>, file: &SourceFile) -> Vec<u8> {
     out
 }
 
-/// Ruby's `to_i.to_s` or `to_f.to_s` of a number literal.
-fn number(node: &Node<'_>) -> String {
-    if let Some(integer) = node.as_integer_node() {
+/// Ruby's `to_i.to_s` or `to_f.to_s` of an integer or float literal.
+fn number(node: &Node<'_>) -> Option<String> {
+    let negated = crate::cops::ast::negated_numeric_literal(node);
+    let number = negated.as_ref().unwrap_or(node);
+    if let Some(integer) = number.as_integer_node() {
         let value = integer.value();
         let (negative, digits) = value.to_u32_digits();
         let digits = crate::cops::ast::unsigned_integer_decimal(digits);
-        return if negative {
+        return Some(if negative != negated.is_some() && digits != "0" {
             format!("-{digits}")
         } else {
             digits
-        };
+        });
     }
-    crate::cops::ast::float_to_s(node.as_float_node().unwrap().value())
+    let value = number.as_float_node()?.value();
+    let value = if negated.is_some() { -value } else { value };
+    Some(crate::cops::ast::float_to_s(value))
 }
 
 /// RuboCop's `escape_string_content`: a backslash before each backslash,
@@ -517,6 +525,9 @@ mod tests {
         for (literal, inlined) in [
             ("1_123", "1123"),
             ("0xaabb", "43707"),
+            ("- 0x10", "-16"),
+            ("- 0", "0"),
+            ("- 1.50", "-1.5"),
             ("1.2e-3", "0.0012"),
             ("1e20", "1.0e+20"),
             // Ruby's `Float#to_s` turns scientific from 16 integer digits.

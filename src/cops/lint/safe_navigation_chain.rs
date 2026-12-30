@@ -277,19 +277,19 @@ fn guarded(
                 .left()
                 .as_call_node()
                 .and_then(|c| c.receiver())
-                .is_some_and(|left| same_structure(&left, receiver, file));
+                .is_some_and(|left| ast::same_ast(&left, receiver, file));
     }
     if let Some(branch) = parent.as_if_node() {
         return branch
             .statements()
             .is_some_and(|s| s.body().len() == 1 && s.body().iter().any(|n| same_node(&n, node)))
-            && same_structure(&branch.predicate(), receiver, file);
+            && ast::same_ast(&branch.predicate(), receiver, file);
     }
     if let Some(branch) = parent.as_unless_node() {
         return branch
             .statements()
             .is_some_and(|s| s.body().len() == 1 && s.body().iter().any(|n| same_node(&n, node)))
-            && same_structure(&branch.predicate(), receiver, file);
+            && ast::same_ast(&branch.predicate(), receiver, file);
     }
     false
 }
@@ -297,13 +297,6 @@ fn same_node(a: &Node<'_>, b: &Node<'_>) -> bool {
     a.location().start_offset() == b.location().start_offset()
         && a.location().end_offset() == b.location().end_offset()
 }
-fn same_structure(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
-    // These literal tokens preserve Ruby Complex#== across numeric component
-    // kinds.
-    ast::fingerprint_for_conditional_scope(a, file)
-        .source_buffer_scope_eq(&ast::fingerprint_for_conditional_scope(b, file), file)
-}
-
 // NilMethods = the pinned runtime's nil.methods, stdlib to_d and the
 // AllowedMethods. No receiver type inference.
 fn nil_method(name: &[u8], allowed: &[String]) -> bool {

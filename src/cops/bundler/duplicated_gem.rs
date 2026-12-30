@@ -40,13 +40,13 @@ impl Cop for DuplicatedGem {
                 let span = (root.location().start_offset(), root.location().end_offset());
                 conditionals
                     .entry(span)
-                    .or_insert_with(|| Rc::new(branch_keys(root)))
+                    .or_insert_with(|| Rc::new(branch_keys(root, file)))
                     .clone()
             });
             Some(Declaration {
                 start: call.location().start_offset(),
                 name,
-                key: send_key(call),
+                key: send_key(call, file),
                 branches,
             })
         });

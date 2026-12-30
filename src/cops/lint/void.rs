@@ -52,7 +52,7 @@ use ruby_prism::{
 use crate::{
     cops::{
         Cop, NodeContext,
-        ast::{is_const, is_literal, is_variable},
+        ast::{is_const, is_literal, is_variable, negated_numeric_literal},
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -356,6 +356,9 @@ impl<'pr> Walker<'_> {
         let Some(call) = node.as_call_node() else {
             return;
         };
+        if negated_numeric_literal(node).is_some() {
+            return;
+        }
         let name = call.name().as_slice();
         let unary = UNARY_OPERATORS.contains(&name);
         if !unary && !BINARY_OPERATORS.contains(&name) {
@@ -617,7 +620,7 @@ fn is_entirely_literal(node: &Node<'_>) -> bool {
         Node::KeywordHashNode { .. } => {
             pairs_entirely_literal(node.as_keyword_hash_node().unwrap().elements())
         }
-        Node::CallNode { .. } => {
+        Node::CallNode { .. } if !is_literal(node) => {
             let call = node.as_call_node().unwrap();
             call.name().as_slice() == b"freeze"
                 && call
@@ -808,6 +811,8 @@ mod tests {
         }
         assert_eq!(found("not b\nc\n"), vec![op(1, 1, "!")]);
         assert_eq!(found("a.-@\nb\n"), vec![op(1, 3, "-@")]);
+        assert_eq!(found("- 1\nb\n"), vec![lit(1, 1, "- 1")]);
+        assert_accepts("def m\n  (- 1)\n  b\nend\n");
     }
 
     #[test]

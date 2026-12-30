@@ -52,8 +52,8 @@ impl Cop for MinMax {
         let (Some(receiver), Some(other)) = (min.receiver(), max.receiver()) else {
             return;
         };
-        if ast::fingerprint_with_source_lines(&receiver, file)
-            != ast::fingerprint_with_source_lines(&other, file)
+        if ast::fingerprint_for_detection(&receiver, file)
+            != ast::fingerprint_for_detection(&other, file)
         {
             return;
         }
