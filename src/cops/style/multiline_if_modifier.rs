@@ -2,6 +2,7 @@
 use crate::{
     cops::{
         Cop, NodeContext,
+        layout::multiline_expression::block_delimiters,
         walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
@@ -68,13 +69,15 @@ fn candidate<'pr>(node: &Node<'pr>, file: &SourceFile) -> Option<Parts<'pr>> {
         (n.statements()?, n.predicate(), "unless")
     };
     let body = body.body().iter().next()?;
-    (file.line_of(body.location().start_offset()) != file.last_line_of(body.location())).then_some(
-        Parts {
-            body,
-            predicate,
-            keyword,
-        },
-    )
+    // `multiline?`: a block counts its lines from brace to brace.
+    let location = body.location();
+    let (start, end) = block_delimiters(&body)
+        .unwrap_or_else(|| (location.start_offset(), location.end_offset() - 1));
+    (file.line_of(start) != file.line_of(end)).then_some(Parts {
+        body,
+        predicate,
+        keyword,
+    })
 }
 /// RuboCop's `autocorrect`.
 fn rewrite(node: &Node<'_>, file: &SourceFile) -> Option<Correction> {
@@ -310,6 +313,22 @@ mod tests {
                 &source,
                 &format!("  {keyword} cond\n    {{\n      result: run\n    }}\n  end\n"),
             );
+        }
+    }
+
+    #[test]
+    fn a_block_has_the_lines_between_its_braces() {
+        for (source, count) in [
+            ("a\n  .b { |l| 1 } if c\n", 0),
+            ("a(1,\n  2) { it } unless c\n", 0),
+            ("->(a,\n   b) { 1 } if c\n", 0),
+            ("super(1,\n  2) { _1 } if c\n", 0),
+            ("a.b { |l|\n  1 } if c\n", 1),
+            ("(a(1,\n  2) { it }) if c\n", 1),
+            ("a(1,\n  2, &b) if c\n", 1),
+        ] {
+            let found = correction_offenses(&MultilineIfModifier, source);
+            assert_eq!(found.len(), count, "{source}");
         }
     }
 }

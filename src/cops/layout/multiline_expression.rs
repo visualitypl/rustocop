@@ -222,7 +222,7 @@ pub(super) fn plain_block(node: &Node<'_>) -> bool {
 
 /// The opening and closing delimiters of a parser block: rubocop-ast's
 /// `BlockNode#single_line?` compares their lines, not the whole expression.
-pub(super) fn block_delimiters(node: &Node<'_>) -> Option<(usize, usize)> {
+pub(crate) fn block_delimiters(node: &Node<'_>) -> Option<(usize, usize)> {
     if let Some(lambda) = node.as_lambda_node() {
         return Some((
             lambda.opening_loc().start_offset(),
