@@ -29,6 +29,7 @@ mod regexp_match;
 pub(crate) mod regexp_metacharacter;
 mod reverse_each;
 mod reverse_first;
+mod select_map;
 mod size;
 mod sort_block;
 mod sort_reverse;
@@ -63,6 +64,7 @@ pub use redundant_sort_block::RedundantSortBlock;
 pub use regexp_match::RegexpMatch;
 pub use reverse_each::ReverseEach;
 pub use reverse_first::ReverseFirst;
+pub use select_map::SelectMap;
 pub use size::Size;
 pub use sort_reverse::SortReverse;
 pub use start_with::StartWith;
@@ -160,6 +162,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(RegexpMatch),
         Box::new(ReverseEach),
         Box::new(ReverseFirst),
+        Box::new(SelectMap),
         Box::new(Size),
         Box::new(SortReverse),
         Box::new(StartWith::default()),
