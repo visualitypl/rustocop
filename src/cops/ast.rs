@@ -2478,6 +2478,15 @@ pub(crate) fn has_literal_block(node: &Node<'_>) -> bool {
     block.is_some_and(|b| b.as_block_node().is_some())
 }
 
+/// A `send` in RuboCop's AST: a call without `&.` or a literal block that is
+/// neither a `match_with_lvasgn` nor a negated literal (`- 1`).
+pub(crate) fn is_send(node: &Node<'_>) -> bool {
+    node.as_call_node()
+        .is_some_and(|call| !call.is_safe_navigation() && !is_match_with_lvasgn(&call))
+        && !has_literal_block(node)
+        && negated_numeric_literal(node).is_none()
+}
+
 /// A `block` in RuboCop's AST, not a `numblock` or `itblock`: a literal
 /// block's or lambda's parameters are neither numbered nor `it`.
 pub(crate) fn plain_block_parameters(parameters: Option<Node<'_>>) -> bool {
