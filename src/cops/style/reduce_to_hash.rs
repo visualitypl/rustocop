@@ -139,10 +139,6 @@ struct Shape<'pr> {
     key: Node<'pr>,
     value: Node<'pr>,
 }
-fn local(node: &Node<'_>, name: &[u8]) -> bool {
-    node.as_local_variable_read_node()
-        .is_some_and(|n| n.name().as_slice() == name)
-}
 // Constant-size structural predicate, also used when indexing nested *raw*
 // matches. Deliberately lexical, like upstream: shadowed same-name reads count.
 fn shape<'pr>(call: &CallNode<'pr>) -> Option<Shape<'pr>> {
@@ -170,28 +166,8 @@ fn shape<'pr>(call: &CallNode<'pr>) -> Option<Shape<'pr>> {
         let accumulator: &[u8] = if each { b"_2" } else { b"_1" };
         (accumulator, None)
     } else {
-        let p = parameters.as_block_parameters_node()?;
-        if !p.locals().is_empty() {
-            return None;
-        }
-        let p = p.parameters()?;
-        if p.requireds().len() != 2
-            || !p.optionals().is_empty()
-            || p.rest()
-                .is_some_and(|r| r.as_implicit_rest_node().is_none())
-            || !p.posts().is_empty()
-            || !p.keywords().is_empty()
-            || p.keyword_rest().is_some()
-            || p.block().is_some()
-        {
-            return None;
-        }
-        let mut names = p
-            .requireds()
-            .iter()
-            .map(|n| n.as_required_parameter_node().map(|n| n.name().as_slice()));
-        let first = names.next()??;
-        let second = names.next()??;
+        let (first, second) = ast::two_block_parameters(&block)?;
+        let (first, second) = (first.name().as_slice(), second.name().as_slice());
         if each {
             (second, Some(first))
         } else {
@@ -204,13 +180,15 @@ fn shape<'pr>(call: &CallNode<'pr>) -> Option<Shape<'pr>> {
     }
     let mut statements = body.body().iter();
     let assign = statements.next()?.as_call_node()?;
-    if !each && !local(&statements.next()?, accumulator) {
+    if !each && !ast::is_local_variable(&statements.next()?, accumulator) {
         return None;
     }
     if assign.is_safe_navigation()
         || assign.name().as_slice() != b"[]="
         || assign.block().is_some()
-        || !assign.receiver().is_some_and(|r| local(&r, accumulator))
+        || !assign
+            .receiver()
+            .is_some_and(|r| ast::is_local_variable(&r, accumulator))
     {
         return None;
     }

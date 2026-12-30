@@ -120,35 +120,9 @@ fn compare(call: &CallNode<'_>, file: &SourceFile) -> Option<Found> {
         _ => return None,
     };
     let block = call.block()?.as_block_node()?;
-    // Two plain arguments: no block-local variables, nothing else, a
-    // trailing comma (`|a, b,|`) aside.
-    let params = block.parameters()?.as_block_parameters_node()?;
-    if !params.locals().is_empty() {
-        return None;
-    }
-    let params = params.parameters()?;
-    if !params.optionals().is_empty()
-        || params
-            .rest()
-            .is_some_and(|rest| rest.as_implicit_rest_node().is_none())
-        || !params.posts().is_empty()
-        || !params.keywords().is_empty()
-        || params.keyword_rest().is_some()
-        || params.block().is_some()
-    {
-        return None;
-    }
-    let requireds: Vec<_> = params.requireds().iter().collect();
-    let [a, b] = &requireds[..] else {
-        return None;
-    };
-    let a = a.as_required_parameter_node()?.name();
-    let b = b.as_required_parameter_node()?.name();
-
-    let body = block.body()?.as_statements_node()?;
-    let [body] = &body.body().iter().collect::<Vec<_>>()[..] else {
-        return None;
-    };
+    let (a, b) = ast::two_block_parameters(&block)?;
+    let (a, b) = (a.name(), b.name());
+    let body = ast::only_statement(&block)?;
     // A `<=>` with a block of its own is a `block`, not a `send`.
     let spaceship = body.as_call_node()?;
     if spaceship.is_safe_navigation()
@@ -170,8 +144,7 @@ fn compare(call: &CallNode<'_>, file: &SourceFile) -> Option<Found> {
             && send.block().is_none_or(|b| b.as_block_node().is_none())
             && send
                 .receiver()
-                .and_then(|r| r.as_local_variable_read_node())
-                .is_some_and(|lvar| lvar.name().as_slice() == var)
+                .is_some_and(|r| ast::is_local_variable(&r, var))
     };
     if !on(&lhs, a.as_slice())
         || !on(&rhs, b.as_slice())

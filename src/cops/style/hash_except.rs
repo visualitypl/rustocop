@@ -6,7 +6,7 @@ use crate::{
     offense::{Correction, Offense},
     source::SourceFile,
 };
-use ruby_prism::{BlockNode, CallNode, Node};
+use ruby_prism::{CallNode, Node};
 pub struct HashExcept;
 impl Cop for HashExcept {
     fn name(&self) -> &'static str {
@@ -51,7 +51,7 @@ pub(super) fn check_subset(
     let Some(block) = call.block().and_then(|b| b.as_block_node()) else {
         return;
     };
-    let Some((key, value)) = parameters(&block) else {
+    let Some((key, value)) = ast::two_block_parameters(&block) else {
         return;
     };
     let Some(statements) = block.body().and_then(|b| b.as_statements_node()) else {
@@ -77,7 +77,9 @@ pub(super) fn check_subset(
     let Some(lhs) = comparison.receiver() else {
         return;
     };
-    if !local_named(&lhs, key.name().as_slice()) && !local_named(rhs, key.name().as_slice()) {
+    if !ast::is_local_variable(&lhs, key.name().as_slice())
+        && !ast::is_local_variable(rhs, key.name().as_slice())
+    {
         return;
     }
     let method = comparison.name().as_slice();
@@ -96,8 +98,8 @@ pub(super) fn check_subset(
     };
     if sliced.is_some_and(|sliced| {
         sliced.location().as_slice() != key.location().as_slice()
-            || local_named(&lhs, value.name().as_slice())
-            || local_named(rhs, value.name().as_slice())
+            || ast::is_local_variable(&lhs, value.name().as_slice())
+            || ast::is_local_variable(rhs, value.name().as_slice())
     }) {
         return;
     }
@@ -156,44 +158,10 @@ pub(super) fn check_subset(
     });
 }
 
-// No implicit numbered/it parameters, destructuring, defaults, keywords,
-// splats, block passes or shadowargs: precisely two ordinary `arg` nodes.
-fn parameters<'pr>(
-    block: &BlockNode<'pr>,
-) -> Option<(
-    ruby_prism::RequiredParameterNode<'pr>,
-    ruby_prism::RequiredParameterNode<'pr>,
-)> {
-    let bp = block.parameters()?.as_block_parameters_node()?;
-    if !bp.locals().is_empty() {
-        return None;
-    }
-    let p = bp.parameters()?;
-    if p.requireds().len() != 2
-        || !p.optionals().is_empty()
-        || !p.posts().is_empty()
-        || p.rest()
-            .is_some_and(|r| r.as_implicit_rest_node().is_none())
-        || !p.keywords().is_empty()
-        || p.keyword_rest().is_some()
-        || p.block().is_some()
-    {
-        return None;
-    }
-    let mut required = p.requireds().iter();
-    Some((
-        required.next()?.as_required_parameter_node()?,
-        required.next()?.as_required_parameter_node()?,
-    ))
-}
 fn plain_send<'pr>(node: &Node<'pr>) -> Option<CallNode<'pr>> {
     node.as_call_node().filter(|c| {
         !c.is_safe_navigation() && !c.block().is_some_and(|b| b.as_block_node().is_some())
     })
-}
-fn local_named(node: &Node<'_>, name: &[u8]) -> bool {
-    node.as_local_variable_read_node()
-        .is_some_and(|n| n.name().as_slice() == name)
 }
 fn range_receiver(node: &Node<'_>) -> bool {
     node.as_range_node().is_some()

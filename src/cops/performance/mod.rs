@@ -24,11 +24,13 @@ mod range_include;
 mod redundant_block_call;
 mod redundant_match;
 mod redundant_merge;
+mod redundant_sort_block;
 mod regexp_match;
 pub(crate) mod regexp_metacharacter;
 mod reverse_each;
 mod reverse_first;
 mod size;
+mod sort_block;
 mod start_with;
 mod string_replacement;
 mod times_map;
@@ -56,6 +58,7 @@ pub use range_include::RangeInclude;
 pub use redundant_block_call::RedundantBlockCall;
 pub use redundant_match::RedundantMatch;
 pub use redundant_merge::RedundantMerge;
+pub use redundant_sort_block::RedundantSortBlock;
 pub use regexp_match::RegexpMatch;
 pub use reverse_each::ReverseEach;
 pub use reverse_first::ReverseFirst;
@@ -151,6 +154,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(RedundantBlockCall),
         Box::new(RedundantMatch),
         Box::new(RedundantMerge::default()),
+        Box::new(RedundantSortBlock),
         Box::new(RegexpMatch),
         Box::new(ReverseEach),
         Box::new(ReverseFirst),

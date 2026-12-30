@@ -2625,6 +2625,60 @@ pub(crate) fn call_or_getter_end(node: &Node<'_>) -> usize {
         .map_or_else(|| source_end(node), |name| name.end_offset())
 }
 
+/// `(args (arg $_) (arg $_))`: the two ordinary parameters that a literal
+/// block takes, and nothing else (a trailing comma, `|a, b,|`, aside).
+pub(crate) fn two_block_parameters<'pr>(
+    block: &ruby_prism::BlockNode<'pr>,
+) -> Option<(
+    ruby_prism::RequiredParameterNode<'pr>,
+    ruby_prism::RequiredParameterNode<'pr>,
+)> {
+    let bp = block.parameters()?.as_block_parameters_node()?;
+    if !bp.locals().is_empty() {
+        return None;
+    }
+    let p = bp.parameters()?;
+    if p.requireds().len() != 2
+        || !p.optionals().is_empty()
+        || !p.posts().is_empty()
+        || p.rest()
+            .is_some_and(|r| r.as_implicit_rest_node().is_none())
+        || !p.keywords().is_empty()
+        || p.keyword_rest().is_some()
+        || p.block().is_some()
+    {
+        return None;
+    }
+    let mut required = p.requireds().iter();
+    Some((
+        required.next()?.as_required_parameter_node()?,
+        required.next()?.as_required_parameter_node()?,
+    ))
+}
+
+/// The one statement that is the body of a literal block.
+pub(crate) fn only_statement<'pr>(block: &ruby_prism::BlockNode<'pr>) -> Option<Node<'pr>> {
+    let body = block.body()?.as_statements_node()?.body();
+    body.first().filter(|_| body.len() == 1)
+}
+
+/// `(lvar name)`.
+pub(crate) fn is_local_variable(node: &Node<'_>, name: &[u8]) -> bool {
+    node.as_local_variable_read_node()
+        .is_some_and(|n| n.name().as_slice() == name)
+}
+
+/// `(send (lvar left) operator (lvar right))`.
+pub(crate) fn is_operation_on(node: &Node<'_>, left: &[u8], operator: &[u8], right: &[u8]) -> bool {
+    node.as_call_node().is_some_and(|call| {
+        call.name().as_slice() == operator
+            && !call.is_safe_navigation()
+            && !has_literal_block(node)
+            && call.receiver().is_some_and(|r| is_local_variable(&r, left))
+            && matches!(&call_arguments(&call)[..], [arg] if is_local_variable(arg, right))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
