@@ -239,6 +239,7 @@ fn check_group(
     fix: Option<Fix<'_, '_>>,
     out: &mut Vec<Offense>,
 ) -> usize {
+    let first = out.len();
     let mut seen = [false; 4];
     let mut visited = 0;
     let utf8 = fix.is_some() && std::str::from_utf8(&file.bytes).is_ok();
@@ -300,6 +301,8 @@ fn check_group(
             correction,
         });
     }
+    // RuboCop comes to the first one first.
+    out[first..].reverse();
     visited
 }
 
@@ -754,6 +757,11 @@ mod tests {
             (
                 "class A\n  private def a; end\n  # b\n  protected def b; end # c\nend\n",
                 "class A\nprotected\n\n# b\ndef b; end\nprivate\n\ndef a; end\nend\n",
+            ),
+            // Of two for one place, the later goes before the earlier.
+            (
+                "class A\n  private def a; end\n  protected def b; end\n  def c; end\nend\n",
+                "class A\n  def c; end\nprotected\n\ndef b; end\nprivate\n\ndef a; end\nend\n",
             ),
             (
                 "class A; private def a; end; end\n",

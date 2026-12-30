@@ -121,3 +121,44 @@ fn cops_correct_between_the_edits_of_other_cops() {
         assert_eq!(corrected, after, "{cops}: {out:?}");
     }
 }
+
+/// RuboCop's cop fails on a correction that clashes with an earlier one of its
+/// own, and does not report that offense in the pass.
+#[test]
+fn an_offense_whose_correction_clashes_waits_for_the_next_pass() {
+    const REQUIRE: &str = "Style/RequireOrder: Sort `require` in alphabetical order.";
+    const START_WITH: &str = "Performance/StartWith: Use `String#start_with?` instead of a regex match anchored to the beginning of the string.";
+    for (cop, before, after, listed) in [
+        // Two that belong to one place do not clash.
+        (
+            "Style/RequireOrder",
+            "require 'c'\nrequire 'd'\nrequire 'b'\nrequire 'a'\n",
+            "require 'a'\nrequire 'b'\nrequire 'c'\nrequire 'd'\n",
+            vec![(3, 1, REQUIRE), (4, 1, REQUIRE)],
+        ),
+        (
+            "Performance/StartWith",
+            "/\\Aa/ =~ (x =~ /\\Ab/)\n",
+            "(x.start_with?('b')).start_with?('a')\n",
+            vec![(1, 1, START_WITH), (1, 2, START_WITH)],
+        ),
+    ] {
+        let config = format!("plugins: rubocop-performance\n{CONFIG}");
+        let dir = bare_project(&[(".rubocop.yml", &config), ("a.rb", before)]);
+        let out = Command::new(env!("CARGO_BIN_EXE_rustocop"))
+            .current_dir(dir.path())
+            .args(["-A", "--format", "emacs", "--only", cop, "a.rb"])
+            .output()
+            .unwrap();
+        let corrected = std::fs::read_to_string(dir.path().join("a.rb")).unwrap();
+        assert_eq!(corrected, after, "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let found: Vec<_> = (stdout.lines())
+            .map(|line| line.split_once("a.rb:").unwrap().1)
+            .collect();
+        let listed: Vec<_> = (listed.into_iter())
+            .map(|(line, col, message)| format!("{line}:{col}: C: [Corrected] {message}"))
+            .collect();
+        assert_eq!(found, listed);
+    }
+}

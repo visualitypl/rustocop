@@ -1,6 +1,10 @@
 //! Merges the corrections of one pass into the source, as RuboCop does.
 
-use std::{collections::HashMap, ops::Range, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Mutex,
+};
 
 use anyhow::{Result, ensure};
 
@@ -115,8 +119,8 @@ pub(crate) fn apply(source: &[u8], offenses: &[Offense]) -> Result<AppliedCorrec
 /// (`Team#collate_corrections`). A cop makes all of its corrections or none:
 /// none when it is incompatible with a cop that corrected before it, or when
 /// one of its edits clashes with an edit already made. They are left to the
-/// next pass. Of a cop's own corrections that clash, the first by (start, end,
-/// replacement, message) wins.
+/// next pass. Of a cop's own corrections that clash, the first in `offenses`
+/// is made, so they must be in the order in which the cop reported them.
 ///
 /// Invalid ranges reject the entire batch without modifying the source. Raw
 /// bytes are used deliberately: Ruby source need not be UTF-8.
@@ -140,28 +144,17 @@ pub(crate) fn apply_separate(
             source.len()
         );
         if source[range.clone()] != *correction.replacement.as_bytes() {
-            candidates.push((registry_rank(offense.cop), offense, correction));
+            candidates.push((registry_rank(offense.cop), offense.cop, correction));
         }
     }
-    candidates.sort_by_key(|(rank, offense, correction)| {
-        (
-            *rank,
-            offense.cop,
-            correction.range.start,
-            correction.range.end,
-            correction.replacement.as_str(),
-            offense.message.as_str(),
-        )
-    });
-    // Offenses may share a correction.
-    candidates.dedup_by(|(_, a, x), (_, b, y)| a.cop == b.cop && x == y);
+    candidates.sort_by_key(|&(rank, cop, _)| (rank, cop));
 
     // The edits made, by offset.
     let mut made: Vec<Action<'_>> = Vec::new();
     let mut count = 0;
     let mut corrected: Vec<&str> = Vec::new();
-    for group in candidates.chunk_by(|(_, a, _), (_, b, _)| a.cop == b.cop) {
-        let cop = group[0].1.cop;
+    for group in candidates.chunk_by(|a, b| a.1 == b.1) {
+        let cop = group[0].1;
         if corrected.iter().any(|other| incompatible(cop, other)) {
             continue;
         }
@@ -169,14 +162,17 @@ pub(crate) fn apply_separate(
         corrected.push(cop);
         let mut own: Vec<Action<'_>> = Vec::new();
         let mut corrections = 0;
+        // Offenses may share a correction.
+        let mut seen = HashSet::new();
         for (_, _, correction) in group {
+            let Correction { range, replacement } = correction;
+            if !seen.insert((range.start, range.end, replacement)) {
+                continue;
+            }
             let actions = (separate.iter())
                 .find_map(|separate| separate.actions(source, cop, correction))
                 .unwrap_or_else(|| vec![Action::of(correction)]);
-            let touched = own.partition_point(|a| a.range.end < actions[0].range.start);
-            if let Some(merged) = merge(own[touched..].to_vec(), actions) {
-                own.truncate(touched);
-                own.extend(merged);
+            if add(&mut own, actions) {
                 corrections += 1;
             }
         }
@@ -194,6 +190,23 @@ pub(crate) fn apply_separate(
     }
     bytes.extend_from_slice(&source[offset..]);
     Ok(AppliedCorrections { bytes, count })
+}
+
+/// Merges `actions` into `own`, which are both by offset, or leaves `own` as it
+/// is when they clash.
+fn add<'a>(own: &mut Vec<Action<'a>>, actions: Vec<Action<'a>>) -> bool {
+    let (Some(first), Some(last)) = (actions.first(), actions.last()) else {
+        return true;
+    };
+    let from = own.partition_point(|a| a.range.end < first.range.start);
+    let to = own.partition_point(|a| a.range.start <= last.range.end);
+    match merge(own[from..to].to_vec(), actions) {
+        Some(merged) => {
+            own.splice(from..to, merged);
+            true
+        }
+        None => false,
+    }
 }
 
 /// The range that `edits` reach over and its new text, or `None` when two of
@@ -227,15 +240,8 @@ pub(crate) fn clashing(
         };
         let actions = (separate.actions(source, offense.cop, correction))
             .unwrap_or_else(|| vec![Action::of(correction)]);
-        let (start, end) = (actions[0].range.start, actions[actions.len() - 1].range.end);
-        // Only what touches the correction can clash with it.
-        let touched = made.partition_point(|a| a.range.end < start)
-            ..made.partition_point(|a| a.range.start <= end);
-        match merge(made[touched.clone()].to_vec(), actions) {
-            Some(merged) => {
-                made.splice(touched, merged);
-            }
-            None => clashing.push(index),
+        if !add(made, actions) {
+            clashing.push(index);
         }
     }
     clashing
@@ -546,14 +552,14 @@ mod tests {
     }
 
     /// The corrected `source` and the number of edits, whatever the order of
-    /// `edits`.
+    /// the cops in `edits`.
     fn corrected(source: &str, edits: &[(&'static str, Range<usize>, &str)]) -> (String, usize) {
         let mut offenses: Vec<_> = edits
             .iter()
             .map(|(cop, range, text)| offense(cop, range.clone(), text))
             .collect();
         let applied = apply(source.as_bytes(), &offenses).unwrap();
-        offenses.reverse();
+        offenses.sort_by_key(|offense| std::cmp::Reverse(offense.cop));
         let reversed = apply(source.as_bytes(), &offenses).unwrap();
         assert_eq!(applied.bytes, reversed.bytes);
         assert_eq!(applied.count, reversed.count);
@@ -612,6 +618,53 @@ mod tests {
             ),
             ("xcdzf".into(), 2)
         );
+    }
+
+    #[test]
+    fn of_a_cops_corrections_that_clash_the_first_reported_is_made() {
+        const COP: &str = "Lint/Debugger";
+        let shared = offense(COP, 1..3, "y");
+        for (offenses, bytes, count, clash) in [
+            (
+                vec![offense(COP, 0..4, "x"), offense(COP, 0..2, "y")],
+                &b"xef"[..],
+                1,
+                vec![1],
+            ),
+            (
+                vec![offense(COP, 0..2, "x"), offense(COP, 0..4, "y")],
+                b"xcdef",
+                1,
+                vec![1],
+            ),
+            (
+                vec![offense(COP, 3..5, "x"), offense(COP, 0..4, "y")],
+                b"abcxf",
+                1,
+                vec![1],
+            ),
+            // Two that share a correction clash together, or count as one.
+            (
+                vec![offense(COP, 0..2, "x"), shared.clone(), shared.clone()],
+                b"xcdef",
+                1,
+                vec![1, 2],
+            ),
+            (vec![shared.clone(), shared], b"aydef", 1, vec![]),
+            // An insertion goes before the earlier ones at its offset.
+            (
+                vec![offense(COP, 1..1, "x"), offense(COP, 1..1, "y")],
+                b"ayxbcdef",
+                2,
+                vec![],
+            ),
+        ] {
+            let applied = apply(b"abcdef", &offenses).unwrap();
+            assert_eq!(applied.bytes, bytes);
+            assert_eq!(applied.count, count);
+            let separate = SeparateEdits::default();
+            assert_eq!(clashing(b"abcdef", &offenses, &separate, |_| true), clash);
+        }
     }
 
     #[test]

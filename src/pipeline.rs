@@ -1495,27 +1495,35 @@ fn lint_file(
             ));
         }
     }
-    offenses.sort_by(|a, b| {
-        (a.line, a.col, a.cop, a.message.as_str()).cmp(&(b.line, b.col, b.cop, b.message.as_str()))
-    });
     // As in RuboCop, an enabled offense's correction applies in full, even
     // where it reaches lines on which its cop is disabled.
     report.result.offenses = offenses;
-    let CorrectionMode::Apply(passes) = mode else {
+    // The corrections are made in the order in which the cops reported them.
+    if let CorrectionMode::CollectAfter(..) = mode {
         return report;
-    };
-    correct_file(
-        read_path,
-        if from_disk {
-            SourceInput::DiskSnapshot(&file.bytes, metadata)
-        } else {
-            SourceInput::Memory(&file.bytes)
-        },
-        report,
-        active,
-        config,
-        passes,
-    )
+    }
+    if let CorrectionMode::Apply(passes) = mode {
+        report = correct_file(
+            read_path,
+            if from_disk {
+                SourceInput::DiskSnapshot(&file.bytes, metadata)
+            } else {
+                SourceInput::Memory(&file.bytes)
+            },
+            report,
+            active,
+            config,
+            passes,
+        );
+    }
+    sort_offenses(&mut report.result.offenses);
+    report
+}
+
+fn sort_offenses(offenses: &mut [Offense]) {
+    offenses.sort_by(|a, b| {
+        (a.line, a.col, a.cop, a.message.as_str()).cmp(&(b.line, b.col, b.cop, b.message.as_str()))
+    });
 }
 
 /// A config's `Severity` for the cops of whole-file offenses.
@@ -2015,10 +2023,13 @@ pub(crate) fn lint_str_in(
     active: &[&dyn crate::cops::Cop],
     source: &str,
 ) -> Vec<Offense> {
-    lint_str_for_edits(config, active, source).0
+    let mut offenses = lint_str_for_edits(config, active, source).0;
+    sort_offenses(&mut offenses);
+    offenses
 }
 
-/// [`lint_str_in`], with the separate edits of the corrections.
+/// [`lint_str_in`] in the order in which the cops reported the offenses, with
+/// the separate edits of the corrections.
 #[cfg(test)]
 pub(crate) fn lint_str_for_edits(
     config: &ResolvedConfig,
