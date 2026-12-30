@@ -250,7 +250,8 @@ fn alias_fix_validation_reuses_original_permission_identity_snapshot() {
     assert!(report.internal_errors.is_empty());
     assert_eq!(report.corrections_applied, 1);
     let rows = probe.0.lock().unwrap();
-    assert_eq!(rows.len(), 4); // two aliases, original and validation passes
+    // The file before and after its correction, and then by its alias.
+    assert_eq!(rows.len(), 3);
     let metadata = rows[0].1.unwrap();
     assert_eq!(metadata.identity.inode, original.ino());
     assert!(metadata.executable);

@@ -1142,9 +1142,7 @@ fn alias_fix_collection_requests_semicolon_corrections_without_writing_early() {
 
 #[cfg(unix)]
 #[test]
-fn alias_fixes_merge_path_eligibility_in_one_pass_and_relint_every_path() {
-    // Neither alias alone permits both fixes. A second pass through aliases
-    // would also apply Deferred, contrary to the single-pass contract.
+fn a_file_under_two_paths_is_corrected_by_each_in_turn() {
     let registry = Registry::from_cops(vec![
         Box::new(Fixer {
             name: "Style/First",
@@ -1207,21 +1205,57 @@ fn alias_fixes_merge_path_eligibility_in_one_pass_and_relint_every_path() {
         .unwrap();
         assert!(!report.has_errors(), "{report:?}");
         assert_eq!(report.files_inspected, 2);
-        assert_eq!(report.corrections_applied, 2);
-        assert_eq!(report.offense_count(), 3);
+        // The second path starts from what the first left, so that a.rb
+        // corrects what x.rb brought in only when it comes after it.
+        let (applied, source): (usize, &[u8]) = if reverse {
+            (3, b"done; longer; unfixable\n")
+        } else {
+            (2, b"after; longer; unfixable\n")
+        };
+        assert_eq!(report.corrections_applied, applied);
+        assert_eq!(fs::read(dir.path().join("x.rb")).unwrap(), source);
         assert_eq!(report.exit_code(), EXIT_OFFENSES);
-        assert_eq!(
-            fs::read(dir.path().join("x.rb")).unwrap(),
-            b"after; longer; unfixable\n"
-        );
         // The files come in the order named, as in RuboCop.
         let (alias, real) = if reverse { (1, 0) } else { (0, 1) };
         assert_eq!(report.results[alias].path, Path::new("a.rb"));
-        assert_eq!(report.results[alias].offenses.len(), 1);
-        assert_eq!(report.results[alias].offenses[0].cop, "Style/Deferred");
+        assert!(report.results[alias].offenses.is_empty());
         assert_eq!(report.results[real].path, Path::new("x.rb"));
-        assert_eq!(report.results[real].offenses[1].cop, "Lint/Unfixable");
-        assert_eq!(report.results[real].offenses[1].col, 16);
+        let left: Vec<_> = (report.results[real].offenses.iter())
+            .map(|offense| (offense.cop, offense.col))
+            .collect();
+        let unfixable = if reverse { 13 } else { 16 };
+        assert_eq!(left, [("Style/Deferred", 1), ("Lint/Unfixable", unfixable)]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn files_under_two_paths_stay_in_the_order_of_the_run() {
+    let (dir, config) = project("before\n");
+    fs::write(dir.path().join("y.rb"), "before\n").unwrap();
+    for name in ["a.rb", "z.rb"] {
+        std::os::unix::fs::symlink("x.rb", dir.path().join(name)).unwrap();
+    }
+    for fail_fast in [false, true] {
+        let report = run(
+            &[dir.path().to_path_buf()],
+            &RunOptions {
+                fix: true,
+                fail_fast,
+                ..Default::default()
+            },
+            &config,
+            &registry(),
+        )
+        .unwrap();
+        assert!(!report.has_errors(), "{report:?}");
+        let names: Vec<_> = (report.inspected.iter())
+            .map(|path| path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names.len(), 4);
+        if !fail_fast {
+            assert_eq!(names, ["a.rb", "x.rb", "y.rb", "z.rb"]);
+        }
     }
 }
 

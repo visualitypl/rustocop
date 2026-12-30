@@ -7,7 +7,6 @@ use std::{
 };
 
 use anyhow::Result;
-use ignore::WalkBuilder;
 
 use crate::config::{
     FolderConfigs, ResolvedConfig,
@@ -184,7 +183,8 @@ pub fn collect_files(
         // RuboCop's `process_explicit_path` and `without_excluded`.
         let mut files = match path.to_str().filter(|path| path.contains('*')) {
             Some(pattern) => glob(pattern, selection.cwd),
-            None => vec![path.clone()],
+            // Without a trailing slash, which no file can be opened by.
+            None => vec![path.components().collect()],
         };
         files.retain(|file| {
             !file.is_dir()
@@ -339,45 +339,55 @@ fn walk(
     // `AllCops: Include` of the config's own can take a file in one.
     let walk_hidden = hidden_root || base.include.is_some();
     let pruned = pruned_folders(&base_dir, &base);
-    let cwd = selection.cwd.to_path_buf();
+    let excluded = |dir: &Path| {
+        let dir = format!("{}/", dir.to_string_lossy());
+        pruned.iter().any(|pattern| fnmatch(pattern, &dir, true))
+    };
     // A hidden folder that holds the config's folder can hold included
     // files: `Include` is relative to the config's folder.
     let root = expanded(base.root, selection.cwd);
-    let walker = WalkBuilder::new(dir)
-        .standard_filters(false)
-        .filter_entry(move |entry| {
-            if entry.depth() == 0 || !entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                return true;
-            }
-            let dir = expand_path(&entry.path().to_string_lossy(), &cwd);
-            if !walk_hidden
-                && entry.file_name().to_string_lossy().starts_with('.')
-                && !root.starts_with(&dir)
-            {
-                return false;
-            }
-            let dir = format!("{dir}/");
-            !pruned.iter().any(|pattern| fnmatch(pattern, &dir, true))
-        })
-        .build();
     let mut found = Vec::new();
-    for entry in walker.flatten() {
-        let path = entry.path();
-        // `FileTest.file?` follows a symlink.
-        let file = entry
-            .file_type()
-            .is_some_and(|ft| ft.is_file() || (ft.is_symlink() && path.is_file()));
-        if !file {
+    // The folders left to search, each with its expanded path.
+    let mut left = vec![(dir.to_path_buf(), base_dir)];
+    while let Some((folder, full)) = left.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
             continue;
-        }
-        let take = if hidden_root {
-            // In a hidden folder, every Ruby file, whatever the excludes.
-            selection.ruby_name(path) || ruby_executable(path)
-        } else {
-            to_inspect(path, dir, &base, selection)
         };
-        if take {
-            found.push((expanded(path, selection.cwd), path.to_path_buf()));
+        for entry in entries.flatten() {
+            let Ok(mut kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name();
+            let path = folder.join(&name);
+            let link = kind.is_symlink();
+            if link {
+                // A broken link, and one of a chain too long, is neither.
+                let Ok(target) = std::fs::metadata(&path) else {
+                    continue;
+                };
+                kind = target.file_type();
+            }
+            if kind.is_dir() {
+                let full = full.join(&name);
+                let hidden = !walk_hidden
+                    && name.to_string_lossy().starts_with('.')
+                    && !root.starts_with(&full);
+                if !hidden && !excluded(&full) && !(link && skipped_link(&folder, &path, excluded))
+                {
+                    left.push((path, full));
+                }
+                continue;
+            }
+            let take = kind.is_file()
+                && if hidden_root {
+                    // In a hidden folder, every Ruby file, whatever the excludes.
+                    selection.ruby_name(&path) || ruby_executable(&path)
+                } else {
+                    to_inspect(&path, dir, &base, selection)
+                };
+            if take {
+                found.push((full.join(&name), path));
+            }
         }
     }
     // RuboCop sorts a folder's files by their expanded paths, as strings.
@@ -405,6 +415,19 @@ fn walk(
     Ok(())
 }
 
+/// RuboCop's `symlink_excluded_or_infinite_loop?` for `link`, a link to a
+/// folder found in `folder`: whether an exclude covers the folder it leads
+/// to, or `folder` is in that one. As in RuboCop, `folder` is so by the text
+/// of its path (`/a/lib2` is in `/a/lib`), and a loop through a second link
+/// ends only where the system follows no more links.
+fn skipped_link(folder: &Path, link: &Path, excluded: impl Fn(&Path) -> bool) -> bool {
+    let (Ok(folder), Ok(target)) = (folder.canonicalize(), link.canonicalize()) else {
+        return true;
+    };
+    let (folder, prefix) = (folder.as_os_str(), target.as_os_str());
+    excluded(&target) || (folder.as_encoded_bytes()).starts_with(prefix.as_encoded_bytes())
+}
+
 /// RuboCop's `to_inspect?` for `path`, found in the walk of `dir`: not
 /// excluded by the folder's config, `base`, and a Ruby file by the names of
 /// the current directory's, `selection`, unless hidden in the folder, or
@@ -423,11 +446,12 @@ fn to_inspect(path: &Path, dir: &Path, base: &Selection, selection: &Selection) 
 /// RuboCop's `combined_exclude_glob_patterns`: the `Exclude` patterns ending
 /// in `/**/*` inside the walked folder `base_dir`, an expanded path, which a
 /// folder there matches whole. The `exclude` globs of a `rustocop.toml`
-/// count too, made absolute.
+/// count too, made absolute. As in RuboCop, whose pattern is then
+/// `base_dir/{}`, a config without such a pattern anywhere covers `base_dir`
+/// itself, which only a link can lead back to.
 fn pruned_folders(base_dir: &Path, base: &Selection) -> Vec<String> {
     let prefix = format!("{}/", base_dir.to_string_lossy());
-    base.excludes
-        .iter()
+    let mut folders: Vec<String> = (base.excludes.iter())
         .filter_map(|pattern| match pattern {
             Pattern::Path(path) => Some(path.clone()),
             Pattern::Glob(glob) => {
@@ -437,8 +461,13 @@ fn pruned_folders(base_dir: &Path, base: &Selection) -> Vec<String> {
             }
             Pattern::Regexp(_) => None,
         })
-        .filter(|path| path.ends_with("/**/*") && path.starts_with(&prefix))
-        .collect()
+        .filter(|path| path.ends_with("/**/*"))
+        .collect();
+    if folders.is_empty() {
+        return vec![prefix];
+    }
+    folders.retain(|path| path.starts_with(&prefix));
+    folders
 }
 
 /// Closed, case-sensitive supplied gem lock names. These are never Ruby source,
@@ -725,7 +754,7 @@ mod tests {
     fn excludes_apply_to_absolute_paths_through_symlinks_to_the_root() {
         let (_tmp, base, root) = symlinked_project();
         let excludes = compile_globs(&["lib/a.rb".to_string()], "test").unwrap();
-        for path in ["alias/lib/a.rb", "alias", "parent_alias/project/lib"] {
+        for path in ["alias/lib/a.rb", "alias/lib", "parent_alias/project/lib"] {
             let supplied = base.join(path);
             let files = collect(
                 std::slice::from_ref(&supplied),
@@ -771,6 +800,97 @@ mod tests {
                 .collect::<Vec<_>>(),
             &["app/models/user.rb", "lib/deep/thing.rb"],
         );
+    }
+
+    // The expected files are those of RuboCop's `-L`, in its order.
+    #[cfg(unix)]
+    #[test]
+    fn directory_walk_enters_symlinked_directories() {
+        use std::os::unix::fs::symlink;
+        let (_tmp, root) = setup(&[
+            ("p/lib/a.rb", "1"),
+            ("p/lib2/b.rb", "1"),
+            ("p/skip/c.rb", "1"),
+            ("p/.hid/d.rb", "1"),
+            ("out/e.rb", "1"),
+            ("out/.f.rb", "1"),
+        ]);
+        let project = root.join("p");
+        for (target, link) in [
+            ("../out", "outside"),
+            ("lib", "inside"),
+            ("skip", "to_skip"),
+            (".hid", "to_hidden"),
+            ("../out", ".link"),
+            ("nowhere", "broken"),
+            // Its text starts with the path of `lib`.
+            ("../lib", "lib2/sibling"),
+            ("../lib2", "lib/other"),
+            (".", "self"),
+            ("..", "lib/up"),
+            ("../p/lib", "../out/back"),
+        ] {
+            symlink(target, project.join(link)).unwrap();
+        }
+        let shown = |excludes: &[&str]| -> Vec<String> {
+            let mut patterns = Patterns::default();
+            for exclude in excludes {
+                patterns.push(Pattern::Path(
+                    project.join(exclude).to_string_lossy().into_owned(),
+                ));
+            }
+            (collect(
+                std::slice::from_ref(&project),
+                &selection(&project, &patterns),
+            )
+            .unwrap())
+            .iter()
+            .map(|path| display_path(path, &project).display().to_string())
+            .collect()
+        };
+        assert_eq!(
+            shown(&["skip/**/*", "inside/a.rb"]),
+            [
+                "inside/other/b.rb",
+                "lib/a.rb",
+                "lib/other/b.rb",
+                "lib2/b.rb",
+                "outside/.f.rb",
+                "outside/back/a.rb",
+                "outside/back/other/b.rb",
+                "outside/e.rb",
+                "to_hidden/d.rb",
+            ]
+        );
+    }
+
+    // As RuboCop's `-L` lists them.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_back_to_the_walked_directory_is_skipped_without_folder_excludes() {
+        use std::os::unix::fs::symlink;
+        let (_tmp, root) = setup(&[("p/lib/a.rb", "1"), ("out/e.rb", "1")]);
+        let project = root.join("p").canonicalize().unwrap();
+        symlink("../out", project.join("link")).unwrap();
+        symlink("../p", root.join("out/home")).unwrap();
+        let mut excludes = Patterns::default();
+        let files = collect(
+            std::slice::from_ref(&project),
+            &selection(&project, &excludes),
+        )
+        .unwrap();
+        assert_eq!(
+            files,
+            ["lib/a.rb", "link/e.rb"].map(|path| project.join(path))
+        );
+        // The system ends the loop.
+        excludes.push(Pattern::Path("/x/**/*".to_owned()));
+        let files = collect(
+            std::slice::from_ref(&project),
+            &selection(&project, &excludes),
+        )
+        .unwrap();
+        assert!(files.contains(&project.join("link/home/link/home/lib/a.rb")));
     }
 
     #[test]
@@ -966,12 +1086,12 @@ mod tests {
     fn keeps_explicit_non_rb_files() {
         let (_tmp, root) = setup(&[("Rakefile", "task :default")]);
         let rakefile = root.join("Rakefile");
-        let files = collect(
-            std::slice::from_ref(&rakefile),
-            &selection(&root, &Patterns::default()),
-        )
-        .unwrap();
-        assert_eq!(files, vec![rakefile.clone()]);
+        for given in [rakefile.clone(), rakefile.join("")] {
+            let files = collect(&[given], &selection(&root, &Patterns::default())).unwrap();
+            // Without the slash of `Rakefile/`: a path to compare as text.
+            assert_eq!(files[0].as_os_str(), rakefile.as_os_str());
+            assert_eq!(files.len(), 1);
+        }
     }
 
     #[test]

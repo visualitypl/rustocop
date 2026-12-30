@@ -547,22 +547,27 @@ pub fn run(
             bail!("{message}");
         }
     }
-    // Preserve every display path's cop exclusions and reporting. In fix mode,
-    // coordinate aliases in one worker so they share one correction pass/write.
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    let mut identities = std::collections::HashMap::new();
-    for (index, (path, _, _)) in targets.iter().enumerate() {
-        let group = if options.fix {
-            let identity = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-            *identities.entry(identity).or_insert(groups.len())
-        } else {
-            groups.len()
-        };
-        if group == groups.len() {
-            groups.push(Vec::new());
+    // As in RuboCop, a file found under two paths, by a link to it or to its
+    // folder, is linted and corrected by each in turn, from what the one before
+    // it left. In fix mode one worker does so.
+    let groups = |indices: &[usize]| {
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut identities = HashMap::new();
+        for &index in indices {
+            let group = if options.fix {
+                let path = &targets[index].0;
+                let identity = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                *identities.entry(identity).or_insert(groups.len())
+            } else {
+                groups.len()
+            };
+            if group == groups.len() {
+                groups.push(Vec::new());
+            }
+            groups[group].push(index);
         }
-        groups[group].push(index);
-    }
+        groups
+    };
     let mut corrections_applied = 0;
     let mut inspected = Vec::new();
     let mut results = Vec::with_capacity(targets.len());
@@ -599,57 +604,24 @@ pub fn run(
             ..RunReport::default()
         });
     }
-    let lint_group = |group: &Vec<usize>| {
-        let (read_path, display_path, bytes) = &targets[group[0]];
-        let (active, config) = match config_of[group[0]] {
+    // The target's report with the index of its config: 0 for the run's,
+    // then the folders'.
+    let lint = |index: usize| {
+        let (read_path, display_path, bytes) = &targets[index];
+        let (active, config) = match config_of[index] {
             Some(slot) => (&selections[slot], &folder_configs[slot]),
             None => (&active, config),
         };
-        if group.len() == 1 {
-            return vec![lint_one_with_fix(
-                read_path,
-                display_path,
-                &shown[group[0]],
-                bytes.as_deref(),
-                active,
-                config,
-                passes,
-            )];
-        }
-        // Lint all aliases against the same snapshot, retaining path-specific
-        // eligibility. If reading fails, report each alias's own read error.
-        let original = read_disk_input(read_path);
-        let reports = group
-            .iter()
-            .map(|&index| {
-                let (path, display, _) = &targets[index];
-                lint_one_in_mode(
-                    path,
-                    display,
-                    &shown[index],
-                    original
-                        .as_ref()
-                        .ok()
-                        .map_or(SourceInput::Disk, |(bytes, metadata)| {
-                            SourceInput::DiskSnapshot(bytes, *metadata)
-                        }),
-                    active,
-                    config,
-                    CorrectionMode::CollectAfter(&[]),
-                )
-            })
-            .collect();
-        match original {
-            Ok((bytes, metadata)) => correct_files(
-                read_path,
-                SourceInput::DiskSnapshot(&bytes, metadata),
-                reports,
-                active,
-                config,
-                passes.expect("alias groups exist only in fix mode"),
-            ),
-            Err(_) => reports,
-        }
+        let report = lint_one_with_fix(
+            read_path,
+            display_path,
+            &shown[index],
+            bytes.as_deref(),
+            active,
+            config,
+            passes,
+        );
+        (config_of[index].map_or(0, |slot| slot + 1), report)
     };
     // RuboCop's `considered_failure?` and `offense_displayed?`: a file keeps
     // the offenses shown, and fails the run with one that fails it.
@@ -685,14 +657,6 @@ pub fn run(
             || (result.global_offenses.iter()).any(|o| fails(false, o.severity, false))
             || (result.corrected.iter()).any(|(o, _)| fails(true, o.severity, true))
     };
-    // Each file's report with the index of its config: 0 for the run's,
-    // then the folders'.
-    let lint_group = |group: &Vec<usize>| {
-        let config = config_of[group[0]].map_or(0, |slot| slot + 1);
-        lint_group(group)
-            .into_iter()
-            .map(move |report| (config, report))
-    };
     // Whether directives of a file may name a cop so that the run ends there.
     let may_end_run = |index: usize| {
         let (path, _, bytes) = &targets[index];
@@ -709,15 +673,11 @@ pub fn run(
     // `-F`: one file after another, until one fails the run.
     let mut reports: Vec<(usize, FileReport)> = if options.fail_fast {
         let mut reports = Vec::new();
-        for group in &groups {
-            let mut group: Vec<_> = lint_group(group).collect();
-            let mut stop = false;
-            for (_, report) in &mut group {
-                failed |= report.cops_failed;
-                stop |= settle(report) || !report.errors.is_empty() || report.fatal.is_some();
-            }
-            failed |= stop;
-            reports.extend(group);
+        for index in 0..targets.len() {
+            let (config, mut report) = lint(index);
+            let stop = settle(&mut report) || !report.errors.is_empty() || report.fatal.is_some();
+            failed |= stop || report.cops_failed;
+            reports.push((config, report));
             if stop {
                 break;
             }
@@ -725,19 +685,27 @@ pub fn run(
         reports
     } else {
         // The files after one that ends the run are not corrected.
-        let may_end: HashSet<usize> = (groups.par_iter())
-            .map(|group| group[0])
-            .filter(|&index| options.fix && may_end_run(index))
+        let may_end: Vec<bool> = (0..targets.len())
+            .into_par_iter()
+            .map(|index| options.fix && may_end_run(index))
             .collect();
-        let mut reports: Vec<_> = Vec::new();
-        for groups in groups.split_inclusive(|group| may_end.contains(&group[0])) {
+        let mut reports: Vec<(usize, (usize, FileReport))> = Vec::new();
+        let indices: Vec<usize> = (0..targets.len()).collect();
+        for indices in indices.split_inclusive(|&index| may_end[index]) {
+            let first = reports.len();
             // One group at a time: a thread's share cannot be split once it
             // has started, and slow files often sit next to each other.
-            reports.par_extend((groups.par_iter().with_max_len(1)).flat_map_iter(lint_group));
-            if reports.last().is_some_and(|(_, file)| file.fatal.is_some()) {
+            let groups = groups(indices);
+            reports.par_extend(
+                (groups.par_iter().with_max_len(1))
+                    .flat_map_iter(|group| group.iter().map(|&index| (index, lint(index)))),
+            );
+            reports[first..].sort_unstable_by_key(|&(index, _)| index);
+            if (reports.last()).is_some_and(|(_, (_, file))| file.fatal.is_some()) {
                 break;
             }
         }
+        let mut reports: Vec<_> = reports.into_iter().map(|(_, report)| report).collect();
         for (_, report) in &mut reports {
             failed |= settle(report) | report.cops_failed;
         }
@@ -1514,20 +1482,18 @@ fn lint_file(
     let CorrectionMode::Apply(passes) = mode else {
         return report;
     };
-    correct_files(
+    correct_file(
         read_path,
         if from_disk {
             SourceInput::DiskSnapshot(&file.bytes, metadata)
         } else {
             SourceInput::Memory(&file.bytes)
         },
-        vec![report],
+        report,
         active,
         config,
         passes,
     )
-    .pop()
-    .unwrap()
 }
 
 /// A config's `Severity` for the cops of whole-file offenses.
@@ -1555,35 +1521,32 @@ fn sort_global_offenses(offenses: &mut [GlobalOffense]) {
     offenses.sort_by(|a, b| (a.cop, a.message.as_str()).cmp(&(b.cop, b.message.as_str())));
 }
 
-/// Merge eligible corrections across aliases, repeat passes in memory until a
-/// pass changes nothing, write once, and retain a separate post-fix report for
-/// each display path. An input that is not from disk is not written: its
-/// report has the corrected source. When a pass fails validation, the edits of
-/// the cops that broke it wait for the next pass, and it is an error when they
-/// still break the file with no other edits left. When they nest the file too
+/// Correct the file of `report` in passes in memory until one changes nothing,
+/// write it once, and report what is left. An input that is not from disk is
+/// not written: its report has the corrected source. When a pass fails
+/// validation, the edits of the cops that broke it wait for the next pass, and
+/// it is an error when they still break the file with no other edits left. When they nest the file too
 /// deeply, that pass is the last: RuboCop's stack overflows on such a file, which
 /// can grow with every pass. Passes also stop with an error when one restores an
 /// earlier version of the file or the built-in limit is reached; an explicit
 /// `--fix-passes` limit stops without an error.
-fn correct_files(
+fn correct_file(
     read_path: &Path,
     input: SourceInput<'_>,
-    mut reports: Vec<FileReport>,
+    mut report: FileReport,
     active: &CopSelection<'_>,
     config: &ResolvedConfig,
     passes: Passes,
-) -> Vec<FileReport> {
+) -> FileReport {
     // A known opaque loading alias or disk destination vetoes source writes.
     // Input eligibility still follows supplied names, not canonical targets;
     // resolving the destination here is solely a conservative no-write guard.
     if crate::discovery::is_filename_only(read_path)
         || fs::canonicalize(read_path).is_ok_and(|path| crate::discovery::is_filename_only(&path))
-        || reports
-            .iter()
-            .any(|report| crate::discovery::is_filename_only(&report.result.path))
-        || reports.iter().any(FileReport::rejected)
+        || crate::discovery::is_filename_only(&report.result.path)
+        || report.rejected()
     {
-        return reports;
+        return report;
     }
     let from_disk = matches!(input, SourceInput::DiskSnapshot(..));
     let (original, mut metadata) = match input {
@@ -1597,31 +1560,22 @@ fn correct_files(
         let mut offenses = report.result.offenses.iter().chain(&report.disabled);
         offenses.any(|offense| offense.correction.is_some())
     };
-    let normalized: Option<Vec<FileReport>> =
-        (buffer.len() != original.len() && reports.iter().any(correctable)).then(|| {
-            reports
-                .iter()
-                .map(|report| {
-                    lint_one_in_mode(
-                        read_path,
-                        &report.result.path,
-                        &report.result.shown,
-                        if from_disk {
-                            SourceInput::DiskSnapshot(&buffer, metadata)
-                        } else {
-                            SourceInput::Memory(&buffer)
-                        },
-                        active,
-                        config,
-                        CorrectionMode::CollectAfter(&[]),
-                    )
-                })
-                .collect()
-        });
-    let shown = reports[0].result.shown.clone();
+    let shown = report.result.shown.clone();
+    let path = report.result.path.clone();
+    let lint = |bytes: &[u8], metadata, fixed: &[Corrected]| {
+        let input = if from_disk {
+            SourceInput::DiskSnapshot(bytes, metadata)
+        } else {
+            SourceInput::Memory(bytes)
+        };
+        let mode = CorrectionMode::CollectAfter(fixed);
+        lint_one_in_mode(read_path, &path, &shown, input, active, config, mode)
+    };
+    let normalized = (buffer.len() != original.len() && correctable(&report))
+        .then(|| lint(&buffer, metadata, &[]));
     let max_passes = passes.max;
     let mut seen = HashSet::from([content_key(&buffer)]);
-    let mut accepted: Option<(Vec<u8>, Vec<FileReport>)> = None;
+    let mut accepted: Option<(Vec<u8>, FileReport)> = None;
     let mut total = 0;
     let mut done = 0;
     let mut stopped = None;
@@ -1633,24 +1587,24 @@ fn correct_files(
     let mut chmod: Option<LintError> = None;
     // The config warnings of every pass, as RuboCop warns in each.
     let mut warnings: Vec<String> = Vec::new();
-    let mut warn = |reports: &[FileReport]| {
-        for warning in reports.iter().flat_map(|report| &report.warnings) {
+    let mut warn = |report: &FileReport| {
+        for warning in &report.warnings {
             if !warnings.contains(warning) {
                 warnings.push(warning.clone());
             }
         }
     };
-    warn(&reports);
+    warn(&report);
     // The offenses that passes corrected, with their lines.
     let mut fixed: Vec<Corrected> = Vec::new();
     // Edits that nest the file too deeply would only do so again. That is the
     // one error a pass can bring.
     let too_deep = std::cell::Cell::new(false);
-    let invalid = |reports: &[FileReport]| {
-        if reports.iter().any(|report| !report.errors.is_empty()) {
+    let invalid = |report: &FileReport| {
+        if !report.errors.is_empty() {
             too_deep.set(true);
         }
-        reports.iter().any(FileReport::rejected)
+        report.rejected()
     };
     loop {
         let (source, pending) = accepted
@@ -1659,7 +1613,7 @@ fn correct_files(
             .or(normalized
                 .as_ref()
                 .map(|pending| (buffer.as_slice(), pending)))
-            .unwrap_or((original, &reports));
+            .unwrap_or((original, &report));
         let correcting = |name: &str| {
             active.enabled.iter().chain(&active.disabled).any(|cop| {
                 cop.name() == name
@@ -1670,14 +1624,17 @@ fn correct_files(
         let corrects =
             |offense: &&Offense| !withheld.contains(&offense.cop) && correcting(offense.cop);
         // Lint/ScriptPermission corrects the file's mode, not its source.
+        // `FileUtils.chmod` leaves the target of a symlink as it is.
         if let Some(metadata) = metadata.as_mut().filter(|metadata| !metadata.executable)
             && pending
+                .result
+                .offenses
                 .iter()
-                .flat_map(|report| &report.result.offenses)
                 .filter(corrects)
                 .any(|offense| {
                     offense.cop == "Lint/ScriptPermission" && config.autocorrects(offense.cop)
                 })
+            && !read_path.is_symlink()
         {
             metadata.executable = true;
             if let Err(error) = crate::cops::lint::script_permission::make_executable(read_path) {
@@ -1688,9 +1645,7 @@ fn correct_files(
                 });
             }
         }
-        let mut safe: Vec<_> = pending
-            .iter()
-            .flat_map(|report| report.result.offenses.iter().chain(&report.disabled))
+        let mut safe: Vec<_> = (pending.result.offenses.iter().chain(&pending.disabled))
             .filter(corrects)
             .cloned()
             .collect();
@@ -1701,7 +1656,7 @@ fn correct_files(
                 offense.cop == "Lint/RedundantCopDisableDirective"
             })
             .collect();
-        let separate: Vec<_> = pending.iter().map(|r| &r.separate_edits).collect();
+        let separate = [&pending.separate_edits];
         let mut applied = crate::corrections::apply_separate(source, &safe, &separate);
         // RuboCop goes on after a correction that leaves its code as it was,
         // to find that it is in a loop.
@@ -1750,49 +1705,26 @@ fn correct_files(
                 (offense, line)
             }),
         );
-        // Re-lint each display path once per pass to validate the new Ruby and
-        // report current positions (including unsafe, unfixable and deferred edits).
-        let relint = |bytes: &[u8]| -> Vec<FileReport> {
-            pending
-                .iter()
-                .map(|report| {
-                    lint_one_in_mode(
-                        read_path,
-                        &report.result.path,
-                        &report.result.shown,
-                        if from_disk {
-                            SourceInput::DiskSnapshot(bytes, metadata)
-                        } else {
-                            SourceInput::Memory(bytes)
-                        },
-                        active,
-                        config,
-                        CorrectionMode::CollectAfter(&fixed),
-                    )
-                })
-                .collect()
-        };
-        let mut next = relint(&bytes);
+        // Validate the new Ruby, and report current positions.
+        let mut next = lint(&bytes, metadata, &fixed);
         // RuboCop looks for redundant disables once: the ones it left are not
         // among the offenses of the passes after it.
         if redundant_removed {
-            for report in &mut next {
-                (report.result.offenses)
-                    .retain(|offense| offense.cop != "Lint/RedundantCopDisableDirective");
-            }
+            (next.result.offenses)
+                .retain(|offense| offense.cop != "Lint/RedundantCopDisableDirective");
         }
         if invalid(&next) {
             // `safe` has no withheld cop, so each round withholds new ones.
-            let breaking = breaking_cops(source, &safe, &separate, |bytes| invalid(&relint(bytes)));
+            let breaking = breaking_cops(source, &safe, &separate, |bytes| {
+                invalid(&lint(bytes, metadata, &fixed))
+            });
             fixed.truncate(earlier);
             if breaking.is_empty() {
                 stopped = Some("corrections failed validation".into());
                 break;
             }
             withheld.extend(breaking);
-            for report in &mut next {
-                withheld_panics.append(&mut report.internal_errors);
-            }
+            withheld_panics.append(&mut next.internal_errors);
             continue;
         }
         let looped = !seen.insert(content_key(&bytes)) && max_passes > 1;
@@ -1812,20 +1744,18 @@ fn correct_files(
                     && correcting(cop)
                     && config.autocorrects(cop)
             };
-            for (report, last) in next.iter_mut().zip(pending) {
-                report.result.offenses = (last.result.offenses.iter())
-                    .filter(|o| ran(o.cop) && (!o.correctable() || left_alone(o)))
-                    .cloned()
-                    .map(|offense| Offense {
-                        correction: None,
-                        ..offense
-                    })
-                    .collect();
-                report.result.global_offenses = (last.result.global_offenses.iter())
-                    .filter(|o| ran(o.cop))
-                    .cloned()
-                    .collect();
-            }
+            next.result.offenses = (pending.result.offenses.iter())
+                .filter(|o| ran(o.cop) && (!o.correctable() || left_alone(o)))
+                .cloned()
+                .map(|offense| Offense {
+                    correction: None,
+                    ..offense
+                })
+                .collect();
+            next.result.global_offenses = (pending.result.global_offenses.iter())
+                .filter(|o| ran(o.cop))
+                .cloned()
+                .collect();
         }
         accepted = Some((bytes, next));
         if looped {
@@ -1853,29 +1783,29 @@ fn correct_files(
         message,
     });
     let Some((bytes, mut corrected)) = accepted else {
-        reports[0]
+        report
             .errors
             .extend(withheld.into_iter().chain(stopped).chain(chmod));
-        reports[0].internal_errors.append(&mut withheld_panics);
-        return reports;
+        report.internal_errors.append(&mut withheld_panics);
+        return report;
     };
     if let SourceInput::Memory(_) = input {
-        corrected[0].corrected_source = Some(bytes);
+        corrected.corrected_source = Some(bytes);
     } else if let Err(error) = write_corrected(read_path, original, &bytes) {
-        reports[0].errors.push(LintError {
+        report.errors.push(LintError {
             path: shown,
             position: None,
             message: format!("could not write corrections: {error:#}"),
         });
-        return reports;
+        return report;
     }
-    corrected[0].corrections_applied = total;
-    corrected[0].result.corrected = fixed;
-    corrected[0]
+    corrected.corrections_applied = total;
+    corrected.result.corrected = fixed;
+    corrected
         .errors
         .extend(withheld.into_iter().chain(stopped).chain(chmod));
-    corrected[0].internal_errors.append(&mut withheld_panics);
-    corrected[0].warnings = warnings;
+    corrected.internal_errors.append(&mut withheld_panics);
+    corrected.warnings = warnings;
     corrected
 }
 

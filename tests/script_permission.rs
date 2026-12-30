@@ -301,7 +301,8 @@ fn aliases_report_their_supplied_basename_and_keep_their_identity() {
     symlink("script.rb", dir.path().join("alias.rb")).unwrap();
     fs::hard_link(dir.path().join("script.rb"), dir.path().join("hard.rb")).unwrap();
     for fix in [false, true] {
-        let mut names = vec!["script.rb", "alias.rb"];
+        // The link first: its target's mode is left to the target.
+        let mut names = vec!["alias.rb", "script.rb"];
         let mut args = vec!["--only", COP];
         if fix {
             args.push("--fix");

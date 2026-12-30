@@ -74,7 +74,11 @@ relative to the current directory. A directory named runs with its own
 `.rubocop.yml` when it has one, and with RuboCop's defaults when no config
 applies to it. As in RuboCop, files come in the order they are named, each
 directory's sorted by path, a path with a `*` that the shell has not expanded
-(`rustocop 'lib/**/*.rb'`) is expanded as Ruby's `Dir[]` does, and a symlinked file counts as a file. Hidden files, and the files of hidden
+(`rustocop 'lib/**/*.rb'`) is expanded as Ruby's `Dir[]` does, and a symlinked
+file counts as a file. A symlinked directory is entered, unless an exclude
+ending in `/**/*` covers the directory it leads to or it leads back to one
+that it is in; a file reached under two paths is linted under both, and
+corrected under one after the other. Hidden files, and the files of hidden
 directories, are taken when `AllCops: Include` matches them: `**/.irbrc`
 matches `.irbrc`, and `**/*.rb` matches `lib/.a.rb` but not `.a.rb` or
 `.a/b.rb`. A hidden directory that is searched itself, such as `rustocop
@@ -84,7 +88,6 @@ all of this rustocop does as RuboCop does, but that it:
 
 - lints a `Gemfile.lock` or `gems.locked` that is named with the Bundler cops
   that read lock files only, where RuboCop lints it as Ruby;
-- does not enter a symlinked directory, which RuboCop follows;
 - reads a Ruby shebang by RuboCop's default `RubyInterpreters` (`ruby`, `rake`
   and `jruby`), not the config's.
 

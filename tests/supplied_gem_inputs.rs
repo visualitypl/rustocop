@@ -299,7 +299,7 @@ fn supplied_files_do_not_search_siblings_resolve_dependencies_or_execute_inputs(
 
 #[cfg(unix)]
 #[test]
-fn known_opaque_symlink_alias_vetoes_all_source_writes_but_keeps_ruby_findings() {
+fn a_file_with_a_lock_file_alias_is_corrected_under_its_own_name() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let d = project();
     let path = d.path().join("gems.rb");
@@ -307,8 +307,8 @@ fn known_opaque_symlink_alias_vetoes_all_source_writes_but_keeps_ruby_findings()
     fs::write(&path, bytes).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
     symlink("gems.rb", d.path().join("gems.locked")).unwrap();
-    let old = fs::metadata(&path).unwrap();
     for order in [["gems.rb", "gems.locked"], ["gems.locked", "gems.rb"]] {
+        fs::write(&path, bytes).unwrap();
         let out = unforced(
             d.path(),
             &[
@@ -320,12 +320,12 @@ fn known_opaque_symlink_alias_vetoes_all_source_writes_but_keeps_ruby_findings()
             ],
             None,
         );
-        status(&out, 1);
+        status(&out, 0);
         assert!(
             String::from_utf8_lossy(&out.stdout)
-                .contains("2 files inspected, 0 corrections applied, 1 offense remaining")
+                .contains("2 files inspected, 1 correction applied")
         );
-        unchanged(&path, bytes, &old);
+        assert_eq!(fs::read(&path).unwrap(), b"x = 1\n");
         assert!(
             fs::symlink_metadata(d.path().join("gems.locked"))
                 .unwrap()
@@ -333,6 +333,8 @@ fn known_opaque_symlink_alias_vetoes_all_source_writes_but_keeps_ruby_findings()
         );
     }
     // Supplied names, not canonical targets, govern Ruby/opaque classification.
+    fs::write(&path, bytes).unwrap();
+    let old = fs::metadata(&path).unwrap();
     let out = unforced(
         d.path(),
         &["--only", "Layout/SpaceAroundOperators", "gems.locked"],

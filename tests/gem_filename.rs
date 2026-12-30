@@ -514,14 +514,13 @@ fn native_syntax_only_and_supplied_ruby_is_never_executed() {
 
 #[cfg(unix)]
 #[test]
-fn symlink_lexical_names_and_opaque_alias_veto_remain() {
+fn symlinks_go_by_their_own_names() {
     use std::os::unix::fs::symlink;
     let d = project();
     let target = d.path().join("target.rb");
     fs::write(&target, "value=7\n").unwrap();
     symlink("target.rb", d.path().join("gems.rb")).unwrap();
     symlink("target.rb", d.path().join("gems.locked")).unwrap();
-    let old = fs::metadata(&target).unwrap();
     let out = unforced(
         d.path(),
         &[
@@ -534,7 +533,7 @@ fn symlink_lexical_names_and_opaque_alias_veto_remain() {
         None,
     );
     check(&out, 1, 2);
-    unchanged(&target, b"value=7\n", &old);
+    assert_eq!(fs::read(&target).unwrap(), b"value = 7\n");
     assert!(
         fs::symlink_metadata(d.path().join("gems.rb"))
             .unwrap()

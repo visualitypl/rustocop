@@ -384,15 +384,15 @@ fn both_directives_and_syntax_encoding_resource_io_failures_compose() {
 }
 #[cfg(unix)]
 #[test]
-fn opaque_alias_and_atomic_readonly_peer_failure_retain_all_detection() {
+fn a_lock_file_alias_leaves_corrections_be_and_a_readonly_file_keeps_its_offenses() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     let d = project();
     let path = d.path().join("a.gemspec");
     let bytes = SOURCE.replace("{}", "{ 'x' => 'y' }");
     fs::write(&path, &bytes).unwrap();
     symlink("a.gemspec", d.path().join("gems.locked")).unwrap();
-    let old = fs::metadata(&path).unwrap();
     for paths in [["a.gemspec", "gems.locked"], ["gems.locked", "a.gemspec"]] {
+        fs::write(&path, &bytes).unwrap();
         // `--force-exclusion` would leave out the lock file named, as in
         // RuboCop.
         let out = crate::support::cli::run_unforced(
@@ -407,14 +407,14 @@ fn opaque_alias_and_atomic_readonly_peer_failure_retain_all_detection() {
         );
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(count(&out), 3);
-        assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
-        let new = fs::metadata(&path).unwrap();
-        assert_eq!(
-            (old.ino(), old.modified().unwrap(), old.permissions()),
-            (new.ino(), new.modified().unwrap(), new.permissions())
+        let corrected = SOURCE.replace(
+            "{}",
+            "{ \"x\" => \"y\",\n\"rubygems_mfa_required\" => \"true\" }",
         );
+        assert_eq!(fs::read_to_string(&path).unwrap(), corrected);
     }
     fs::remove_file(d.path().join("gems.locked")).unwrap();
+    fs::write(&path, &bytes).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
     let old = fs::metadata(&path).unwrap();
     let out = cli(
