@@ -42,6 +42,7 @@ mod sort_reverse;
 mod squeeze;
 mod start_with;
 mod string_bytesize;
+mod string_identifier_argument;
 mod string_include;
 mod string_replacement;
 mod sum;
@@ -86,6 +87,7 @@ pub use sort_reverse::SortReverse;
 pub use squeeze::Squeeze;
 pub use start_with::StartWith;
 pub use string_bytesize::StringBytesize;
+pub use string_identifier_argument::StringIdentifierArgument;
 pub use string_include::StringInclude;
 pub use string_replacement::StringReplacement;
 pub use sum::Sum;
@@ -194,6 +196,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(Squeeze),
         Box::new(StartWith::default()),
         Box::new(StringBytesize),
+        Box::new(StringIdentifierArgument),
         Box::new(StringInclude),
         Box::new(StringReplacement),
         Box::new(Sum::default()),
