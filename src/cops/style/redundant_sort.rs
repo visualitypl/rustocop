@@ -4,7 +4,7 @@ use crate::{
     offense::{Correction, Offense},
     source::SourceFile,
 };
-use ruby_prism::{CallNode, Node};
+use ruby_prism::{CallNode, Location, Node};
 pub struct RedundantSort;
 impl Cop for RedundantSort {
     fn name(&self) -> &'static str {
@@ -64,8 +64,14 @@ impl Cop for RedundantSort {
         let Some(access_selector) = access.message_loc() else {
             return;
         };
+        // Without a literal block, which stays and is RuboCop's parent of the
+        // call.
         let end = ast::source_end(node);
-        if kept_apart(&access, cx, file, end) {
+        let operator = cx
+            .parent()
+            .filter(|_| !ast::has_literal_block(node))
+            .and_then(operator_loc);
+        if operator.is_none() && kept_apart(&access, file, end) {
             return;
         }
         let (line, col) = file.line_col(selector.start_offset());
@@ -87,20 +93,26 @@ impl Cop for RedundantSort {
             ),
             correction: cx
                 .corrections_requested()
-                .then(|| correction(&access, &selector, &suggestion, cx, file))
+                .then(|| correction(&access, &selector, &suggestion, end, operator, file))
                 .flatten(),
         });
     }
 }
+/// The operator of an `&&`, `||`, `and` or `or`.
+fn operator_loc<'pr>(node: &Node<'pr>) -> Option<Location<'pr>> {
+    (node.as_and_node().map(|and| and.operator_loc()))
+        .or_else(|| node.as_or_node().map(|or| or.operator_loc()))
+}
+
 /// Rename the sorter and remove the accessor (`remove_accessor`).
 fn correction(
     access: &CallNode<'_>,
-    selector: &ruby_prism::Location<'_>,
+    selector: &Location<'_>,
     suggestion: &str,
-    cx: &NodeContext<'_, '_>,
+    end: usize,
+    operator: Option<Location<'_>>,
     file: &SourceFile,
 ) -> Option<Correction> {
-    let end = access.location().end_offset();
     let receiver_end = access.receiver()?.location().end_offset();
     let accessor_start = access
         .call_operator_loc()
@@ -115,11 +127,6 @@ fn correction(
         edits.push((receiver_end..end, String::new()));
     } else {
         edits.push((accessor_start..end, String::new()));
-        let operator = cx.parent().and_then(|p| match p {
-            Node::AndNode { .. } => Some(p.as_and_node().unwrap().operator_loc()),
-            Node::OrNode { .. } => Some(p.as_or_node().unwrap().operator_loc()),
-            _ => None,
-        });
         if let Some(operator) = operator {
             edits.push((
                 receiver_end..receiver_end,
@@ -173,18 +180,7 @@ fn integer_literal_value(node: &Node<'_>) -> Option<i32> {
 }
 /// Match the pinned exception for comments/heredocs separating an accessor
 /// from a trailing modifier/operator. Only inspect this call's trivia and line.
-fn kept_apart(
-    call: &CallNode<'_>,
-    cx: &NodeContext<'_, '_>,
-    file: &SourceFile,
-    end: usize,
-) -> bool {
-    if cx
-        .parent()
-        .is_some_and(|n| matches!(n, Node::AndNode { .. } | Node::OrNode { .. }))
-    {
-        return false;
-    }
+fn kept_apart(call: &CallNode<'_>, file: &SourceFile, end: usize) -> bool {
     let receiver_end = call.receiver().unwrap().location().end_offset();
     let dot = call
         .call_operator_loc()
@@ -249,6 +245,20 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn a_block_of_the_accessor_stays() {
+        for (source, expected) in [
+            ("a.sort.first { |x| x }", "a.min { |x| x }"),
+            ("a.sort\n  .at(-1) { 1 } || b", "a.max { 1 } || b"),
+        ] {
+            assert_eq!(
+                crate::cops::testing::fix_until_stable(&RedundantSort, source),
+                expected
+            );
+        }
+        // The block is the code after the accessor.
+        assert!(offenses("a.sort # c\n  .first { 1 } || b").is_empty());
     }
     #[test]
     fn spaced_negative_endpoint_literals() {
