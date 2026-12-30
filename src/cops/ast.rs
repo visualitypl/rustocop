@@ -646,9 +646,9 @@ struct Frame<'pr> {
     /// predicate/body/else in Prism order; at close we rotate just the two body
     /// token spans into parser's predicate/true/false order. No subtree rescan.
     inverted_children: Option<Vec<usize>>,
-    /// A def target's outer receiver parentheses are target syntax, not a
-    /// grouping expression. Only that exact wrapper is transparent.
-    receiver_parentheses: Option<(usize, usize)>,
+    /// The span of a child that is only syntax: the parentheses of a def's
+    /// receiver, and those of the one target of `((a, b)) = c`.
+    wrapper: Option<(usize, usize)>,
     /// Count the modifier's direct children to wrap its second child in a
     /// synthetic resbody during the same walk, without shifting token spans.
     rescue_modifier_children: Option<usize>,
@@ -789,12 +789,8 @@ impl<'pr> FingerprintBuilder<'_, 'pr> {
                             || (frame.kind == Kind::KeywordBegin && frame.inner.is_empty())
                     })
             }
-            Node::ParenthesesNode { .. } => {
-                let location = node.location();
-                parent.is_some_and(|frame| {
-                    frame.receiver_parentheses
-                        == Some((location.start_offset(), location.end_offset()))
-                })
+            Node::ParenthesesNode { .. } | Node::MultiTargetNode { .. } => {
+                parent.is_some_and(|frame| frame.wrapper == Some(span(node)))
             }
             Node::BlockNode { .. } => parent.is_some_and(|frame| frame.kind == Kind::Lambda),
             Node::ElseNode { .. } => parent.is_some_and(|frame| {
@@ -1009,7 +1005,24 @@ impl<'pr> FingerprintBuilder<'_, 'pr> {
             | Node::ElseNode { .. }
             | Node::LambdaNode { .. }
             | Node::BlockParametersNode { .. }
+            | Node::SuperNode { .. }
+            | Node::YieldNode { .. }
+            | Node::IndexTargetNode { .. }
+            | Node::IndexOrWriteNode { .. }
+            | Node::IndexAndWriteNode { .. }
             | Node::ArgumentsNode { .. } => Vec::new(),
+            Node::IndexOperatorWriteNode { .. } => {
+                let n = node.as_index_operator_write_node().unwrap();
+                n.binary_operator().as_slice().to_vec()
+            }
+            Node::ClassNode { .. } => {
+                let n = node.as_class_node().unwrap();
+                vec![
+                    u8::from(n.superclass().is_some()),
+                    u8::from(n.body().is_some()),
+                ]
+            }
+            Node::ModuleNode { .. } | Node::SingletonClassNode { .. } => Vec::new(),
             Node::CallNode { .. } if is_bare_lambda_block(node) => Vec::new(),
             Node::CallNode { .. } => {
                 let n = node.as_call_node().unwrap();
@@ -1359,9 +1372,7 @@ impl<'pr> NodeVisitor<'pr> for FingerprintBuilder<'_, 'pr> {
             inner,
             in_rescue,
             inverted_children: (profile && node.as_unless_node().is_some()).then(Vec::new),
-            receiver_parentheses: (node.as_def_node().filter(|_| profile))
-                .and_then(|n| n.receiver())
-                .map(|r| (r.location().start_offset(), r.location().end_offset())),
+            wrapper: if profile { wrapper(&node) } else { None },
             rescue_modifier_children: (profile && node.as_rescue_modifier_node().is_some())
                 .then_some(0),
             // Delimiters and separators only: `"…"` vs `%Q(…)`, `#{…}`,
@@ -1564,6 +1575,23 @@ fn is_bare_lambda_block(node: &Node<'_>) -> bool {
     })
 }
 
+fn span(node: &Node<'_>) -> (usize, usize) {
+    let location = node.location();
+    (location.start_offset(), location.end_offset())
+}
+
+/// See [`Frame::wrapper`].
+fn wrapper(node: &Node<'_>) -> Option<(usize, usize)> {
+    if let Some(def) = node.as_def_node() {
+        return Some(span(&def.receiver()?));
+    }
+    let write = node.as_multi_write_node()?;
+    (write.lefts().len() == 1 && write.rest().is_none() && write.rights().is_empty())
+        .then(|| write.lefts().iter().next())
+        .flatten()
+        .map(|target| span(&target))
+}
+
 /// `||` or `()` block parameters: no parameters and no block-locals.
 fn is_empty_block_parameters(node: &Node<'_>) -> bool {
     node.as_block_parameters_node().is_some_and(|parameters| {
@@ -1640,6 +1668,15 @@ fn leaf_value(node: &Node<'_>) -> Vec<u8> {
             vec![node.as_numbered_parameters_node().unwrap().maximum()]
         }
         Node::ItParametersNode { .. } => Vec::new(),
+        // `** a` and `**a`.
+        Node::RestParameterNode { .. }
+        | Node::KeywordRestParameterNode { .. }
+        | Node::NoKeywordsParameterNode { .. }
+        | Node::BlockParameterNode { .. } => {
+            let mut text = Vec::new();
+            push_normalized(&mut text, node.location().as_slice());
+            text
+        }
         // `__LINE__` differs per line; never treat two of them as equal.
         Node::SourceLineNode { .. } => node.location().start_offset().to_le_bytes().to_vec(),
         _ => node.location().as_slice().to_vec(),
@@ -2684,6 +2721,46 @@ mod tests {
             ("x += 1; x = x + 1", false, false, false),
             ("a::B; a.B", false, false, false),
             ("x, y = 1, 2; x, y = [1, 2]", true, true, true),
+            ("(a, b), = c; ((a, b)) = c", false, false, false),
+            ("(a, b), = c; a, b = c", false, false, false),
+            ("((a, b)) = c; a, b = c", true, true, true),
+            ("(((a, b))) = c; a, b = c", false, false, false),
+            ("((a, )) = c; a, = c", true, true, true),
+            ("((*a)) = c; *a = c", true, true, true),
+            (
+                "class A; a; rescue; b; end; class A; a rescue b; end",
+                true,
+                true,
+                true,
+            ),
+            ("class A < B; end; class A; B; end", false, false, false),
+            (
+                "module A; a; ensure; b; end; module A; a; b; end",
+                false,
+                false,
+                false,
+            ),
+            (
+                "class << a; b; rescue; c; end; class << a; b rescue c; end",
+                true,
+                true,
+                true,
+            ),
+            ("a[1] ||= 1; a[1,] ||= 1", true, true, true),
+            ("a[1] &&= 1; a[1] ||= 1", false, false, false),
+            ("a[1] += 1; a[1,] += 1", true, true, true),
+            ("a[1] += 1; a[1] -= 1", false, false, false),
+            ("a[1], b = c; a[1,], b = c", true, true, true),
+            ("super(a); super(a,)", true, true, true),
+            ("super(); super", false, false, false),
+            ("foo { |a, **nil| }; foo { |a, ** nil| }", true, true, true),
+            (
+                "foo { |*a, **b, &c| }; foo { |* a, ** b, & c| }",
+                true,
+                true,
+                true,
+            ),
+            ("foo { |*a| }; foo { |*| }", false, false, false),
             ("/a/ =~ b; /a/.=~(b)", false, false, false),
             ("{k: 1}; {:k => 1}", true, true, true),
             (r#"{k: 1}; {"k": 1}"#, true, true, true),
