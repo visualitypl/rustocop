@@ -1760,6 +1760,11 @@ pub(crate) fn is_integer_zero(node: &Node<'_>) -> bool {
     integer_literal(node).is_some_and(|(_, digits)| digits.iter().all(|digit| *digit == 0))
 }
 
+/// An `int` in RuboCop's AST: an integer literal, or `__LINE__`.
+pub(crate) fn is_int(node: &Node<'_>) -> bool {
+    node.as_source_line_node().is_some() || integer_literal(node).is_some()
+}
+
 /// RuboCop's `recursive_basic_literal?`: a literal built only from basic
 /// literals, possibly combined with comparison operators, `*`, `!`, `<=>`,
 /// `&&`/`||`, parentheses, collections, ranges, and interpolation of such.
@@ -2556,7 +2561,8 @@ pub(crate) fn is_send_parent(parent: &Node<'_>, child: &Node<'_>) -> bool {
 
 /// Read-side send of a compound attribute assignment (`a.b += 1`, `a.b ||=
 /// 1`, `a.b &&= 1`), which Prism fuses into one write node while RuboCop's
-/// AST keeps the getter `(send a :b)` inside it.
+/// AST keeps the getter `(send a :b)` inside it; from [`call_or_getter`],
+/// a call's too.
 pub(crate) struct CallGetter<'pr> {
     pub receiver: Option<Node<'pr>>,
     pub name: ruby_prism::ConstantId<'pr>,
@@ -2583,6 +2589,40 @@ pub(crate) fn compound_call_getter<'pr>(node: &Node<'pr>) -> Option<CallGetter<'
         Node::CallAndWriteNode { .. } => getter!(as_call_and_write_node),
         _ => return None,
     })
+}
+
+/// Whether [`call_or_getter`] finds a call in nodes of this kind.
+pub(crate) fn is_call_or_getter(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::CallNode { .. }
+            | Node::CallOperatorWriteNode { .. }
+            | Node::CallOrWriteNode { .. }
+            | Node::CallAndWriteNode { .. }
+    )
+}
+
+/// The `send` or `csend` that RuboCop's AST has for a call or in a compound
+/// assignment.
+pub(crate) fn call_or_getter<'pr>(node: &Node<'pr>) -> Option<CallGetter<'pr>> {
+    let Some(call) = node.as_call_node() else {
+        return compound_call_getter(node);
+    };
+    Some(CallGetter {
+        receiver: call.receiver(),
+        name: call.name(),
+        message_loc: call.message_loc(),
+        call_operator_loc: call.call_operator_loc(),
+        safe_navigation: call.is_safe_navigation(),
+    })
+}
+
+/// Where the call that [`call_or_getter`] finds in `node` ends, without its
+/// literal block.
+pub(crate) fn call_or_getter_end(node: &Node<'_>) -> usize {
+    compound_call_getter(node)
+        .and_then(|getter| getter.message_loc)
+        .map_or_else(|| source_end(node), |name| name.end_offset())
 }
 
 #[cfg(test)]

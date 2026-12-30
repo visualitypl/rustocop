@@ -27,6 +27,7 @@ mod redundant_merge;
 mod regexp_match;
 pub(crate) mod regexp_metacharacter;
 mod reverse_each;
+mod reverse_first;
 mod size;
 mod start_with;
 mod string_replacement;
@@ -57,6 +58,7 @@ pub use redundant_match::RedundantMatch;
 pub use redundant_merge::RedundantMerge;
 pub use regexp_match::RegexpMatch;
 pub use reverse_each::ReverseEach;
+pub use reverse_first::ReverseFirst;
 pub use size::Size;
 pub use start_with::StartWith;
 pub use string_replacement::StringReplacement;
@@ -151,6 +153,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(RedundantMerge::default()),
         Box::new(RegexpMatch),
         Box::new(ReverseEach),
+        Box::new(ReverseFirst),
         Box::new(Size),
         Box::new(StartWith::default()),
         Box::new(StringReplacement),
