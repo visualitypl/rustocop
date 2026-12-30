@@ -1,6 +1,6 @@
 //! `Style/RequireOrder` — detect unsorted feature loads, never reorder side effects.
 use crate::{
-    cops::{Cop, NodeContext, ast},
+    cops::{Cop, NodeContext, ast, node_comments::range_with_comments},
     offense::Offense,
     source::SourceFile,
 };
@@ -20,17 +20,14 @@ impl Cop for RequireOrder {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
+        let root = cx
+            .corrections_requested()
+            .then(|| cx.ancestors().next_back().unwrap_or(node));
         // A running maximum replaces RuboCop's repeated backwards sibling
         // searches. Each sibling and intervening source byte is examined O(1)
         // times, even for an entire descending sequence of loads.
         if let Some(statements) = node.as_statements_node() {
-            check_sequence(
-                statements.body().iter(),
-                self,
-                file,
-                out,
-                cx.corrections_requested(),
-            );
+            check_sequence(statements.body().iter(), self, file, out, root);
         } else if let Some(call) = node.as_call_node() {
             // Prism's ArgumentsNode is transparent in RuboCop: receiver and
             // positional arguments are siblings, including operator calls.
@@ -43,57 +40,33 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(arguments) = node.as_arguments_node() {
             if cx.parent().is_none_or(|n| n.as_call_node().is_none()) {
-                check_sequence(
-                    arguments.arguments().iter(),
-                    self,
-                    file,
-                    out,
-                    cx.corrections_requested(),
-                );
+                check_sequence(arguments.arguments().iter(), self, file, out, root);
             }
         } else if let Some(array) = node.as_array_node() {
-            check_sequence(
-                array.elements().iter(),
-                self,
-                file,
-                out,
-                cx.corrections_requested(),
-            );
+            check_sequence(array.elements().iter(), self, file, out, root);
         } else if let Some(pair) = node.as_assoc_node() {
             check_sequence(
                 [pair.key(), pair.value()].into_iter(),
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(and) = node.as_and_node() {
-            check_sequence(
-                [and.left(), and.right()].into_iter(),
-                self,
-                file,
-                out,
-                cx.corrections_requested(),
-            );
+            check_sequence([and.left(), and.right()].into_iter(), self, file, out, root);
         } else if let Some(or) = node.as_or_node() {
-            check_sequence(
-                [or.left(), or.right()].into_iter(),
-                self,
-                file,
-                out,
-                cx.corrections_requested(),
-            );
+            check_sequence([or.left(), or.right()].into_iter(), self, file, out, root);
         } else if let Some(range) = node.as_range_node() {
             check_sequence(
                 range.left().into_iter().chain(range.right()),
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(when) = node.as_when_node() {
             check_sequence(
@@ -103,7 +76,7 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(while_node) = node.as_while_node() {
             check_sequence(
@@ -112,7 +85,7 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(until) = node.as_until_node() {
             check_sequence(
@@ -121,7 +94,7 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(for_node) = node.as_for_node() {
             check_sequence(
@@ -130,7 +103,7 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(class) = node.as_class_node() {
             check_sequence(
@@ -141,7 +114,7 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(class) = node.as_singleton_class_node() {
             check_sequence(
@@ -149,7 +122,7 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(write) = node.as_constant_path_write_node() {
             check_sequence(
@@ -161,18 +134,12 @@ impl Cop for RequireOrder {
                 self,
                 file,
                 out,
-                cx.corrections_requested(),
+                root,
             );
         } else if let Some(rescue) = node.as_rescue_node() {
             // Upstream wraps the exception list in an array, so the rescue
             // body is not a sibling of its individual exceptions.
-            check_sequence(
-                rescue.exceptions().iter(),
-                self,
-                file,
-                out,
-                cx.corrections_requested(),
-            );
+            check_sequence(rescue.exceptions().iter(), self, file, out, root);
         }
     }
 }
@@ -220,12 +187,12 @@ fn check_sequence<'pr>(
     cop: &RequireOrder,
     file: &SourceFile,
     out: &mut Vec<Offense>,
-    fix: bool,
+    root: Option<&Node<'_>>,
 ) -> usize {
     let mut inspected = 0;
     let mut maximum: Option<(&[u8], ruby_prism::StringNode<'pr>)> = None;
-    // The sibling run since the last break: path value and statement range.
-    let mut run: Vec<(Vec<u8>, std::ops::Range<usize>)> = Vec::new();
+    // The sibling run since the last break: path value and statement.
+    let mut run: Vec<(Vec<u8>, Node<'pr>)> = Vec::new();
     let mut previous_start = 0;
     let mut previous_end = 0;
     for node in nodes {
@@ -254,12 +221,11 @@ fn check_sequence<'pr>(
                 {
                     let (line, col) = file.line_col(start);
                     // Move the statement above the earliest greater sibling.
-                    let statement = node.location().start_offset()..ast::source_end(&node);
-                    let correction = run
-                        .iter()
-                        .filter(|_| fix)
-                        .find(|(value, _)| path.unescaped() < value.as_slice())
-                        .and_then(|(_, older)| move_before(file, older.clone(), statement));
+                    let correction = root.and_then(|root| {
+                        let (_, older) =
+                            (run.iter()).find(|(value, _)| path.unescaped() < value.as_slice())?;
+                        move_before(file, root, older, &node)
+                    });
                     out.push(Offense {
                         cop: cop.name(),
                         severity: cop.severity(),
@@ -300,10 +266,7 @@ fn check_sequence<'pr>(
                 run.clear();
             }
         }
-        run.push((
-            path.unescaped().to_vec(),
-            node.location().start_offset()..ast::source_end(&node),
-        ));
+        run.push((path.unescaped().to_vec(), node));
         if maximum
             .as_ref()
             .is_none_or(|(_, old)| old.unescaped() < path.unescaped())
@@ -319,31 +282,31 @@ fn check_sequence<'pr>(
 /// the statement's lines (with their comments) move before the older one's.
 fn move_before(
     file: &SourceFile,
-    older: std::ops::Range<usize>,
-    statement: std::ops::Range<usize>,
+    root: &Node<'_>,
+    older: &Node<'_>,
+    statement: &Node<'_>,
 ) -> Option<crate::offense::Correction> {
-    let own_lines = |range: &std::ops::Range<usize>| {
-        let line_start = file.line_start(file.line_of(range.start));
-        let last = file.line_of(range.end.saturating_sub(1).max(range.start));
+    let own_lines = |node: &Node<'_>| {
+        let (start, end) = (node.location().start_offset(), ast::source_end(node));
+        let line_start = file.line_start(file.line_of(start));
+        let last = file.line_of(end.saturating_sub(1).max(start));
         let line_end = if (last as usize) < file.line_count() {
             file.line_start(last + 1)
         } else {
             file.bytes.len()
         };
-        let rest = &file.bytes[range.end..line_end];
+        let rest = &file.bytes[end..line_end];
         let rest = &rest[rest.iter().take_while(|b| b.is_ascii_whitespace()).count()..];
-        file.bytes[line_start..range.start]
+        file.bytes[line_start..start]
             .iter()
             .all(|b| matches!(b, b' ' | b'\t'))
             && (rest.is_empty() || rest.starts_with(b"#"))
     };
-    if !own_lines(&older) || !own_lines(&statement) {
+    if !own_lines(older) || !own_lines(statement) {
         return None;
     }
-    let with_comments = |range: std::ops::Range<usize>| {
-        let start = super::access_modifier_declarations::leading_comments(range.start, file).0;
-        super::correction::whole_lines(file, start..range.end)
-    };
+    let with_comments =
+        |node| super::correction::whole_lines(file, range_with_comments(root, node, file));
     let (older, moved) = (with_comments(older), with_comments(statement));
     let text = String::from_utf8(file.bytes[moved.clone()].to_vec()).ok()?;
     crate::offense::Correction::from_edits(
@@ -414,6 +377,37 @@ mod tests {
                 [(2, 1), (3, 1)],
                 "{source}"
             );
+        }
+    }
+    #[test]
+    fn corrects_as_rubocop_does() {
+        // Values from RuboCop.
+        for (before, after) in [
+            // The leading shebang, magic and encoding comment stay.
+            (
+                "# frozen_string_literal: true\nrequire 'b'\nrequire 'a'\n",
+                "# frozen_string_literal: true\nrequire 'a'\nrequire 'b'\n",
+            ),
+            (
+                "#!/usr/bin/env ruby\n\nrequire 'b'\nrequire 'a'\n",
+                "#!/usr/bin/env ruby\n\nrequire 'a'\nrequire 'b'\n",
+            ),
+            (
+                "# encoding: utf-8\n# b\nrequire 'b'\nrequire 'a'\n",
+                "# encoding: utf-8\nrequire 'a'\n# b\nrequire 'b'\n",
+            ),
+            // Other comments belong to the statement below them.
+            (
+                "foo\n# b\nrequire 'b' # c\n# a\nrequire 'a' if x\n",
+                "foo\n# a\nrequire 'a' if x\n# b\nrequire 'b' # c\n",
+            ),
+            // The second of two goes before the first.
+            (
+                "require 'b'\nrequire 'c'\nrequire 'a'\nrequire 'd'\nrequire 'aa'\n",
+                "require 'aa'\nrequire 'a'\nrequire 'b'\nrequire 'c'\nrequire 'd'\n",
+            ),
+        ] {
+            crate::cops::testing::assert_correction(&RequireOrder, before, after);
         }
     }
     #[test]
@@ -499,7 +493,7 @@ mod tests {
             &RequireOrder,
             &file,
             &mut found,
-            false,
+            None,
         );
         assert_eq!(visited, 4000);
         assert_eq!(found.len(), 3999);
@@ -541,7 +535,7 @@ mod tests {
             &RequireOrder,
             &file,
             &mut found,
-            false,
+            None,
         );
         assert_eq!(visited, 4000);
         assert_eq!(found.len(), 3999);

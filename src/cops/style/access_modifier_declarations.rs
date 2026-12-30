@@ -350,34 +350,6 @@ fn correction(
     std::iter::once(insertion).chain(removed).collect()
 }
 
-/// Parser's leading comments of a statement: the comments on lines of their
-/// own before it, with only whitespace between. Returns the new start.
-pub(super) fn leading_comments(
-    mut start: usize,
-    file: &SourceFile,
-) -> (usize, Vec<std::ops::Range<usize>>) {
-    let comments = file.comments();
-    let mut found = Vec::new();
-    let mut index = comments.partition_point(|c| c.end <= start);
-    while let Some(comment) = index.checked_sub(1).map(|i| &comments[i]) {
-        let own_line = file.bytes[file.line_start(file.line_of(comment.start))..comment.start]
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'));
-        if !own_line
-            || !file.bytes[comment.end..start]
-                .iter()
-                .all(u8::is_ascii_whitespace)
-        {
-            break;
-        }
-        start = comment.start;
-        found.push(comment.start..comment.end);
-        index -= 1;
-    }
-    found.reverse();
-    (start, found)
-}
-
 #[cfg(test)]
 mod tests {
     //! Examples ported from RuboCop's
