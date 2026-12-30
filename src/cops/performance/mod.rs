@@ -23,6 +23,7 @@ mod flat_map;
 mod inefficient_hash_search;
 mod map_compact;
 mod map_method_chain;
+mod open_struct;
 mod range_include;
 mod redundant_block_call;
 mod redundant_equality_comparison_block;
@@ -70,6 +71,7 @@ pub use flat_map::FlatMap;
 pub use inefficient_hash_search::InefficientHashSearch;
 pub use map_compact::MapCompact;
 pub use map_method_chain::MapMethodChain;
+pub use open_struct::OpenStruct;
 pub use range_include::RangeInclude;
 pub use redundant_block_call::RedundantBlockCall;
 pub use redundant_equality_comparison_block::RedundantEqualityComparisonBlock;
@@ -179,6 +181,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(InefficientHashSearch),
         Box::new(MapCompact),
         Box::new(MapMethodChain),
+        Box::new(OpenStruct),
         Box::new(RangeInclude),
         Box::new(RedundantBlockCall),
         Box::new(RedundantEqualityComparisonBlock::default()),
