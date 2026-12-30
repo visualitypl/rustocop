@@ -51,6 +51,7 @@ mod sum;
 mod times_map;
 mod unfreeze_string;
 mod uri_default_parser;
+mod zip_without_block;
 
 pub use ancestors_include::AncestorsInclude;
 pub use bind_call::BindCall;
@@ -98,6 +99,7 @@ pub use sum::Sum;
 pub use times_map::TimesMap;
 pub use unfreeze_string::UnfreezeString;
 pub use uri_default_parser::UriDefaultParser;
+pub use zip_without_block::ZipWithoutBlock;
 
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
@@ -209,5 +211,6 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(TimesMap),
         Box::new(UnfreezeString),
         Box::new(UriDefaultParser),
+        Box::new(ZipWithoutBlock),
     ]
 }

@@ -114,7 +114,7 @@ fn a_rustocop_toml_loads_the_plugin() {
             "unknown cop or department `Performance`",
         ),
         (
-            "plugins = [\"rubocop-performance\"]\n[cops.\"Performance/ZipWithoutBlock\"]\nenabled = true\n",
+            "plugins = [\"rubocop-performance\"]\n[cops.\"Performance/ChainArrayAllocation\"]\nenabled = true\n",
             "rustocop.toml is a cop that rustocop has not ported yet",
         ),
     ] {
