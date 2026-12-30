@@ -255,9 +255,12 @@ fn alias_fix_validation_reuses_original_permission_identity_snapshot() {
     let metadata = rows[0].1.unwrap();
     assert_eq!(metadata.identity.inode, original.ino());
     assert!(metadata.executable);
-    assert!(rows.iter().all(|(_, m)| *m == Some(metadata)));
+    assert_eq!(rows[1].1, Some(metadata));
+    // The corrected file is a new one with the mode of the old.
+    let corrected = rows[2].1.unwrap();
+    assert_eq!(corrected.identity.inode, fs::metadata(&path).unwrap().ino());
+    assert!(corrected.executable);
     assert_eq!(fs::read(&path).unwrap(), b"# after\n");
     assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o751);
-    assert_eq!(fs::metadata(&path).unwrap().ino(), original.ino());
     assert!(fs::symlink_metadata(&alias).unwrap().is_symlink());
 }

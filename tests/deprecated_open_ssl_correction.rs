@@ -114,7 +114,7 @@ fn actual_canonical_cli_envelopes_no_write_gates_and_idempotence() {
 #[cfg(unix)]
 #[test]
 fn genuine_candidate_atomic_readonly_symlink_validation_and_peer_composition() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = project();
     let path = dir.path().join("a.rb");
     fs::write(&path, SAFE).unwrap();
@@ -124,7 +124,6 @@ fn genuine_candidate_atomic_readonly_symlink_validation_and_peer_composition() {
     let out = cli(dir.path(), &["--only", COP, "--fix", "link.rb"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert_eq!(fs::read(&path).unwrap(), SAFE.as_bytes());
-    assert_eq!(fs::metadata(&path).unwrap().ino(), old.ino());
     assert_eq!(
         fs::metadata(&path).unwrap().modified().unwrap(),
         old.modified().unwrap()
@@ -141,11 +140,9 @@ fn genuine_candidate_atomic_readonly_symlink_validation_and_peer_composition() {
         1,
     );
     fs::write(&path, SAFE).unwrap();
-    let inode = fs::metadata(&path).unwrap().ino();
     let out = cli(dir.path(), &["--only", COP, "--fix", "link.rb", "a.rb"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(fs::read(&path).unwrap(), AFTER.as_bytes());
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

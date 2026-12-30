@@ -241,10 +241,11 @@ encoding when it is corrected. RuboCop writes such a file as UTF-8 without
 changing the comment, which changes its strings. A correction that has to
 write bytes that are not UTF-8 is left out.
 
-**Writing.** Corrected source is parsed again, then written in place, as
-RuboCop writes it: the file keeps its permissions, owner, hard links and
-extended attributes, and a symlink is written through. As in RuboCop, the
-write is not atomic. The correction of `Lint/ScriptPermission` is `chmod +x`,
+**Writing.** Corrected source is parsed again, then written as RuboCop writes
+it: into a new file in the same folder, which replaces the old one. The file
+keeps its permissions, a symlink is written through, and a hard link keeps the
+old text. Where the folder does not allow a new file, the old one is
+overwritten. The correction of `Lint/ScriptPermission` is `chmod +x`,
 but not through a symlink; the offense is still reported in that run, as
 RuboCop reports it. A file the user may not write is reported as an error and
 left as it is. If a pass fails validation, the corrections of the cops that

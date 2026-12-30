@@ -243,7 +243,7 @@ fn atomic_permissions_symlink_and_failure_controls() {
     assert_eq!(fs::read(&path).unwrap(), AFTER);
     let mut previous = Vec::new();
     std::io::Read::read_to_end(&mut held, &mut previous).unwrap();
-    assert_eq!(previous, AFTER);
+    assert_eq!(previous, SAFE);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

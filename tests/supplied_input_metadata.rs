@@ -215,5 +215,4 @@ fn metadata_capture_does_not_change_atomic_alias_write_or_mode_preservation() {
     assert_eq!(fs::read(&path).unwrap(), b"#!/usr/bin/ruby\nx = 1\n");
     assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o751);
     assert!(fs::symlink_metadata(&alias).unwrap().is_symlink());
-    assert_eq!(fs::metadata(&path).unwrap().ino(), before.ino());
 }

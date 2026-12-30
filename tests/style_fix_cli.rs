@@ -156,13 +156,11 @@ fn expanded_style_fixes_atomically_replace_preserve_permissions_and_leave_no_tem
     fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
     symlink("x.rb", d.path().join("alias.rb")).unwrap();
     let mut original = fs::File::open(&path).unwrap();
-    let inode = original.metadata().unwrap().ino();
     let fixed = cli(d.path(), &["--fix", "--only", ONLY, "x.rb", "alias.rb"], 1);
     summary(
         &fixed,
         "2 files inspected, 3 corrections applied, 2 offenses remaining",
     );
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o750
@@ -174,7 +172,7 @@ fn expanded_style_fixes_atomically_replace_preserve_permissions_and_leave_no_tem
     );
     let mut bytes = Vec::new();
     original.read_to_end(&mut bytes).unwrap();
-    assert_eq!(bytes, AFTER);
+    assert_eq!(bytes, BEFORE);
     assert_eq!(fs::read(&path).unwrap(), AFTER);
     let metadata = fs::metadata(&path).unwrap();
     let stable = cli(d.path(), &["--fix", "--only", ONLY, "x.rb"], 1);

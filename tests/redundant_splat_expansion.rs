@@ -176,13 +176,12 @@ fn supplied_paths_stdin_provenance_excludes() {
 #[cfg(unix)]
 #[test]
 fn atomic_validation_readonly_symlink_and_bounded_composition() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     let d = project_with_lib();
     let path = d.path().join("lib/a.rb");
     fs::write(&path, SAFE).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
     symlink("a.rb", d.path().join("lib/link.rb")).unwrap();
-    let inode = fs::metadata(&path).unwrap().ino();
     assert_eq!(
         run(d.path(), &["--only", COP, "--fix", "lib/link.rb"])
             .status
@@ -190,7 +189,6 @@ fn atomic_validation_readonly_symlink_and_bounded_composition() {
         Some(0)
     );
     assert_eq!(fs::read(&path).unwrap(), AFTER);
-    assert_eq!(inode, fs::metadata(&path).unwrap().ino());
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

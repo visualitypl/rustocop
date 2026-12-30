@@ -633,7 +633,7 @@ fn native_ruby34_checks_every_reference_fixture_syntax_only_never_executes_input
 fn shared_layout_edits_remain_atomic_and_readonly_failure_keeps_both_findings() {
     use std::{
         io::Read,
-        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        os::unix::fs::{PermissionsExt, symlink},
     };
     let dir = project_with_lib();
     let before = b"x == 0.1\n1e400\nvalues = [1,2]\n";
@@ -644,7 +644,6 @@ fn shared_layout_edits_remain_atomic_and_readonly_failure_keeps_both_findings() 
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
     symlink("a.rb", dir.path().join("lib/alias.rb")).unwrap();
     let mut original = fs::File::open(&path).unwrap();
-    let inode = original.metadata().unwrap().ino();
     let out = run(dir.path(), &["--only", only, "--fix", "lib/alias.rb"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!((count(&out, COMPARISON), count(&out, RANGE)), (1, 1));
@@ -652,8 +651,7 @@ fn shared_layout_edits_remain_atomic_and_readonly_failure_keeps_both_findings() 
     assert_eq!(fs::read(&path).unwrap(), after);
     let mut old_bytes = Vec::new();
     original.read_to_end(&mut old_bytes).unwrap();
-    assert_eq!(old_bytes, after);
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    assert_eq!(old_bytes, before);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

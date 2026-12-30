@@ -1054,27 +1054,22 @@ fn several_files_and_deferred_fixes_use_a_single_pass() {
 
 #[cfg(unix)]
 #[test]
-fn writer_keeps_the_inode_owner_and_hard_links() {
-    use std::os::unix::fs::MetadataExt;
+fn writer_replaces_the_file_and_leaves_its_hard_links() {
+    use std::os::unix::fs::PermissionsExt;
     let (dir, _) = project("before\n");
     let path = dir.path().join("x.rb");
     let link = dir.path().join("link.rb");
     fs::hard_link(&path, &link).unwrap();
-    // Only root can give the file another owner; elsewhere the owner is ours.
-    let owner = if rustix::process::geteuid().is_root() {
-        std::os::unix::fs::chown(&path, Some(1234), Some(1234)).unwrap();
-        (1234, 1234)
-    } else {
-        let metadata = fs::metadata(&path).unwrap();
-        (metadata.uid(), metadata.gid())
-    };
-    let inode = fs::metadata(&path).unwrap().ino();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
     write_corrected(&path, b"before\n", b"after, longer\n").unwrap();
     write_corrected(&path, b"after, longer\n", b"short\n").unwrap();
-    let metadata = fs::metadata(&path).unwrap();
-    assert_eq!((metadata.uid(), metadata.gid()), owner);
-    assert_eq!(metadata.ino(), inode);
-    assert_eq!(fs::read(&link).unwrap(), b"short\n");
+    assert_eq!(fs::read(&path).unwrap(), b"short\n");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o751
+    );
+    assert_eq!(fs::read(&link).unwrap(), b"before\n");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 
 #[test]

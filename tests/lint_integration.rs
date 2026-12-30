@@ -396,7 +396,7 @@ fn every_canonical_preserves_symlink_mode_held_fd_and_readonly_failure() {
         );
         let mut original = Vec::new();
         held.read_to_end(&mut original).unwrap();
-        assert_eq!(original, c.after.as_bytes());
+        assert_eq!(original, c.before.as_bytes());
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o640

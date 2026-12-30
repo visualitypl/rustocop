@@ -241,7 +241,7 @@ fn review_identities_compose_with_cli_config_directives_stdin_and_atomic_peer() 
         #[cfg(unix)]
         {
             use std::io::Read;
-            use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+            use std::os::unix::fs::{PermissionsExt, symlink};
             let path = dir.path().join("lib/a.rb");
             fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
             let alias = dir.path().join("lib/review.rb");
@@ -266,13 +266,12 @@ fn review_identities_compose_with_cli_config_directives_stdin_and_atomic_peer() 
             assert_eq!(out.status.code(), Some(1));
             assert_eq!(count(&out), 1);
             let new = fs::metadata(&path).unwrap();
-            assert_eq!(old.ino(), new.ino());
             assert_eq!(old.permissions(), new.permissions());
             assert!(fs::symlink_metadata(&alias).unwrap().is_symlink());
             let mut held = Vec::new();
             fd.read_to_end(&mut held).unwrap();
             let after = source.replace("[1,2]", "[1, 2]");
-            assert_eq!(held, after.as_bytes());
+            assert_eq!(held, source.as_bytes());
             assert_eq!(fs::read(&path).unwrap(), after.as_bytes());
             unchanged(
                 dir.path(),
@@ -371,7 +370,7 @@ fn projected_identity_composes_with_real_cli_gates_stdin_and_atomic_old_peer() {
     #[cfg(unix)]
     {
         use std::io::Read;
-        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         let path = dir.path().join("lib/a.rb");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
         symlink("a.rb", dir.path().join("lib/alias.rb")).unwrap();
@@ -395,7 +394,6 @@ fn projected_identity_composes_with_real_cli_gates_stdin_and_atomic_old_peer() {
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(count(&out), 1);
         let new = fs::metadata(&path).unwrap();
-        assert_eq!(old.ino(), new.ino());
         assert_eq!(old.permissions(), new.permissions());
         assert!(
             fs::symlink_metadata(dir.path().join("lib/alias.rb"))
@@ -405,7 +403,7 @@ fn projected_identity_composes_with_real_cli_gates_stdin_and_atomic_old_peer() {
         let mut held = Vec::new();
         fd.read_to_end(&mut held).unwrap();
         let after = source.replace(",1,2", ", 1, 2");
-        assert_eq!(held, after.as_bytes());
+        assert_eq!(held, source.as_bytes());
         assert_eq!(fs::read(&path).unwrap(), after.as_bytes());
         unchanged(
             dir.path(),
@@ -774,12 +772,10 @@ fn atomic_validation_readonly_symlink_failure_and_layout_peer_composition() {
     let after = b"require([1, 2])\nrequire([1, 2])\n";
     let only = "Lint/DuplicateRequire,Layout/SpaceAfterComma";
     unchanged(dir.path(), before, &["--only", only, "lib/a.rb"], Some(1));
-    let inode = fs::metadata(&path).unwrap().ino();
     let out = run(dir.path(), &["--only", only, "--fix", "lib/link.rb"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(count(&out), 1);
     assert_eq!(fs::read(&path).unwrap(), after);
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

@@ -396,11 +396,6 @@ fn ruby_gem_sources_retain_atomic_canonical_corrections_and_idempotence() {
             old.permissions(),
             fs::metadata(&path).unwrap().permissions()
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_eq!(old.ino(), fs::metadata(&path).unwrap().ino());
-        }
         let old = fs::metadata(&path).unwrap();
         status(
             &cli(

@@ -130,7 +130,7 @@ fn canonical_edits_atomic_permissions_comments_and_symlink_failures() {
         );
         let mut original = Vec::new();
         held.read_to_end(&mut original).unwrap();
-        assert_eq!(original, crate::support::lf::lf(&after));
+        assert_eq!(original, before);
     }
     #[cfg(unix)]
     {

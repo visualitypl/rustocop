@@ -1891,22 +1891,46 @@ fn read_disk_input(path: &Path) -> std::io::Result<(Vec<u8>, Option<SuppliedInpu
     Ok((bytes, metadata))
 }
 
-/// Write a corrected file through [`replace_file`]. Lock files are refused.
+/// Write a corrected file, which must still hold `original`, as RuboCop's
+/// `Util.replace_file_contents` does: the new text goes into a file next to
+/// it, which is renamed over it, so that a full disk cannot lose the source.
+/// The mode stays, a symlink is written through, and a hard link keeps the old
+/// text. Without permission for the other file, the source is overwritten in
+/// place. A file this user may not write is refused, and so are lock files.
 fn write_corrected(path: &Path, original: &[u8], corrected: &[u8]) -> Result<()> {
+    let path = fs::canonicalize(path)?;
     anyhow::ensure!(
-        !crate::discovery::is_filename_only(&fs::canonicalize(path)?),
+        !crate::discovery::is_filename_only(&path),
         "opaque gem lock files cannot be source-corrected"
     );
-    replace_file(path, original, corrected)
+    let file = open_unchanged(&path, original)?;
+    let mut temporary = path.clone().into_os_string();
+    temporary.push(format!(".{}.rustocop.tmp", std::process::id()));
+    let renamed = match fs::write(&temporary, corrected) {
+        Ok(()) => fs::set_permissions(&temporary, file.metadata()?.permissions())
+            .and_then(|()| fs::rename(&temporary, &path))
+            .is_ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => false,
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(error.into());
+        }
+    };
+    if renamed {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&temporary);
+    overwrite(file, corrected)
 }
 
 /// Overwrite the file at `path`, which must still hold `expected`, with `new`
-/// in place, as RuboCop's `File.open(path, 'w')` does: the inode stays, and
-/// with it the mode, owner, hard links and extended attributes, and a symlink
-/// is written through. A file this user may not write is refused.
+/// in place.
 pub fn replace_file(path: &Path, expected: &[u8], new: &[u8]) -> Result<()> {
-    use std::io::{Seek, Write};
+    overwrite(open_unchanged(path, expected)?, new)
+}
 
+/// Open the file at `path` for writing, if it still holds `expected`.
+fn open_unchanged(path: &Path, expected: &[u8]) -> Result<fs::File> {
     let mut file = fs::OpenOptions::new().read(true).write(true).open(path)?;
     let mut current = Vec::with_capacity(expected.len());
     file.read_to_end(&mut current)?;
@@ -1914,7 +1938,12 @@ pub fn replace_file(path: &Path, expected: &[u8], new: &[u8]) -> Result<()> {
         current == expected,
         "file changed during the run; not overwritten"
     );
-    // Not atomic, as in RuboCop: a failed write leaves a partial file.
+    Ok(file)
+}
+
+fn overwrite(mut file: fs::File, new: &[u8]) -> Result<()> {
+    use std::io::{Seek, Write};
+
     file.rewind()?;
     file.write_all(new)?;
     file.set_len(new.len() as u64)?;

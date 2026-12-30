@@ -170,11 +170,9 @@ fn actual_candidate_atomic_readonly_symlink_validation_and_layout_composition() 
             1,
         );
         fs::write(&path, safe).unwrap();
-        let inode = fs::metadata(&path).unwrap().ino();
         let out = cli(dir.path(), &["--only", cop, "--fix", "link.rb", "a.rb"]);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         assert_eq!(fs::read(&path).unwrap(), after.as_bytes());
-        assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o640

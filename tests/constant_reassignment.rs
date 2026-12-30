@@ -373,7 +373,7 @@ fn envelopes_observers_control_flow_errors_and_no_fix_never_write() {
 fn atomic_layout_composition_symlinks_readonly_and_failure() {
     use std::{
         io::Read,
-        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        os::unix::fs::{PermissionsExt, symlink},
     };
     let dir = project_with_lib();
     let before = b"X = 1; X = 2\nvalues = [1,2]\n";
@@ -384,15 +384,13 @@ fn atomic_layout_composition_symlinks_readonly_and_failure() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
     symlink("a.rb", dir.path().join("lib/alias.rb")).unwrap();
     let mut original = fs::File::open(&path).unwrap();
-    let inode = original.metadata().unwrap().ino();
     let out = run(dir.path(), &["--only", only, "--fix", "lib/alias.rb"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(count(&out), 1);
     assert_eq!(fs::read(&path).unwrap(), after);
     let mut old_bytes = Vec::new();
     original.read_to_end(&mut old_bytes).unwrap();
-    assert_eq!(old_bytes, after);
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    assert_eq!(old_bytes, before);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

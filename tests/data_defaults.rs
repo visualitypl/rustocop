@@ -390,7 +390,7 @@ fn source_envelopes_observers_and_non_utf8_never_receive_edits() {
 fn existing_layout_correction_composes_atomically_and_readonly_failure_retains_findings() {
     use std::{
         io::Read,
-        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        os::unix::fs::{PermissionsExt, symlink},
     };
     for (cop, source) in COPS.into_iter().zip(SOURCES) {
         let dir = project_with_lib();
@@ -402,7 +402,6 @@ fn existing_layout_correction_composes_atomically_and_readonly_failure_retains_f
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         symlink("a.rb", dir.path().join("lib/alias.rb")).unwrap();
         let mut original = fs::File::open(&path).unwrap();
-        let inode = original.metadata().unwrap().ino();
         let out = run(dir.path(), &["--only", &only, "--fix", "lib/alias.rb"]);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(count(&out, cop), 1);
@@ -410,8 +409,7 @@ fn existing_layout_correction_composes_atomically_and_readonly_failure_retains_f
         assert_eq!(fs::read(&path).unwrap(), after.as_bytes());
         let mut old_bytes = Vec::new();
         original.read_to_end(&mut old_bytes).unwrap();
-        assert_eq!(old_bytes, after.as_bytes());
-        assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+        assert_eq!(old_bytes, before.as_bytes());
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o640

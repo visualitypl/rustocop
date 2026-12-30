@@ -276,7 +276,7 @@ fn byte_envelopes_and_source_runtime_observers_never_enable_unsafe_fixes() {
 #[cfg(unix)]
 #[test]
 fn symlink_readonly_invalid_and_atomic_composition_reuse_shared_controls() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, SOURCE).unwrap();
@@ -288,7 +288,6 @@ fn symlink_readonly_invalid_and_atomic_composition_reuse_shared_controls() {
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(fs::read(&path).unwrap(), SOURCE);
         let new = fs::metadata(&path).unwrap();
-        assert_eq!(old.ino(), new.ino());
         assert_eq!(old.modified().unwrap(), new.modified().unwrap());
         assert_eq!(old.permissions(), new.permissions());
         assert!(
@@ -320,7 +319,6 @@ fn symlink_readonly_invalid_and_atomic_composition_reuse_shared_controls() {
         fs::read(&path).unwrap(),
         b"X ||= 1\ndef initialize\n @x ||= 1\nend\np [1, 2]\n"
     );
-    assert_eq!(old.ino(), fs::metadata(&path).unwrap().ino());
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

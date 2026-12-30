@@ -368,7 +368,7 @@ fn atomic_aliases_retained_open_descriptor_mode_and_read_only_failure() {
     );
     let mut retained = Vec::new();
     old_fd.read_to_end(&mut retained).unwrap();
-    assert_eq!(retained, b"f(a,\n  b)\n");
+    assert_eq!(retained, source);
     fs::write(&path, source).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
     let old = fs::metadata(&path).unwrap();

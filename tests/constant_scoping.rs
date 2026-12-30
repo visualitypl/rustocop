@@ -542,7 +542,7 @@ fn encodings_observers_control_flow_and_invalid_inputs_keep_bytes_and_findings()
 fn atomic_layout_composition_symlinks_and_readonly_no_edit_or_failure() {
     use std::{
         io::Read,
-        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        os::unix::fs::{PermissionsExt, symlink},
     };
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
@@ -555,15 +555,13 @@ fn atomic_layout_composition_symlinks_and_readonly_no_edit_or_failure() {
         fs::write(&path, &before).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         let mut original = fs::File::open(&path).unwrap();
-        let inode = original.metadata().unwrap().ino();
         let out = run(dir.path(), &["--only", &only, "--fix", "lib/alias.rb"]);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(count(&out, cop), 1);
         assert_eq!(fs::read(&path).unwrap(), after.as_bytes());
         let mut old_bytes = Vec::new();
         original.read_to_end(&mut old_bytes).unwrap();
-        assert_eq!(old_bytes, after.as_bytes());
-        assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+        assert_eq!(old_bytes, before.as_bytes());
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o640

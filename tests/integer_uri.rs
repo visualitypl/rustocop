@@ -375,7 +375,6 @@ fn shared_atomic_failure_symlinks_readonly_permissions_invalid_and_composition()
         Some(1),
     );
     fs::write(&path, SAFE).unwrap();
-    let inode = fs::metadata(&path).unwrap().ino();
     assert_eq!(
         run(dir.path(), &["--only", INTEGER, "--fix", "lib/link.rb"])
             .status
@@ -383,7 +382,6 @@ fn shared_atomic_failure_symlinks_readonly_permissions_invalid_and_composition()
         Some(0)
     );
     assert_eq!(fs::read(&path).unwrap(), AFTER);
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

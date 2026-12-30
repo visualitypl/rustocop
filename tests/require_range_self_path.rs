@@ -250,7 +250,7 @@ fn canonical_whole_line_removal_is_atomic_byte_preserving_and_idempotent() {
         );
         let mut original = Vec::new();
         held.read_to_end(&mut original).unwrap();
-        assert_eq!(original, crate::support::lf::lf(&after));
+        assert_eq!(original, before);
         unchanged(
             dir.path(),
             &after,

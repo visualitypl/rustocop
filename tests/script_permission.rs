@@ -370,7 +370,6 @@ fn permission_correction_composes_with_a_source_correction() {
         b"#!/usr/bin/ruby\nx = 1\n"
     );
     assert_eq!(after.mode(), before.mode() | 0o111);
-    assert_eq!(after.ino(), before.ino());
     assert!(
         fs::symlink_metadata(dir.path().join("alias.rb"))
             .unwrap()

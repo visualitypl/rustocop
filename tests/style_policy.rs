@@ -3278,12 +3278,10 @@ fn ns11_four_actual_canonical_fixes_preserve_controlled_native_runtime_together(
         })
         .collect();
     #[cfg(unix)]
-    let (mut original, inode) = {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mut original = {
+        use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
-        let handle = fs::File::open(&path).unwrap();
-        let inode = handle.metadata().unwrap().ino();
-        (handle, inode)
+        fs::File::open(&path).unwrap()
     };
     let entries = fs::read_dir(path.parent().unwrap()).unwrap().count();
     let only = "Naming/BinaryOperatorParameterName,Naming/BlockForwarding,Naming/HeredocDelimiterCase,Naming/RescuedExceptionsVariableName";
@@ -3301,15 +3299,7 @@ fn ns11_four_actual_canonical_fixes_preserve_controlled_native_runtime_together(
     );
     #[cfg(unix)]
     {
-        use std::{
-            io::Read,
-            os::unix::fs::{MetadataExt, PermissionsExt},
-        };
-        assert_eq!(
-            fs::metadata(&path).unwrap().ino(),
-            inode,
-            "written in place"
-        );
+        use std::{io::Read, os::unix::fs::PermissionsExt};
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o750
@@ -3317,8 +3307,8 @@ fn ns11_four_actual_canonical_fixes_preserve_controlled_native_runtime_together(
         let mut old_bytes = String::new();
         original.read_to_string(&mut old_bytes).unwrap();
         assert_eq!(
-            old_bytes, after,
-            "an open descriptor sees the file written in place"
+            old_bytes, before,
+            "an open descriptor keeps reading the old file"
         );
     }
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();

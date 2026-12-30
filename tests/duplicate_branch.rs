@@ -452,12 +452,10 @@ fn shared_atomic_validation_readonly_symlink_failure_and_peer_composition() {
     let after = b"if x; work(1, 2); else; work(1, 2); end\n";
     let only = "Lint/DuplicateBranch,Layout/SpaceAfterComma";
     unchanged(dir.path(), before, &["--only", only, "lib/a.rb"], Some(1));
-    let inode = fs::metadata(&path).unwrap().ino();
     let out = run(dir.path(), &["--only", only, "--fix", "lib/link.rb"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(count(&out), 1);
     assert_eq!(fs::read(&path).unwrap(), after);
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

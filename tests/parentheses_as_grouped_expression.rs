@@ -156,16 +156,11 @@ fn canonical_bytes_atomic_idempotence_and_encoding() {
         assert_eq!(fs::read(&path).unwrap(), crate::support::lf::lf(after));
         let mut retained = Vec::new();
         held.read_to_end(&mut retained).unwrap();
-        assert_eq!(retained, crate::support::lf::lf(after));
+        assert_eq!(retained, before);
         assert_eq!(
             old.permissions(),
             fs::metadata(&path).unwrap().permissions()
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_eq!(old.ino(), fs::metadata(&path).unwrap().ino());
-        }
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
         assert_eq!(
             run(dir.path(), &["--only", COP, "--fix", "lib/a.rb"])

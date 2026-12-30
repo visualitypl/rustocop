@@ -172,7 +172,6 @@ fn canonical_atomic_symlink_failure_and_idempotence() {
         fs::read(&path).unwrap(),
         b"if false\n  Foo.include Bar\nend\n"
     );
-    assert_eq!(old.ino(), fs::metadata(&path).unwrap().ino());
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

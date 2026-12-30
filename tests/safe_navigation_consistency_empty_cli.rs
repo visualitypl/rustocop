@@ -280,7 +280,6 @@ fn actual_empty_canonical_atomic_readonly_symlink_and_idempotence() {
         fs::read(&path).unwrap(),
         b"if false\n  if probe && probe.empty?\n  end\nend\n"
     );
-    assert_eq!(fs::metadata(&path).unwrap().ino(), old.ino());
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640

@@ -188,17 +188,15 @@ fn stdin_path_provenance_exclusions() {
 #[cfg(unix)]
 #[test]
 fn atomic_symlink_readonly_validation_and_composition_share_existing_controls() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, SAFE).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
     symlink("a.rb", dir.path().join("lib/link.rb")).unwrap();
-    let inode = fs::metadata(&path).unwrap().ino();
     let out = run(dir.path(), &["--only", COP, "--fix", "lib/link.rb"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(fs::read(&path).unwrap(), AFTER);
-    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640
