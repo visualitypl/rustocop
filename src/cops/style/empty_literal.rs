@@ -45,12 +45,12 @@ impl Cop for EmptyLiteral {
         };
         // `frozen_strings?`: frozen by the file's comment, else by
         // `StringLiteralsFrozenByDefault`, else by the comment that
-        // Style/FrozenStringLiteralComment would add.
+        // Style/FrozenStringLiteralComment would add, unless one says `false`.
         if matches!(kind, Kind::String)
-            && file.frozen_string_setting().unwrap_or(
-                file.string_literals_frozen_by_default()
-                    .unwrap_or(!self.frozen_comment_disabled),
-            )
+            && (file.frozen_string_literals()
+                || !self.frozen_comment_disabled
+                    && !file.frozen_string_literals_disabled()
+                    && file.string_literals_frozen_by_default().is_none())
         {
             return;
         }
@@ -392,6 +392,26 @@ mod tests {
         // A directive after tokens is ignored, even if it is the last comment.
         let source = "# encoding: binary\n# frozen_string_literal: false\ns = String.new\n# frozen_string_literal: true\n";
         assert_correction(&LEGACY, source, &source.replace("String.new", "\"\""));
+    }
+    #[test]
+    fn only_a_false_directive_undoes_the_frozen_comment_cop() {
+        for (directives, frozen) in [
+            ("", true),
+            ("# frozen_string_literal: invalid\n", true),
+            ("# frozen_string_literal: false\n", false),
+            (
+                "# frozen_string_literal: invalid\n# frozen_string_literal: false\n",
+                false,
+            ),
+            (
+                "# frozen_string_literal: true\n# frozen_string_literal: false\n",
+                true,
+            ),
+        ] {
+            let source = format!("{directives}s = String.new\n");
+            let found = crate::pipeline::lint_str_with(&[&EmptyLiteral::default()], &source);
+            assert_eq!(found.is_empty(), frozen, "{source}");
+        }
     }
     #[test]
     fn lookalikes_arguments_blocks_and_safe_navigation() {

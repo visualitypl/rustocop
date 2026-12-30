@@ -6,16 +6,20 @@ use regex::bytes::Regex;
 use std::{ops::Range, sync::LazyLock};
 
 const KEYS: &str = r"(?:en)?coding|frozen[_-]string[_-]literal|rbs_inline|warn[_-]indent|shareable[_-]constant[_-]value|typed";
-static DIRECTIVES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!("(?i-u:{KEYS})")).unwrap());
+/// [`KEYS`] under Ruby's `/i`, which takes `ſ` for `s`, and `ﬅ` and `ﬆ` for `st`.
+fn folded_keys() -> String {
+    format!("(?iu:{})", KEYS.replace("st", "(?:st|ﬅ|ﬆ)"))
+}
+static DIRECTIVES: LazyLock<Regex> = LazyLock::new(|| Regex::new(&folded_keys()).unwrap());
 static SIMPLE: LazyLock<Regex> = LazyLock::new(|| {
+    let keys = folded_keys();
     Regex::new(&format!(
-        r"(?i-u:^#\s*({KEYS}):\s*((?u:[\p{{Alphabetic}}\p{{N}}_-]+))\s*$)"
+        r"(?i-u:^#\s*({keys}):\s*((?u:[\p{{Alphabetic}}\p{{N}}_-]+))\s*$)"
     ))
     .unwrap()
 });
 static ENCODING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i-u:^#\s*(?:frozen_string_literal:\s*(?:true|false))?\s*((?:en)?coding): ((?u:[\p{Alphabetic}\p{N}_-]+)))").unwrap()
+    Regex::new(r"(?i-u:^#\s*(?:(?u:frozen_(?:st|ﬅ|ﬆ)ring_literal):\s*(?u:true|false))?\s*((?:en)?coding): ((?u:[\p{Alphabetic}\p{N}_-]+)))").unwrap()
 });
 static ENCODING_KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i-u:^#\s*(?:en)?coding)").unwrap());
@@ -36,17 +40,27 @@ pub(crate) struct MagicComment<'a> {
     kind: Kind<'a>,
 }
 enum Kind<'a> {
-    Simple(&'a [u8]),
+    /// The text, and its key and value when that is all it has.
+    Simple(&'a [u8], Option<(&'a [u8], &'a [u8])>),
     Emacs(Vec<&'a [u8]>),
     Vim(Vec<&'a [u8]>),
 }
 
 impl<'a> MagicComment<'a> {
+    /// [`parse`](Self::parse) for a whole line, which may be indented.
+    pub fn parse_line(line: &'a [u8]) -> Self {
+        let start = line
+            .iter()
+            .position(|b| !super::is_ruby_whitespace(*b))
+            .unwrap_or(line.len());
+        Self::parse(&line[start..])
+    }
+
     pub fn parse(text: &'a [u8]) -> Self {
         let mut comment = Self {
             encoding: None,
             valid: false,
-            kind: Kind::Simple(text),
+            kind: Kind::Simple(text, None),
         };
         // Upstream's Emacs form is unanchored, including when the caller
         // supplies a whole source line. Simple forms still require a leading #.
@@ -91,53 +105,51 @@ impl<'a> MagicComment<'a> {
             if let Some(parts) = ENCODING.captures(text) {
                 comment.encoding = Some(parts.get(2).unwrap().as_bytes());
             }
+            let setting = SIMPLE.captures(text).map(|parts| {
+                let part = |i| parts.get(i).unwrap().as_bytes();
+                (part(1), part(2))
+            });
             comment.valid = comment.encoding.is_some()
-                || SIMPLE.captures(text).is_some_and(|parts| {
-                    let key = parts.get(1).unwrap().as_bytes();
+                || setting.is_some_and(|(key, value)| {
                     !key.eq_ignore_ascii_case(b"encoding")
                         && !key.eq_ignore_ascii_case(b"coding")
-                        && (!key.eq_ignore_ascii_case(b"rbs_inline")
-                            || matches!(parts.get(2).unwrap().as_bytes(), b"enabled" | b"disabled"))
+                        && (!is_key(key, "rbs_inline") || matches!(value, b"enabled" | b"disabled"))
                 });
+            comment.kind = Kind::Simple(text, setting);
         }
         comment
     }
 
     /// First setting token, with editor keys case-sensitive as in RuboCop.
-    fn setting(&self, key: &[u8]) -> Option<&'a [u8]> {
-        let key_matches = |candidate: &[u8], insensitive: bool| {
-            candidate.len() == key.len()
-                && candidate.iter().zip(key).all(|(&a, &b)| {
-                    a == b
-                        || (a == b'-' && b == b'_')
-                        || (insensitive && a.eq_ignore_ascii_case(&b))
-                })
-        };
+    pub(super) fn setting(&self, key: &str) -> Option<&'a [u8]> {
         match &self.kind {
-            Kind::Simple(text) if !text.contains(&b':') => None,
-            Kind::Simple(text) => SIMPLE.captures(text).and_then(|parts| {
-                key_matches(&parts[1], true).then(|| parts.get(2).unwrap().as_bytes())
-            }),
+            Kind::Simple(_, setting) => {
+                setting.and_then(|(found, value)| is_key(found, key).then_some(value))
+            }
             Kind::Emacs(tokens) => tokens.iter().find_map(|token| {
                 EDITOR.captures(token).and_then(|parts| {
-                    key_matches(&parts[1], false).then(|| parts.get(2).unwrap().as_bytes())
+                    is_key(&parts[1], key).then(|| parts.get(2).unwrap().as_bytes())
                 })
             }),
             Kind::Vim(_) => None,
         }
     }
 
+    pub(super) fn is_emacs(&self) -> bool {
+        matches!(self.kind, Kind::Emacs(_))
+    }
+
     /// Invalid but specified values deliberately stop the header search too.
     pub fn frozen_strings(&self) -> Option<bool> {
-        self.setting(b"frozen_string_literal")
+        self.setting("frozen_string_literal")
             .map(|value| value.eq_ignore_ascii_case(b"true"))
     }
 
     /// Only valid shareable values change the current state.
     pub fn shareable_constants(&self) -> Option<bool> {
-        let value = self.setting(b"shareable_constant_value")?;
+        let value = self.setting("shareable_constant_value")?;
         let equals = |expected: &[u8]| {
-            if matches!(self.kind, Kind::Emacs(_)) {
+            if self.is_emacs() {
                 value.eq_ignore_ascii_case(expected)
             } else {
                 value == expected
@@ -161,8 +173,8 @@ impl<'a> MagicComment<'a> {
 
     pub fn without_encoding(&self) -> Option<String> {
         let bytes = match &self.kind {
-            Kind::Simple(text) if ENCODING_KEY.is_match(text) => Vec::new(),
-            Kind::Simple(text) => text.to_vec(),
+            Kind::Simple(text, _) if ENCODING_KEY.is_match(text) => Vec::new(),
+            Kind::Simple(text, _) => text.to_vec(),
             Kind::Emacs(tokens) => {
                 editor_without(tokens, &[b"coding", b"encoding"], "# -*- ", ";", " -*-")
             }
@@ -170,6 +182,12 @@ impl<'a> MagicComment<'a> {
         };
         String::from_utf8(bytes).ok()
     }
+}
+
+/// Whether a match of [`KEYS`] is `key` in another case, or with `-` for `_`.
+fn is_key(found: &[u8], key: &str) -> bool {
+    let found = String::from_utf8_lossy(found).to_uppercase();
+    found.replace('-', "_") == key.to_uppercase()
 }
 
 fn editor_without(
@@ -232,7 +250,7 @@ pub(super) fn directives(text: &[u8]) -> impl Iterator<Item = Range<usize>> + '_
 }
 
 static VALUE_PREFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!("(?i-u:(?:{KEYS}): *)")).unwrap());
+    LazyLock::new(|| Regex::new(&format!("(?-u:{}: *)", folded_keys())).unwrap());
 
 /// `MagicCommentFormat::CommentRange#values`: the text after each
 /// `directive:` and its spaces up to a `;` or the end of the line (Ruby's

@@ -252,14 +252,15 @@ impl SourceFile {
     /// RuboCop's `frozen_string_literals_enabled?`: the file's
     /// `frozen_string_literal` comment, else `StringLiteralsFrozenByDefault`.
     pub fn frozen_string_literals(&self) -> bool {
-        self.frozen_string_setting()
+        self.mutable_constant_magic()
+            .frozen_strings
             .unwrap_or(self.string_literals_frozen_by_default == Some(true))
     }
 
-    /// The value of the first `frozen_string_literal` comment among the
-    /// leading lines, false when it is neither `true` nor `false`.
-    pub(crate) fn frozen_string_setting(&self) -> Option<bool> {
-        self.mutable_constant_magic().frozen_strings
+    /// RuboCop's `frozen_string_literals_disabled?`: whether any leading
+    /// `frozen_string_literal` comment says `false`.
+    pub(crate) fn frozen_string_literals_disabled(&self) -> bool {
+        self.mutable_constant_magic().frozen_strings_disabled
     }
 
     /// The config's `StringLiteralsFrozenByDefault`, when set.

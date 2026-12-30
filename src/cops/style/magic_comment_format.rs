@@ -228,6 +228,7 @@ mod tests {
                 vec![(1, 29)],
             ),
             ("# frozen-string_literal: true\nputs 1\n", vec![(1, 3)]),
+            ("# frozen-ſtring_literal: true\nputs 1\n", vec![(1, 3)]),
             ("# eNcOdInG: utf-8\nputs 1\n", vec![(1, 3)]),
         ] {
             let found = lint_str_with(&[&MagicCommentFormat::default()], source);

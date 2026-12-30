@@ -362,7 +362,11 @@ fn uninterpolated_string(node: &Node<'_>) -> bool {
 /// preceding lines per constant as upstream does.
 #[derive(Default)]
 pub(crate) struct MagicState {
+    /// The value of the first `frozen_string_literal` comment among the
+    /// leading lines, false when it is neither `true` nor `false`.
     pub(crate) frozen_strings: Option<bool>,
+    /// One of them is `false`.
+    pub(crate) frozen_strings_disabled: bool,
     shareable: Vec<(u32, bool)>,
 }
 impl MagicState {
@@ -372,14 +376,14 @@ impl MagicState {
         let mut result = Self::default();
         for line in 1..=file.line_count() as u32 {
             // A leading BOM is a part of its line, as in RuboCop.
-            let text = file.line_text(line);
-            let start = text
-                .iter()
-                .position(|b| !super::is_ruby_whitespace(*b))
-                .unwrap_or(text.len());
-            let comment = MagicComment::parse(&text[start..]);
-            if line < first_code_line && result.frozen_strings.is_none() {
-                result.frozen_strings = comment.frozen_strings();
+            let comment = MagicComment::parse_line(file.line_text(line));
+            if line < first_code_line
+                && let Some(value) = comment.setting("frozen_string_literal")
+            {
+                result
+                    .frozen_strings
+                    .get_or_insert(value.eq_ignore_ascii_case(b"true"));
+                result.frozen_strings_disabled |= value.eq_ignore_ascii_case(b"false");
             }
             if let Some(enabled) = comment.shareable_constants() {
                 result.shareable.push((line, enabled));

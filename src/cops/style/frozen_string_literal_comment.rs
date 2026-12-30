@@ -11,6 +11,7 @@
 //! reported at the start of the file, a comment to change or remove where
 //! it is.
 
+use super::magic_comment::MagicComment;
 use crate::{
     cops::{
         Cop,
@@ -101,7 +102,7 @@ impl Cop for FrozenStringLiteralComment {
                     let line = file.line_of(comment.start);
                     let start = file.line_start(line);
                     let text = &file.bytes[comment.clone()];
-                    let replacement = if emacs_tokens(text).is_some() {
+                    let replacement = if MagicComment::parse(text).is_emacs() {
                         "# -*- frozen_string_literal: true -*-"
                     } else {
                         "# frozen_string_literal: true"
@@ -269,110 +270,7 @@ fn leading_comment_lines(file: &SourceFile) -> Option<u32> {
 /// (RuboCop's `MagicComment#frozen_string_literal`, before it reads `true`
 /// and `false`), if it sets it.
 fn frozen_string_literal_value(line: &[u8]) -> Option<&[u8]> {
-    if let Some(tokens) = emacs_tokens(line) {
-        tokens
-            .split(|&byte| byte == b';')
-            .find_map(|token| emacs_value(trim(token)))
-    } else if is_vim_comment(line) {
-        // Vim modelines cannot set `frozen_string_literal`.
-        None
-    } else {
-        simple_value(line)
-    }
-}
-
-/// The text between the first `-*-` and the last `-*-` of an Emacs-style
-/// magic comment line.
-fn emacs_tokens(line: &[u8]) -> Option<&[u8]> {
-    const MARK: &[u8] = b"-*-";
-    let start = memchr::memmem::find(line, MARK)? + MARK.len();
-    let end = memchr::memmem::rfind(&line[start..], MARK)? + start;
-    // `-*-(.+)-*-`: at least one byte between the marks.
-    (end > start).then(|| &line[start..end])
-}
-
-/// The value of an Emacs-style `frozen_string_literal: value` token
-/// (`\Afrozen[_-]string[_-]literal\s*:\s*TOKEN\z`, case-sensitive key).
-fn emacs_value(token: &[u8]) -> Option<&[u8]> {
-    let rest = strip_keyword(token, false)?;
-    let rest = trim_start(rest).strip_prefix(b":")?;
-    let value = trim_start(rest);
-    is_token(value).then_some(value)
-}
-
-/// `#\s*vim:\s*.+` anywhere in the line.
-fn is_vim_comment(line: &[u8]) -> bool {
-    line.iter().enumerate().any(|(index, &byte)| {
-        if byte != b'#' {
-            return false;
-        }
-        let rest = trim_start(&line[index + 1..]);
-        rest.strip_prefix(b"vim:")
-            .is_some_and(|rest| !trim_start(rest).is_empty())
-    })
-}
-
-/// The value of a plain `# frozen_string_literal: value` comment
-/// (`\A\s*#\s*frozen[_-]string[_-]literal:\s*TOKEN\s*\z`, case-insensitive).
-fn simple_value(line: &[u8]) -> Option<&[u8]> {
-    let rest = trim_start(line).strip_prefix(b"#")?;
-    let rest = strip_keyword(trim_start(rest), true)?;
-    let value = trim(rest.strip_prefix(b":")?);
-    is_token(value).then_some(value)
-}
-
-/// `rest` after a leading `frozen[_-]string[_-]literal`.
-fn strip_keyword(text: &[u8], ignore_case: bool) -> Option<&[u8]> {
-    const WORDS: [&[u8]; 3] = [b"frozen", b"string", b"literal"];
-    let mut rest = text;
-    for (index, word) in WORDS.iter().enumerate() {
-        if index > 0 {
-            rest = rest
-                .strip_prefix(b"_")
-                .or_else(|| rest.strip_prefix(b"-"))?;
-        }
-        let head = rest.get(..word.len())?;
-        let matches = if ignore_case {
-            head.eq_ignore_ascii_case(word)
-        } else {
-            head == *word
-        };
-        if !matches {
-            return None;
-        }
-        rest = &rest[word.len()..];
-    }
-    Some(rest)
-}
-
-/// RuboCop's magic comment value token: `[[:alnum:]\-_]+`.
-fn is_token(value: &[u8]) -> bool {
-    !value.is_empty()
-        && String::from_utf8_lossy(value)
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Ruby's `\s`: space, tab, line feed, carriage return, form feed, vertical tab.
-fn is_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'\x0b')
-}
-
-fn trim_start(text: &[u8]) -> &[u8] {
-    let start = text
-        .iter()
-        .position(|&byte| !is_space(byte))
-        .unwrap_or(text.len());
-    &text[start..]
-}
-
-fn trim(text: &[u8]) -> &[u8] {
-    let text = trim_start(text);
-    let end = text
-        .iter()
-        .rposition(|&byte| !is_space(byte) && byte != 0)
-        .map_or(0, |index| index + 1);
-    &text[..end]
+    MagicComment::parse_line(line).setting("frozen_string_literal")
 }
 
 #[cfg(test)]
@@ -488,6 +386,19 @@ mod tests {
             "\nputs 1\n",
         ] {
             assert_flags(source);
+        }
+    }
+
+    #[test]
+    fn accepts_the_letters_that_ruby_folds_to_s_and_st() {
+        for key in [
+            "frozen_ſtring_literal",
+            "FROZEN-ﬅRING-LITERAL",
+            "frozen_ﬆring_literal",
+        ] {
+            assert_accepts(&format!("# {key}: true\nputs 1\n"));
+            // The keys of an Emacs-style comment are case-sensitive.
+            assert_flags(&format!("# -*- {key}: true -*-\nputs 1\n"));
         }
     }
 
