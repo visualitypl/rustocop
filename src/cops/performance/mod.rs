@@ -30,6 +30,7 @@ mod redundant_match;
 mod redundant_merge;
 mod redundant_sort_block;
 mod redundant_split_regexp_argument;
+mod redundant_string_chars;
 mod regexp_match;
 pub(crate) mod regexp_metacharacter;
 mod reverse_each;
@@ -72,6 +73,7 @@ pub use redundant_match::RedundantMatch;
 pub use redundant_merge::RedundantMerge;
 pub use redundant_sort_block::RedundantSortBlock;
 pub use redundant_split_regexp_argument::RedundantSplitRegexpArgument;
+pub use redundant_string_chars::RedundantStringChars;
 pub use regexp_match::RegexpMatch;
 pub use reverse_each::ReverseEach;
 pub use reverse_first::ReverseFirst;
@@ -176,6 +178,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(RedundantMerge::default()),
         Box::new(RedundantSortBlock),
         Box::new(RedundantSplitRegexpArgument),
+        Box::new(RedundantStringChars),
         Box::new(RegexpMatch),
         Box::new(ReverseEach),
         Box::new(ReverseFirst),
