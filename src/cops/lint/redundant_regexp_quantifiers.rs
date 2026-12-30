@@ -111,23 +111,18 @@ impl Cop for RedundantRegexpQuantifiers {
                 } else {
                     '*'
                 };
-                let range = view.starts[inner.range.start]..view.ends[outer.range.end - 1];
                 let (line, col) = view.positions[inner.range.start];
+                let source = |quantifier: &Range<usize>| {
+                    view.starts[quantifier.start]..view.ends[quantifier.end - 1]
+                };
                 // RuboCop drops the outer quantifier and replaces the inner one.
                 let correction = correctable
                     .then(|| {
-                        // One atomic envelope preserves all intervening group tokens
-                        // and comments. Nested/overlapping pairs defer to the shared
-                        // planner rather than applying half a correction.
-                        let mut bytes = vec![replacement as u8];
-                        bytes.extend_from_slice(
-                            &file.bytes
-                                [view.ends[inner.range.end - 1]..view.starts[outer.range.start]],
-                        );
-                        Some(Correction {
-                            range: range.clone(),
-                            replacement: String::from_utf8(bytes).ok()?,
-                        })
+                        let edits = vec![
+                            (source(&outer.range), String::new()),
+                            (source(&inner.range), replacement.to_string()),
+                        ];
+                        Correction::from_edits(file, edits)
                     })
                     .flatten();
                 out.push(Offense {

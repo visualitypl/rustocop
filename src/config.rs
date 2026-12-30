@@ -550,6 +550,11 @@ impl ResolvedConfig {
         }
     }
 
+    /// Whether `-a`, or `-A` with `unsafe_fixes`, applies `cop`'s corrections.
+    pub(crate) fn corrects(&self, cop: &dyn Cop, unsafe_fixes: bool) -> bool {
+        self.safe_autocorrect(cop) || unsafe_fixes && (cop.safe_fixes() || cop.unsafe_fixes())
+    }
+
     /// One line that names the Ruby version of the run and where it comes from.
     pub fn ruby_version_report(&self) -> String {
         let source = match &self.ruby_version_source {

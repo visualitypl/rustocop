@@ -1062,7 +1062,7 @@ enum CorrectionMode<'a> {
     Collect,
     /// Generate the corrections of a pass, after ones that corrected these
     /// offenses.
-    CollectAfter(&'a [Corrected]),
+    CollectAfter(&'a [Corrected], Passes),
     Apply(Passes),
 }
 
@@ -1420,7 +1420,7 @@ fn lint_file(
             raw_offenses: &offenses,
             raw_global_offenses: &globals,
             corrected: match mode {
-                CorrectionMode::CollectAfter(corrected) => corrected,
+                CorrectionMode::CollectAfter(corrected, _) => corrected,
                 _ => &[],
             },
             directives,
@@ -1472,13 +1472,35 @@ fn lint_file(
             offense.correction = None;
         }
     }
+    report.separate_edits = crate::corrections::SeparateEdits::take(&file);
+    if let CorrectionMode::Apply(passes) | CorrectionMode::CollectAfter(_, passes) = mode {
+        let corrects = |cop: &str| {
+            (active.enabled.iter().chain(&active.disabled))
+                .any(|c| c.name() == cop && config.corrects(*c, passes.unsafe_fixes))
+        };
+        let edits = &report.separate_edits;
+        let clashing = crate::corrections::clashing(&file.bytes, &offenses, edits, corrects);
+        // RuboCop's cop fails there, before it adds the offense.
+        for index in clashing.into_iter().rev() {
+            let offense = offenses.remove(index);
+            if offense.left_when_nested() {
+                continue;
+            }
+            let Offense { cop, line, .. } = offense;
+            report.cops_failed = true;
+            report.warnings.push(format!(
+                "An error occurred while {cop} cop was inspecting {}:{line}: \
+                 its correction clashes with another one of the cop.",
+                shown.display()
+            ));
+        }
+    }
     offenses.sort_by(|a, b| {
         (a.line, a.col, a.cop, a.message.as_str()).cmp(&(b.line, b.col, b.cop, b.message.as_str()))
     });
     // As in RuboCop, an enabled offense's correction applies in full, even
     // where it reaches lines on which its cop is disabled.
     report.result.offenses = offenses;
-    report.separate_edits = crate::corrections::SeparateEdits::take(&file);
     let CorrectionMode::Apply(passes) = mode else {
         return report;
     };
@@ -1568,7 +1590,7 @@ fn correct_file(
         } else {
             SourceInput::Memory(bytes)
         };
-        let mode = CorrectionMode::CollectAfter(fixed);
+        let mode = CorrectionMode::CollectAfter(fixed, passes);
         lint_one_in_mode(read_path, &path, &shown, input, active, config, mode)
     };
     let normalized = (buffer.len() != original.len() && correctable(&report))
@@ -1587,7 +1609,9 @@ fn correct_file(
     let mut chmod: Option<LintError> = None;
     // The config warnings of every pass, as RuboCop warns in each.
     let mut warnings: Vec<String> = Vec::new();
+    let mut cops_failed = false;
     let mut warn = |report: &FileReport| {
+        cops_failed |= report.cops_failed;
         for warning in &report.warnings {
             if !warnings.contains(warning) {
                 warnings.push(warning.clone());
@@ -1615,11 +1639,11 @@ fn correct_file(
                 .map(|pending| (buffer.as_slice(), pending)))
             .unwrap_or((original, &report));
         let correcting = |name: &str| {
-            active.enabled.iter().chain(&active.disabled).any(|cop| {
-                cop.name() == name
-                    && (config.safe_autocorrect(*cop)
-                        || passes.unsafe_fixes && (cop.safe_fixes() || cop.unsafe_fixes()))
-            })
+            active
+                .enabled
+                .iter()
+                .chain(&active.disabled)
+                .any(|cop| cop.name() == name && config.corrects(*cop, passes.unsafe_fixes))
         };
         let corrects =
             |offense: &&Offense| !withheld.contains(&offense.cop) && correcting(offense.cop);
@@ -1806,6 +1830,7 @@ fn correct_file(
         .extend(withheld.into_iter().chain(stopped).chain(chmod));
     corrected.internal_errors.append(&mut withheld_panics);
     corrected.warnings = warnings;
+    corrected.cops_failed = cops_failed;
     corrected
 }
 
@@ -2000,6 +2025,11 @@ pub(crate) fn lint_str_for_edits(
     active: &[&dyn crate::cops::Cop],
     source: &str,
 ) -> (Vec<Offense>, crate::corrections::SeparateEdits) {
+    let passes = Passes {
+        max: 1,
+        explicit: true,
+        unsafe_fixes: true,
+    };
     let report = lint_one_in_mode(
         Path::new("test.rb"),
         Path::new("test.rb"),
@@ -2007,7 +2037,7 @@ pub(crate) fn lint_str_for_edits(
         SourceInput::Memory(source.as_bytes()),
         &CopSelection::explicit(active, config),
         config,
-        CorrectionMode::Collect,
+        CorrectionMode::CollectAfter(&[], passes),
     );
     assert!(!report.rejected(), "{source:?}: {report:?}");
     (report.result.offenses, report.separate_edits)

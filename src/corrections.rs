@@ -202,6 +202,45 @@ pub(crate) fn combined(source: &[u8], edits: &[Edit]) -> Option<(Range<usize>, V
     merged_text(source, &actions(edits)?)
 }
 
+/// The indices of the `offenses`, in the order they were found, whose
+/// correction clashes with one of its cop before it (`Parser::ClobberingError`
+/// in RuboCop), for the cops that `corrects` has.
+pub(crate) fn clashing(
+    source: &[u8],
+    offenses: &[Offense],
+    separate: &SeparateEdits,
+    corrects: impl Fn(&str) -> bool,
+) -> Vec<usize> {
+    // The edits that each cop made, by offset; `None` for one that does not
+    // correct.
+    let mut made: HashMap<&str, Option<Vec<Action<'_>>>> = HashMap::new();
+    let mut clashing = Vec::new();
+    for (index, offense) in offenses.iter().enumerate() {
+        let Some(correction) = &offense.correction else {
+            continue;
+        };
+        let made = made
+            .entry(offense.cop)
+            .or_insert_with(|| corrects(offense.cop).then(Vec::new));
+        let Some(made) = made else {
+            continue;
+        };
+        let actions = (separate.actions(source, offense.cop, correction))
+            .unwrap_or_else(|| vec![Action::of(correction)]);
+        let (start, end) = (actions[0].range.start, actions[actions.len() - 1].range.end);
+        // Only what touches the correction can clash with it.
+        let touched = made.partition_point(|a| a.range.end < start)
+            ..made.partition_point(|a| a.range.start <= end);
+        match merge(made[touched.clone()].to_vec(), actions) {
+            Some(merged) => {
+                made.splice(touched, merged);
+            }
+            None => clashing.push(index),
+        }
+    }
+    clashing
+}
+
 /// The first of a cop's corrections that clashes with the ones before it: it
 /// stops the cop in RuboCop (`Parser::ClobberingError`).
 pub(crate) fn first_clash<'a>(

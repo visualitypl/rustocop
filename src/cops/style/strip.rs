@@ -134,6 +134,8 @@ mod tests {
         let o = offenses("str.lstrip.rstrip.lstrip");
         assert_eq!(o.len(), 2);
         assert_eq!((o[0].col, o[1].col), (5, 12));
-        assert_correction(&Strip, "' x '.lstrip.rstrip.lstrip", "' x '.strip.lstrip");
+        // RuboCop comes to the last call first, and its correction clashes with
+        // the other one.
+        assert_correction(&Strip, "' x '.lstrip.rstrip.lstrip", "' x '.lstrip.strip");
     }
 }

@@ -1,7 +1,8 @@
 //! `Lint/HashNewWithKeywordArgumentsAsDefault` — unbraced Hash defaults.
 use crate::{
     cops::{Cop, NodeContext, ast},
-    offense::Offense,
+    corrections::Edit,
+    offense::{Correction, Offense},
     source::SourceFile,
 };
 use ruby_prism::Node;
@@ -65,19 +66,20 @@ impl Cop for HashNewWithKeywordArgumentsAsDefault {
             message: "Use a hash literal instead of keyword arguments.".into(),
             correction: cx
                 .corrections_requested()
-                .then(|| correction(argument))
+                .then(|| correction(argument, file))
                 .flatten(),
         });
     }
 }
 
 /// RuboCop's corrector: wrap the keywords in braces.
-fn correction(argument: &Node<'_>) -> Option<crate::offense::Correction> {
-    let loc = argument.location();
-    Some(crate::offense::Correction {
-        range: loc.start_offset()..loc.end_offset(),
-        replacement: format!("{{{}}}", std::str::from_utf8(loc.as_slice()).ok()?),
-    })
+fn correction(argument: &Node<'_>, file: &SourceFile) -> Option<Correction> {
+    let range = argument.location().start_offset()..argument.location().end_offset();
+    let edits = vec![
+        Edit::Before(range.clone(), "{".into()),
+        Edit::After(range, "}".into()),
+    ];
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]

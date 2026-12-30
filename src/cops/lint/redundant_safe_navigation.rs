@@ -117,13 +117,12 @@ fn default_correction(
     dot: &ruby_prism::Location<'_>,
     file: &SourceFile,
 ) -> Option<Correction> {
-    Some(Correction {
-        range: dot.start_offset()..or.location().end_offset(),
-        replacement: format!(
-            ".{}",
-            file.text(dot.end_offset()..or.left().location().end_offset())?
-        ),
-    })
+    let default = or.left().location().end_offset()..or.location().end_offset();
+    let edits = vec![
+        (dot.start_offset()..dot.end_offset(), ".".to_owned()),
+        (default, String::new()),
+    ];
+    Correction::from_edits(file, edits)
 }
 
 fn conversion_default<'pr>(

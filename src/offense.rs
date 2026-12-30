@@ -204,7 +204,22 @@ pub struct Offense {
 /// correctable, and no directive keeps the cop from correcting.
 const CORRECT_APART: &[&str] = &["Style/BisectedAttrAccessor"];
 
+/// Cops that leave code inside the code they correct to the next pass
+/// (`ignore_node`).
+const LEAVE_NESTED: &[&str] = &[
+    "Lint/LiteralAsCondition",
+    "Lint/NumberConversion",
+    "Style/ClassMethodsDefinitions",
+    "Style/SingleArgumentDig",
+];
+
 impl Offense {
+    /// Whether RuboCop's cop leaves this offense to the next pass when its
+    /// correction clashes with one before it, and does not fail.
+    pub(crate) fn left_when_nested(&self) -> bool {
+        LEAVE_NESTED.contains(&self.cop)
+    }
+
     /// Whether RuboCop's offense is `correctable?`.
     pub fn correctable(&self) -> bool {
         self.correction.is_some() && !self.corrects_apart()

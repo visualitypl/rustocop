@@ -1268,3 +1268,72 @@ fn passes_do_not_carry_ignored_ranges_over() {
         "def some_method\n  do_something\nend\n"
     );
 }
+
+/// RuboCop's cop fails (`Parser::ClobberingError`) on code inside the code it
+/// corrects, reports nothing there in that pass, and the run fails. A cop that
+/// skips such code, or whose edits fit in each other, does not fail.
+#[test]
+fn a_cop_whose_corrections_clash_fails_as_in_rubocop() {
+    use crate::cops::lint::{
+        HashNewWithKeywordArgumentsAsDefault, LiteralAsCondition, RedundantRegexpQuantifiers,
+        RedundantSafeNavigation,
+    };
+    for (cop, source, fixed, listed, fails) in [
+        (
+            Box::new(crate::cops::style::RaiseArgs) as Box<dyn crate::cops::Cop>,
+            "raise A.new(raise(B.new(c)))\n",
+            "raise A, raise(B, c)\n",
+            &[(1, 1), (1, 10)][..],
+            true,
+        ),
+        (
+            Box::new(LiteralAsCondition),
+            "top if true if true\n",
+            "top\n",
+            &[(1, 8), (1, 16)],
+            false,
+        ),
+        (
+            Box::new(HashNewWithKeywordArgumentsAsDefault),
+            "Hash.new(capacity: Hash.new(capacity: 42, key: 1), key: 2)\n",
+            "Hash.new({capacity: Hash.new({capacity: 42, key: 1}), key: 2})\n",
+            &[(1, 10), (1, 29)],
+            false,
+        ),
+        (
+            Box::new(RedundantSafeNavigation),
+            "foo&.to_h { foo&.to_h { _1 } || {} } || {}\n",
+            "foo.to_h { foo.to_h { _1 } }\n",
+            &[(1, 4), (1, 16)],
+            false,
+        ),
+        (
+            Box::new(RedundantRegexpQuantifiers),
+            "/(?:(?:a?)+)+/\n",
+            "/(?:(?:a*))/\n",
+            &[(1, 9), (1, 9), (1, 11)],
+            false,
+        ),
+    ] {
+        let (dir, config) = project(source);
+        let options = RunOptions {
+            fix: true,
+            fix_unsafe: true,
+            ..RunOptions::default()
+        };
+        let registry = Registry::from_cops(vec![cop]);
+        let report = run(&[dir.path().to_path_buf()], &options, &config, &registry).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("x.rb")).unwrap(),
+            fixed,
+            "{source}"
+        );
+        let mut corrected: Vec<_> = (report.results.iter())
+            .flat_map(|result| &result.corrected)
+            .map(|(offense, _)| (offense.line, offense.col))
+            .collect();
+        corrected.sort_unstable();
+        assert_eq!(corrected, listed, "{source}");
+        assert_eq!(report.failed, fails, "{source}");
+    }
+}

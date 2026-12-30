@@ -127,6 +127,10 @@ offenses are refactors (`R`); the rest are conventions (`C`). A
 `AllCops: FailLevel`: an offense below it, such as an `info` one by default,
 does not make the exit code 1.
 
+When a correction clashes with another one of its cop, as in code nested in code
+that the cop corrects, the cop fails there as in RuboCop: the offense waits for
+the next pass, a warning on stderr names the cop, and the run exits with 1.
+
 ## Output formats
 
 | `--format` | Output |
