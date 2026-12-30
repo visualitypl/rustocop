@@ -346,13 +346,7 @@ impl SourceFile {
     /// RuboCop's registry for the file's config: rustocop's cops and its
     /// extensions'.
     pub(crate) fn cop_index(&self) -> &crate::directives::names::CopIndex {
-        use crate::directives::names::CopIndex;
-        let extension = self.extension_cops();
-        if extension.names.is_empty() {
-            CopIndex::own()
-        } else {
-            (extension.index).get_or_init(|| CopIndex::new(&extension.names))
-        }
+        self.extension_cops().cop_index()
     }
 
     /// The names of [`SourceFile::cop_index`].

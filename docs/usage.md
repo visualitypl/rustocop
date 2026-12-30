@@ -100,6 +100,12 @@ before it are linted, and corrected with `-a`, those after it are not, and the
 exit code is 2. RuboCop's parallel workers may still correct some of the files
 after it, without listing them.
 
+A directive comment with a cop's name that needs its department, such as
+`# rubocop:disable SelfAssignment` (Lint or Style), ends the run at its file in
+the same way. With `--except Lint` or `--except
+Lint/RedundantCopDisableDirective`, as in RuboCop, the run goes on, reports
+nothing of that file but the error, and exits with 1.
+
 ## Exit codes and severities
 
 | Code | Meaning |

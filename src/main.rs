@@ -496,7 +496,8 @@ fn real_main() -> i32 {
                 ["h", "html", "j", "json", "ju", "junit", "sa", "sarif"];
             let integration = last_format
                 .is_some_and(|format| INTEGRATION_FORMATS.iter().any(|name| format == *name));
-            if let Some(source) = report.stdin_source.as_ref().filter(|_| options.fix)
+            if let Some(source) =
+                (report.stdin_source.as_ref()).filter(|_| options.fix && report.stopped.is_none())
                 && !integration
             {
                 print(&format!("{}\n", "=".repeat(20)), cli.stderr);
@@ -553,8 +554,8 @@ fn real_main() -> i32 {
                 None => print(&rendered, cli.stderr),
             }
         }
-        if let Some(path) = &report.missing {
-            eprintln!("Error: No such file or directory: {}", path.display());
+        if let Some(error) = &report.stopped {
+            eprintln!("Error: {error}");
         }
         if outputs.iter().any(|(format, _)| format.hides_file_errors()) {
             let hidden = report.errors.iter().filter(|e| e.position.is_none());
@@ -661,8 +662,8 @@ fn write_baseline(
             file.display()
         );
     }
-    if let Some(path) = &report.missing {
-        anyhow::bail!("No such file or directory: {}", path.display());
+    if let Some(error) = &report.stopped {
+        anyhow::bail!("{error}");
     }
     // With a rustocop.toml, the `.rubocop.yml` of a folder plays no part.
     if !report.folder_configs.is_empty() {

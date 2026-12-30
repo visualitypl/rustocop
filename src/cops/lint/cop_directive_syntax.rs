@@ -6,7 +6,7 @@ use crate::{
         syntax::{self, Match},
     },
     offense::{Correction, Offense},
-    source::SourceFile,
+    source::{Fact, SourceFile},
 };
 use ruby_prism::Node;
 
@@ -16,6 +16,14 @@ const SEPARATORS: &str =
     "Cop names must be separated by commas. Comment in the directive must start with `--`.";
 const SIGNED: &str = "`push` and `next` arguments must be `+`- or `-`-prefixed cop names, and `pop` takes no arguments.";
 const MULTIPLE: &str = "Only the first directive on a line takes effect. List the cop names in a single directive instead.";
+
+/// Set for a file in which RuboCop's cop fails: at a name whose badge names
+/// cops of several departments. The cop reports no more of the file then.
+static FAILED: Fact<()> = Fact::new();
+
+pub(crate) fn failed(file: &SourceFile) -> bool {
+    FAILED.peek(file).is_some()
+}
 
 impl Cop for CopDirectiveSyntax {
     fn name(&self) -> &'static str {
@@ -82,7 +90,13 @@ impl Cop for CopDirectiveSyntax {
                 {
                     Some("A `-next` directive must be on its own line, above the statement it applies to.".into())
                 } else {
-                    unknown_name(m, file)
+                    match unknown_name(m, file) {
+                        Ok(message) => message,
+                        Err(Ambiguous) => {
+                            FAILED.get(file, || ());
+                            return;
+                        }
+                    }
                 }
             } else {
                 None
@@ -226,44 +240,49 @@ fn trim(text: &[u8]) -> &[u8] {
         .map_or(start, |i| i + 1);
     &text[start..end]
 }
-fn unknown_name(m: &Match<'_>, file: &SourceFile) -> Option<String> {
+/// RuboCop's `AmbiguousCopName`.
+struct Ambiguous;
+
+fn unknown_name(m: &Match<'_>, file: &SourceFile) -> Result<Option<String>, Ambiguous> {
     if m.mode == "pop" || m.cops == Some("all") {
-        return None;
+        return Ok(None);
     }
     let index = file.cop_index();
-    let unknown = |name: &&str| !known_name(name, index) && !file.extension_cops().may_name(name);
-    let name = if matches!(m.mode, "push" | "next") {
+    let names: Vec<&str> = if matches!(m.mode, "push" | "next") {
         // RuboCop goes through the arguments by sign.
-        let first = m.signed_args().next()?.0;
-        let of = |sign: bool| m.signed_args().filter(move |(plus, _)| *plus == sign);
-        of(first)
-            .chain(of(!first))
-            .map(|(_, name)| name)
-            .find(unknown)
+        let mut args: Vec<_> = m.signed_args().collect();
+        if let Some(&(first, _)) = args.first() {
+            args.sort_by_key(|(plus, _)| *plus != first);
+        }
+        args.into_iter().map(|(_, name)| name).collect()
     } else {
-        m.names().find(unknown)
-    }?;
-    let similar = crate::cops::name_similarity::find_similar_name(name, index.names());
-    Some(format!(
-        "Unknown cop name `{name}`{}.",
-        similar
-            .map(|s| format!(" (did you mean `{s}`?)"))
-            .unwrap_or_default()
-    ))
+        m.names().collect()
+    };
+    for name in names {
+        if known_name(name, index)? || file.extension_cops().may_name(name) {
+            continue;
+        }
+        let similar = crate::cops::name_similarity::find_similar_name(name, index.names())
+            .map(|similar| format!(" (did you mean `{similar}`?)"))
+            .unwrap_or_default();
+        return Ok(Some(format!("Unknown cop name `{name}`{similar}.")));
+    }
+    Ok(None)
 }
 
 /// Whether `name` is a department, or `qualified_cop_name` finds its cop:
 /// it corrects a wrong department, but leaves a name whose badge names a cop
 /// as written, which is then none.
-fn known_name(name: &str, index: &CopIndex) -> bool {
+fn known_name(name: &str, index: &CopIndex) -> Result<bool, Ambiguous> {
     if index.has_cop(name) || index.department(name).is_some() {
-        return true;
+        return Ok(true);
     }
     let badge = badge(name);
-    !index.has_cop(&badge)
-        && index
-            .qualify(base(&badge))
-            .is_ok_and(|cop| index.has_cop(&cop))
+    if index.has_cop(&badge) {
+        return Ok(false);
+    }
+    let cop = index.qualify(base(&badge)).map_err(|_| Ambiguous)?;
+    Ok(index.has_cop(&cop))
 }
 
 #[cfg(test)]

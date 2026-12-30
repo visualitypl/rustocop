@@ -87,6 +87,18 @@ impl CopIndex {
         Ok(Cow::Owned(name.to_owned()))
     }
 
+    /// Whether a directive in `source` can name a cop without its department
+    /// where several departments have one; there may be none that does.
+    pub fn may_be_ambiguous(&self, source: &[u8]) -> bool {
+        let Some(start) = memchr::memmem::find(source, b"ocop") else {
+            return false;
+        };
+        source[start..]
+            .split(|&b| !super::is_word(b))
+            .filter_map(|word| std::str::from_utf8(word).ok())
+            .any(|word| self.qualify(word).is_err())
+    }
+
     /// `DirectiveComment#cop_names`: the names as written, with those of a
     /// department's cops, or of every cop for `all`.
     pub fn cop_names<'a>(&'a self, directive: &'a DirectiveComment) -> Vec<&'a str> {

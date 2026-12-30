@@ -112,6 +112,8 @@ pub struct Directives {
     opt_in: HashSet<Cow<'static, str>>,
     /// RuboCop's `AmbiguousCopName`, up to the origin of the name and after.
     ambiguous: Option<(String, String)>,
+    /// Whether `opt_in_cops` raised it.
+    opt_in_fails: bool,
 }
 
 impl Directives {
@@ -128,12 +130,15 @@ impl Directives {
             bounds: next_statements(result, file, records),
             ..Self::default()
         };
+        for d in records {
+            found.opt_in(d, index);
+        }
+        found.opt_in_fails = found.ambiguous.is_some();
         for &cop in &config.disabled {
             found.analyses.of(Cow::Borrowed(cop)).open = Some((0, None));
         }
         let mut stack = Vec::new();
         for (i, d) in records.iter().enumerate() {
-            found.opt_in(d, index);
             match d.mode {
                 "push" => {
                     let open = |(_, analysis): &(_, CopAnalysis)| analysis.open;
@@ -158,10 +163,12 @@ impl Directives {
                     }
                 }
                 "next" => {
+                    // Also looked up for a directive that has no statement.
+                    let cops = found.signed(d, index);
                     let Some(&bounds) = found.bounds.get(&d.line) else {
                         continue;
                     };
-                    for (plus, cop) in found.signed(d, index) {
+                    for (plus, cop) in cops {
                         let analysis = found.analyses.of(cop);
                         if plus {
                             analysis.suspend(bounds);
@@ -207,7 +214,7 @@ impl Directives {
         found
     }
 
-    /// `qualified_cop_name`. An ambiguous name stops RuboCop.
+    /// `qualified_cop_name`, which raises for an ambiguous name.
     fn qualify(&mut self, index: &CopIndex, name: &str) -> Cow<'static, str> {
         let name = name.trim_ascii();
         index.qualify(name).unwrap_or_else(|cops| {
@@ -232,14 +239,17 @@ impl Directives {
         if let Some(&&(first, _)) = args.first() {
             args.sort_by_key(|(plus, _)| *plus != first);
         }
-        let mut cops = Vec::new();
-        for (plus, name) in args {
-            match index.department(name) {
-                Some(names) => cops.extend(names.iter().map(|&cop| (*plus, Cow::Borrowed(cop)))),
-                None => cops.push((*plus, self.qualify(index, name))),
-            }
+        (args.into_iter())
+            .flat_map(|(plus, name)| self.expand(index, name).into_iter().map(|cop| (*plus, cop)))
+            .collect()
+    }
+
+    /// `expand_cop_name`
+    fn expand(&mut self, index: &CopIndex, name: &str) -> Vec<Cow<'static, str>> {
+        match index.department(name) {
+            Some(names) => names.iter().map(|&cop| Cow::Borrowed(cop)).collect(),
+            None => vec![self.qualify(index, name)],
         }
-        cops
     }
 
     /// `opted_in_by`: a plain `enable` switches on only the cops that it
@@ -247,9 +257,10 @@ impl Directives {
     fn opt_in(&mut self, d: &DirectiveComment, index: &CopIndex) {
         match d.mode {
             "push" | "next" => {
-                let cops = self.signed(d, index).into_iter();
-                self.opt_in
-                    .extend(cops.filter_map(|(plus, cop)| plus.then_some(cop)));
+                for (_, name) in d.signed.iter().filter(|(plus, _)| *plus) {
+                    let cops = self.expand(index, name);
+                    self.opt_in.extend(cops);
+                }
             }
             "enable" | "enable-next" if d.all_cops() => {}
             "enable" => {
@@ -276,6 +287,12 @@ impl Directives {
     pub(crate) fn ambiguous(&self, origin: &str) -> Option<String> {
         let (before, after) = self.ambiguous.as_ref()?;
         Some(format!("{before}{origin}{after}"))
+    }
+
+    /// Whether the ambiguous name is one to switch on, which RuboCop looks up
+    /// outside any cop.
+    pub(crate) fn opt_in_fails(&self) -> bool {
+        self.opt_in_fails
     }
 
     /// Whether `cop` may report an offense on `line`.

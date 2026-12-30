@@ -209,6 +209,16 @@ impl ExtensionCops {
             && (crate::offense::Department::parse(department).is_none()
                 || self.names.contains(&name))
     }
+
+    /// `names` for the lookups of directives.
+    pub(crate) fn cop_index(&self) -> &crate::directives::names::CopIndex {
+        use crate::directives::names::CopIndex;
+        if self.names.is_empty() {
+            CopIndex::own()
+        } else {
+            (self.index).get_or_init(|| CopIndex::new(&self.names))
+        }
+    }
 }
 
 /// RuboCop's `ConfigStore`: the config of each folder of a run, the run's

@@ -341,17 +341,169 @@ fn directive_cops_follow_the_config_and_the_selection() {
     }
 }
 
-#[test]
-fn an_ambiguous_cop_name_stops_the_run() {
-    let source = "# rubocop:disable SelfAssignment\nfoo\n";
-    let dir = crate::support::cli::bare_project(&[("x.rb", source)]);
-    let out = crate::support::cli::run(dir.path(), &["x.rb"]);
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
+/// The emacs lines and the exit code of `args` on a.rb, whose string has a
+/// correction, b.rb, which starts with `directive`, and z.rb; and whether the
+/// run corrected a.rb, b.rb and z.rb.
+fn ambiguous(directive: &str, args: &[&str]) -> (Vec<String>, i32, [bool; 3]) {
+    let string = "x = \"s\"\n";
+    let bad = format!("{directive}\n{string}");
+    let dir =
+        crate::support::cli::bare_project(&[("a.rb", string), ("b.rb", &bad), ("z.rb", string)]);
+    let args = [
+        &[
+            "--format",
+            "emacs",
+            "--except",
+            "Style/FrozenStringLiteralComment",
+        ],
+        args,
+    ];
+    let out = crate::support::cli::run(dir.path(), &args.concat());
     let error = String::from_utf8(out.stderr).unwrap();
     assert!(
-        error.contains("Ambiguous cop name `SelfAssignment` used in"),
-        "{error}"
+        error.contains("mbiguous cop name"),
+        "{directive} {args:?} {error}"
     );
+    let corrected =
+        |(name, source): (&str, &str)| fs::read_to_string(dir.path().join(name)).unwrap() != source;
+    let lines = String::from_utf8(out.stdout).unwrap();
+    let shown = |line: &str| line.rsplit('/').next().unwrap()[..4].to_owned();
+    let mut files: Vec<_> = lines
+        .lines()
+        .filter(|line| line.contains(": C: "))
+        .map(|line| shown(line.split(':').next().unwrap()))
+        .collect();
+    files.dedup();
+    (
+        files,
+        out.status.code().unwrap(),
+        [("a.rb", string), ("b.rb", &bad), ("z.rb", string)].map(corrected),
+    )
+}
+
+#[test]
+fn an_ambiguous_cop_name_stops_the_run_at_its_file() {
+    let only = ["--only", "Style/StringLiterals"];
+    let none = [false; 3];
+    let files = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    for directive in [
+        "# rubocop:disable SelfAssignment",
+        "# rubocop:enable-next self_assignment",
+        "foo # rubocop:next -SelfAssignment",
+        "# rubocop:push +SelfAssignment",
+        "=begin\n# rubocop:disable SelfAssignment\n=end",
+        // RuboCop reads the directives of a file with syntax errors too.
+        "# rubocop:disable SelfAssignment\ny = (",
+    ] {
+        // The offenses of the files before are reported, and corrected.
+        assert_eq!(
+            ambiguous(directive, &only),
+            (files(&["a.rb"]), 2, none),
+            "{directive}"
+        );
+        assert_eq!(
+            ambiguous(directive, &[&only[..], &["-a"]].concat()),
+            (files(&["a.rb"]), 2, [true, false, false]),
+            "{directive}"
+        );
+        // Also when no cop has an offense.
+        assert_eq!(
+            ambiguous(directive, &["--only", "Lint/Debugger"]),
+            (files(&[]), 2, none),
+            "{directive}"
+        );
+    }
+}
+
+#[test]
+fn without_a_look_for_redundant_disables_an_ambiguous_name_fails_the_cops_of_its_file() {
+    let files = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    for except in ["Lint", "Lint/RedundantCopDisableDirective"] {
+        let args = ["--except", except, "-a", "--only", "Style/StringLiterals"];
+        assert_eq!(
+            ambiguous("# rubocop:disable SelfAssignment", &args),
+            (files(&["a.rb", "z.rb"]), 1, [true, false, true])
+        );
+        // RuboCop looks up the names to switch on outside the cops.
+        assert_eq!(
+            ambiguous("# rubocop:push +SelfAssignment", &args),
+            (files(&["a.rb"]), 2, [true, false, false])
+        );
+    }
+}
+
+#[test]
+fn a_run_that_an_ambiguous_name_ends_does_not_print_the_source() {
+    let source = "x = 1 # rubocop:disable SelfAssignment\n";
+    let dir = crate::support::cli::bare_project(&[("in", source)]);
+    for (args, printed) in [(&["-a"][..], false), (&["-a", "--except", "Lint"], true)] {
+        let out = crate::support::cli::command()
+            .current_dir(dir.path())
+            .args(args)
+            .args(["--stdin", "x.rb"])
+            .stdin(fs::File::open(dir.path().join("in")).unwrap())
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(shown.contains("===================="), printed, "{shown}");
+    }
+}
+
+#[test]
+fn an_ambiguous_name_fails_the_directive_syntax_cop() {
+    // An unattached `disable-next` disables nothing, so nothing else reads it.
+    for (source, reported) in [
+        ("foo\n\n# rubocop:disable-next SelfAssignment\n", 0),
+        (
+            "# rubocop:disable Foo/SelfAssignment\n# rubocop:disable Foo/Bar\n",
+            0,
+        ),
+        (
+            "# rubocop:disable Foo/Bar\n# rubocop:disable Foo/SelfAssignment\n",
+            1,
+        ),
+    ] {
+        let dir = crate::support::cli::bare_project(&[("x.rb", source)]);
+        let args = ["--only", "Lint/CopDirectiveSyntax", "x.rb"];
+        let out = crate::support::cli::run(dir.path(), &args);
+        assert_eq!(out.status.code(), Some(1), "{source} {out:?}");
+        let found = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            found.matches("Unknown cop name").count(),
+            reported,
+            "{found}"
+        );
+    }
+}
+
+#[test]
+fn a_correction_loop_leaves_redundant_disables_and_the_other_cops_out() {
+    // Style/AccessorGrouping replaces the first line by itself.
+    let source = "# frozen_string_literal: true\n\nclass A\n  attr_reader :a\n  \
+                  attr_reader :a # rubocop:disable Style/AccessorGrouping\n  \
+                  attr_reader :b\n  foo # rubocop:disable Lint/Void\nend\n";
+    let dir = crate::support::cli::bare_project(&[("x.rb", source)]);
+    let out = crate::support::cli::run(dir.path(), &["-a", "--format", "emacs", "x.rb"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("restored an earlier version"), "{error}");
+    let found = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        found.contains("[Corrected] Style/AccessorGrouping"),
+        "{found}"
+    );
+    assert!(!found.contains("Lint/DuplicateMethods"), "{found}");
+    let left = fs::read_to_string(dir.path().join("x.rb")).unwrap();
+    assert!(left.contains("foo # rubocop:disable Lint/Void"), "{left}");
 }
 
 #[test]

@@ -120,9 +120,9 @@ pub struct RunReport {
     /// With [`RunOptions::list_cops`], the cops that each config enables
     /// ([`enabled_cops`]): the run's, then each folder's.
     pub cops: Vec<Vec<&'static str>>,
-    /// The file named that does not exist, which ended the run, as RuboCop
-    /// names it: the files after it were not inspected.
-    pub missing: Option<PathBuf>,
+    /// The error that ended the run at a file, as RuboCop's does: the files
+    /// after it were not inspected.
+    pub stopped: Option<String>,
     /// With `--stdin`, the source read, corrected in a fix run.
     pub stdin_source: Option<Vec<u8>>,
     /// The lowest severity of an offense that fails the run, as the config
@@ -217,6 +217,8 @@ pub struct FileReport {
     pub warnings: Vec<String>,
     /// An error that ends the run, as it does in RuboCop.
     fatal: Option<String>,
+    /// Whether cops failed as they do in RuboCop, which fails the run.
+    cops_failed: bool,
     /// Offenses that a directive disables, whose corrections apply still.
     disabled: Vec<Offense>,
     /// The edits of the corrections made of several.
@@ -240,6 +242,7 @@ impl FileReport {
             internal_errors: Vec::new(),
             warnings: Vec::new(),
             fatal: None,
+            cops_failed: false,
             disabled: Vec::new(),
             separate_edits: Default::default(),
         }
@@ -253,6 +256,21 @@ impl FileReport {
             || !self.internal_errors.is_empty()
             || self.result.offenses.iter().any(|o| o.cop == syntax)
             || self.result.global_offenses.iter().any(|o| o.cop == syntax)
+    }
+}
+
+impl FileReport {
+    /// Report nothing of the file but `error`, which ends the run or else is
+    /// one of its cops.
+    fn fail(&mut self, error: String, ends_run: bool) {
+        self.result.offenses.clear();
+        self.result.global_offenses.clear();
+        if ends_run {
+            self.fatal = Some(error);
+        } else {
+            self.warnings.push(format!("An error occurred: {error}"));
+            self.cops_failed = true;
+        }
     }
 }
 
@@ -284,7 +302,7 @@ impl RunReport {
 
     /// The process exit code: errors win over offenses that fail the run.
     pub fn exit_code(&self) -> i32 {
-        if self.has_errors() || self.missing.is_some() {
+        if self.has_errors() || self.stopped.is_some() {
             EXIT_ERRORS
         } else if self.failed {
             EXIT_OFFENSES
@@ -462,7 +480,7 @@ pub fn run(
     let target_count = targets.len();
 
     let mut options = options.clone();
-    let mut missing = None;
+    let mut stopped = None;
     if target_count > 0 && !options.list_targets {
         options.only = qualified_names("--only", &options.only, registry, config)?;
         options.except = qualified_names("--except", &options.except, registry, config)?;
@@ -475,7 +493,8 @@ pub fn run(
             });
             if let Some(index) = absent {
                 let path = targets[index].0.to_string_lossy();
-                missing = Some(crate::config::path_match::expand_path(&path, &cwd).into());
+                let path = crate::config::path_match::expand_path(&path, &cwd);
+                stopped = Some(format!("No such file or directory: {path}"));
                 targets.truncate(index);
             }
         }
@@ -674,15 +693,28 @@ pub fn run(
             .into_iter()
             .map(move |report| (config, report))
     };
+    // Whether directives of a file may name a cop so that the run ends there.
+    let may_end_run = |index: usize| {
+        let (path, _, bytes) = &targets[index];
+        let index = config_of[index]
+            .map_or(config, |slot| &folder_configs[slot])
+            .extension_cops
+            .cop_index();
+        match bytes {
+            Some(bytes) => index.may_be_ambiguous(bytes),
+            None => fs::read(path).is_ok_and(|bytes| index.may_be_ambiguous(&bytes)),
+        }
+    };
     let mut failed = false;
     // `-F`: one file after another, until one fails the run.
-    let reports: Vec<(usize, FileReport)> = if options.fail_fast {
+    let mut reports: Vec<(usize, FileReport)> = if options.fail_fast {
         let mut reports = Vec::new();
         for group in &groups {
             let mut group: Vec<_> = lint_group(group).collect();
             let mut stop = false;
             for (_, report) in &mut group {
-                stop |= settle(report) || !report.errors.is_empty();
+                failed |= report.cops_failed;
+                stop |= settle(report) || !report.errors.is_empty() || report.fatal.is_some();
             }
             failed |= stop;
             reports.extend(group);
@@ -692,18 +724,32 @@ pub fn run(
         }
         reports
     } else {
-        // One group at a time: a thread's share cannot be split once it has
-        // started, and slow files often sit next to each other.
-        let mut reports: Vec<_> = (groups.par_iter().with_max_len(1))
-            .flat_map_iter(lint_group)
+        // The files after one that ends the run are not corrected.
+        let may_end: HashSet<usize> = (groups.par_iter())
+            .map(|group| group[0])
+            .filter(|&index| options.fix && may_end_run(index))
             .collect();
+        let mut reports: Vec<_> = Vec::new();
+        for groups in groups.split_inclusive(|group| may_end.contains(&group[0])) {
+            // One group at a time: a thread's share cannot be split once it
+            // has started, and slow files often sit next to each other.
+            reports.par_extend((groups.par_iter().with_max_len(1)).flat_map_iter(lint_group));
+            if reports.last().is_some_and(|(_, file)| file.fatal.is_some()) {
+                break;
+            }
+        }
         for (_, report) in &mut reports {
-            failed |= settle(report);
+            failed |= settle(report) | report.cops_failed;
         }
         reports
     };
-    if let Some(error) = reports.iter().find_map(|(_, file)| file.fatal.as_ref()) {
-        bail!("{error}");
+    // `-F` stops before a file that is not there at one that fails the run.
+    if options.fail_fast && failed {
+        stopped = None;
+    }
+    if let Some(end) = reports.iter().position(|(_, file)| file.fatal.is_some()) {
+        stopped = reports.swap_remove(end).1.fatal;
+        reports.truncate(end);
     }
     let mut inspected_cops = Vec::new();
     reports.into_iter().for_each(|(config, mut file)| {
@@ -748,8 +794,7 @@ pub fn run(
         corrections_applied,
         files_inspected: inspected.len(),
         target_count,
-        // `-F` stops before it at a file that fails the run.
-        missing: missing.filter(|_| !(options.fail_fast && failed)),
+        stopped,
         failed,
         inspected_cops,
         cops: if options.list_cops {
@@ -830,6 +875,10 @@ struct CopSelection<'a> {
     // `disable` finds already disabled.
     extension: Vec<crate::cops::InvestigatedCop>,
     extension_disabled: Vec<&'static str>,
+    // Whether RuboCop looks for redundant disables, or would without `--only`.
+    judges_disables: bool,
+    // Whether Lint/Syntax runs: not with `--except Lint`.
+    checks_syntax: bool,
 }
 
 struct UniverseFact {
@@ -906,6 +955,8 @@ impl<'a> CopSelection<'a> {
             name_slots,
             extension: Vec::new(),
             extension_disabled: Vec::new(),
+            judges_disables: true,
+            checks_syntax: true,
         }
     }
     /// RuboCop's HashLookupMethod leaves `ENV` to Style/FetchEnvVar when
@@ -1002,6 +1053,9 @@ impl<'a> CopSelection<'a> {
             registry.cops().iter().map(|c| c.as_ref()).collect(),
             config,
         );
+        selection.checks_syntax = !except.iter().any(|name| name == "Lint");
+        selection.judges_disables = selection.checks_syntax
+            && !(except.iter()).any(|name| name == "Lint/RedundantCopDisableDirective");
         for cop in &config.extension_cops.cops {
             let selected = selected(cop.name);
             selection.extension.push(crate::cops::InvestigatedCop {
@@ -1221,13 +1275,33 @@ fn lint_file(
         .with_source_path(read_path)
         .with_shown_path(shown)
         .with_supplied_input_metadata(metadata);
+    file.record_extension_cops(config.extension_cops.clone());
     let mut result = crate::parser::parse_with_tokens(&file.bytes, file.ruby_version());
     // Retain actual errors AND warnings, with encoding, even on rejected
     // input. Lint/Syntax and later warning consumers share this main parse.
     file.record_diagnostics(&result);
     (report.result.offenses, report.result.global_offenses) =
         crate::cops::lint::syntax::offenses(&file, config.editor_mode);
+    let ambiguous = |directives: &crate::directives::Directives| {
+        directives.ambiguous(
+            &std::path::absolute(read_path)
+                .unwrap_or_default()
+                .to_string_lossy(),
+        )
+    };
     if report.rejected() {
+        // RuboCop reads the directives of such a file too.
+        if result.depth_error().is_none() && file.cop_index().may_be_ambiguous(&file.bytes) {
+            file.record_comments(&result);
+            file.record_directive_config(active.directives.clone());
+            let directives = file.directives(&result);
+            let ends_run = active.judges_disables || directives.opt_in_fails();
+            if let Some(error) = ambiguous(directives)
+                && (ends_run || active.checks_syntax)
+            {
+                report.fail(error, ends_run);
+            }
+        }
         // Parsed bounds teardown of recovered trees, even on early return.
         return report;
     }
@@ -1246,8 +1320,15 @@ fn lint_file(
     file.record_raw_tokens(result.tokens.take().unwrap_or_default());
     file.record_data_start(&result);
     file.record_directive_config(active.directives.clone());
-    file.record_extension_cops(config.extension_cops.clone());
     let directives = file.directives(&result);
+    let ambiguous = ambiguous(directives);
+    // `check_for_redundant_disables?` reads the directives of every file.
+    if let Some(error) = &ambiguous
+        && (active.judges_disables || directives.opt_in_fails())
+    {
+        report.fail(error.clone(), true);
+        return report;
+    }
     let running: Vec<_> = enabled()
         .chain(
             active
@@ -1293,24 +1374,30 @@ fn lint_file(
             panic: panic.panic,
         }));
 
-    // RuboCop reads the directives for the first offense, and for the cops
-    // that check them.
-    if (!offenses.is_empty()
-        || !globals.is_empty()
-        || running.iter().any(|cop| {
-            matches!(
-                cop.name(),
-                "Lint/MissingCopEnableDirective" | "Style/DirectiveScope"
-            ) || cop.wants_post_investigation()
-        }))
-        && let Some(error) = directives.ambiguous(
-            &std::path::absolute(read_path)
-                .unwrap_or_default()
-                .to_string_lossy(),
-        )
+    let syntax_failed = crate::cops::lint::cop_directive_syntax::failed(&file);
+    // Each cop fails that reads the directives, as for its first offense.
+    if let Some(error) = ambiguous
+        && (syntax_failed
+            || !offenses.is_empty()
+            || !globals.is_empty()
+            || running.iter().any(|cop| match cop.name() {
+                "Lint/MissingCopEnableDirective" => true,
+                "Style/DirectiveScope" => {
+                    (file.directive_records().iter()).any(|d| d.standalone && d.disabled())
+                }
+                _ => false,
+            }))
     {
-        report.fatal = Some(error);
+        report.fail(error, false);
         return report;
+    }
+    if syntax_failed {
+        report.cops_failed = true;
+        report.warnings.push(format!(
+            "An error occurred while Lint/CopDirectiveSyntax cop was inspecting {}: \
+             a directive has an ambiguous cop name.",
+            shown.display()
+        ));
     }
 
     if running.iter().any(|cop| cop.wants_post_investigation()) {
@@ -1554,14 +1641,15 @@ fn correct_files(
                 .as_ref()
                 .map(|pending| (buffer.as_slice(), pending)))
             .unwrap_or((original, &reports));
-        let corrects = |offense: &&Offense| {
-            !withheld.contains(&offense.cop)
-                && active.enabled.iter().chain(&active.disabled).any(|cop| {
-                    cop.name() == offense.cop
-                        && (config.safe_autocorrect(*cop)
-                            || passes.unsafe_fixes && (cop.safe_fixes() || cop.unsafe_fixes()))
-                })
+        let correcting = |name: &str| {
+            active.enabled.iter().chain(&active.disabled).any(|cop| {
+                cop.name() == name
+                    && (config.safe_autocorrect(*cop)
+                        || passes.unsafe_fixes && (cop.safe_fixes() || cop.unsafe_fixes()))
+            })
         };
+        let corrects =
+            |offense: &&Offense| !withheld.contains(&offense.cop) && correcting(offense.cop);
         // Lint/ScriptPermission corrects the file's mode, not its source.
         if let Some(metadata) = metadata.as_mut().filter(|metadata| !metadata.executable)
             && pending
@@ -1596,7 +1684,10 @@ fn correct_files(
             .collect();
         let separate: Vec<_> = pending.iter().map(|r| &r.separate_edits).collect();
         let mut applied = crate::corrections::apply_separate(source, &safe, &separate);
-        if applied.as_ref().is_ok_and(|applied| applied.count == 0) {
+        // RuboCop goes on after a correction that leaves its code as it was,
+        // to find that it is in a loop.
+        let idle = max_passes > 1 && safe.iter().any(|offense| changes_nothing(offense, source));
+        if !idle && applied.as_ref().is_ok_and(|applied| applied.count == 0) {
             applied = crate::corrections::apply_separate(source, &redundant, &separate);
             safe = redundant;
             redundant_removed = true;
@@ -1608,7 +1699,7 @@ fn correct_files(
                 break;
             }
         };
-        if applied.count == 0 {
+        if applied.count == 0 && !idle {
             break;
         }
         let bytes = lf_line_endings(applied.bytes);
@@ -1691,8 +1782,31 @@ fn correct_files(
         total += applied.count;
         done += 1;
         warn(&next);
+        // RuboCop stops here too, and keeps what this pass wrote. It reports
+        // what this pass left of the cops that correct, as no other cop has
+        // run, and does not look for redundant disables.
+        if looped {
+            let ran = |cop: &str| {
+                cop != "Lint/RedundantCopDisableDirective"
+                    && correcting(cop)
+                    && config.autocorrects(cop)
+            };
+            for (report, last) in next.iter_mut().zip(pending) {
+                report.result.offenses = (last.result.offenses.iter())
+                    .filter(|o| ran(o.cop) && (!o.correctable() || left_alone(o)))
+                    .cloned()
+                    .map(|offense| Offense {
+                        correction: None,
+                        ..offense
+                    })
+                    .collect();
+                report.result.global_offenses = (last.result.global_offenses.iter())
+                    .filter(|o| ran(o.cop))
+                    .cloned()
+                    .collect();
+            }
+        }
         accepted = Some((bytes, next));
-        // RuboCop stops here too, and keeps what this pass wrote.
         if looped {
             stopped = Some(
                 "corrections restored an earlier version of the file; later passes were skipped"
@@ -1795,6 +1909,13 @@ fn breaking_cops(
 fn left_alone(offense: &Offense) -> bool {
     let nothing = |c: &crate::offense::Correction| c.range.is_empty() && c.replacement.is_empty();
     offense.correction.as_ref().is_some_and(nothing)
+}
+
+/// Whether the correction of `offense` replaces code of `source` by the same.
+fn changes_nothing(offense: &Offense, source: &[u8]) -> bool {
+    (offense.correction.as_ref()).is_some_and(|c| {
+        !c.range.is_empty() && source.get(c.range.clone()) == Some(c.replacement.as_bytes())
+    })
 }
 
 fn content_key(bytes: &[u8]) -> (usize, u64) {

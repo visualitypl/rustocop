@@ -809,7 +809,9 @@ fn corrections_that_undo_each_other_stop_with_an_error() {
     // RuboCop writes the pass that closes the loop.
     assert_eq!(fs::read(dir.path().join("x.rb")).unwrap(), b"ping\n");
     assert_eq!(report.corrections_applied, 2);
-    assert_eq!(report.offense_count(), 1);
+    // It reports what the passes found, not what the file has then.
+    assert_eq!(report.offense_count(), 0);
+    assert_eq!(report.results[0].corrected.len(), 2);
     assert_eq!(report.errors.len(), 1);
     assert!(
         report.errors[0].message.contains("earlier version"),
