@@ -294,6 +294,7 @@ pub(crate) fn ruby_versions(name: &str) -> RubyVersions {
         | "Style/UnpackFirst" => Some(RubyVersion(2, 4)),
         "Performance/DeletePrefix"
         | "Performance/DeleteSuffix"
+        | "Performance/RedundantEqualityComparisonBlock"
         | "Style/BitwisePredicate"
         | "Style/HashSlice"
         | "Style/HashTransformKeys" => Some(RubyVersion(2, 5)),

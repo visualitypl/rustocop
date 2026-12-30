@@ -462,6 +462,8 @@ The parameter of the same name in RuboCop, with RuboCop's default.
   `inject(:+)` without an initial value alone, and `safe_auto_correct`
   (`false`) lets `-a` make the cop's corrections, without those of `inject`
   without an initial value, which `-A` then leaves out too.
+- `Performance/RedundantEqualityComparisonBlock`: `allow_regexp_match`
+  (`true`) leaves blocks alone that compare with `=~` or `match?`.
 - `Style/AccessModifierDeclarations`: `allow_modifiers_on_symbols`,
   `allow_modifiers_on_attrs` and `allow_modifiers_on_alias_method` (`true`)
   accept `private :a`, `private attr_reader :a` and `private alias_method

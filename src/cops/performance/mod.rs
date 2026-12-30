@@ -25,6 +25,7 @@ mod map_compact;
 mod map_method_chain;
 mod range_include;
 mod redundant_block_call;
+mod redundant_equality_comparison_block;
 mod redundant_match;
 mod redundant_merge;
 mod redundant_sort_block;
@@ -65,6 +66,7 @@ pub use map_compact::MapCompact;
 pub use map_method_chain::MapMethodChain;
 pub use range_include::RangeInclude;
 pub use redundant_block_call::RedundantBlockCall;
+pub use redundant_equality_comparison_block::RedundantEqualityComparisonBlock;
 pub use redundant_match::RedundantMatch;
 pub use redundant_merge::RedundantMerge;
 pub use redundant_sort_block::RedundantSortBlock;
@@ -167,6 +169,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(MapMethodChain),
         Box::new(RangeInclude),
         Box::new(RedundantBlockCall),
+        Box::new(RedundantEqualityComparisonBlock::default()),
         Box::new(RedundantMatch),
         Box::new(RedundantMerge::default()),
         Box::new(RedundantSortBlock),
