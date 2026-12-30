@@ -25,7 +25,7 @@ mod redundant_block_call;
 mod redundant_match;
 mod redundant_merge;
 mod regexp_match;
-mod regexp_metacharacter;
+pub(crate) mod regexp_metacharacter;
 mod reverse_each;
 mod size;
 mod start_with;

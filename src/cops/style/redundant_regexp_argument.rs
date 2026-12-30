@@ -1,6 +1,6 @@
 //! `Style/RedundantRegexpArgument` — deterministic regexp arguments.
 use crate::{
-    cops::{Companions, Cop, NodeContext},
+    cops::{Companions, Cop, NodeContext, performance::regexp_metacharacter::deterministic},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -47,14 +47,15 @@ impl Cop for RedundantRegexpArgument {
             return;
         };
         if regexp.closing_loc().as_slice().len() != 1
-            || regexp.content_loc().as_slice() == b" "
-            || !deterministic(regexp.location().as_slice())
+            || regexp.unescaped() == b" "
+            || !std::str::from_utf8(regexp.location().as_slice()).is_ok_and(deterministic)
         {
             return;
         }
-        let Some(prefer) = preferred(regexp.content_loc().as_slice(), !self.double_quotes) else {
+        let Ok(content) = std::str::from_utf8(regexp.unescaped()) else {
             return;
         };
+        let prefer = preferred(content, !self.double_quotes);
         let loc = regexp.location();
         let (line, col) = file.line_col(loc.start_offset());
         let correction = cx.corrections_requested().then(|| Correction {
@@ -88,76 +89,48 @@ const METHODS: &[&[u8]] = &[
     b"sub",
     b"sub!",
 ];
-// Port of the pinned LITERAL_REGEX token policy, including the literal's delimiters.
-fn deterministic(bytes: &[u8]) -> bool {
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' {
-            i += 1;
-            if bytes
-                .get(i)
-                .is_none_or(|b| b"AbBdDgGhHkpPRwWXsSzZ0123456789".contains(b))
-            {
-                return false;
-            }
-        } else if !b.is_ascii_alphanumeric()
-            && !(b.is_ascii_whitespace() || b == 0x0b)
-            && !b"_-,\"'!#%&<>=;:`~/".contains(&b)
-        {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-/// The string for the regexp content `raw`. As in RuboCop, a string with a
-/// quote in it is single-quoted and one with a backslash is double-quoted;
-/// any other has the quotes of Style/StringLiterals.
-fn preferred(raw: &[u8], single_quotes: bool) -> Option<String> {
-    let text = std::str::from_utf8(raw).ok()?;
-    let mut chars = text.chars();
+/// `preferred_argument`: the string for the `content` of a regexp. A string
+/// with a quote in it is single-quoted and one with a backslash is
+/// double-quoted; any other has the quotes of Style/StringLiterals.
+fn preferred(content: &str, single_quotes: bool) -> String {
+    let mut chars = content.chars();
     let mut value = String::new();
     while let Some(c) = chars.next() {
         if c != '\\' {
             value.push(c);
             continue;
         }
-        let next = chars.next()?;
+        let Some(next) = chars.next() else { break };
         if "acCefMn\"'\\tbruvx01234567".contains(next) {
             value.push('\\')
         }
         value.push(next);
     }
-    let quote = if value.contains(['\"', '\'']) || (single_quotes && !value.contains('\\')) {
-        '\''
-    } else {
-        '\"'
-    };
-    if quote == '\'' {
-        value = value.replace("\\\"", "\"");
-        let mut result = String::new();
+    if value.contains('"') {
+        // As in RuboCop, a `\'` gets a second backslash here.
+        let value = value.replace('\'', "\\'").replace("\\\"", "\"");
+        return format!("'{value}'");
+    }
+    if value.contains('\'') {
+        let mut escaped = String::new();
         let mut slashes = 0;
         for c in value.chars() {
             if c == '\'' && slashes % 2 == 0 {
-                result.push('\\');
+                escaped.push('\\');
             }
-            result.push(c);
+            escaped.push(c);
             slashes = if c == '\\' { slashes + 1 } else { 0 };
         }
-        value = result;
-    } else {
-        let mut result = String::new();
-        let mut chars = value.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '#' && chars.peek().is_some_and(|c| "{@$".contains(*c)) {
-                result.push('\\');
-            }
-            result.push(c);
-        }
-        value = result;
+        return format!("'{escaped}'");
     }
-    Some(format!("{quote}{value}{quote}"))
+    if single_quotes && !value.contains('\\') {
+        return format!("'{value}'");
+    }
+    // `escape_interpolation_like_text`
+    for sigil in ["{", "$", "@"] {
+        value = value.replace(&format!("#{sigil}"), &format!("\\#{sigil}"));
+    }
+    format!("\"{value}\"")
 }
 #[cfg(test)]
 mod tests {
@@ -263,6 +236,12 @@ mod tests {
             // A backslash escape needs double quotes, and a quote single ones.
             ("'foo'.split(/\\n/)", "\"\\n\""),
             ("'foo'.split(/\"/)", "'\"'"),
+            // Also: what the parser has decoded, and an escaped quote next to
+            // another one.
+            ("'foo'.split(/\\cA/)", "\"\\x01\""),
+            ("'foo'.split(/a\\\nb/)", "'ab'"),
+            ("'foo'.split(/\\é/)", "'é'"),
+            ("'foo'.split(/\\'\"/)", "'\\\\'\"'"),
         ] {
             let found = correction_offenses(&cop, source);
             let message = format!(
