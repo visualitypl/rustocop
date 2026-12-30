@@ -65,6 +65,12 @@ impl Cop for IndentationWidth {
         }
         checks(node, cx, file, self, &mut |check| {
             let (line, col) = file.line_col(check.highlight);
+            // A body left of its base has a range of as many characters as
+            // that is, which can go past its line.
+            let left = usize::try_from(-check.indentation).unwrap_or(0);
+            let body = &file.bytes[check.expression.start..];
+            let body = String::from_utf8_lossy(&body[..body.len().min(4 * left)]);
+            let passed = body.chars().take(left).filter(|&char| char == '\n').count();
             let mut correction = None;
             if cx.corrections_requested() {
                 let Range { start, end } = check.expression;
@@ -102,7 +108,7 @@ impl Cop for IndentationWidth {
                     }
                 ),
                 line,
-                end_line: line,
+                end_line: line + passed as u32,
                 col,
             });
         });

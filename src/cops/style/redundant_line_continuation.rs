@@ -430,6 +430,9 @@ impl Cop for RedundantLineContinuation {
             return;
         };
         let facts = facts.lock().unwrap();
+        let last = node
+            .as_program_node()
+            .map_or(0, |program| program.statements().location().end_offset());
         let unverified = if reparse::scopes_never_verify(file) {
             reparse::reparse_scopes(node)
         } else {
@@ -450,7 +453,8 @@ impl Cop for RedundantLineContinuation {
                 message: "Redundant line continuation.".into(),
                 line,
                 col,
-                end_line: line,
+                // The range has the newline, except after the last statement.
+                end_line: line + u32::from(offset < last),
                 correction: cx.corrections_requested().then(|| Correction {
                     range: offset..offset + 1,
                     replacement: String::new(),
@@ -673,7 +677,7 @@ mod tests {
             let slash = source.find('\\').unwrap();
             assert_eq!(
                 (found[0].line, found[0].col, found[0].end_line),
-                (1, slash as u32 + 1, 1)
+                (1, slash as u32 + 1, 2)
             );
             assert_eq!(found[0].message, "Redundant line continuation.");
             assert_correction(
@@ -776,7 +780,7 @@ mod tests {
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!(
                 (found[0].line, found[0].col, found[0].end_line),
-                (1, source.find('\\').unwrap() as u32 + 1, 1),
+                (1, source.find('\\').unwrap() as u32 + 1, 2),
                 "{source}"
             );
             assert_eq!(found[0].message, "Redundant line continuation.");
@@ -813,7 +817,7 @@ mod tests {
             assert_eq!(found.len(), 1, "{source}");
             assert_eq!(
                 (found[0].line, found[0].col, found[0].end_line),
-                (1, source.find('\\').unwrap() as u32 + 1, 1),
+                (1, source.find('\\').unwrap() as u32 + 1, 2),
                 "{source}"
             );
             assert_eq!(found[0].message, "Redundant line continuation.");
@@ -977,7 +981,7 @@ mod tests {
                     assert_eq!(found.len(), 1, "{source}");
                     assert_eq!(
                         (found[0].line, found[0].col, found[0].end_line),
-                        (1, header.len() as u32 + 2, 1),
+                        (1, header.len() as u32 + 2, 2),
                         "{source}"
                     );
                     assert_eq!(found[0].message, "Redundant line continuation.");
@@ -1031,9 +1035,12 @@ mod tests {
                         expected,
                         "{source}"
                     );
-                    assert!(found.iter().all(
-                        |o| o.message == "Redundant line continuation." && o.end_line == o.line
-                    ));
+                    assert!(
+                        found
+                            .iter()
+                            .all(|o| o.message == "Redundant line continuation."
+                                && o.end_line == o.line + 1)
+                    );
                     // Embedded-comment backslashes are payload, never edits.
                     let mut fixed = source.as_bytes().to_vec();
                     let mut offsets: Vec<_> =

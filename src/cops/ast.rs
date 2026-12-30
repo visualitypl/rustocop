@@ -82,6 +82,22 @@ pub fn source_end(node: &Node<'_>) -> usize {
         }
         return end;
     }
+    // The parent's `end` closes an `elsif`.
+    if let Some(branch) = node.as_if_node()
+        && (branch.if_keyword_loc()).is_some_and(|keyword| keyword.as_slice() == b"elsif")
+    {
+        return match branch.subsequent() {
+            Some(other) => match other.as_else_node() {
+                Some(other) => (other.statements())
+                    .map_or(other.else_keyword_loc(), |body| body.location())
+                    .end_offset(),
+                None => source_end(&other),
+            },
+            None => (branch.statements())
+                .map_or(branch.predicate().location(), |body| body.location())
+                .end_offset(),
+        };
+    }
     node.location().end_offset()
 }
 

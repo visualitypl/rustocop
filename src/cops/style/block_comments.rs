@@ -40,7 +40,8 @@ impl Cop for BlockComments {
                 continue;
             }
             let (line, col) = file.line_col(range.start);
-            let end_line = file.line_of(range.end.saturating_sub(1));
+            // The comment has the newline after `=end`.
+            let end_line = file.line_of(range.end);
             let correction = cx
                 .corrections_requested()
                 .then(|| convert(file, range.clone()))
@@ -114,7 +115,7 @@ mod tests {
     fn pinned_offense_position_message_and_lookalikes() {
         let found = offenses("x\n=begin\ncomment\n=end\n");
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 1, 4));
+        assert_eq!((found[0].line, found[0].col, found[0].end_line), (2, 1, 5));
         assert_eq!(found[0].message, "Do not use block comments.");
         for source in [
             "# comment",

@@ -17,7 +17,7 @@ fn findings(source: &str) -> Vec<(u32, u32, String)> {
         .filter(|o| o.cop == COP)
         .map(|o| {
             assert_eq!(o.severity, crate::offense::Severity::Convention);
-            assert_eq!(o.end_line, o.line);
+            assert_eq!(o.end_line, o.line + 1);
             (o.line, o.col, o.message)
         })
         .collect()

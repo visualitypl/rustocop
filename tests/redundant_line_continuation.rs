@@ -162,12 +162,9 @@ fn both_directive_prefixes_ranges_and_clean_error_no_write() {
         );
         let expected = source.replacen("[3, \\", "[3, ", 1);
         assert_eq!(fix(d.path(), source.as_bytes(), 0), expected.as_bytes());
-        // The slash's own physical line, not the following line, is reported.
+        // The offense takes in the line break, and so reaches the next line.
         let source = format!("[1, \\\n 2] # {prefix}:disable {COP}\n");
-        assert_eq!(
-            fix(d.path(), source.as_bytes(), 0),
-            source.replacen('\\', "", 1).as_bytes()
-        );
+        assert_eq!(fix(d.path(), source.as_bytes(), 0), source.as_bytes());
     }
     for (source, status) in [
         ("foo \\\n + 2\n", 0),

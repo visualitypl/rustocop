@@ -42,7 +42,8 @@ pub(super) fn report(
         severity: cop.severity(),
         message: format!("Extra empty line detected at {kind} body {edge}."),
         line,
-        end_line: line,
+        // The range is the line's newline.
+        end_line: line + 1,
         col: 1,
     });
 }

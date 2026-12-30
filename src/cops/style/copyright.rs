@@ -23,7 +23,12 @@ impl Cop for Copyright {
         true
     }
 
-    fn check_source(&self, file: &SourceFile, out: &mut Vec<Offense>) {
+    fn check_parse(
+        &self,
+        result: &ruby_prism::ParseResult<'_>,
+        file: &SourceFile,
+        out: &mut Vec<Offense>,
+    ) {
         let mut previous = if file.bytes.starts_with(b"\xef\xbb\xbf") {
             3
         } else {
@@ -49,13 +54,20 @@ impl Cop for Copyright {
             }
             previous = comment.end;
         }
+        // The range is the first character, a newline in a blank line. A file
+        // without code has a global offense instead.
+        let end_line = 1 + u32::from(
+            file.line_text(1).is_empty()
+                && (result.node().as_program_node())
+                    .is_some_and(|program| !program.statements().body().is_empty()),
+        );
         out.push(Offense {
             correction: None,
             cop: self.name(),
             severity: self.severity(),
             message: format!("Include a copyright notice matching /{NOTICE}/ before any code."),
             line: 1,
-            end_line: 1,
+            end_line,
             col: 1,
         });
     }
@@ -102,6 +114,7 @@ mod tests {
             "",
             "\n",
             " \t\n",
+            "\nnames = []\n",
             "names = []\n",
             "# test\n# test2\nnames = []\n",
             "#!/usr/bin/env ruby\nnames = []\n",
@@ -111,7 +124,12 @@ mod tests {
         ] {
             let found = offenses(source);
             assert_eq!(found.len(), 1, "{source:?}");
-            assert_eq!((found[0].line, found[0].col, found[0].end_line), (1, 1, 1));
+            // The range is the first character, which may be a newline.
+            let end = if source == "\nnames = []\n" { 2 } else { 1 };
+            assert_eq!(
+                (found[0].line, found[0].col, found[0].end_line),
+                (1, 1, end)
+            );
             assert_eq!(
                 found[0].message,
                 format!("Include a copyright notice matching /{NOTICE}/ before any code.")

@@ -80,7 +80,8 @@ impl Cop for FrozenStringLiteralComment {
             severity: self.severity(),
             message: message.to_string(),
             line: 1,
-            end_line: 1,
+            // The range is the first character, a newline in a blank line.
+            end_line: 1 + u32::from(file.line_text(1).is_empty()),
             col: 1,
         };
         match self.style {

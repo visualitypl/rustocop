@@ -18,7 +18,7 @@ fn findings(source: &str) -> Vec<u32> {
         .map(|o| {
             assert_eq!(o.severity, crate::offense::Severity::Convention);
             assert_eq!(o.message, "Empty line detected around arguments.");
-            assert_eq!((o.col, o.end_line), (1, o.line));
+            assert_eq!((o.col, o.end_line), (1, o.line + 1));
             o.line
         })
         .collect();

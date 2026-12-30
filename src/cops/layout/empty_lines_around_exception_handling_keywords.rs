@@ -69,7 +69,8 @@ impl Cop for EmptyLinesAroundExceptionHandlingKeywords {
                     severity: self.severity(),
                     message: format!("Extra empty line detected {side} the `{word}`."),
                     line: blank,
-                    end_line: blank,
+                    // The range is the line's newline.
+                    end_line: blank + 1,
                     col: 1,
                 });
             }

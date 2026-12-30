@@ -69,7 +69,8 @@ impl Cop for EmptyLines {
                     severity: self.severity(),
                     message: "Extra blank line detected.".into(),
                     line,
-                    end_line: line,
+                    // The range is the line's newline.
+                    end_line: line + 1,
                     col: 1,
                 });
             }
@@ -183,7 +184,7 @@ mod tests {
             let after = format!("test = 5{newline}{newline}top{newline}");
             let found = offenses(&before);
             assert_eq!(found.len(), 1);
-            assert_eq!((found[0].line, found[0].col, found[0].end_line), (3, 1, 3));
+            assert_eq!((found[0].line, found[0].col, found[0].end_line), (3, 1, 4));
             assert_eq!(found[0].message, "Extra blank line detected.");
             assert_eq!(found[0].severity, Severity::Convention);
             assert!(found[0].correction.is_none());

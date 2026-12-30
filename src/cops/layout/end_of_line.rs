@@ -62,7 +62,8 @@ impl Cop for EndOfLine {
     ) {
         let last = last_token_line(result, file).unwrap_or(u32::MAX);
         let mut line = 0;
-        for text in file.bytes.split_inclusive(|&b| b == b'\n') {
+        let mut lines = file.bytes.split_inclusive(|&b| b == b'\n').peekable();
+        while let Some(text) = lines.next() {
             line += 1;
             if line > last {
                 return;
@@ -77,13 +78,19 @@ impl Cop for EndOfLine {
                     .then_some("Carriage return character missing.")
             };
             if let Some(message) = message {
+                // The highlight is as long as the raw line, whose `\r\n` is
+                // one character of RuboCop's buffer: it ends on the next
+                // line, or after it when that is blank.
+                let blank = matches!(lines.peek(), Some(&(b"\n" | b"\r\n")));
+                let passed =
+                    u32::from(text.ends_with(b"\n")) + u32::from(blank && text.ends_with(b"\r\n"));
                 out.push(Offense {
                     correction: None,
                     cop: self.name(),
                     severity: Severity::Convention,
                     message: message.into(),
                     line,
-                    end_line: line,
+                    end_line: line + passed,
                     col: 1,
                 });
                 return;

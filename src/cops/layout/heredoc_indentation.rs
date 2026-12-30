@@ -85,7 +85,7 @@ impl Cop for HeredocIndentation {
             severity: self.severity(),
             message,
             line,
-            end_line: file.line_of(finding.body.end.saturating_sub(1)).max(line),
+            end_line: file.line_of(finding.body.end),
             col,
         });
     }

@@ -117,7 +117,7 @@ impl Cop for MinMaxComparison {
             severity: self.severity(),
             line,
             col,
-            end_line: file.last_line_of(loc),
+            end_line: file.line_of(crate::cops::ast::source_end(node) - 1),
             message: format!(
                 "Use `[{}, {}].{method}` instead.",
                 file.reference_source(lhs.location().as_slice()),

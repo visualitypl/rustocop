@@ -58,13 +58,19 @@ impl Cop for SuppressedException {
             return;
         }
         let (line, col) = file.reference_line_col(rescue.location().start_offset());
+        // A `;` in the place of `then` belongs to the clause.
+        let mut end = crate::cops::ast::source_end(node);
+        let rest = file.bytes[end..].trim_ascii_start();
+        if rescue.statements().is_none() && rest.starts_with(b";") {
+            end = file.bytes.len() - rest.len() + 1;
+        }
         out.push(Offense {
             correction: None,
             cop: self.name(),
             severity: self.severity(),
             message: "Do not suppress exceptions.".to_string(),
             line,
-            end_line: file.line_of(crate::cops::ast::source_end(node).saturating_sub(1)),
+            end_line: file.line_of(end - 1),
             col,
         });
     }

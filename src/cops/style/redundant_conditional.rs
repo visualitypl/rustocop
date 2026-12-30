@@ -92,7 +92,7 @@ impl Cop for RedundantConditional {
             ),
             line,
             col,
-            end_line: file.last_line_of(node.location()),
+            end_line: file.line_of(crate::cops::ast::source_end(node) - 1),
             correction,
         });
     }

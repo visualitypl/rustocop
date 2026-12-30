@@ -89,7 +89,7 @@ mod tests {
         let found = offenses(before);
         assert_eq!(found.len(), 2);
         for (o, line, edge) in [(&found[0], 2, "beginning"), (&found[1], 4, "end")] {
-            assert_eq!((o.line, o.col, o.end_line), (line, 1, line));
+            assert_eq!((o.line, o.col, o.end_line), (line, 1, line + 1));
             assert_eq!(
                 o.message,
                 format!("Extra empty line detected at module body {edge}.")

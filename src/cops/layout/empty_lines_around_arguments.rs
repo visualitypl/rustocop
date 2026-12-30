@@ -57,7 +57,8 @@ impl Cop for EmptyLinesAroundArguments {
                 severity: self.severity(),
                 message: "Empty line detected around arguments.".into(),
                 line,
-                end_line: line,
+                // The range is the line's newline.
+                end_line: line + 1,
                 col: 1,
             });
         }

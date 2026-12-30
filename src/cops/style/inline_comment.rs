@@ -29,7 +29,7 @@ impl Cop for InlineComment {
                 severity: self.severity(),
                 message: "Avoid trailing inline comments.".into(),
                 line,
-                end_line: file.line_of(comment.end.saturating_sub(1)),
+                end_line: file.line_of(comment.end),
                 col,
             });
         }
@@ -69,7 +69,7 @@ mod tests {
     fn document_comments_follow_upstream_non_hash_classification() {
         let found = lint_str_with(&[&InlineComment], "=begin\ncomment\n=end\n");
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].line, found[0].col, found[0].end_line), (1, 1, 3));
+        assert_eq!((found[0].line, found[0].col, found[0].end_line), (1, 1, 4));
     }
     #[test]
     fn pinned_directives_standalone_comments_and_literal_lookalikes() {
