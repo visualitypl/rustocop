@@ -6,6 +6,7 @@ use super::Cop;
 mod ancestors_include;
 mod bind_call;
 mod caller;
+mod chain_array_allocation;
 mod collection_literal_in_loop;
 mod compare_with_block;
 mod concurrent_monotonic_time;
@@ -43,6 +44,7 @@ mod uri_default_parser;
 pub use ancestors_include::AncestorsInclude;
 pub use bind_call::BindCall;
 pub use caller::Caller;
+pub use chain_array_allocation::ChainArrayAllocation;
 pub use collection_literal_in_loop::CollectionLiteralInLoop;
 pub use compare_with_block::CompareWithBlock;
 pub use concurrent_monotonic_time::ConcurrentMonotonicTime;
@@ -142,6 +144,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(AncestorsInclude),
         Box::new(BindCall),
         Box::new(Caller),
+        Box::new(ChainArrayAllocation),
         Box::new(CollectionLiteralInLoop::default()),
         Box::new(CompareWithBlock),
         Box::new(ConcurrentMonotonicTime),
