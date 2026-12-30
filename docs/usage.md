@@ -228,10 +228,10 @@ passes repeat in memory until one changes nothing, and the file is written
 once. `--fix-passes N` stops after N passes; `--fix-passes 1` applies exactly
 one.
 
-**Guards.** Two guards stop a file whose corrections do not settle: a pass
-that restores an earlier version of the file, and a limit of 200 passes.
-Either one is reported as an error for that file, which keeps the last
-validated version.
+**Guards.** Three guards stop a file whose corrections do not settle: a pass
+that restores an earlier version of the file, corrections that nest the code
+too deeply to lint, and a limit of 200 passes. Each is reported as an error for
+that file, which keeps the last validated version.
 
 **Encodings.** A file with another `encoding` comment than UTF-8 keeps its
 encoding when it is corrected. RuboCop writes such a file as UTF-8 without

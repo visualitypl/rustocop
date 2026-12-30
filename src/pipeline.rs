@@ -1560,9 +1560,11 @@ fn sort_global_offenses(offenses: &mut [GlobalOffense]) {
 /// each display path. An input that is not from disk is not written: its
 /// report has the corrected source. When a pass fails validation, the edits of
 /// the cops that broke it wait for the next pass, and it is an error when they
-/// still break the file with no other edits left. Passes stop with an error when one
-/// restores an earlier version of the file or the built-in limit is reached;
-/// an explicit `--fix-passes` limit stops without an error.
+/// still break the file with no other edits left. When they nest the file too
+/// deeply, that pass is the last: RuboCop's stack overflows on such a file, which
+/// can grow with every pass. Passes also stop with an error when one restores an
+/// earlier version of the file or the built-in limit is reached; an explicit
+/// `--fix-passes` limit stops without an error.
 fn correct_files(
     read_path: &Path,
     input: SourceInput<'_>,
@@ -1641,7 +1643,15 @@ fn correct_files(
     warn(&reports);
     // The offenses that passes corrected, with their lines.
     let mut fixed: Vec<Corrected> = Vec::new();
-    let invalid = |reports: &[FileReport]| reports.iter().any(FileReport::rejected);
+    // Edits that nest the file too deeply would only do so again. That is the
+    // one error a pass can bring.
+    let too_deep = std::cell::Cell::new(false);
+    let invalid = |reports: &[FileReport]| {
+        if reports.iter().any(|report| !report.errors.is_empty()) {
+            too_deep.set(true);
+        }
+        reports.iter().any(FileReport::rejected)
+    };
     loop {
         let (source, pending) = accepted
             .as_ref()
@@ -1786,8 +1796,10 @@ fn correct_files(
             continue;
         }
         let looped = !seen.insert(content_key(&bytes)) && max_passes > 1;
-        withheld.clear();
-        withheld_panics.clear();
+        if !too_deep.get() {
+            withheld.clear();
+            withheld_panics.clear();
+        }
         total += applied.count;
         done += 1;
         warn(&next);
@@ -1821,6 +1833,9 @@ fn correct_files(
                 "corrections restored an earlier version of the file; later passes were skipped"
                     .into(),
             );
+            break;
+        }
+        if too_deep.get() {
             break;
         }
     }

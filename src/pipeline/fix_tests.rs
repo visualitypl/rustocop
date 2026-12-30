@@ -871,6 +871,28 @@ fn a_later_pass_that_fails_validation_keeps_the_earlier_passes() {
 }
 
 #[test]
+fn a_pass_that_nests_the_file_too_deeply_is_the_last() {
+    const STEP: usize = 800;
+    let deeper = Box::leak(format!("deep{}", ".more".repeat(STEP)).into_boxed_str());
+    let registry = rewriting(&[
+        ("Style/Deep", b"deep", deeper),
+        ("Style/Grow", b"grow", "grow; 1"),
+    ]);
+    let (dir, config) = project("deep\ngrow\n");
+    let report = run_project(dir.path(), &config, &registry, true);
+    let source = fs::read_to_string(dir.path().join("x.rb")).unwrap();
+    let deepened = source.matches(".more").count() / STEP;
+    // The other cop's corrections of that pass are made.
+    assert!(deepened > 1, "{deepened}");
+    assert_eq!(source.matches("; 1").count(), deepened + 1);
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(
+        report.errors[0].message,
+        "corrections of Style/Deep failed validation and were not applied"
+    );
+}
+
+#[test]
 fn overlapping_cops_have_a_deterministic_winner_and_are_relinted() {
     for reverse in [false, true] {
         let mut cops: Vec<Box<dyn Cop>> = vec![

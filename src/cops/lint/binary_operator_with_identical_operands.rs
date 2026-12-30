@@ -89,6 +89,12 @@ impl Cop for BinaryOperatorWithIdenticalOperands {
 
 // Use the existing reference-value detection key, never correction equivalence.
 fn same_operand(a: &Node<'_>, b: &Node<'_>, file: &SourceFile) -> bool {
+    // `a && b && c`: a longer chain costs a walk of the rest for each operator.
+    if a.as_and_node().is_some() != b.as_and_node().is_some()
+        || a.as_or_node().is_some() != b.as_or_node().is_some()
+    {
+        return false;
+    }
     fingerprint_for_duplicate_condition(a, file)
         .source_buffer_scope_eq(&fingerprint_for_duplicate_condition(b, file), file)
 }
