@@ -26,10 +26,18 @@ impl Cop for NegatedIfElseCondition {
         };
         let kind = if c.ternary { "ternary" } else { "if-else" };
         // Not inside a conditional that is corrected (`corrected_ancestor?`).
-        let correction = (cx.corrections_requested()
-            && !cx.ancestors().any(|n| candidate(n, file).is_some()))
-        .then(|| correct(&c, file))
-        .flatten();
+        let corrected = |n: &Node<'_>| {
+            let lines = n.location();
+            candidate(n, file).is_some()
+                && file.cop_enabled_for_lines(
+                    self.name(),
+                    file.line_of(lines.start_offset()),
+                    file.last_line_of(lines),
+                )
+        };
+        let correction = (cx.corrections_requested() && !cx.ancestors().any(corrected))
+            .then(|| correct(&c, file))
+            .flatten();
         negated_if::report(
             self,
             node,

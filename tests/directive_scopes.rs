@@ -486,6 +486,87 @@ fn an_ambiguous_name_fails_the_directive_syntax_cop() {
     }
 }
 
+/// `source` after `-A` with `cop` only.
+fn corrected_by(cop: &str, config: &str, source: &str) -> String {
+    let dir = crate::support::cli::bare_project(&[(".rubocop.yml", config), ("x.rb", source)]);
+    crate::support::cli::run(dir.path(), &["-A", "--only", cop, "x.rb"]);
+    fs::read_to_string(dir.path().join("x.rb")).unwrap()
+}
+
+#[test]
+fn an_offense_that_a_directive_disables_does_not_hold_back_the_ones_in_it() {
+    let spaces = "Layout/SpaceInsideArrayLiteralBrackets";
+    let space = "Layout/SpaceInsideArrayLiteralBrackets:\n  EnforcedStyle: space\n";
+    for (cop, config, before, after) in [
+        (
+            "Style/BlockDelimiters",
+            "",
+            "a.each { |x| # rubocop:disable COP\n  b.each {\n    c\n  }\n}\n",
+            "a.each { |x| # rubocop:disable COP\n  b.each do\n    c\n  end\n}\n",
+        ),
+        // The comment of a chain moves before it with its line break.
+        (
+            "Style/BlockDelimiters",
+            "",
+            "a.map { |x|\n  x\n}.select { |y| # rubocop:disable COP\n  y\n}\n",
+            "# rubocop:disable COP\na.map do |x|\n  x\nend.select { |y|   y\n}\n\n",
+        ),
+        (
+            "Style/NestedTernaryOperator",
+            "",
+            "a ? (b ? c : # rubocop:disable COP\n  (d ? e : f)) : g\n",
+            "if a\nif b\nc\nelse\n# rubocop:disable COP\n  (d ? e : f)\nend\nelse\ng\nend\n",
+        ),
+        (
+            "Style/NegatedIfElseCondition",
+            "",
+            "!x ? 1 : ( # rubocop:disable COP\n  !z ? 3 : 4)\n",
+            "!x ? 1 : ( # rubocop:disable COP\n  z ? 4 : 3)\n",
+        ),
+        (
+            spaces,
+            "",
+            "x = [ 1, # rubocop:disable COP\n  2 ]\n",
+            "x = [1, # rubocop:disable COP\n  2]\n",
+        ),
+        (
+            spaces,
+            space,
+            "x = [1, # rubocop:disable COP\n  2]\n",
+            "x = [ 1, # rubocop:disable COP\n  2 ]\n",
+        ),
+        (
+            "Style/MapCompactWithConditionalBlock",
+            "",
+            "a.map { |x| # rubocop:disable COP\n  x if x.map { |y| y if y.foo }.compact }.compact\n",
+            "a.map { |x| # rubocop:disable COP\n  x if x.select { |y| y.foo } }.compact\n",
+        ),
+    ] {
+        let [before, after] = [before, after].map(|source| source.replace("COP", cop));
+        assert_eq!(corrected_by(cop, config, &before), after, "{cop}");
+    }
+}
+
+#[test]
+fn a_comment_that_disables_a_modifier_cop_is_not_part_of_the_modifier_line() {
+    let call = format!("  some_method_name_long({})\n", "a".repeat(60));
+    for prefix in ["rubocop", "rustocop"] {
+        for (keyword, cop) in [
+            ("if", "Style/IfUnlessModifier"),
+            ("while", "Style/WhileUntilModifier"),
+        ] {
+            let source = format!(
+                "# frozen_string_literal: true\n\n{keyword} cond # {prefix}:disable {cop}\n{call}end\n"
+            );
+            let dir = crate::support::cli::bare_project(&[("x.rb", &source)]);
+            let out = crate::support::cli::run(dir.path(), &["-a", "x.rb"]);
+            assert_eq!(out.status.code(), Some(0), "{source} {out:?}");
+            let left = fs::read_to_string(dir.path().join("x.rb")).unwrap();
+            assert_eq!(left, source);
+        }
+    }
+}
+
 #[test]
 fn a_correction_loop_leaves_redundant_disables_and_the_other_cops_out() {
     // Style/AccessorGrouping replaces the first line by itself.

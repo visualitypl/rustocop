@@ -72,7 +72,8 @@ impl Cop for SpaceInsideStringInterpolation {
         let right = inside.iter().rev().take_while(|b| blank(**b)).count();
         let mut found = vec![open..open + left, close - right..close];
         found.retain(|range| !range.is_empty());
-        let mut corrections = super::bracket_spacing::remove_spaces(cx, file, open..close, &found);
+        let mut corrections =
+            super::bracket_spacing::remove_spaces(self, cx, file, open..close, &found);
         for range in found {
             let (line, col) = file.line_col(range.start);
             out.push(Offense {

@@ -196,7 +196,7 @@ impl WhileUntilModifier {
         let prefix = &file.bytes[file.line_start(line)..c.keyword.start_offset()];
         let suffix = &file.line_text(file.line_of(end.start_offset()))
             [end.end_offset() - file.line_start(file.line_of(end.start_offset()))..];
-        let comment = first_comment(file, line);
+        let comment = first_comment(file, line, self.name());
         if comment.is_some() && !suffix.is_empty() {
             return None;
         }

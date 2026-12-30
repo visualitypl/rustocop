@@ -201,7 +201,7 @@ fn correction(
             }
         }
         let mut pre_end = comment.start;
-        let chain_end = chain.end_offset().min(comment.start);
+        let chain_end = chain.end_offset();
         while pre_end > chain_end && file.bytes[pre_end - 1].is_ascii_whitespace() {
             pre_end -= 1;
         }
@@ -214,7 +214,9 @@ fn correction(
         }
         edits.push(edit(comment.start..comment_end, ""));
         edits.push(edit(pre_end..comment.start, ""));
-        edits.push(Edit::After(chain_end..pre_end, "\n".into()));
+        // A chain that goes on after the comment ends the range.
+        let before = chain_end.min(pre_end)..chain_end.max(pre_end);
+        edits.push(Edit::After(before, "\n".into()));
         let text = std::str::from_utf8(&file.bytes[comment.clone()]).ok()?;
         let start = node.location().start_offset();
         edits.push(Edit::Before(
@@ -241,9 +243,13 @@ impl BlockDelimiters {
         let mut child = node;
         let mut ancestors = ancestors.peekable();
         while let Some(parent) = ancestors.next() {
+            // A block whose offense a directive disables is not ignored.
             if self
                 .offending_block(parent, ancestors.peek().copied(), file)
-                .is_some()
+                .is_some_and(|block| {
+                    let line = file.line_of(block.opening.start);
+                    file.cop_enabled_for_lines(self.name(), line, line)
+                })
             {
                 return true;
             }

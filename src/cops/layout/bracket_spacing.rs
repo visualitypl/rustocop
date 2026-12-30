@@ -132,7 +132,7 @@ pub(super) fn check(
     if !skip_right && last < end && file.bytes[last - 1] != b'\n' {
         found.push(last..end);
     }
-    let mut corrections = remove_spaces(cx, file, start..end, &found);
+    let mut corrections = remove_spaces(cop, cx, file, start..end, &found);
     for highlight in found {
         push(
             cop,
@@ -146,10 +146,11 @@ pub(super) fn check(
 }
 
 /// The corrections of the offenses at the blanks `found` at the ends of
-/// `inside`: the first one removes the blanks of both ends. Each removes its
-/// own when the code between them is not UTF-8, which a replacement cannot
+/// `inside`: the first one that no directive disables removes the blanks of
+/// both ends. Each removes its own when the code between them is not UTF-8, which a replacement cannot
 /// hold.
 pub(super) fn remove_spaces(
+    cop: &dyn Cop,
     cx: &NodeContext<'_, '_>,
     file: &SourceFile,
     inside: Range<usize>,
@@ -158,7 +159,13 @@ pub(super) fn remove_spaces(
     let corrections = if !cx.corrections_requested() {
         Vec::new()
     } else if let Some(both) = remove_space(file, inside.start, inside.end) {
-        vec![Some(both)]
+        let enabled = |r: &Range<usize>| {
+            let (first, last) = (file.line_of(r.start), file.line_of(r.end));
+            file.cop_enabled_for_lines(cop.name(), first, last)
+        };
+        let mut corrections = vec![None; found.iter().take_while(|r| !enabled(r)).count()];
+        corrections.push(Some(both));
+        corrections
     } else {
         let own = found.iter().map(|range| {
             Some(Correction {

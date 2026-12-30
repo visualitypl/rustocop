@@ -177,9 +177,7 @@ impl IfUnlessModifier {
             if semantic_parent(cx).is_some_and(needs_parens) {
                 replacement = format!("({replacement})");
             }
-            if let Some(comment) = first_comment(file, line)
-                && !disables_cop(comment)
-            {
+            if let Some(comment) = first_comment(file, line, self.name()) {
                 replacement.push(' ');
                 replacement.push_str(std::str::from_utf8(comment).ok()?);
             }
@@ -302,7 +300,7 @@ impl IfUnlessModifier {
         let end = c.end.as_ref().unwrap();
         let end_line = file.line_of(end.start_offset());
         let suffix = &file.line_text(end_line)[end.end_offset() - file.line_start(end_line)..];
-        let comment = first_comment(file, line);
+        let comment = first_comment(file, line, self.name());
         if comment.is_some() && !suffix.is_empty() {
             return false;
         }
@@ -332,16 +330,16 @@ impl IfUnlessModifier {
     }
 }
 /// RuboCop's `comment_disables_cop?`.
-fn disables_cop(comment: &[u8]) -> bool {
-    static PATTERN: std::sync::OnceLock<regex::bytes::Regex> = std::sync::OnceLock::new();
+fn disables_cop(comment: &[u8], cop: &str) -> bool {
+    static PATTERN: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new(
+            r"#\s*ru(?:bo|sto)cop\s*:\s*(?:disable|todo)\s*(?:[^,],)*\s*(all|Style/(?:IfUnless|WhileUntil)Modifier)",
+        )
+        .unwrap()
+    });
     PATTERN
-        .get_or_init(|| {
-            regex::bytes::Regex::new(
-                r"#\s*rubocop\s*:\s*(disable|todo)\s*([^,],)*\s*(all|Style/IfUnlessModifier)",
-            )
-            .unwrap()
-        })
-        .is_match(comment)
+        .captures_iter(comment)
+        .any(|found| matches!(&found[1], b"all") || &found[1] == cop.as_bytes())
 }
 
 /// RuboCop's `heredoc_ranges_in`: each heredoc's body and terminator, as
@@ -426,7 +424,8 @@ fn heredoc_ranges(node: &Node<'_>, file: &SourceFile) -> Vec<std::ops::Range<usi
         .collect()
 }
 
-pub(super) fn first_comment(file: &SourceFile, line: u32) -> Option<&[u8]> {
+/// `first_line_comment`: the comment on `line`, unless it disables `cop`.
+pub(super) fn first_comment<'f>(file: &'f SourceFile, line: u32, cop: &str) -> Option<&'f [u8]> {
     let start = file.line_start(line);
     let comments = file.comments();
     let at = comments.partition_point(|r| r.start < start);
@@ -434,6 +433,7 @@ pub(super) fn first_comment(file: &SourceFile, line: u32) -> Option<&[u8]> {
         .get(at)
         .filter(|r| file.line_of(r.start) == line)
         .map(|r| &file.bytes[r.clone()])
+        .filter(|comment| !disables_cop(comment, cop))
 }
 struct Conditional<'pr> {
     keyword: Location<'pr>,

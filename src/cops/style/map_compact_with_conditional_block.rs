@@ -24,44 +24,58 @@ impl Cop for MapCompactWithConditionalBlock {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        let Some(call) = node.as_call_node() else {
+        let Some(offense) = self.offense(node, cx.parent(), cx.corrections_requested(), file)
+        else {
             return;
         };
+        // RuboCop drops the offense of a call in one that it corrects.
+        let mut ancestors = cx.ancestors().peekable();
+        while let Some(ancestor) = ancestors.next() {
+            let parent = ancestors.peek().copied();
+            if (self.offense(ancestor, parent, false, file))
+                .is_some_and(|o| file.cop_enabled_for_lines(self.name(), o.line, o.end_line))
+            {
+                return;
+            }
+        }
+        out.push(offense);
+    }
+}
+
+impl MapCompactWithConditionalBlock {
+    fn offense<'pr>(
+        &self,
+        node: &Node<'pr>,
+        parent: Option<&Node<'pr>>,
+        corrections: bool,
+        file: &SourceFile,
+    ) -> Option<Offense> {
+        let call = node.as_call_node()?;
         let (map, compact) =
             if call.name().as_slice() == b"compact" && ast::call_arguments(&call).is_empty() {
-                let Some(map) = call.receiver().and_then(|n| n.as_call_node()) else {
-                    return;
-                };
-                (map, true)
+                (call.receiver()?.as_call_node()?, true)
             } else if call.name().as_slice() == b"filter_map" {
                 // The outer compact reports the same start with the longer range.
-                if cx.parent().and_then(|n| n.as_call_node()).is_some_and(|p| {
+                if parent.and_then(|n| n.as_call_node()).is_some_and(|p| {
                     p.name().as_slice() == b"compact" && ast::call_arguments(&p).is_empty()
                 }) {
-                    return;
+                    return None;
                 }
                 (call, false)
             } else {
-                return;
+                return None;
             };
         if !matches!(map.name().as_slice(), b"map" | b"filter_map")
             || !ast::call_arguments(&map).is_empty()
         {
-            return;
+            return None;
         }
-        let Some(block) = map.block().and_then(|b| b.as_block_node()) else {
-            return;
-        };
-        let Some(params) = block
-            .parameters()
-            .and_then(|p| p.as_block_parameters_node())
-        else {
-            return;
-        };
+        let block = map.block()?.as_block_node()?;
+        let params = block.parameters()?.as_block_parameters_node()?;
         if !params.locals().is_empty() {
-            return;
+            return None;
         }
-        let Some(p) = params.parameters() else { return };
+        let p = params.parameters()?;
         if p.requireds().len() != 1
             || !p.optionals().is_empty()
             || p.rest()
@@ -71,25 +85,14 @@ impl Cop for MapCompactWithConditionalBlock {
             || p.keyword_rest().is_some()
             || p.block().is_some()
         {
-            return;
+            return None;
         }
-        let Some(param) = p
-            .requireds()
-            .iter()
-            .next()
-            .and_then(|n| n.as_required_parameter_node())
-        else {
-            return;
-        };
-        let Some(body) = block.body().and_then(|n| n.as_statements_node()) else {
-            return;
-        };
-        let Some(select) = conditional(
+        let param = (p.requireds().iter().next()?).as_required_parameter_node()?;
+        let body = block.body()?.as_statements_node()?;
+        let select = conditional(
             &body.body().iter().collect::<Vec<_>>(),
             param.name().as_slice(),
-        ) else {
-            return;
-        };
+        )?;
         let selector = map.message_loc().unwrap();
         let (line, col) = file.line_col(selector.start_offset());
         let end = if compact {
@@ -106,8 +109,7 @@ impl Cop for MapCompactWithConditionalBlock {
             "filter_map { ... }".into()
         };
         let prefer = if select { "select" } else { "reject" };
-        let correction = cx
-            .corrections_requested()
+        let correction = corrections
             .then(|| {
                 let first = body.body().iter().next()?;
                 let condition = match first.as_if_node() {
@@ -126,7 +128,7 @@ impl Cop for MapCompactWithConditionalBlock {
                 })
             })
             .flatten();
-        out.push(Offense {
+        Some(Offense {
             cop: self.name(),
             severity: self.severity(),
             message: format!("Replace `{current}` with `{prefer}`."),
@@ -134,7 +136,7 @@ impl Cop for MapCompactWithConditionalBlock {
             col,
             end_line: file.line_of(end.saturating_sub(1)),
             correction,
-        });
+        })
     }
 }
 fn single<'pr>(body: Option<ruby_prism::StatementsNode<'pr>>) -> Option<Option<Node<'pr>>> {

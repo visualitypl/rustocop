@@ -292,13 +292,15 @@ impl SpaceInsideArrayLiteralBrackets {
             .flatten();
         for (range, message) in found {
             let (line, col) = file.line_col(range.start);
+            let end_line = file.line_of(range.end.max(range.start + 1) - 1);
+            let enabled = file.cop_enabled_for_lines(self.name(), line, end_line);
             out.push(Offense {
-                correction: correction.take(),
+                correction: correction.take_if(|_| enabled),
                 cop: self.name(),
                 severity: self.severity(),
                 message: message.to_owned(),
                 line,
-                end_line: file.line_of(range.end.max(range.start + 1) - 1),
+                end_line,
                 col,
             });
         }

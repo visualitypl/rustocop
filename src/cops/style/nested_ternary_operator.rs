@@ -34,22 +34,24 @@ impl Cop for NestedTernaryOperator {
         if nested.offenses.is_empty() {
             return;
         }
-        // The first offense makes the outer ternary an `if`; the other ones wait
-        // for the next pass.
+        // The first offense that no directive disables makes the outer ternary
+        // an `if`; the other ones wait for the next pass.
         let mut correction = cx
             .corrections_requested()
             .then(|| rewrite(node, cx, file))
             .flatten();
         for n in &nested.offenses {
             let (line, col) = file.line_col(n.start_offset());
+            let end_line = file.line_of(n.end_offset().saturating_sub(1).max(n.start_offset()));
+            let enabled = file.cop_enabled_for_lines(self.name(), line, end_line);
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
                 line,
                 col,
-                end_line: file.line_of(n.end_offset().saturating_sub(1).max(n.start_offset())),
+                end_line,
                 message: "Ternary operators must not be nested. Prefer `if` or `else` constructs instead.".into(),
-                correction: correction.take(),
+                correction: correction.take_if(|_| enabled),
             });
         }
     }
