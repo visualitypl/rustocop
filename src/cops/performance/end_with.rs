@@ -59,7 +59,7 @@ impl Cop for EndWith {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        metacharacter::check_anchored_match(
+        metacharacter::check_literal_match(
             self,
             Anchor::End,
             self.safe_multiline,

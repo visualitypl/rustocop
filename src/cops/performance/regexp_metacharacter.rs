@@ -50,9 +50,10 @@ pub(crate) fn literal_at_end(source: &str, safe_multiline: bool) -> bool {
     anchored(&BACKSLASH_Z, source) || (!safe_multiline && anchored(&DOLLAR, source))
 }
 
-/// StringReplacement's `DETERMINISTIC_REGEX`, `\A(?:LITERAL_REGEX)+\Z`:
-/// literal characters only (`\Z` also before a final newline, which
-/// `LITERAL_REGEX` matches anyway).
+/// StringInclude's `literal?`, and the `DETERMINISTIC_REGEX`
+/// (`\A(?:LITERAL_REGEX)+\Z`) of StringReplacement and
+/// RedundantSplitRegexpArgument: literal characters only (`\Z` also before a
+/// final newline, which `LITERAL_REGEX` matches anyway).
 pub(crate) fn deterministic(source: &str) -> bool {
     static DETERMINISTIC: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"\A{LITERAL}+\z")).unwrap());
@@ -128,17 +129,40 @@ pub(crate) fn string_literal(
     correction::to_string_literal_as(value, file, *binary)
 }
 
-/// Which end of the string StartWith and EndWith anchor to.
+/// `receiver.method('value')`, the call that replaces a match with a literal
+/// regexp; `None` where rustocop cannot write it.
+pub(crate) fn literal_call(
+    receiver: &[u8],
+    dot: Option<ruby_prism::Location<'_>>,
+    method: &str,
+    value: &(Vec<u8>, bool),
+    file: &SourceFile,
+) -> Option<String> {
+    let literal = string_literal(value, file)?;
+    let dot = dot.map_or(".".into(), |dot| {
+        String::from_utf8_lossy(dot.as_slice()).into_owned()
+    });
+    // A receiver that is not UTF-8 is not rewritten, rather than written with
+    // replacement characters.
+    let receiver = std::str::from_utf8(receiver).ok()?;
+    Some(format!("{receiver}{dot}{method}({literal})"))
+}
+
+/// Where in the string the regexp of StartWith, EndWith or StringInclude
+/// matches.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Anchor {
     Start,
     End,
+    Anywhere,
 }
 
-/// StartWith's and EndWith's `on_send`: a regexp literal anchored to one end
-/// of the string, matched with `match`, `=~` or `match?`, becomes
-/// `start_with?`/`end_with?` of its literal text.
-pub(crate) fn check_anchored_match<'pr>(
+/// StartWith's, EndWith's and StringInclude's `on_send`: a regexp literal of
+/// literal characters, anchored to one end of the string or not at all,
+/// matched with `match`, `=~` or `match?`, becomes `start_with?`, `end_with?`
+/// or `include?` of its text. StringInclude also takes `str !~ /re/` and
+/// `/re/ === str`.
+pub(crate) fn check_literal_match<'pr>(
     cop: &dyn Cop,
     anchor: Anchor,
     safe_multiline: bool,
@@ -151,16 +175,21 @@ pub(crate) fn check_anchored_match<'pr>(
         return;
     };
     let method = call.name().as_slice();
-    if !matches!(method, b"match" | b"=~" | b"match?") {
-        return;
-    }
-    let (replacement, side) = match anchor {
-        Anchor::Start => ("start_with?", "beginning"),
-        Anchor::End => ("end_with?", "end"),
+    let (on_string, on_regexp) = match method {
+        b"match" | b"=~" | b"match?" => (true, true),
+        b"!~" => (anchor == Anchor::Anywhere, false),
+        b"===" => (false, anchor == Anchor::Anywhere),
+        _ => return,
+    };
+    let replacement = match anchor {
+        Anchor::Start => "start_with?",
+        Anchor::End => "end_with?",
+        Anchor::Anywhere => "include?",
     };
     let anchored = |text: &str| match anchor {
         Anchor::Start => literal_at_start(text, safe_multiline),
         Anchor::End => literal_at_end(text, safe_multiline),
+        Anchor::Anywhere => deterministic(text),
     };
     let literal = |node: &Node<'_>| literal_text(node).filter(|text| anchored(text));
     let args = ast::call_arguments(&call);
@@ -178,12 +207,14 @@ pub(crate) fn check_anchored_match<'pr>(
         && regexp_receiver
             .as_ref()
             .is_some_and(|r| r.as_regular_expression_node().is_some());
-    let (receiver, text) = if !match_op
+    let (receiver, text) = if on_string
+        && !match_op
         && let (Some(receiver), [arg]) = (&regexp_receiver, &args[..])
         && let Some(text) = literal(arg)
     {
         (Some(span(receiver)), text)
-    } else if !call.is_safe_navigation()
+    } else if on_regexp
+        && !call.is_safe_navigation()
         && let Some(regexp) = &regexp_receiver
         && let Some(text) = literal(regexp)
     {
@@ -198,6 +229,13 @@ pub(crate) fn check_anchored_match<'pr>(
     let text = match anchor {
         Anchor::Start => drop_start_metacharacter(&text),
         Anchor::End => drop_end_metacharacter(&text),
+        Anchor::Anywhere => &text,
+    };
+    // As in RuboCop, `str&.!~(/re/)` loses its negation.
+    let negation = if method == b"!~" && !call.is_safe_navigation() {
+        "!"
+    } else {
+        ""
     };
     let value = interpreted(text, file);
     // Where RuboCop's correction raises, the offense is lost, on a line
@@ -215,16 +253,16 @@ pub(crate) fn check_anchored_match<'pr>(
         .zip(receiver)
         .filter(|_| cx.corrections_requested())
         .and_then(|(value, receiver)| {
-            let literal = string_literal(&value, file)?;
-            let dot = call
-                .call_operator_loc()
-                .map_or(".".into(), |dot| String::from_utf8_lossy(dot.as_slice()));
-            // A receiver that is not UTF-8 is not rewritten, rather than
-            // written with replacement characters.
-            let receiver = std::str::from_utf8(&file.bytes[receiver]).ok()?;
+            let call = literal_call(
+                &file.bytes[receiver],
+                call.call_operator_loc(),
+                replacement,
+                &value,
+                file,
+            )?;
             Some(Correction {
                 range: range.clone(),
-                replacement: format!("{receiver}{dot}{replacement}({literal})"),
+                replacement: format!("{negation}{call}"),
             })
         });
     out.push(Offense {
@@ -234,7 +272,12 @@ pub(crate) fn check_anchored_match<'pr>(
         col,
         end_line: file.line_of(range.end - 1),
         message: format!(
-            "Use `String#{replacement}` instead of a regex match anchored to the {side} of the string."
+            "Use `{negation}String#{replacement}` instead of a regex match {}.",
+            match anchor {
+                Anchor::Start => "anchored to the beginning of the string",
+                Anchor::End => "anchored to the end of the string",
+                Anchor::Anywhere => "with literal-only pattern",
+            }
         ),
         correction,
     });

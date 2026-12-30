@@ -59,7 +59,7 @@ impl Cop for StartWith {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        metacharacter::check_anchored_match(
+        metacharacter::check_literal_match(
             self,
             Anchor::Start,
             self.safe_multiline,

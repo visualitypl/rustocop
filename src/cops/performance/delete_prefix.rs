@@ -148,15 +148,15 @@ pub(super) fn check<'pr>(
     let correction = value
         .filter(|_| cx.corrections_requested())
         .and_then(|value| {
-            let literal = metacharacter::string_literal(&value, file)?;
-            let dot = call.call_operator_loc()?;
-            // A receiver that is not UTF-8 is not rewritten, rather than
-            // written with replacement characters.
-            let receiver = std::str::from_utf8(receiver.location().as_slice()).ok()?;
-            let dot = String::from_utf8_lossy(dot.as_slice());
             Some(Correction {
                 range: node.location().start_offset()..ast::source_end(node),
-                replacement: format!("{receiver}{dot}{good}({literal})"),
+                replacement: metacharacter::literal_call(
+                    receiver.location().as_slice(),
+                    call.call_operator_loc(),
+                    good,
+                    &value,
+                    file,
+                )?,
             })
         });
     let (line, col) = file.line_col(selector.start_offset());

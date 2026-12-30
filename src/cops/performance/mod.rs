@@ -40,6 +40,7 @@ mod size;
 mod sort_block;
 mod sort_reverse;
 mod start_with;
+mod string_include;
 mod string_replacement;
 mod sum;
 mod times_map;
@@ -81,6 +82,7 @@ pub use select_map::SelectMap;
 pub use size::Size;
 pub use sort_reverse::SortReverse;
 pub use start_with::StartWith;
+pub use string_include::StringInclude;
 pub use string_replacement::StringReplacement;
 pub use sum::Sum;
 pub use times_map::TimesMap;
@@ -186,6 +188,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(Size),
         Box::new(SortReverse),
         Box::new(StartWith::default()),
+        Box::new(StringInclude),
         Box::new(StringReplacement),
         Box::new(Sum::default()),
         Box::new(TimesMap),
