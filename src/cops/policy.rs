@@ -324,6 +324,7 @@ pub(crate) fn ruby_versions(name: &str) -> RubyVersions {
         | "Style/RedundantInterpolationUnfreeze" => Some(RubyVersion(3, 0)),
         "Lint/RefinementImportMethods"
         | "Naming/BlockForwarding"
+        | "Performance/BigDecimalWithNumericArgument"
         | "Style/ArrayIntersect"
         | "Style/NestedFileDirname" => Some(RubyVersion(3, 1)),
         "Style/DataInheritance" | "Style/RedundantStructKeywordInit" => Some(RubyVersion(3, 2)),
