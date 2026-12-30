@@ -377,12 +377,17 @@ pub struct PostInvestigation<'a> {
     /// Location-free ordinary findings, before suppression. The pin uses line1
     /// solely for directive scope, not as a reported source location.
     pub raw_global_offenses: &'a [GlobalOffense],
+    /// The offenses that earlier passes corrected, on the lines they had
+    /// then: RuboCop looks for redundant disables with them too.
+    pub corrected: &'a [(Offense, String)],
     /// The exact shared analyzer used for final finding/correction filtering.
     pub directives: &'a crate::directives::Directives,
     /// All registered names with configured/selected/path/run facts.
     pub cops: &'a [InvestigatedCop],
     /// Whether this pass requests corrections (false during validation).
     pub corrections_requested: bool,
+    /// Whether the run applies them.
+    pub applied: bool,
 }
 impl PostInvestigation<'_> {
     /// Ordinary findings hidden by any disabled line in their highlight.
@@ -1234,7 +1239,7 @@ pub(crate) fn select_active_for_version<'r>(
 /// cops that RuboCop has off by default.
 pub(crate) fn configured_enabled(cop: &dyn Cop, config: &ResolvedConfig) -> bool {
     let name = cop.name();
-    if pending_held_back(name, config) {
+    if pending_held_back(name, config) || config.held_back_as_unsafe(name) {
         return false;
     }
     let department = config

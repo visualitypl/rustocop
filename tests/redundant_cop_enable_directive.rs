@@ -1,10 +1,6 @@
 //! RuboCop examples: MIT, Copyright (c) 2012-26 Bozhidar Batsov.
 use crate::support::cli::project_with_lib;
-use rustocop::{
-    config::ResolvedConfig,
-    cops::{Registry, lint::RedundantCopEnableDirective},
-    pipeline::lint_one,
-};
+use rustocop::cops::Registry;
 use std::{
     fs,
     io::{self, Write},
@@ -33,31 +29,19 @@ fn all_six_pinned_source_examples_use_actual_comment_lifecycle() {
     assert_eq!(rows.as_array().unwrap().len(), 6);
     for row in rows.as_array().unwrap() {
         let source = row["source"].as_str().unwrap();
-        let report = lint_one(
-            Path::new("example.rb"),
-            Path::new("example.rb"),
-            Some(source.as_bytes()),
-            &[&RedundantCopEnableDirective],
-            &ResolvedConfig::default(),
-        );
-        assert!(report.errors.is_empty() && report.internal_errors.is_empty());
-        let actual: Vec<_> = report
-            .result
-            .offenses
-            .iter()
-            .map(|o| (o.line, o.col, o.message.as_str()))
-            .collect();
+        let dir = crate::support::cli::bare_project(&[("a.rb", source)]);
+        // `--only`, so that no cop that is off by default counts as disabled.
+        let out = crate::support::cli::run(dir.path(), &["--only", COP, "a.rb"]);
+        let out = String::from_utf8(out.stdout).unwrap();
+        let actual: Vec<_> = out.lines().filter(|line| line.contains(COP)).collect();
         let expected: Vec<_> = row["positions"]
             .as_array()
             .unwrap()
             .iter()
             .zip(row["messages"].as_array().unwrap())
             .map(|(p, m)| {
-                (
-                    p[0].as_u64().unwrap() as u32,
-                    p[1].as_u64().unwrap() as u32,
-                    m.as_str().unwrap(),
-                )
+                let message = m.as_str().unwrap();
+                format!("a.rb:{}:{}: W: {message} ({COP})", p[0], p[1])
             })
             .collect();
         assert_eq!(actual, expected, "{row:?}");

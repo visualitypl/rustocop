@@ -16,76 +16,110 @@ pub(crate) fn marker_end(text: &[u8]) -> Option<usize> {
     Some(text.len() - tail.len())
 }
 
+/// A match of `DIRECTIVE_COMMENT_REGEXP`.
 #[derive(Debug)]
 pub(crate) struct Match<'a> {
     pub start: usize,
     pub end: usize,
     pub mode: &'static str,
-    pub names: Vec<&'a str>,
+    /// The list of cops as written, with their signs when `signed`.
+    pub cops: Option<&'a str>,
     pub signed: bool,
+}
+
+impl<'a> Match<'a> {
+    /// `raw_cop_names`: a name keeps the blanks before its comma, and signed
+    /// names, which no comma separates, are one.
+    pub fn names(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        (self.cops.into_iter())
+            .flat_map(|cops| cops.split(','))
+            .map(|name| name.trim_start_matches(is_blank))
+    }
+
+    /// `signed_args`: the arguments of a `push` or `next`, each with whether
+    /// its sign is `+`.
+    pub fn signed_args(&self) -> impl Iterator<Item = (bool, &'a str)> + use<'a> {
+        let cops = (self.cops)
+            .filter(|_| self.signed && matches!(self.mode, "push" | "next"))
+            .unwrap_or_default();
+        cops.split(is_blank)
+            .filter(|arg| !arg.is_empty())
+            .map(|arg| (arg.starts_with('+'), &arg[1..]))
+    }
+}
+
+fn is_blank(c: char) -> bool {
+    c.is_ascii_whitespace() || c == '\x0B'
+}
+
+pub(crate) fn first(text: &[u8]) -> Option<Match<'_>> {
+    let (start, _, rest) = find_marker(text)?;
+    let header = &text[..text.len() - rest.len()];
+    let (spelling, _) = MODES.iter().find(|(s, _)| header.ends_with(s))?;
+    let list = skip_space(rest);
+    // `(all|NAMES)` has no word boundary after `all`: `allowed_cop` is `all`.
+    let (len, signed) = if list.len() == rest.len() {
+        (0, false)
+    } else if list.starts_with(b"all") {
+        (3, false)
+    } else if matches!(list.first(), Some(b'+' | b'-')) {
+        (signed_len(list), true)
+    } else {
+        (list_len(list), false)
+    };
+    let end = if len == 0 {
+        header.len()
+    } else {
+        text.len() - list.len() + len
+    };
+    Some(Match {
+        start,
+        end,
+        mode: std::str::from_utf8(spelling).expect("ASCII modes"),
+        cops: (len > 0).then(|| std::str::from_utf8(&list[..len]).expect("ASCII names")),
+        signed: signed && len > 0,
+    })
+}
+
+/// The length of `NAME(\s*,\s*NAME)*` at the start of `text`.
+fn list_len(text: &[u8]) -> usize {
+    let mut rest = text;
+    let mut end = 0;
+    while let Some(len) = cop_name_len(rest) {
+        end = text.len() - rest.len() + len;
+        match skip_space(&rest[len..]).strip_prefix(b",") {
+            Some(next) => rest = skip_space(next),
+            None => break,
+        }
+    }
+    end
+}
+
+/// The length of `[+-]NAME(\s+[+-]NAME)*` at the start of `text`.
+fn signed_len(text: &[u8]) -> usize {
+    let mut rest = text;
+    let mut end = 0;
+    while let Some((b'+' | b'-', name)) = rest.split_first()
+        && let Some(len) = cop_name_len(name)
+    {
+        end = text.len() - name.len() + len;
+        let after = &name[len..];
+        rest = skip_space(after);
+        if rest.len() == after.len() {
+            break;
+        }
+    }
+    end
 }
 
 pub(crate) fn matches(text: &[u8]) -> Vec<Match<'_>> {
     let mut found = Vec::new();
     let mut offset = 0;
-    while let Some((hash, _, rest)) = find_marker(&text[offset..]) {
-        let header_end = text.len() - rest.len();
-        let header = &text[..header_end];
-        let (spelling, _) = MODES.iter().find(|(s, _)| header.ends_with(s)).unwrap();
-        let mode = std::str::from_utf8(spelling).unwrap();
-        let mut tail = skip_space(rest);
-        let mut names = Vec::new();
-        let mut signed = false;
-        if tail.len() != rest.len() {
-            if tail.starts_with(b"all") {
-                names.push("all");
-                tail = &tail[3..];
-            } else if cop_name_len(tail).is_some() {
-                loop {
-                    let len = cop_name_len(tail).unwrap();
-                    names.push(std::str::from_utf8(&tail[..len]).unwrap());
-                    tail = &tail[len..];
-                    let Some(next) = skip_space(tail).strip_prefix(b",") else {
-                        break;
-                    };
-                    let next = skip_space(next);
-                    if cop_name_len(next).is_none() {
-                        break;
-                    }
-                    tail = next;
-                }
-            } else if matches!(tail.first(), Some(b'+' | b'-'))
-                && cop_name_len(&tail[1..]).is_some()
-            {
-                signed = true;
-                loop {
-                    let len = 1 + cop_name_len(&tail[1..]).unwrap();
-                    names.push(std::str::from_utf8(&tail[..len]).unwrap());
-                    tail = &tail[len..];
-                    let next = skip_space(tail);
-                    if next.len() == tail.len()
-                        || !matches!(next.first(), Some(b'+' | b'-'))
-                        || cop_name_len(&next[1..]).is_none()
-                    {
-                        break;
-                    }
-                    tail = next;
-                }
-            } else {
-                tail = rest;
-            }
-        } else {
-            tail = rest;
-        }
-        let end = text.len() - tail.len();
-        found.push(Match {
-            start: offset + hash,
-            end,
-            mode,
-            names,
-            signed,
-        });
-        offset = end;
+    while let Some(mut m) = first(&text[offset..]) {
+        m.start += offset;
+        m.end += offset;
+        offset = m.end;
+        found.push(m);
     }
     found
 }

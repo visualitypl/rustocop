@@ -1,7 +1,10 @@
 //! `Lint/CopDirectiveSyntax`: validate source directive comments.
 use crate::{
     cops::{Cop, NodeContext},
-    directives::syntax::{self, Match},
+    directives::{
+        names::{CopIndex, badge, base},
+        syntax::{self, Match},
+    },
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -46,14 +49,14 @@ impl Cop for CopDirectiveSyntax {
                         message,
                         line,
                         col,
-                        end_line: file.line_of(range.end.saturating_sub(1).max(range.start)),
+                        end_line: file.line_of(range.end),
                         correction: None,
                     });
                 }
                 continue;
             };
             let matches = syntax::matches(text);
-            let first = matches.first().filter(|m| m.start == 0);
+            let first = matches.first();
             let reason = first.is_some_and(|m| {
                 let tail = trim(&text[m.end..]);
                 tail.starts_with(b"--") && !trim(&tail[2..]).is_empty()
@@ -66,26 +69,8 @@ impl Cop for CopDirectiveSyntax {
                         .any(|m| trim(&text[m.end..]).is_empty()));
             let malformed = if multiple {
                 Some(MULTIPLE)
-            } else if let Some(m) = first {
-                let tail = trim(&text[m.end..]);
-                if m.names.is_empty() && tail.is_empty() && !matches!(m.mode, "push" | "pop") {
-                    Some("The cop name is missing.")
-                } else if (m.mode == "pop" && !m.names.is_empty())
-                    || (matches!(m.mode, "push" | "next") && !m.names.is_empty() && !m.signed)
-                {
-                    Some(SIGNED)
-                } else if !tail.is_empty() && !tail.starts_with(b"--") {
-                    Some(SEPARATORS)
-                } else {
-                    None
-                }
             } else {
-                let mode = trim(&text[marker_end..]);
-                Some(if mode.is_empty() {
-                    "The mode name is missing."
-                } else {
-                    syntax::MODES_MESSAGE
-                })
+                malformed(text, marker_end, first)
             };
             let message = if let Some(message) = malformed {
                 Some(format!("{COMMON} {message}"))
@@ -110,7 +95,7 @@ impl Cop for CopDirectiveSyntax {
                     message,
                     line,
                     col,
-                    end_line: file.line_of(range.end.saturating_sub(1).max(range.start)),
+                    end_line: file.line_of(range.end),
                     correction: (multiple && cx.corrections_requested())
                         .then(|| merge(file, range.clone(), &matches))
                         .flatten(),
@@ -118,6 +103,40 @@ impl Cop for CopDirectiveSyntax {
             }
         }
     }
+}
+
+/// `malformed?` and `offense_message`: what is wrong with the directive.
+fn malformed(text: &[u8], marker_end: usize, first: Option<&Match<'_>>) -> Option<&'static str> {
+    let missing_name = |m: &Match<'_>| {
+        m.start == 0
+            && m.cops.is_none()
+            && !matches!(m.mode, "push" | "pop")
+            && trim(&text[m.end..]).is_empty()
+    };
+    let invalid_args = |m: &Match<'_>| {
+        m.cops.is_some() && (m.mode == "pop" || matches!(m.mode, "push" | "next") && !m.signed)
+    };
+    if let Some(m) = first {
+        let tail = trim(&text[m.end..]);
+        if !missing_name(m) && !invalid_args(m) && (tail.is_empty() || tail.starts_with(b"--")) {
+            return None;
+        }
+    }
+    let mode = (text[marker_end..].split(|b| b.is_ascii_whitespace() || *b == b'\x0B'))
+        .find(|word| !word.is_empty());
+    Some(match (mode, first) {
+        (None, _) => "The mode name is missing.",
+        (Some(mode), Some(m)) if mode == m.mode.as_bytes() => {
+            if missing_name(m) {
+                "The cop name is missing."
+            } else if invalid_args(m) {
+                SIGNED
+            } else {
+                SEPARATORS
+            }
+        }
+        _ => syntax::MODES_MESSAGE,
+    })
 }
 
 /// RuboCop's `merge_directives`.
@@ -148,8 +167,8 @@ fn merge(
     // `merged_cops`
     let mut names: Vec<&str> = Vec::new();
     for m in matches.iter().filter(|m| !m.signed) {
-        for name in &m.names {
-            if !name.is_empty() && !names.contains(name) {
+        for name in m.names().map(str::trim_ascii_end) {
+            if !names.contains(&name) {
                 names.push(name);
             }
         }
@@ -208,17 +227,23 @@ fn trim(text: &[u8]) -> &[u8] {
     &text[start..end]
 }
 fn unknown_name(m: &Match<'_>, file: &SourceFile) -> Option<String> {
-    if m.mode == "pop" || m.names == ["all"] {
+    if m.mode == "pop" || m.cops == Some("all") {
         return None;
     }
-    let signed = matches!(m.mode, "push" | "next");
-    let names = file.cop_names();
-    let name = m
-        .names
-        .iter()
-        .map(|name| if signed { &name[1..] } else { *name })
-        .find(|name| !known_name(name, names) && !file.extension_cops().may_name(name))?;
-    let similar = crate::cops::name_similarity::find_similar_name(name, names);
+    let index = file.cop_index();
+    let unknown = |name: &&str| !known_name(name, index) && !file.extension_cops().may_name(name);
+    let name = if matches!(m.mode, "push" | "next") {
+        // RuboCop goes through the arguments by sign.
+        let first = m.signed_args().next()?.0;
+        let of = |sign: bool| m.signed_args().filter(move |(plus, _)| *plus == sign);
+        of(first)
+            .chain(of(!first))
+            .map(|(_, name)| name)
+            .find(unknown)
+    } else {
+        m.names().find(unknown)
+    }?;
+    let similar = crate::cops::name_similarity::find_similar_name(name, index.names());
     Some(format!(
         "Unknown cop name `{name}`{}.",
         similar
@@ -227,54 +252,18 @@ fn unknown_name(m: &Match<'_>, file: &SourceFile) -> Option<String> {
     ))
 }
 
-/// Validate like the reference registry's Badge/qualified_cop_name, among
-/// `names`. Qualification is diagnostic-only: suppression and merge safety
-/// must continue to use the original, literal selectors.
-fn known_name(name: &str, names: &[&str]) -> bool {
-    if names
-        .iter()
-        .any(|cop| name != "all" && crate::directives::comments::hits(name, cop))
-    {
+/// Whether `name` is a department, or `qualified_cop_name` finds its cop:
+/// it corrects a wrong department, but leaves a name whose badge names a cop
+/// as written, which is then none.
+fn known_name(name: &str, index: &CopIndex) -> bool {
+    if index.has_cop(name) || index.department(name).is_some() {
         return true;
     }
-    let badge = name
-        .split('/')
-        .map(camel_case)
-        .collect::<Vec<_>>()
-        .join("/");
-    // The reference returns the original spelling if its parsed badge is
-    // already registered; its subsequent membership check is literal.
-    if names.contains(&badge.as_str()) {
-        return false;
-    }
-    let short = badge.rsplit('/').next();
-    let mut candidates = names.iter().filter(|cop| cop.rsplit('/').next() == short);
-    candidates.next().is_some() && candidates.next().is_none()
-}
-
-/// RuboCop Badge.camel_case: `rspec` is `RSpec`; otherwise uppercase an
-/// initial lowercase letter and replace underscore + lowercase pairs (not
-/// arbitrary underscore or case folding).
-pub(crate) fn camel_case(part: &str) -> String {
-    if part == "rspec" {
-        return "RSpec".to_owned();
-    }
-    let mut result = String::with_capacity(part.len());
-    let mut bytes = part.bytes().enumerate().peekable();
-    while let Some((i, byte)) = bytes.next() {
-        if byte == b'_'
-            && bytes
-                .peek()
-                .is_some_and(|(_, next)| next.is_ascii_lowercase())
-        {
-            result.push(bytes.next().unwrap().1.to_ascii_uppercase() as char);
-        } else if i == 0 {
-            result.push(byte.to_ascii_uppercase() as char);
-        } else {
-            result.push(byte as char);
-        }
-    }
-    result
+    let badge = badge(name);
+    !index.has_cop(&badge)
+        && index
+            .qualify(base(&badge))
+            .is_ok_and(|cop| index.has_cop(&cop))
 }
 
 #[cfg(test)]
@@ -289,13 +278,6 @@ mod tests {
             .filter(|o| o.cop == CopDirectiveSyntax.name())
             .collect()
     }
-    #[test]
-    fn camel_case_follows_rubocops_badge() {
-        assert_eq!(camel_case("rspec"), "RSpec");
-        assert_eq!(camel_case("line_length"), "LineLength");
-        assert_eq!(camel_case("Layout"), "Layout");
-    }
-
     #[test]
     fn malformed_comments_have_exact_positions_and_messages() {
         for prefix in ["rubocop", "rustocop"] {
@@ -442,10 +424,6 @@ mod tests {
                     let source = format!("# {prefix}:{mode}{separator}{name}\nfoo\n");
                     assert!(offenses(&source).is_empty(), "{source}");
                 }
-                assert!(!crate::directives::comments::hits(
-                    name,
-                    "Layout/LineLength"
-                ));
             }
         }
         for name in [

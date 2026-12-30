@@ -827,6 +827,13 @@ impl Loader<'_> {
             .iter()
             .filter_map(|(key, _)| key.as_str())
             .filter(|key| key.rsplit_once('/').is_some_and(|(_, c)| c == cop))
+            // A section that others are under is a department.
+            .filter(|key| {
+                !(self.defaults.iter()).any(|(other, _)| {
+                    let department = other.as_str().and_then(|other| other.rsplit_once('/'));
+                    department.is_some_and(|(department, _)| department == *key)
+                })
+            })
             .map(str::to_owned)
             .collect();
         let shown = self.smart_path(path);

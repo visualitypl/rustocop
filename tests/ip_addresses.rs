@@ -207,7 +207,12 @@ fn both_directive_prefixes_suppress_restore_and_enable_opt_in() {
         unchanged(
             dir.path(),
             source.as_bytes(),
-            &["--except", COP, "--fix", "a.rb"],
+            &[
+                "--except",
+                &format!("{COP},Lint/RedundantCopEnableDirective"),
+                "--fix",
+                "a.rb",
+            ],
             0,
         );
     }

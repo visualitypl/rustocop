@@ -166,6 +166,9 @@ pub struct ResolvedConfig {
     /// `--editor-mode`: the cops whose `AutoCorrect` is `contextual` do not
     /// correct.
     pub editor_mode: bool,
+    /// `--safe`: the cops that RuboCop marks unsafe are off, but for those
+    /// that `--only` names.
+    pub safe_cops: bool,
 }
 
 /// The cops that the extensions a `.rubocop.yml` loads (`plugins`,
@@ -182,6 +185,8 @@ pub struct ExtensionCops {
     /// found, or it is a local file. Then a name outside rustocop's
     /// departments may be one of them.
     pub open: bool,
+    /// `names` for the lookups of directives, built once.
+    pub(crate) index: std::sync::OnceLock<crate::directives::names::CopIndex>,
 }
 
 /// A cop of [`ExtensionCops`].
@@ -396,6 +401,7 @@ impl Default for ResolvedConfig {
             display_style_guide: false,
             pending_cops: None,
             editor_mode: false,
+            safe_cops: false,
         }
     }
 }
@@ -505,6 +511,11 @@ impl ResolvedConfig {
             .get(cop)
             .and_then(|settings| settings.safe))
         .unwrap_or_else(|| rubocop::default_safe(cop))
+    }
+
+    /// Whether `--safe` turns `cop` off.
+    pub fn held_back_as_unsafe(&self, cop: &str) -> bool {
+        self.safe_cops && !self.safe(cop)
     }
 
     /// The `Details` and the URLs of `cop` that `-E` and `-S` append: from
@@ -1078,6 +1089,7 @@ impl ResolvedConfig {
             display_style_guide: false,
             pending_cops: None,
             editor_mode: false,
+            safe_cops: false,
         })
     }
 }

@@ -145,7 +145,12 @@ fn both_directive_prefixes_suppress_restore_and_source_enable_the_cop() {
         unchanged(
             d.path(),
             source.as_bytes(),
-            &["--except", COP, "--fix", "a.rb"],
+            &[
+                "--except",
+                &format!("{COP},Lint/RedundantCopEnableDirective"),
+                "--fix",
+                "a.rb",
+            ],
             0,
         );
         fs::write(

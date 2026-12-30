@@ -193,7 +193,7 @@ fn directives_excludes_and_source_opt_in_prevent_or_enable_safe_writes() {
         assert_eq!(count(&output, cop), 1);
         // Isolate the directive-enabled cop: the default-on
         // SingleLineMethods can independently rewrite this fixture's body.
-        let except = format!("{cop},Style/SingleLineMethods");
+        let except = format!("{cop},Style/SingleLineMethods,Lint/RedundantCopEnableDirective");
         let output = unchanged(
             dir.path(),
             source.as_bytes(),

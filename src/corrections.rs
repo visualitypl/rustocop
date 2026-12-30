@@ -202,6 +202,24 @@ pub(crate) fn combined(source: &[u8], edits: &[Edit]) -> Option<(Range<usize>, V
     merged_text(source, &actions(edits)?)
 }
 
+/// The first of a cop's corrections that clashes with the ones before it: it
+/// stops the cop in RuboCop (`Parser::ClobberingError`).
+pub(crate) fn first_clash<'a>(
+    corrections: impl Iterator<Item = Option<&'a Correction>>,
+) -> Option<usize> {
+    let mut made = Vec::new();
+    for (index, correction) in corrections.enumerate() {
+        let Some(correction) = correction else {
+            continue;
+        };
+        match merge(made, vec![Action::of(correction)]) {
+            Some(merged) => made = merged,
+            None => return Some(index),
+        }
+    }
+    None
+}
+
 fn merged_text(source: &[u8], actions: &[Action<'_>]) -> Option<(Range<usize>, Vec<u8>)> {
     let replacements = replacements(actions);
     let start = replacements.first()?.0.start;

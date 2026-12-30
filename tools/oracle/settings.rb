@@ -802,6 +802,10 @@ module Oracle
       if cop == "Style/ParenthesesAroundCondition" && !config.key?("Lint/AssignmentInCondition")
         toml["Lint/AssignmentInCondition"] = { "enabled" => false }
       end
+      # A config that enables the ban keeps directives from disabling it.
+      if cop == "Style/DisableCopsWithinSourceCodeDirective" && config.dig(cop, "Enabled") == true
+        toml[cop] = { "enabled" => true }
+      end
       run = FixedPolicy.run_ruby(target)
       # Gemspec/RequiredRubyVersion compares with the target as the example
       # gives it, which `ruby_version` takes; the rest run at `run`.

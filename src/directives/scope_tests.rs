@@ -1,6 +1,6 @@
 //! Cases ported/adapted from RuboCop's spec/rubocop/comment_config_spec.rb
 //! (MIT, Copyright (c) 2012-26 Bozhidar Batsov).
-use super::Directives;
+use super::{DirectiveConfig, Directives};
 use crate::source::SourceFile;
 
 fn directives_for(source: &[u8]) -> Directives {
@@ -22,20 +22,25 @@ fn disabled_lines(d: &Directives, cop: &str, max: u32) -> Vec<u32> {
 #[test]
 fn default_off_cops_are_enabled_only_in_the_requested_source_scope() {
     for prefix in ["rubocop", "rustocop"] {
-        for mode in ["enable-next AsciiComments", "next +AsciiComments"] {
+        for (mode, expected) in [
+            ("enable-next Style/AsciiComments", vec![(3, 10)]),
+            ("next +AsciiComments", vec![(3, 10)]),
+            // Without its department the name does not run the cop.
+            ("enable-next AsciiComments", vec![]),
+        ] {
             let source = format!("foo # café\n# {prefix}:{mode}\nfoo # café\nfoo # café\n");
             let positions: Vec<_> = crate::pipeline::lint_str(&source)
                 .into_iter()
                 .filter(|o| o.cop == "Style/AsciiComments")
                 .map(|o| (o.line, o.col))
                 .collect();
-            assert_eq!(positions, [(3, 10)], "{source}");
+            assert_eq!(positions, expected, "{source}");
         }
     }
 }
 
 #[test]
-fn source_enabled_ban_tracks_activation_and_restoration_but_ignores_disables() {
+fn only_a_config_that_enables_the_ban_keeps_it_from_being_disabled() {
     let ban = super::comments::BAN;
     for prefix in ["rubocop", "rustocop"] {
         for (source, expected) in [
@@ -43,19 +48,30 @@ fn source_enabled_ban_tracks_activation_and_restoration_but_ignores_disables() {
                 format!(
                     "# {prefix}:push +{ban}\n# {prefix}:disable all\nfoo\n# {prefix}:pop\n# {prefix}:disable Unknown/Cop\n"
                 ),
-                vec![1, 4, 5, 6],
+                vec![1, 2, 3, 4, 5, 6],
             ),
             (
                 format!(
                     "# {prefix}:enable {ban}\n# {prefix}:push -{ban}\n# {prefix}:todo-next all\nfoo\n# {prefix}:pop\n# {prefix}:disable {ban}\n"
                 ),
-                vec![1],
+                vec![1, 2, 3, 4, 6],
             ),
         ] {
             let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
             let result = ruby_prism::parse(&file.bytes);
-            let d = Directives::parse_with_disabled(&result, &file, &[ban]);
+            file.record_directive_config(DirectiveConfig::without(&[ban]).into());
+            let d = Directives::parse(&result, &file);
             assert_eq!(disabled_lines(&d, ban, 6), expected, "{source}");
+            let enforced = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
+            enforced.record_directive_config(
+                DirectiveConfig {
+                    ban_enforced: true,
+                    ..Default::default()
+                }
+                .into(),
+            );
+            let enforced = Directives::parse(&result, &enforced);
+            assert!(disabled_lines(&enforced, ban, 6).is_empty(), "{source}");
             for first in 1..=6 {
                 for last in first..=6 {
                     assert_eq!(
@@ -85,81 +101,48 @@ fn signed_operations_follow_first_sign_group_order() {
 }
 
 #[test]
-fn lexical_comment_ranges_do_not_change_merged_suppression_or_source_records() {
+fn directives_in_block_comments_take_effect() {
     for prefix in ["rubocop", "rustocop"] {
-        for (mode, close) in [
-            ("disable Debugger", "enable Debugger"),
-            ("todo Debugger", "enable Debugger"),
-            ("push -Debugger", "pop"),
-            ("next -Debugger", "pop"),
-            ("disable-next Debugger", "enable Debugger"),
-            ("todo-next Debugger", "enable Debugger"),
+        for (mode, close, expected) in [
+            // On the comment's line only, as at the end of a line of code.
+            ("disable Debugger", "enable Debugger", vec![4, 6]),
+            ("todo Debugger", "enable Debugger", vec![4, 6]),
+            ("push -Debugger", "pop", vec![6]),
+            ("next -Debugger", "pop", vec![6]),
+            ("disable-next Debugger", "enable Debugger", vec![6]),
+            ("todo-next Debugger", "enable Debugger", vec![6]),
         ] {
             let source = format!(
                 "=begin\n# {prefix}:{mode}\n=end\nbinding.pry\n# {prefix}:{close}\nbinding.pry\n"
             );
-            let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
-            let result = ruby_prism::parse(&file.bytes);
-            let d = Directives::parse(&result, &file);
-            let records = file.directive_records();
-            assert_eq!(records.len(), 2);
-            assert_eq!(records[0].line, 1);
-            assert!(records[0].standalone && records[0].embedded);
-            assert!(file.bytes[records[0].range.clone()].starts_with(b"=begin\n"));
-            assert_eq!(super::comments::suppression_records(&file).count(), 1);
-            // Populate every old suppression cache before the independent
-            // CommentsHelp cache, then prove no cop's effective state changes.
-            let opt_ins: Vec<_> = super::comments::registered_names()
-                .iter()
-                .map(|cop| {
-                    assert!(d.is_enabled_for_lines(cop, 1, 6), "{source} {cop}");
-                    d.opts_in(cop)
-                })
-                .collect();
-            assert!(d.contains_disables("Lint/Debugger", 1..5), "{source}");
-            for (cop, opted_in) in super::comments::registered_names().iter().zip(opt_ins) {
-                assert!(d.is_enabled_for_lines(cop, 1, 6), "{source} {cop}");
-                assert_eq!(d.opts_in(cop), opted_in, "{source} {cop}");
-            }
-            assert_eq!(debugger_lines(&source), [4, 6], "{source}");
+            assert_eq!(debugger_lines(&source), expected, "{source}");
         }
-    }
-}
-
-#[test]
-fn lexical_block_enables_cannot_mobilize_config_disabled_cops() {
-    for prefix in ["rubocop", "rustocop"] {
-        for mode in [
-            "enable Style/AsciiComments",
-            "enable-next Style",
-            "push +Style",
-            "next +Style/AsciiComments",
+        for (mode, expected) in [
+            // Runs the cop, whose range the config still disables.
+            ("enable Style/AsciiComments", vec![]),
+            ("enable-next Style", vec![4]),
+            ("push +Style", vec![4, 5]),
+            ("next +Style/AsciiComments", vec![4]),
         ] {
-            let source = format!("=begin\n# {prefix}:{mode}\n=end\nwork # café\n");
-            let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
-            let result = ruby_prism::parse(&file.bytes);
-            let cop = "Style/AsciiComments";
-            let d = Directives::parse_with_disabled(&result, &file, &[cop]);
-            assert!(!d.opts_in(cop), "{source}");
-            // Even after the lexical diagnostic analysis has processed its
-            // enable/push/next, the effective initial disable stays untouched.
-            d.contains_disables(cop, 1..5);
-            assert_eq!(disabled_lines(&d, cop, 6), [1, 2, 3, 4, 5, 6], "{source}");
-            assert!(!d.opts_in(cop), "{source}");
+            let source = format!("=begin\n# {prefix}:{mode}\n=end\nwork # café\nwork # café\n");
+            let lines: Vec<_> = crate::pipeline::lint_str(&source)
+                .into_iter()
+                .filter(|o| o.cop == "Style/AsciiComments")
+                .map(|o| o.line)
+                .collect();
+            assert_eq!(lines, expected, "{source}");
         }
     }
 }
 
 #[test]
-fn prior_inline_only_and_unsigned_target_policy_is_preserved() {
+fn signed_names_of_ordinary_modes_name_no_cop() {
     for prefix in ["rubocop", "rustocop"] {
         for source in [
-            format!("=begin\n# {prefix}:disable Debugger\n=end\nbinding.pry\n"),
             format!("# {prefix}:disable -Debugger\nbinding.pry\n"),
             format!("# {prefix}:enable +Debugger\nbinding.pry\n"),
         ] {
-            assert!(directives_for(source.as_bytes()).is_empty(), "{source}");
-            assert_eq!(debugger_lines(&source).len(), 1, "{source}");
+            assert_eq!(debugger_lines(&source), [2], "{source}");
         }
     }
 }

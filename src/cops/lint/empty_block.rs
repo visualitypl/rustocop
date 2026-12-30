@@ -65,10 +65,7 @@ impl Cop for EmptyBlock {
                         record.mode,
                         "disable" | "todo" | "disable-next" | "todo-next"
                     )
-                    && record
-                        .names
-                        .iter()
-                        .any(|n| matches!(n.as_str(), "Lint/EmptyBlock" | "Lint" | "all"))
+                    && file.cop_index().cop_names(record).contains(&self.name())
             });
             if !disables {
                 return;

@@ -26,7 +26,7 @@ impl Cop for EmptyInPattern {
     ) {
         // Pipeline callers have already initialized this from the main parse;
         // direct dispatcher callers use that same parse, never a candidate parse.
-        file.directives_with_disabled(result, &[]);
+        file.directives(result);
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {

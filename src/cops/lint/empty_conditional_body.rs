@@ -42,7 +42,7 @@ impl Cop for EmptyConditionalBody {
         file: &SourceFile,
         _out: &mut Vec<Offense>,
     ) {
-        file.directives_with_disabled(result, &[]);
+        file.directives(result);
     }
 
     fn check_node<'pr>(

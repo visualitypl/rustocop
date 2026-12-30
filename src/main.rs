@@ -449,6 +449,7 @@ fn real_main() -> i32 {
         config.pending_cops = pending_cops.or(config.pending_cops);
         let outputs = outputs(&cli, &matches, config.default_formatter);
         config.editor_mode = cli.editor_mode;
+        config.safe_cops = cli.safe;
         if let Some(level) = fail_level.filter(|level| *level != "autocorrect") {
             config.fail_level = offense::Severity::parse(level).expect("a severity's name");
         }
@@ -459,7 +460,6 @@ fn real_main() -> i32 {
         let options = pipeline::RunOptions {
             only,
             except,
-            safe: cli.safe,
             stdin: cli.stdin.clone(),
             fix: cli.fix || cli.autocorrect_all || cli.fix_layout,
             // `-x` corrects as `-A` does, but only Layout.

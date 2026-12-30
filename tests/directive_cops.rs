@@ -108,6 +108,11 @@ fn default_opt_in_selectors_config_and_no_write() {
 fn explicit_ban_ignores_self_disable_but_scope_honors_it() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
+    fs::write(
+        dir.path().join("rustocop.toml"),
+        format!("[cops.\"{BAN}\"]\nenabled = true\n"),
+    )
+    .unwrap();
     for prefix in ["rubocop", "rustocop"] {
         for target in [SCOPE, "Style", "all"] {
             let source = format!(

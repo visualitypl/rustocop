@@ -135,7 +135,11 @@ fn both_directives_source_opt_in_and_highlight_boundaries() {
             dir.path(),
             &path,
             source.as_bytes(),
-            &["--except", COP, "a.rb"],
+            &[
+                "--except",
+                &format!("{COP},Lint/RedundantCopEnableDirective"),
+                "a.rb",
+            ],
             0,
             0,
         );

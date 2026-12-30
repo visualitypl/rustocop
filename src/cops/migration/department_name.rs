@@ -242,10 +242,10 @@ fn valid_content_token(token: &[u8], file: &SourceFile) -> bool {
 /// `None` where upstream has no department to add (its replacement is
 /// `nil`, an empty edit) or raises `AmbiguousCopName`.
 fn qualified_cop_name(name: &str, names: &[&str]) -> Option<String> {
-    let badge = crate::cops::lint::cop_directive_syntax::camel_case(name);
+    let badge = crate::directives::names::badge(name);
     let mut candidates = names
         .iter()
-        .filter(|cop| cop.rsplit('/').next() == Some(badge.as_str()));
+        .filter(|cop| cop.rsplit('/').next() == Some(&*badge));
     match (candidates.next(), candidates.next()) {
         (Some(cop), None) => Some((*cop).to_owned()),
         (Some(_), Some(_)) => None,

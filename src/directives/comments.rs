@@ -1,17 +1,23 @@
 //! Shared lexical directive facts for the Style directive cops. Matching is
 //! ported from RuboCop's DirectiveComment (MIT, Copyright (c) 2012-26
 //! Bozhidar Batsov); rustocop also accepts its own marker spelling.
-use crate::{cops::Registry, source::SourceFile};
-use std::ops::Range;
+use super::names::CopIndex;
+use crate::source::SourceFile;
+use std::{collections::HashSet, ops::Range};
 
 pub(crate) const BAN: &str = "Style/DisableCopsWithinSourceCodeDirective";
 
 #[derive(Debug, Clone)]
 pub(crate) struct DirectiveComment {
+    /// The whole comment.
     pub range: Range<usize>,
+    /// The directive in it: `DirectiveComment#range`.
+    pub directive: Range<usize>,
     pub line: u32,
     pub mode: &'static str,
+    /// The names as written, `raw_cop_names`.
     pub names: Vec<String>,
+    /// The arguments of a `push` or `next`, each with whether its sign is `+`.
     pub signed: Vec<(bool, String)>,
     pub standalone: bool,
     pub embedded: bool,
@@ -20,6 +26,19 @@ pub(crate) struct DirectiveComment {
 impl DirectiveComment {
     pub fn disabled(&self) -> bool {
         matches!(self.mode, "disable" | "todo")
+    }
+    /// Whether it is for the next statement only.
+    pub fn next(&self) -> bool {
+        matches!(
+            self.mode,
+            "disable-next" | "todo-next" | "enable-next" | "next"
+        )
+    }
+    pub fn all_cops(&self) -> bool {
+        self.names == ["all"]
+    }
+    pub fn disabled_all(&self) -> bool {
+        self.all_cops() && matches!(self.mode, "disable" | "todo" | "disable-next" | "todo-next")
     }
     pub fn same_names(&self, other: &Self) -> bool {
         let mut a: Vec<_> = self.names.iter().collect();
@@ -52,67 +71,30 @@ pub(crate) fn collect(file: &SourceFile) -> Vec<DirectiveComment> {
     let mut pushes = Vec::new();
     for range in file.comments() {
         let text = &file.bytes[range.clone()];
-        let Some((hash, _, rest)) = super::find_marker(text) else {
+        let Some(found) = super::syntax::first(text) else {
             continue;
         };
-        if super::is_commented_out(&text[..hash]) {
+        if super::is_commented_out(&text[..found.start]) {
             continue;
-        }
-        let header = &text[..text.len() - rest.len()];
-        let Some((spelling, _)) = super::MODES.iter().find(|(s, _)| header.ends_with(s)) else {
-            continue;
-        };
-        let mode = std::str::from_utf8(spelling).expect("ASCII modes");
-        let mut names = Vec::new();
-        let mut signed = Vec::new();
-        if let Some(targets) = super::parse_targets(rest) {
-            names = match targets {
-                super::Targets::All => vec!["all".into()],
-                super::Targets::List(names) => names,
-            };
-        } else if super::skip_space(rest).len() != rest.len() {
-            let mut tail = super::skip_space(rest);
-            while let Some((&sign, after)) = tail.split_first() {
-                if !matches!(sign, b'+' | b'-') {
-                    break;
-                }
-                let Some(len) = super::cop_name_len(after) else {
-                    break;
-                };
-                signed.push((
-                    sign == b'+',
-                    String::from_utf8_lossy(&after[..len]).into_owned(),
-                ));
-                let remaining = &after[len..];
-                tail = super::skip_space(remaining);
-                if tail.len() == remaining.len() {
-                    break;
-                }
-            }
-            // Ordinary forms capture signed text too, but it is not a valid
-            // range target. The ban nevertheless detects that captured text.
-            if !matches!(mode, "push" | "next") {
-                names = signed
-                    .iter()
-                    .map(|(plus, name)| format!("{}{name}", if *plus { '+' } else { '-' }))
-                    .collect();
-            }
         }
         let line = file.line_of(range.start);
         let record = DirectiveComment {
             range: range.clone(),
+            directive: range.start + found.start..range.start + found.end,
             line,
-            mode,
-            names,
-            signed,
+            mode: found.mode,
+            names: found.names().map(str::to_owned).collect(),
+            signed: (found.signed_args())
+                .map(|(plus, name)| (plus, name.to_owned()))
+                .collect(),
             standalone: super::starts_line(file, range.start),
-            embedded: hash != 0,
+            embedded: found.start != 0,
             pop: None,
         };
-        if mode == "push" {
+        if record.mode == "push" {
             pushes.push(records.len());
         }
-        if mode == "pop"
+        if record.mode == "pop"
             && let Some(push) = pushes.pop()
         {
             records[push].pop = Some(records.len());
@@ -122,30 +104,43 @@ pub(crate) fn collect(file: &SourceFile) -> Vec<DirectiveComment> {
     records
 }
 
-/// Directive records honored by suppression and source opt-in analysis.
-/// Lexical consumers may also inspect block comments and malformed signed
-/// targets; those must not mobilize configured-disabled cops.
-pub(crate) fn suppression_records(file: &SourceFile) -> impl Iterator<Item = &DirectiveComment> {
-    file.directive_records().iter().filter(|d| {
-        file.bytes[d.range.start] == b'#'
-            && (matches!(d.mode, "push" | "pop" | "next")
-                || !d.names.is_empty() && d.signed.is_empty())
-    })
+/// The departments and the names of a directive, to tell a cop that it names
+/// through its department from one that it names itself.
+pub(crate) struct DirectiveNames<'a> {
+    departments: Vec<&'a str>,
+    names: HashSet<&'a str>,
+}
+impl<'a> DirectiveNames<'a> {
+    pub fn new(directive: &'a DirectiveComment, index: &CopIndex) -> Self {
+        let names = directive.names.iter().map(String::as_str);
+        Self {
+            departments: (names.clone())
+                .filter(|name| index.department(name).is_some())
+                .collect(),
+            names: names.collect(),
+        }
+    }
+    /// `in_directive_department?`
+    pub fn in_department(&self, cop: &str) -> bool {
+        self.departments.iter().any(|name| cop.starts_with(name))
+    }
+    /// `in_directive_department?` without `overridden_by_department?`
+    pub fn by_department(&self, cop: &str) -> bool {
+        self.in_department(cop) && !self.names.contains(cop)
+    }
 }
 
-/// A bounded, registry-sized target vocabulary, independent of source length.
-/// Unknown qualified names are also kept verbatim by the scope analyzer.
-pub(crate) fn registered_names() -> &'static [&'static str] {
-    static NAMES: std::sync::LazyLock<Vec<&'static str>> =
-        std::sync::LazyLock::new(|| Registry::new().cop_names());
-    &NAMES
-}
-pub(crate) fn signed_hits(name: &str, cop: &str) -> bool {
-    // The pinned reference expands departments for signed args, not `all`.
-    (name != "all" || cop == "all") && hits(name, cop)
-}
-pub(crate) fn hits(name: &str, cop: &str) -> bool {
-    name == "all" || name == cop || name == department(cop) || Some(name) == cop.rsplit('/').next()
+/// The start of the first `name` in `text` that no word character follows:
+/// `text.index(/#{Regexp.escape(name)}(?!\w)/)`.
+pub(crate) fn find_name(text: &[u8], name: &str) -> Option<usize> {
+    let mut from = 0;
+    loop {
+        let start = from + memchr::memmem::find(&text[from..], name.as_bytes())?;
+        if !(text.get(start + name.len())).is_some_and(|&b| super::is_word(b)) {
+            return Some(start);
+        }
+        from = start + 1;
+    }
 }
 
 /// RuboCop's department of `cop`: all but its last part, such as an

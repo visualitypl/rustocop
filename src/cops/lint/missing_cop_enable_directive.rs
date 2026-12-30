@@ -1,13 +1,7 @@
 //! `Lint/MissingCopEnableDirective`: require final open disables to be closed.
 //! Fixed MaxRangeSize is infinite; finite and self-closing ranges are acceptable.
 use crate::{
-    cops::Cop,
-    directives::{
-        comment_attachments,
-        comments::{BAN, department, hits, signed_hits},
-    },
-    offense::Offense,
-    source::SourceFile,
+    cops::Cop, directives::comments::DirectiveNames, offense::Offense, source::SourceFile,
 };
 use std::collections::HashSet;
 
@@ -18,125 +12,47 @@ impl Cop for MissingCopEnableDirective {
     }
 
     fn check_source(&self, file: &SourceFile, out: &mut Vec<Offense>) {
-        let disabled: HashSet<_> = file
-            .directive_disabled()
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let mut candidates = Vec::new();
+        let Some(directives) = file.read_directives() else {
+            return;
+        };
         let records = file.directive_records();
-        let attachments = records
-            .iter()
-            .any(|d| d.mode.ends_with("next"))
-            .then(|| comment_attachments(file));
-        // The vocabulary is registry-bounded, not source-sized. Retain each
-        // cop's first analysis insertion order, as CommentConfig does, since
-        // Base reports only the first finding on a given comment range.
-        for &cop in file.cop_names() {
-            // Syntax's fatal gate cannot be disabled, so there is no ordinary
-            // open suppression to close (also excluded by pinned directives).
-            if disabled.contains(cop) || cop == BAN || cop == "Lint/Syntax" {
+        let index = file.cop_index();
+        let off = &file.directive_config().off;
+        let mut reported = HashSet::new();
+        for (cop, ranges) in directives.all_ranges() {
+            // A name that no cop has disables nothing, and a cop that the
+            // config turns off need not be enabled again.
+            if !index.has_cop(cop) || off.contains(cop) {
                 continue;
             }
-            let mut first = None;
-            let mut open = None;
-            let mut stack = Vec::new();
-            for (index, d) in records.iter().enumerate() {
-                if d.mode == "pop" {
-                    if let Some(saved) = stack.pop() {
-                        open = saved;
-                    }
-                    continue;
-                }
-                if d.mode == "push" {
-                    stack.push(open);
-                }
-                if matches!(d.mode, "push" | "next") {
-                    if d.mode == "next"
-                        && (!d.standalone
-                            || attachments
-                                .as_ref()
-                                .is_none_or(|a| !a.contains_key(&d.line)))
-                    {
-                        continue;
-                    }
-                    // Signed arguments are grouped by sign in first-sign order.
-                    let sign = d.signed.first().map(|&(plus, _)| plus);
-                    for (group, plus) in sign.into_iter().chain(sign.map(|p| !p)).enumerate() {
-                        if let Some(arg) = d
-                            .signed
-                            .iter()
-                            .position(|(p, n)| *p == plus && signed_hits(n, cop))
-                        {
-                            first.get_or_insert((index, group, arg));
-                            if d.mode == "push" {
-                                if plus {
-                                    open = None;
-                                } else if open.is_none() {
-                                    open = Some(d);
-                                }
-                            }
-                        }
-                    }
-                    continue;
-                }
-                if !d.signed.is_empty() {
-                    continue;
-                }
-                let Some(arg) = d.names.iter().position(|n| hits(n, cop)) else {
+            for range in ranges.iter().filter(|range| range.last == u32::MAX) {
+                let Some(opening) = range.directive else {
                     continue;
                 };
-                if d.mode.ends_with("next") {
-                    if d.standalone
-                        && attachments
-                            .as_ref()
-                            .is_some_and(|a| a.contains_key(&d.line))
-                    {
-                        first.get_or_insert((index, 0, arg));
-                    }
-                    // Statement ranges are finite. Temporary enables reopen
-                    // with the same origin, even below EOF; no bounds needed.
+                // Base reports only the first finding of a comment.
+                if !reported.insert(opening) {
                     continue;
                 }
-                first.get_or_insert((index, 0, arg));
-                if d.standalone && !d.embedded {
-                    open = d.disabled().then_some(d);
-                }
+                let d = &records[opening];
+                let (target, kind) = if DirectiveNames::new(d, index).in_department(cop) {
+                    (cop.split('/').next().unwrap_or(cop), "department")
+                } else {
+                    (cop, "cop")
+                };
+                let closer = if d.mode == "push" { "pop" } else { "enable" };
+                let (line, col) = file.line_col(d.range.start);
+                out.push(Offense {
+                    cop: self.name(),
+                    severity: self.severity(),
+                    message: format!(
+                        "Re-enable {target} {kind} with `# rubocop:{closer}` after disabling it."
+                    ),
+                    line,
+                    col,
+                    end_line: file.line_of(d.range.end),
+                    correction: None,
+                });
             }
-            if let Some(d) = open {
-                candidates.push((first, cop, d));
-            }
-        }
-        candidates.sort_by_key(|&(first, _, _)| first);
-        let mut reported = HashSet::new();
-        for (_, cop, d) in candidates {
-            if !reported.insert(d.range.start) {
-                continue;
-            }
-            // A department is named by its first part, as in RuboCop.
-            let first_part = cop.split('/').next().expect("qualified cop");
-            let (target, kind) = if d
-                .names
-                .iter()
-                .any(|n| n == department(cop) || n == first_part)
-            {
-                (first_part, "department")
-            } else {
-                (cop, "cop")
-            };
-            let closer = if d.mode == "push" { "pop" } else { "enable" };
-            let (line, col) = file.line_col(d.range.start);
-            out.push(Offense {
-                cop: self.name(),
-                severity: self.severity(),
-                message: format!(
-                    "Re-enable {target} {kind} with `# rubocop:{closer}` after disabling it."
-                ),
-                line,
-                col,
-                end_line: file.line_of(d.range.end.saturating_sub(1).max(d.range.start)),
-                correction: None,
-            });
         }
     }
 }

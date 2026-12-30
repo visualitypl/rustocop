@@ -173,10 +173,17 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
     for (source, only, except, ran) in [
         ("binding.pry\n", vec![], vec![], false),
         (
-            "# rubocop:enable Debugger\nbinding.pry\n",
+            "# rubocop:enable Lint/Debugger\nbinding.pry\n",
             vec![],
             vec![],
             true,
+        ),
+        // Without its department the name does not run the cop.
+        (
+            "# rubocop:enable Debugger\nbinding.pry\n",
+            vec![],
+            vec![],
+            false,
         ),
         (
             "# rustocop:enable-next Lint\nbinding.pry\n",
@@ -191,13 +198,13 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             true,
         ),
         (
-            "# rubocop:enable Debugger\nbinding.pry\n",
+            "# rubocop:enable Lint/Debugger\nbinding.pry\n",
             vec![],
             vec!["Lint/Debugger"],
             false,
         ),
         (
-            "# rubocop:enable Debugger\nbinding.pry\n",
+            "# rubocop:enable Lint/Debugger\nbinding.pry\n",
             vec!["Lint/PostProbe"],
             vec![],
             false,
@@ -207,7 +214,7 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
         // the cop's own name runs it regardless.
         ("binding.pry\n", vec!["Lint"], vec![], false),
         (
-            "# rubocop:enable Debugger\nbinding.pry\n",
+            "# rubocop:enable Lint/Debugger\nbinding.pry\n",
             vec!["Lint"],
             vec![],
             true,
@@ -242,7 +249,12 @@ fn universe_separates_configuration_selection_version_path_and_source_opt_in() {
             .iter()
             .find(|c| c.name == "Lint/ItWithoutArgumentsInBlock")
             .unwrap();
-        assert!(!inactive.investigated && !inactive.completed);
+        // A cop that the source turns on ignores the target Ruby.
+        let opted_in = source.contains("enable-next Lint\n");
+        assert_eq!(
+            (inactive.investigated, inactive.completed),
+            (opted_in, opted_in)
+        );
     }
     let snapshot = selected_snapshot(
         "binding.pry\n",

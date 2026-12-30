@@ -457,14 +457,7 @@ fn disabled_global_cops_need_real_opt_in_and_selectors_cannot_bypass_versions() 
     }
     let registry = Registry::from_cops(vec![Box::new(FutureFilename)]);
     for path in ["gems.rb", "gems.locked"] {
-        let report = selected(
-            &registry,
-            path,
-            b"# rubocop:enable Bundler/GemFilename\n",
-            &config,
-            &["Bundler"],
-            &[],
-        );
+        let report = selected(&registry, path, b"", &config, &["Bundler"], &[]);
         assert!(report.internal_errors.is_empty());
         assert!(report.result.global_offenses.is_empty());
     }

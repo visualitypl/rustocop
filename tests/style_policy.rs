@@ -1009,7 +1009,12 @@ fn security_eval_directives_use_selector_only_ranges_and_cannot_bypass_except() 
         let run = cli(
             dir.path(),
             "",
-            &["--except", cop, "--stdin", "lib/a.rb"],
+            &[
+                "--except",
+                &format!("{cop},Lint/RedundantCopEnableDirective"),
+                "--stdin",
+                "lib/a.rb",
+            ],
             Some(&source),
         );
         assert_eq!(run.status.code(), Some(0), "{run:?}");
@@ -1465,7 +1470,7 @@ fn ns10_global_directives_are_at_line_one_and_respect_selector_precedence() {
             Some(&source),
         );
         assert!(
-            !String::from_utf8_lossy(&run.stdout).contains(FILE_NAME),
+            !String::from_utf8_lossy(&run.stdout).contains(&format!("({FILE_NAME})")),
             "{run:?}"
         );
         fs::write(
@@ -2384,7 +2389,7 @@ fn fixed_naming_directives_and_source_enables_respect_selector_precedence() {
                 Some(&source),
             );
             assert!(
-                !String::from_utf8_lossy(&run.stdout).contains(cop),
+                !String::from_utf8_lossy(&run.stdout).contains(&format!("({cop})")),
                 "{run:?}"
             );
             fs::write(
@@ -3331,7 +3336,7 @@ fn ns11_four_actual_canonical_fixes_preserve_controlled_native_runtime_together(
 }
 
 #[test]
-fn ns11_yaml_version_inactivity_survives_selection_config_and_source_opt_ins() {
+fn ns11_only_a_source_enable_runs_yaml_load_on_a_newer_ruby() {
     let dir = project_with_lib();
     for config in [
         "",
@@ -3344,6 +3349,10 @@ fn ns11_yaml_version_inactivity_survives_selection_config_and_source_opt_ins() {
         )
         .unwrap();
         for prefix in ["rubocop", "rustocop"] {
+            // Without the directive the cop is for older Ruby versions only.
+            let args = ["--only", "Security/YAMLLoad", "--stdin", "a.rb"];
+            let run = cli(dir.path(), "", &args, Some("YAML.load(code)\n"));
+            assert_eq!(run.status.code(), Some(0), "{run:?}");
             let source =
                 format!("# {prefix}:enable Security/YAMLLoad\nYAML.load(code)\neval(code)\n");
             for selection in ["Security/YAMLLoad", "Security"] {
@@ -3353,14 +3362,10 @@ fn ns11_yaml_version_inactivity_survives_selection_config_and_source_opt_ins() {
                     &["--only", selection, "--stdin", "nonexistent.rb"],
                     Some(&source),
                 );
-                assert_eq!(
-                    run.status.code(),
-                    Some(i32::from(selection == "Security")),
-                    "{run:?}"
-                );
+                assert_eq!(run.status.code(), Some(1), "{run:?}");
                 assert!(run.stderr.is_empty(), "{run:?}");
                 let output = String::from_utf8_lossy(&run.stdout);
-                assert!(!output.contains("(Security/YAMLLoad)"), "{output}");
+                assert!(output.contains("(Security/YAMLLoad)"), "{output}");
                 assert_eq!(
                     output.contains("(Security/Eval)"),
                     selection == "Security",
@@ -3960,7 +3965,7 @@ fn ns06_atomic_disabled_anchors_comments_stdin_provenance_and_no_write() {
                 Some(&source),
             );
             assert!(
-                !String::from_utf8_lossy(&run.stdout).contains(cop),
+                !String::from_utf8_lossy(&run.stdout).contains(&format!("({cop})")),
                 "{run:?}"
             );
         }

@@ -196,7 +196,15 @@ fn both_prefixes_all_suppression_scopes_and_source_optins() {
             fs::write(dir.path().join("lib/a.rb"), source).unwrap();
             let out = cli(dir.path(), &["lib/a.rb"], 1);
             assert!(String::from_utf8_lossy(&out.stdout).contains(COP));
-            cli(dir.path(), &["--except", COP, "lib/a.rb"], 0);
+            cli(
+                dir.path(),
+                &[
+                    "--except",
+                    &format!("{COP},Lint/RedundantCopEnableDirective"),
+                    "lib/a.rb",
+                ],
+                0,
+            );
         }
         fs::write(
             dir.path().join("rustocop.toml"),
@@ -206,7 +214,7 @@ fn both_prefixes_all_suppression_scopes_and_source_optins() {
     }
 }
 #[test]
-fn qualified_names_are_valid_but_do_not_change_literal_suppression() {
+fn known_names_in_any_spelling_are_not_reported() {
     let dir = project_with_lib();
     for prefix in ["rubocop", "rustocop"] {
         for name in ["Style/LineLength", "line_length", "Layout/LineLength"] {
@@ -214,7 +222,7 @@ fn qualified_names_are_valid_but_do_not_change_literal_suppression() {
             fs::write(dir.path().join("lib/a.rb"), &source).unwrap();
             let out = cli(dir.path(), &["--only", COP, "lib/a.rb"], 0);
             assert!(!String::from_utf8_lossy(&out.stdout).contains("Unknown cop name"));
-            let suppressed = name == "Layout/LineLength";
+            let suppressed = name != "Style/LineLength";
             let out = cli(
                 dir.path(),
                 &[

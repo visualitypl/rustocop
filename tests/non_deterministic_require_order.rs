@@ -144,7 +144,7 @@ fn overlapping_start_legacy_findings_remain_inactive_and_never_write_in_producti
 }
 
 #[test]
-fn config_department_selectors_paths_and_all_source_force_scopes_preserve_the_gate() {
+fn only_source_directives_run_the_cop_on_a_newer_ruby() {
     let dir = project_with_lib();
     let path = dir.path().join("lib/a.rb");
     fs::write(&path, SOURCE).unwrap();
@@ -190,51 +190,70 @@ fn config_department_selectors_paths_and_all_source_force_scopes_preserve_the_ga
     )
     .unwrap();
     for prefix in ["rubocop", "rustocop"] {
-        for source in [
-            format!(
-                "# {prefix}:enable {COP}\n{}",
-                String::from_utf8_lossy(SOURCE)
+        for (source, found) in [
+            (
+                format!(
+                    "# {prefix}:enable {COP}\n{}",
+                    String::from_utf8_lossy(SOURCE)
+                ),
+                1,
             ),
-            format!(
-                "# {prefix}:enable-next {COP}\n{}",
-                String::from_utf8_lossy(SOURCE)
+            (
+                format!(
+                    "# {prefix}:enable-next {COP}\n{}",
+                    String::from_utf8_lossy(SOURCE)
+                ),
+                1,
             ),
-            format!(
-                "# {prefix}:next +{COP}\n{}",
-                String::from_utf8_lossy(SOURCE)
+            (
+                format!(
+                    "# {prefix}:next +{COP}\n{}",
+                    String::from_utf8_lossy(SOURCE)
+                ),
+                1,
             ),
-            format!(
-                "# {prefix}:push +{COP}\n{}# {prefix}:pop\n",
-                String::from_utf8_lossy(SOURCE)
+            (
+                format!(
+                    "# {prefix}:push +{COP}\n{}# {prefix}:pop\n",
+                    String::from_utf8_lossy(SOURCE)
+                ),
+                1,
             ),
-            format!(
-                "# {prefix}:disable {COP}\n{}# {prefix}:enable {COP}\n{}",
-                String::from_utf8_lossy(SOURCE),
-                String::from_utf8_lossy(SOURCE)
+            (
+                format!(
+                    "# {prefix}:disable {COP}\n{}# {prefix}:enable {COP}\n{}",
+                    String::from_utf8_lossy(SOURCE),
+                    String::from_utf8_lossy(SOURCE)
+                ),
+                1,
             ),
-            format!("Dir.glob(\n  '*.rb', # {prefix}:enable {COP}\n  &method(:require)\n)\n"),
+            (
+                format!("Dir.glob(\n  '*.rb', # {prefix}:enable {COP}\n  &method(:require)\n)\n"),
+                0,
+            ),
         ] {
             fs::write(&path, &source).unwrap();
             let old = fs::metadata(&path).unwrap();
-            // No --only: genuinely exercise the configured-off source-opt-in list.
-            cli(
-                dir.path(),
-                &[
-                    "--except",
-                    "Style,Layout,Security,Naming,Lint/RedundantCopDisableDirective",
-                    "--fix",
-                    "lib/a.rb",
-                ],
-                None,
-                0,
-            );
-            cli(dir.path(), &["--only", COP, "--fix", "lib/a.rb"], None, 0);
-            cli(
-                dir.path(),
-                &["--only", COP, "--stdin", "lib/a.rb"],
-                Some(source.as_bytes()),
-                0,
-            );
+            // A cop that the source turns on runs whatever the target Ruby.
+            for (args, found) in [
+                (
+                    [
+                        "--except",
+                        "Style,Layout,Security,Naming,Lint/RedundantCopDisableDirective",
+                    ],
+                    found,
+                ),
+                // Its name in `--only` counts as enabled.
+                (["--only", COP], 1),
+            ] {
+                let args = [&args[..], &["--fix", "lib/a.rb"]].concat();
+                let out = crate::support::cli::run(dir.path(), &args);
+                assert_eq!(
+                    crate::support::cli::count(&out, COP),
+                    found,
+                    "{source} {out:?}"
+                );
+            }
             unchanged(&path, source.as_bytes(), &old);
         }
     }

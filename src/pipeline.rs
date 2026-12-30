@@ -26,9 +26,6 @@ pub struct RunOptions {
     pub only: Vec<String>,
     /// `--except`: cop or department names.
     pub except: Vec<String>,
-    /// `--safe`: not the cops that RuboCop marks unsafe, but for those that
-    /// `only` names.
-    pub safe: bool,
     /// `--stdin PATH`: read source from stdin, display it as PATH.
     pub stdin: Option<PathBuf>,
     /// `--fix`: apply safe corrections to files, repeating passes until
@@ -218,6 +215,8 @@ pub struct FileReport {
     pub internal_errors: Vec<InternalError>,
     /// Warnings about the config that the file's offenses bring out.
     pub warnings: Vec<String>,
+    /// An error that ends the run, as it does in RuboCop.
+    fatal: Option<String>,
     /// Offenses that a directive disables, whose corrections apply still.
     disabled: Vec<Offense>,
     /// The edits of the corrections made of several.
@@ -240,6 +239,7 @@ impl FileReport {
             corrected_source: None,
             internal_errors: Vec::new(),
             warnings: Vec::new(),
+            fatal: None,
             disabled: Vec::new(),
             separate_edits: Default::default(),
         }
@@ -349,10 +349,7 @@ fn qualified_names(
     cops.dedup();
     let qualified = |name: &String| {
         // RuboCop's `Badge.parse`.
-        let badge = (name.split('/'))
-            .map(crate::cops::lint::cop_directive_syntax::camel_case)
-            .collect::<Vec<_>>()
-            .join("/");
+        let badge = crate::directives::names::badge(name);
         if !badge.contains('/') && cops.iter().any(|cop| short(cop) == *name) {
             eprintln!("{flag} option: Warning: no department given for {name}.");
         }
@@ -483,14 +480,6 @@ pub fn run(
             }
         }
     }
-    if options.safe {
-        options.except.extend(
-            (registry.cops().iter())
-                .map(|cop| cop.name())
-                .filter(|cop| !config.safe(cop) && !options.only.iter().any(|name| name == cop))
-                .map(str::to_owned),
-        );
-    }
     let options = &options;
     let active = CopSelection::new(registry, config, &options.only, &options.except);
 
@@ -503,6 +492,7 @@ pub fn run(
     for (file, mut folder, own) in folders.into_configs() {
         folder.pending_cops = options.pending_cops.or(folder.pending_cops);
         folder.editor_mode = config.editor_mode;
+        folder.safe_cops = config.safe_cops;
         folder_files.push(file);
         folder_configs.push(folder);
         folder_registries.push(own);
@@ -626,7 +616,7 @@ pub fn run(
                         }),
                     active,
                     config,
-                    CorrectionMode::Collect,
+                    CorrectionMode::CollectAfter(&[]),
                 )
             })
             .collect();
@@ -712,6 +702,9 @@ pub fn run(
         }
         reports
     };
+    if let Some(error) = reports.iter().find_map(|(_, file)| file.fatal.as_ref()) {
+        bail!("{error}");
+    }
     let mut inspected_cops = Vec::new();
     reports.into_iter().for_each(|(config, mut file)| {
         corrections_applied += file.corrections_applied;
@@ -817,16 +810,17 @@ pub fn lint_one(
 }
 
 /// CLI selection is fixed for the run; disabled candidates are mobilized only
-/// by source opt-ins, never across an --only/--except or applicability boundary.
+/// by source opt-ins, never across an --only/--except or path boundary.
 struct CopSelection<'a> {
     enabled: Vec<&'a dyn crate::cops::Cop>,
+    // The other cops of the selection: those that the config turns off and,
+    // as in RuboCop, those that need another Ruby.
     disabled: Vec<&'a dyn crate::cops::Cop>,
     // Per cop of `enabled` and `disabled`, whether a path can bar it
     // (`path_gated`). Files skip the path checks of every other cop.
     enabled_gated: Vec<bool>,
     disabled_gated: Vec<bool>,
-    // Full configured universe, independent of --only/--except mobilization.
-    directive_disabled: Vec<String>,
+    directives: std::sync::Arc<crate::directives::DirectiveConfig>,
     // Full registered universe, not just the CLI-selected or Ruby-active set.
     universe: Vec<&'a dyn crate::cops::Cop>,
     universe_facts: Vec<UniverseFact>,
@@ -866,18 +860,14 @@ impl<'a> CopSelection<'a> {
                 universe.push(cop);
             }
         }
-        Self::assemble(
-            active.to_vec(),
-            Vec::new(),
-            Self::configured_disabled(&REGISTRY, config),
-            universe,
-            config,
-        )
+        let only: Vec<_> = active.iter().map(|cop| cop.name().to_owned()).collect();
+        let directives = Self::directive_config(&REGISTRY, config, &only, |_| true);
+        Self::assemble(active.to_vec(), Vec::new(), directives, universe, config)
     }
     fn assemble(
         enabled: Vec<&'a dyn crate::cops::Cop>,
         disabled: Vec<&'a dyn crate::cops::Cop>,
-        directive_disabled: Vec<String>,
+        directives: crate::directives::DirectiveConfig,
         universe: Vec<&'a dyn crate::cops::Cop>,
         config: &ResolvedConfig,
     ) -> Self {
@@ -910,7 +900,7 @@ impl<'a> CopSelection<'a> {
             disabled_gated: gated(&disabled),
             enabled,
             disabled,
-            directive_disabled,
+            directives: directives.into(),
             universe,
             universe_facts,
             name_slots,
@@ -944,21 +934,39 @@ impl<'a> CopSelection<'a> {
             .collect()
     }
 
-    fn configured_disabled(registry: &Registry, config: &ResolvedConfig) -> Vec<String> {
-        registry
-            .cops()
-            .iter()
-            .filter(|c| !crate::cops::configured_enabled(c.as_ref(), config))
-            .map(|c| c.name().to_owned())
-            .chain(
-                config
-                    .extension_cops
-                    .cops
-                    .iter()
-                    .filter(|c| !c.enabled)
-                    .map(|c| c.name.to_owned()),
+    /// The cops that are off, and those of them that the run has selected.
+    fn directive_config(
+        registry: &Registry,
+        config: &ResolvedConfig,
+        only: &[String],
+        selected: impl Fn(&str) -> bool,
+    ) -> crate::directives::DirectiveConfig {
+        let own = (registry.cops().iter()).map(|cop| {
+            (
+                cop.name(),
+                crate::cops::configured_enabled(cop.as_ref(), config),
             )
-            .collect()
+        });
+        let extension = (config.extension_cops.cops.iter()).map(|cop| {
+            (
+                cop.name,
+                cop.enabled && !config.held_back_as_unsafe(cop.name),
+            )
+        });
+        let off: Vec<_> = own
+            .chain(extension)
+            .filter(|(name, enabled)| !enabled && !only.iter().any(|entry| entry == name))
+            .map(|(name, _)| name)
+            .collect();
+        let disabled: Vec<_> = (off.iter().copied())
+            .filter(|name| selected(name))
+            .collect();
+        crate::directives::DirectiveConfig {
+            disabled: crate::directives::names::CopIndex::new(&disabled).into_names(),
+            off: off.into_iter().collect(),
+            ban_enforced: (config.cop_settings.get(crate::directives::comments::BAN))
+                .is_some_and(|settings| settings.enabled == Some(true)),
+        }
     }
     fn new(
         registry: &'a Registry,
@@ -966,51 +974,36 @@ impl<'a> CopSelection<'a> {
         only: &[String],
         except: &[String],
     ) -> Self {
+        let selected = |cop: &str| {
+            (only.is_empty() || only.iter().any(|name| selects(name, cop)))
+                && !except.iter().any(|name| selects(name, cop))
+        };
         // RuboCop's `check_for_redundant_disables?` is false with `--only`.
-        let select = |only: &[String], filtered: bool| {
-            let mut cops = select_active(registry, config, only, except);
-            cops.retain(|cop| !filtered || cop.name() != "Lint/RedundantCopDisableDirective");
-            cops
+        let judges = |cop: &&dyn crate::cops::Cop| {
+            only.is_empty() || cop.name() != "Lint/RedundantCopDisableDirective"
         };
-        let enabled = select(only, !only.is_empty());
+        let mut enabled = select_active(registry, config, only, except);
+        enabled.retain(judges);
         // The cops that a source `enable` can still switch on (RuboCop's
-        // `cop_opted_in?` among the cops it mobilizes): all of them without
-        // `--only`, else those that `--only` names or whose department it
-        // names.
-        let candidates: Vec<_> = registry
-            .cops()
-            .iter()
-            .map(|c| c.name())
-            .filter(|name| {
-                let department = name.split('/').next().unwrap_or(name);
-                only.is_empty()
-                    || only
-                        .iter()
-                        .any(|entry| entry == name || entry == department)
-            })
-            .map(str::to_owned)
+        // `cop_opted_in?` among the cops it mobilizes).
+        let running: HashSet<_> = enabled.iter().map(|cop| cop.name()).collect();
+        let disabled = (registry.cops().iter())
+            .filter(|cop| selected(cop.name()) && !running.contains(cop.name()))
+            .map(|cop| (config.configured.get(cop.name())).unwrap_or(cop).as_ref())
+            .filter(judges)
             .collect();
-        let disabled = if candidates.is_empty() {
-            Vec::new()
-        } else {
-            select(&candidates, !only.is_empty())
-                .into_iter()
-                .filter(|c| !enabled.iter().any(|e| e.name() == c.name()))
-                .collect()
-        };
-        let directive_disabled = Self::configured_disabled(registry, config);
+        let directives = Self::directive_config(registry, config, only, selected);
         let enabled = Self::with_named_fetch_env_var(enabled, config, only);
         let disabled = Self::with_named_fetch_env_var(disabled, config, only);
         let mut selection = Self::assemble(
             enabled,
             disabled,
-            directive_disabled,
+            directives,
             registry.cops().iter().map(|c| c.as_ref()).collect(),
             config,
         );
         for cop in &config.extension_cops.cops {
-            let selected = (only.is_empty() || only.iter().any(|name| selects(name, cop.name)))
-                && !except.iter().any(|name| selects(name, cop.name));
+            let selected = selected(cop.name);
             selection.extension.push(crate::cops::InvestigatedCop {
                 name: cop.name,
                 configured_enabled: cop.enabled,
@@ -1027,11 +1020,17 @@ impl<'a> CopSelection<'a> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CorrectionMode {
+/// An offense that a pass corrected, with its line.
+type Corrected = (Offense, String);
+
+#[derive(Clone, Copy, PartialEq)]
+enum CorrectionMode<'a> {
     None,
-    /// Generate corrections without writing; used to merge alias eligibility.
+    /// Generate corrections without applying them.
     Collect,
+    /// Generate the corrections of a pass, after ones that corrected these
+    /// offenses.
+    CollectAfter(&'a [Corrected]),
     Apply(Passes),
 }
 
@@ -1086,7 +1085,7 @@ fn lint_one_in_mode(
     input: SourceInput<'_>,
     active: &CopSelection<'_>,
     config: &ResolvedConfig,
-    mode: CorrectionMode,
+    mode: CorrectionMode<'_>,
 ) -> FileReport {
     let _quiet = QuietPanics::enter();
     guard_file(display_path, shown, || {
@@ -1120,7 +1119,7 @@ fn lint_file(
     input: SourceInput<'_>,
     active: &CopSelection<'_>,
     config: &ResolvedConfig,
-    mode: CorrectionMode,
+    mode: CorrectionMode<'_>,
 ) -> FileReport {
     let mut report = FileReport::empty(display_path);
     report.result.shown = shown.to_path_buf();
@@ -1246,15 +1245,9 @@ fn lint_file(
     file.record_continuations(&result.continuations);
     file.record_raw_tokens(result.tokens.take().unwrap_or_default());
     file.record_data_start(&result);
-    file.record_directive_disabled(&active.directive_disabled);
+    file.record_directive_config(active.directives.clone());
     file.record_extension_cops(config.extension_cops.clone());
-    let disabled: Vec<_> = active
-        .disabled
-        .iter()
-        .map(|c| c.name())
-        .chain(active.extension_disabled.iter().copied())
-        .collect();
-    let directives = file.directives_with_disabled(&result, &disabled);
+    let directives = file.directives(&result);
     let running: Vec<_> = enabled()
         .chain(
             active
@@ -1300,6 +1293,26 @@ fn lint_file(
             panic: panic.panic,
         }));
 
+    // RuboCop reads the directives for the first offense, and for the cops
+    // that check them.
+    if (!offenses.is_empty()
+        || !globals.is_empty()
+        || running.iter().any(|cop| {
+            matches!(
+                cop.name(),
+                "Lint/MissingCopEnableDirective" | "Style/DirectiveScope"
+            ) || cop.wants_post_investigation()
+        }))
+        && let Some(error) = directives.ambiguous(
+            &std::path::absolute(read_path)
+                .unwrap_or_default()
+                .to_string_lossy(),
+        )
+    {
+        report.fatal = Some(error);
+        return report;
+    }
+
     if running.iter().any(|cop| cop.wants_post_investigation()) {
         let mut investigated_slots = vec![false; active.universe.len()];
         for cop in &running {
@@ -1342,9 +1355,15 @@ fn lint_file(
         let cx = crate::cops::PostInvestigation {
             raw_offenses: &offenses,
             raw_global_offenses: &globals,
+            corrected: match mode {
+                CorrectionMode::CollectAfter(corrected) => corrected,
+                _ => &[],
+            },
             directives,
             cops: &cops,
             corrections_requested: mode != CorrectionMode::None,
+            applied: !matches!(mode, CorrectionMode::None | CorrectionMode::Collect)
+                && config.autocorrects("Lint/RedundantCopDisableDirective"),
         };
         let mut post = Vec::new();
         let panics = crate::cops::run_post_investigation(&running, &file, &cx, &mut post);
@@ -1496,7 +1515,7 @@ fn correct_files(
                         },
                         active,
                         config,
-                        CorrectionMode::Collect,
+                        CorrectionMode::CollectAfter(&[]),
                     )
                 })
                 .collect()
@@ -1525,7 +1544,7 @@ fn correct_files(
     };
     warn(&reports);
     // The offenses that passes corrected, with their lines.
-    let mut fixed: Vec<(Offense, String)> = Vec::new();
+    let mut fixed: Vec<Corrected> = Vec::new();
     let invalid = |reports: &[FileReport]| reports.iter().any(FileReport::rejected);
     loop {
         let (source, pending) = accepted
@@ -1601,6 +1620,26 @@ fn correct_files(
             }
             break;
         }
+        // As in RuboCop, every offense with a correction counts as corrected,
+        // even where its cop's corrections were left to the next pass, and is
+        // listed again when it comes back.
+        let earlier = fixed.len();
+        let lines: Vec<&[u8]> = source.split(|&b| b == b'\n').collect();
+        fixed.extend(
+            (safe
+                .iter()
+                .filter(|offense| offense.correctable() && !left_alone(offense)))
+            .cloned()
+            .map(|offense| {
+                let line = lines
+                    .get(offense.line as usize - 1)
+                    .copied()
+                    .unwrap_or_default();
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                let line = String::from_utf8_lossy(line).into_owned();
+                (offense, line)
+            }),
+        );
         // Re-lint each display path once per pass to validate the new Ruby and
         // report current positions (including unsafe, unfixable and deferred edits).
         let relint = |bytes: &[u8]| -> Vec<FileReport> {
@@ -1618,7 +1657,7 @@ fn correct_files(
                         },
                         active,
                         config,
-                        CorrectionMode::Collect,
+                        CorrectionMode::CollectAfter(&fixed),
                     )
                 })
                 .collect()
@@ -1635,6 +1674,7 @@ fn correct_files(
         if invalid(&next) {
             // `safe` has no withheld cop, so each round withholds new ones.
             let breaking = breaking_cops(source, &safe, &separate, |bytes| invalid(&relint(bytes)));
+            fixed.truncate(earlier);
             if breaking.is_empty() {
                 stopped = Some("corrections failed validation".into());
                 break;
@@ -1651,23 +1691,6 @@ fn correct_files(
         total += applied.count;
         done += 1;
         warn(&next);
-        // As in RuboCop, every offense with a correction counts as corrected,
-        // even where its cop's corrections were left to the next pass, and is
-        // listed again when it comes back.
-        let lines: Vec<&[u8]> = source.split(|&b| b == b'\n').collect();
-        fixed.extend(
-            safe.into_iter()
-                .filter(|offense| offense.correctable() && !left_alone(offense))
-                .map(|offense| {
-                    let line = lines
-                        .get(offense.line as usize - 1)
-                        .copied()
-                        .unwrap_or_default();
-                    let line = line.strip_suffix(b"\r").unwrap_or(line);
-                    let line = String::from_utf8_lossy(line).into_owned();
-                    (offense, line)
-                }),
-        );
         accepted = Some((bytes, next));
         // RuboCop stops here too, and keeps what this pass wrote.
         if looped {
@@ -1919,7 +1942,7 @@ pub(crate) fn lint_path_with_corrections(
 fn lint_str_in_mode(
     active: &[&dyn crate::cops::Cop],
     source: &str,
-    mode: CorrectionMode,
+    mode: CorrectionMode<'_>,
 ) -> Vec<Offense> {
     lint_str_selected(
         &CopSelection::explicit(active, &ResolvedConfig::default()),
@@ -1932,7 +1955,7 @@ fn lint_str_in_mode(
 fn lint_str_selected(
     active: &CopSelection<'_>,
     source: &str,
-    mode: CorrectionMode,
+    mode: CorrectionMode<'_>,
 ) -> Vec<Offense> {
     let config = ResolvedConfig::default();
     let report = lint_one_in_mode(

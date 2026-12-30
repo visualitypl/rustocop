@@ -1,5 +1,4 @@
 //! `Style/DisableCopsWithinSourceCodeDirective`: opt-in ban on source directives.
-use super::correction::combine;
 use crate::{
     cops::{Cop, NodeContext},
     directives::comments::DirectiveComment,
@@ -30,28 +29,22 @@ impl Cop for DisableCopsWithinSourceCodeDirective {
             return;
         }
         let records = file.directive_records();
-        let mut corrected_until = 0;
         for d in records {
             if !d.has_cops() {
                 continue;
             }
             let (line, col) = file.line_col(d.range.start);
-            // Atomic push/pop spans overlap nested directives. The existing
-            // first-wins engine would defer those inner edits anyway; avoid
-            // copying their overlapping interiors (quadratic on deep stacks).
-            let correction = (cx.corrections_requested() && d.range.start >= corrected_until)
+            let correction = cx
+                .corrections_requested()
                 .then(|| removal(file, d, records))
                 .flatten();
-            if let Some(correction) = &correction {
-                corrected_until = correction.range.end;
-            }
             out.push(Offense {
                 cop: self.name(),
                 severity: self.severity(),
                 message: "RuboCop disable/enable directives are not permitted.".into(),
                 line,
                 col,
-                end_line: file.line_of(d.range.end.saturating_sub(1).max(d.range.start)),
+                end_line: file.line_of(d.range.end),
                 correction,
             });
         }
@@ -73,12 +66,9 @@ fn removal(
         {
             range.end -= 1;
         }
-        edits.push(Correction {
-            range,
-            replacement: String::new(),
-        });
+        edits.push((range, String::new()));
     }
-    combine(file, edits)
+    Correction::from_edits(file, edits)
 }
 
 #[cfg(test)]
@@ -124,19 +114,14 @@ mod tests {
         );
     }
     #[test]
-    fn nested_atomic_corrections_copy_only_disjoint_source_spans() {
+    fn nested_scopes_are_all_corrected() {
         let source = format!(
             "{}work\n{}",
-            "# rubocop:push -Metrics/AbcSize\n".repeat(1000),
-            "# rubocop:pop\n".repeat(1000)
+            "# rubocop:push -Metrics/AbcSize\n".repeat(3),
+            "# rubocop:pop\n".repeat(3)
         );
         let found = correction_offenses(&DisableCopsWithinSourceCodeDirective, &source);
-        assert_eq!(found.len(), 1000);
-        let copied: usize = found
-            .iter()
-            .filter_map(|o| o.correction.as_ref())
-            .map(|c| c.range.len())
-            .sum();
-        assert!(copied <= source.len(), "{copied} > {}", source.len());
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|o| o.correction.is_some()));
     }
 }

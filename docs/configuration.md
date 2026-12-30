@@ -811,7 +811,8 @@ The version selects three things:
   `Lint/RedundantRequireStatement` then also reports `require 'pathname'`.
   `Security/YAMLLoad`, `Lint/ItWithoutArgumentsInBlock`,
   `Lint/UselessElseWithoutRescue` and `Lint/NonDeterministicRequireOrder`
-  apply only to Ruby versions older than 3.4, so they report nothing.
+  apply only to Ruby versions older than 3.4, so they report nothing unless
+  a directive in the source switches them on.
 - **The check of corrected code.** Corrections are validated with the same
   grammar.
 
@@ -829,7 +830,9 @@ binding.pry
 ```
 
 Both `rubocop:` and `rustocop:` prefixes work. Targets may be full cop names,
-names without the department, departments or `all`. `todo` is an alias for
+names without the department (`Debugger` or `debugger`), departments or `all`.
+A name without the department that several cops have, such as
+`SelfAssignment`, stops the run, as in RuboCop. `todo` is an alias for
 `disable` and `todo-next` for `disable-next`.
 
 - `enable-next Cop` suspends an open disable for the next statement.
@@ -838,6 +841,12 @@ names without the department, departments or `all`. `todo` is an alias for
 - `push [+Cop -Other]` saves the open disable state and `pop` restores it.
   Pushes nest; an unmatched `pop` does nothing.
 
-Source `enable` directives can switch on opt-in cops within their scope.
-`--only`, `--except`, path policies and exclusions still take precedence. A
-multi-line offense is suppressed if any of its highlighted lines is disabled.
+Source `enable` and `enable-next` directives can switch on cops that are off,
+within their scope, whatever the target Ruby version. They need the cop's full
+name; `enable-next` also takes a department, and `push` and `next` take any of
+the names above but `all`. `--only`, `--except`, path policies and exclusions
+still take precedence. A multi-line offense is suppressed if any of its
+highlighted lines is disabled.
+
+A directive inside a `=begin` comment counts like one at the end of a line of
+code: `disable` covers only its own line.

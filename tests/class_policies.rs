@@ -233,7 +233,12 @@ fn source_directives_and_static_class_source_opt_in_respect_highlight_ranges() {
             dir.path(),
             cop,
             source.as_bytes(),
-            &["--except", cop, "--fix", "lib/a.rb"],
+            &[
+                "--except",
+                &format!("{cop},Lint/RedundantCopEnableDirective"),
+                "--fix",
+                "lib/a.rb",
+            ],
             0,
             0,
         );

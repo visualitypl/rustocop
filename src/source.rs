@@ -116,8 +116,8 @@ pub struct SourceFile {
     raw_tokens: OnceLock<Vec<crate::parser::tokens::RawToken>>,
     /// Pipeline directive state, also read by cross-cop length-policy checks.
     directives: OnceLock<crate::directives::Directives>,
-    /// Configured-off cop universe, before CLI force-selection/exclusion.
-    directive_disabled: OnceLock<Vec<String>>,
+    /// The cops that the config and the run turn off, for directives.
+    directive_config: OnceLock<std::sync::Arc<crate::directives::DirectiveConfig>>,
     /// The cops that the config's extensions add to RuboCop's registry.
     extension_cops: OnceLock<std::sync::Arc<crate::config::ExtensionCops>>,
     /// Parsed directive tokens, shared by the two directive Style policies.
@@ -169,7 +169,7 @@ impl SourceFile {
             raw_continuations: OnceLock::new(),
             raw_tokens: OnceLock::new(),
             directives: OnceLock::new(),
-            directive_disabled: OnceLock::new(),
+            directive_config: OnceLock::new(),
             extension_cops: OnceLock::new(),
             directive_records: OnceLock::new(),
             diagnostics: OnceLock::new(),
@@ -304,14 +304,14 @@ impl SourceFile {
     }
 
     /// Parse once before cop dispatch; filtering and dependent cops share it.
-    pub(crate) fn directives_with_disabled(
-        &self,
-        result: &ParseResult<'_>,
-        disabled: &[&str],
-    ) -> &crate::directives::Directives {
-        self.directives.get_or_init(|| {
-            crate::directives::Directives::parse_with_disabled(result, self, disabled)
-        })
+    pub(crate) fn directives(&self, result: &ParseResult<'_>) -> &crate::directives::Directives {
+        self.directives
+            .get_or_init(|| crate::directives::Directives::parse(result, self))
+    }
+
+    /// The directives that [`SourceFile::directives`] has read.
+    pub(crate) fn read_directives(&self) -> Option<&crate::directives::Directives> {
+        self.directives.get()
     }
 
     /// The main-parse directive cache is shared with branch comment policy.
@@ -322,12 +322,15 @@ impl SourceFile {
             .is_some_and(|d| d.contains_disables(cop, lines))
     }
 
-    pub(crate) fn record_directive_disabled(&self, names: &[String]) {
-        let _ = self.directive_disabled.set(names.to_vec());
+    pub(crate) fn record_directive_config(
+        &self,
+        config: std::sync::Arc<crate::directives::DirectiveConfig>,
+    ) {
+        let _ = self.directive_config.set(config);
     }
 
-    pub(crate) fn directive_disabled(&self) -> &[String] {
-        self.directive_disabled.get_or_init(Vec::new)
+    pub(crate) fn directive_config(&self) -> &crate::directives::DirectiveConfig {
+        self.directive_config.get_or_init(Default::default)
     }
 
     pub(crate) fn record_extension_cops(&self, cops: std::sync::Arc<crate::config::ExtensionCops>) {
@@ -340,15 +343,21 @@ impl SourceFile {
         self.extension_cops.get_or_init(Default::default)
     }
 
-    /// The cop names of RuboCop's registry for the file's config: rustocop's
-    /// and its extensions'.
-    pub(crate) fn cop_names(&self) -> &[&'static str] {
+    /// RuboCop's registry for the file's config: rustocop's cops and its
+    /// extensions'.
+    pub(crate) fn cop_index(&self) -> &crate::directives::names::CopIndex {
+        use crate::directives::names::CopIndex;
         let extension = self.extension_cops();
         if extension.names.is_empty() {
-            crate::directives::comments::registered_names()
+            CopIndex::own()
         } else {
-            &extension.names
+            (extension.index).get_or_init(|| CopIndex::new(&extension.names))
         }
+    }
+
+    /// The names of [`SourceFile::cop_index`].
+    pub(crate) fn cop_names(&self) -> &[&'static str] {
+        self.cop_index().names()
     }
 
     /// Whether no directive disables `cop` on any line of `first..=last`

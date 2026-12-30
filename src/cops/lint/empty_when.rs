@@ -29,7 +29,7 @@ impl Cop for EmptyWhen {
         file: &SourceFile,
         _out: &mut Vec<Offense>,
     ) {
-        file.directives_with_disabled(result, &[]);
+        file.directives(result);
     }
 
     fn wants_node(&self, node: &Node<'_>) -> bool {

@@ -6,16 +6,14 @@ use crate::{
         style::correction::{blank_end, blank_start, spaces_end},
     },
     directives::{
-        comments::{DirectiveComment, department as department_of, hits},
-        syntax,
+        DisabledRange,
+        comments::{DirectiveComment, DirectiveNames, find_name},
+        names::{CopIndex, badge, base},
     },
     offense::{Correction, Offense},
     source::SourceFile,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-};
+use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 pub struct RedundantCopDisableDirective;
 const NAME: &str = "Lint/RedundantCopDisableDirective";
@@ -35,313 +33,266 @@ impl Cop for RedundantCopDisableDirective {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        // Token indices preserve multiplicity: a duplicate spelling must not
-        // cause the necessary surviving suppression to be reported/deleted.
-        let mut redundant: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-        let extension = file.extension_cops();
-        let cops = cx.cops;
-        let known: Vec<_> = cops.iter().map(|c| c.name).collect();
-        let mut selectors = BTreeMap::new();
-        let mut evaluated_broad_ranges = BTreeSet::new();
-        let own = cx.directives.disabled_ranges(NAME);
-        for d in cx.directives.records() {
-            let mut seen_unknown = BTreeSet::new();
-            for (index, n) in d.names.iter().enumerate() {
-                // Expand/check each distinct selector once per investigation,
-                // never once per expanded cop and attributed range.
-                let selector = selectors.entry(n.as_str()).or_insert_with(|| {
-                    let all = n == "all";
-                    let department = known.iter().any(|c| department_of(c) == n);
-                    let registered = known.iter().any(|c| hits(n, c));
-                    let targets = || {
-                        cops.iter().filter(|c| {
-                            hits(n, c.name)
-                                && (!(all || department) || !matches!(c.name, NAME | "Lint/Syntax"))
-                        })
-                    };
-                    // The pin does not judge the comments of its pending cops
-                    // that do not run (`pending_cop_not_run?`), even when
-                    // `--only` runs one.
-                    let dormant = registered && targets().all(|c| c.pending_held_back);
-                    let complete = !dormant && targets().all(|c| !c.investigated || c.completed);
-                    (all, department, registered, complete)
-                });
-                // An unregistered-as-written name cannot suppress a detector.
-                // Handle it directly; never build source-vocabulary x source
-                // directive rescans for arbitrarily many unknown selectors.
-                if matches!(d.mode, "disable" | "todo" | "disable-next" | "todo-next")
-                    && !selector.2
-                    && !extension.may_name(n)
-                    && seen_unknown.insert(n)
-                    && !cx
-                        .directives
-                        .statement_bounds(d)
-                        .is_some_and(|(first, last)| {
-                            own.iter().any(|r| r.first <= first && r.last >= last)
-                        })
-                {
-                    redundant.entry(d.range.start).or_default().insert(index);
-                }
-            }
-            if matches!(
-                d.mode,
-                "disable-next" | "todo-next" | "enable-next" | "next"
-            ) && !cx.directives.attached(d)
-            {
-                // The pin collects detached raw names in a Set, but compares
-                // its size with the original token count. Identical targets
-                // therefore report only the first token, not the whole comment;
-                // distinct alias/qualified spellings remain separate identities.
-                let mut seen = BTreeSet::new();
-                let names: Vec<_> = if d.mode == "next" {
-                    d.signed.iter().map(|(_, n)| n).collect()
-                } else {
-                    d.names.iter().collect()
-                };
-                redundant.entry(d.range.start).or_default().extend(
-                    names
-                        .into_iter()
-                        .enumerate()
-                        .filter_map(|(index, n)| seen.insert(n).then_some(index)),
-                );
-            }
+        let first = out.len();
+        add_offenses(cx, file, out);
+        // A correction that clashes with those before it, such as one that
+        // leaves text on a line whose start is removed, stops the cop.
+        let corrections = out[first..].iter().map(|offense| {
+            let enabled =
+                (cx.directives).is_enabled_for_lines(NAME, offense.line, offense.end_line);
+            offense.correction.as_ref().filter(|_| enabled)
+        });
+        if cx.applied
+            && let Some(index) = crate::corrections::first_clash(corrections)
+        {
+            out.truncate(first + index);
         }
-        for fact in cops {
-            let cop = fact.name;
-            if cop == "Lint/Syntax" {
-                continue;
-            }
-            let ranges = cx.directives.disabled_ranges(cop);
-            for (i, r) in ranges.iter().enumerate() {
-                let Some(d) = r.directive else {
-                    continue;
-                };
-                if matches!(d.mode, "push" | "pop" | "next")
-                    || own.iter().any(|s| s.first <= r.first && s.last >= r.last)
-                {
-                    continue;
-                }
-                let Some(index) = d
-                    .names
-                    .iter()
-                    .position(|n| n == cop)
-                    .or_else(|| {
-                        // Only a fully qualified target overrides a department;
-                        // an alias expanded alongside it keeps department semantics.
-                        d.names.iter().position(|n| n == department_of(cop))
-                    })
-                    .or_else(|| {
-                        d.names
-                            .iter()
-                            .position(|n| Some(n.as_str()) == cop.rsplit('/').next())
-                    })
-                    .or_else(|| d.names.iter().position(|n| hits(n, cop)))
-                else {
-                    continue;
-                };
-                let target = d.names[index].as_str();
-                let &(all, department, _, complete) = &selectors[target];
-                let already = i > 0 && ranges[i - 1].last == r.first;
-                // The pin keeps an interval for every expanded token. Plain
-                // repeated disables close/reopen on the comment line, so their
-                // ranges follow. Repeated next targets instead share the whole
-                // attached statement interval: end == begin only for one line,
-                // not a multiline call or a heredoc. Mirror that adjacency
-                // without duplicating the shared suppression ranges.
-                let duplicate_ranges_follow =
-                    !matches!(d.mode, "disable-next" | "todo-next") || r.last == r.first;
-                let duplicated = duplicate_ranges_follow
-                    && !all
-                    && !department
-                    && d.names
-                        .iter()
-                        .enumerate()
-                        .any(|(other, n)| other != index && hits(n, cop));
-                // A partial/failed investigation is NOT proof of no offenses.
-                // An extension's cop never runs here, but RuboCop reports a
-                // disable of one that is already disabled whatever it finds.
-                let unjudged_extension = fact.extension
-                    && !fact.pending_held_back
-                    && !all
-                    && !department
-                    && (already || duplicated);
-                if !complete && !unjudged_extension {
-                    continue;
-                }
-                // Configured-off rules can be judged only for a repeated disable
-                // or a bounded range; an intentional final re-disable is kept.
-                if !already && !duplicated && !fact.configured_enabled && r.last == u32::MAX {
-                    continue;
-                }
-                if all && ranges.get(i + 1).is_some_and(|n| n.first == r.last) {
-                    continue;
-                }
-                // Different expanded cops can have different range boundaries
-                // (specific enables/next/push scopes), so deduplicate only equal
-                // effective ranges after the cop-specific eligibility guards.
-                if (all || department)
-                    && !evaluated_broad_ranges.insert((d.range.start, index, r.first, r.last))
-                {
-                    continue;
-                }
-                // RuboCop's `find_redundant_department` takes the offenses
-                // of the cops that start with the first part of the name.
-                // Those of an extension's cop that runs are unknown here.
-                let first_part = cop.split('/').next().unwrap_or(cop);
-                if department
-                    && cops
-                        .iter()
-                        .any(|c| c.extension && c.investigated && c.name.starts_with(first_part))
-                {
-                    continue;
-                }
-                let global_present = r.first <= 1
-                    && cx.raw_global_offenses.iter().any(|o| {
-                        all || if department {
-                            o.cop.starts_with(first_part)
-                        } else {
-                            o.cop == cop
-                        }
-                    });
-                let absent = !global_present
-                    && !cx.raw_offenses.iter().any(|o| {
-                        (all || if department {
-                            o.cop.starts_with(first_part)
-                        } else {
-                            o.cop == cop
-                        }) && o.line <= r.last
-                            && o.end_line >= r.first
-                    });
-                if absent || (!all && !department && (already || duplicated)) {
-                    redundant.entry(d.range.start).or_default().insert(index);
-                }
-            }
-        }
-        for d in cx.directives.records() {
-            let Some(names) = redundant.get(&d.range.start) else {
-                continue;
-            };
-            let text = &file.bytes[d.range.clone()];
-            let Some(m) = syntax::matches(text).into_iter().next() else {
-                continue;
-            };
-            let raw: Vec<_> = if d.mode == "next" {
-                d.signed.iter().map(|(_, n)| n).collect()
-            } else {
-                d.names.iter().collect()
-            };
-            let entire = names.len() == raw.len();
-            let next = matches!(
-                d.mode,
-                "disable-next" | "todo-next" | "enable-next" | "next"
-            );
-            // RuboCop takes the names of a directive for no statement as
-            // written, and else those of the cops that they disable.
-            let detached = next && !cx.directives.attached(d);
-            let registered = |name: &str| {
-                known
-                    .iter()
-                    .find(|c| **c == name || !detached && c.rsplit('/').next() == Some(name))
-            };
-            let unknown = |name: &str| {
-                name != "all"
-                    && registered(name).is_none()
-                    && !known.iter().any(|c| department_of(c) == name)
-            };
-            let describe = |name: &str| {
-                if name == "all" {
-                    return "all cops".to_owned();
-                }
-                // Named by its first part, as RuboCop's `add_department_marker`.
-                if known.iter().any(|c| department_of(c) == name) {
-                    return format!("`{}` department", name.split('/').next().unwrap_or(name));
-                }
-                if let Some(resolved) = registered(name) {
-                    return format!("`{resolved}`");
-                }
-                let base = name.rsplit('/').next().unwrap_or(name);
-                let names = file.cop_names();
-                let similar = names
-                    .iter()
-                    .find(|c| c.rsplit('/').next() == Some(base))
-                    .copied()
-                    .or_else(|| name_similarity::find_similar_name(name, names));
-                similar.map_or_else(
-                    || format!("`{name}` (unknown cop)"),
-                    |s| format!("`{name}` (did you mean `{s}`?)"),
-                )
-            };
+    }
+}
+
+fn add_offenses(cx: &PostInvestigation<'_>, file: &SourceFile, out: &mut Vec<Offense>) {
+    let records = file.directive_records();
+    if records.is_empty() {
+        return;
+    }
+    let index = file.cop_index();
+    for (directive, cops) in &redundant_cops(cx, file) {
+        let d = &records[*directive];
+        let mut report = |range: Range<usize>, verb: &str, names: &str, correction| {
+            let (line, col) = file.line_col(range.start);
+            out.push(Offense {
+                cop: NAME,
+                severity: RedundantCopDisableDirective.severity(),
+                line,
+                col,
+                end_line: file.line_of(range.end - 1),
+                message: format!("Unnecessary {verb} of {names}."),
+                correction,
+            });
+        };
+        let count = if matches!(d.mode, "push" | "next") {
+            d.signed.len()
+        } else {
+            d.names.len()
+        };
+        if d.disabled_all() || count == cops.len() {
+            // An unknown cop may be one that is not loaded, and a next
+            // directive at the end of a line is misplaced: only reported.
+            let correctable =
+                !cops.iter().any(|cop| unknown(cop, index)) && (!d.next() || d.standalone);
+            let mut cops: Vec<_> = cops.iter().collect();
+            cops.sort_unstable();
+            let names: Vec<_> = cops.iter().map(|cop| describe(cop, index)).collect();
             let enabling = d.mode == "enable-next";
-            let mut report = |range: Range<usize>, descriptions: Vec<String>, correction| {
-                let (line, col) = file.line_col(range.start);
-                out.push(Offense {
-                    cop: NAME,
-                    severity: self.severity(),
-                    line,
-                    col,
-                    end_line: file.line_of(range.end - 1),
-                    message: format!(
-                        "Unnecessary {} of {}.",
-                        if enabling { "enabling" } else { "disabling" },
-                        descriptions.join(", ")
-                    ),
-                    correction,
-                });
-            };
-            if entire {
-                // An unknown cop may be one that is not loaded, and a next
-                // directive at the end of a line is misplaced: only reported.
-                let correctable =
-                    !names.iter().any(|&i| unknown(raw[i])) && (!next || d.standalone);
-                report(
-                    d.range.start + m.start..d.range.start + m.end,
-                    names
-                        .iter()
-                        .map(|&i| raw[i].as_str())
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .map(describe)
-                        .collect(),
-                    correctable.then(|| comment_removal(file, d, &m)),
-                );
-            } else {
-                let tokens: Vec<_> = m
-                    .names
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| names.contains(index))
-                    .map(|(_, token)| {
-                        let name = if m.signed { &token[1..] } else { token };
-                        let start = name.as_ptr() as usize - text.as_ptr() as usize + d.range.start;
-                        (name, start..start + name.len())
-                    })
-                    .collect();
-                let ranges: Vec<_> = tokens.iter().map(|(_, range)| range.clone()).collect();
-                for (index, (name, range)) in tokens.into_iter().enumerate() {
-                    let own = (!unknown(name)).then(|| Correction {
-                        range: list_removal(file, &ranges, index),
-                        replacement: String::new(),
-                    });
-                    report(range, vec![describe(name)], own);
-                }
+            report(
+                d.directive.clone(),
+                if enabling { "enabling" } else { "disabling" },
+                &names.join(", "),
+                correctable.then(|| comment_removal(file, d)),
+            );
+            continue;
+        }
+        let found: Option<Vec<_>> = (cops.iter())
+            .map(|cop| Some((cop, cop_range(file, d, cop)?)))
+            .collect();
+        // RuboCop fails on a name it does not find, such as
+        // `line_length`, whose cop's name is spelled otherwise.
+        let Some(mut found) = found else {
+            return;
+        };
+        found.sort_by_key(|(_, range)| range.start);
+        let ranges: Vec<_> = found.iter().map(|(_, range)| range.clone()).collect();
+        for (index_in_list, (cop, range)) in found.into_iter().enumerate() {
+            // One offense for a place.
+            if index_in_list > 0 && ranges[index_in_list - 1] == range {
+                continue;
+            }
+            let correction = (!unknown(cop, index)).then(|| Correction {
+                range: list_removal(file, &ranges, index_in_list),
+                replacement: String::new(),
+            });
+            report(range, "disabling", &describe(cop, index), correction);
+        }
+    }
+}
+
+/// The start of a department's name among those of the redundant cops.
+const DEPARTMENT: &str = "DEPARTMENT";
+
+/// The names that each directive, by its index, disables without need, in
+/// the order in which RuboCop finds the directives.
+#[derive(Default)]
+struct Redundant<'a> {
+    found: Vec<(usize, Vec<Cow<'a, str>>)>,
+    slots: HashMap<usize, usize>,
+}
+
+impl<'a> Redundant<'a> {
+    fn add(&mut self, directive: usize, name: Cow<'a, str>) {
+        let slot = *self.slots.entry(directive).or_insert_with(|| {
+            self.found.push((directive, Vec::new()));
+            self.found.len() - 1
+        });
+        let names = &mut self.found[slot].1;
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+}
+
+/// `each_redundant_disable`
+fn redundant_cops<'a>(
+    cx: &PostInvestigation<'a>,
+    file: &'a SourceFile,
+) -> Vec<(usize, Vec<Cow<'a, str>>)> {
+    let records = file.directive_records();
+    let index = file.cop_index();
+    let facts: HashMap<&str, _> = cx.cops.iter().map(|cop| (cop.name, cop)).collect();
+    let mut redundant = Redundant::default();
+    for (i, d) in records.iter().enumerate() {
+        if d.next() && cx.directives.statement_bounds(d).is_none() {
+            let signed = d.signed.iter().map(|(_, name)| name);
+            let names = (d.names.iter()).filter(|_| d.mode != "next").chain(signed);
+            for name in names {
+                redundant.add(i, Cow::Borrowed(name));
             }
         }
     }
+    let named: Vec<_> = (records.iter())
+        .map(|d| DirectiveNames::new(d, index))
+        .collect();
+    let own = cx.directives.disabled_ranges(NAME);
+    let mut without: HashMap<(&str, u32, u32), bool> = HashMap::new();
+    // `range_with_offense?` of the cops whose names start with `first_part`.
+    // The findings of a cop that failed, and those of an extension's cop,
+    // are not known.
+    let mut without_offense = |first_part: &'a str, r: &DisabledRange| {
+        *without
+            .entry((first_part, r.first, r.last))
+            .or_insert_with(|| {
+                !(cx.cops.iter())
+                    .any(|c| c.investigated && !c.completed && c.name.starts_with(first_part))
+                    && !has_offense(cx, r, |cop| cop.starts_with(first_part))
+            })
+    };
+    for (cop, ranges) in cx.directives.all_ranges() {
+        if ranges.iter().all(|r| r.directive.is_none()) {
+            continue;
+        }
+        let fact = facts.get(cop);
+        // The pin does not judge the comments of its pending cops that do
+        // not run (`pending_cop_not_run?`).
+        if fact.is_some_and(|fact| fact.pending_held_back) {
+            continue;
+        }
+        let off = (index.find(cop))
+            .and_then(|cop| facts.get(cop))
+            .is_some_and(|fact| !fact.configured_enabled);
+        let known = match fact {
+            Some(fact) => !fact.investigated || fact.completed,
+            None => !index.has_cop(cop) && !file.extension_cops().may_name(cop),
+        };
+        let first_part = cop.split('/').next().unwrap_or(cop);
+        let judged = (ranges.iter().enumerate()).filter_map(|(n, r)| {
+            let i = r.directive?;
+            let judged = !matches!(records[i].mode, "push" | "next")
+                && !own.iter().any(|s| s.first <= r.first && s.last >= r.last);
+            judged.then_some((n, r, i))
+        });
+        let department = || Cow::Owned(format!("{DEPARTMENT}{first_part}"));
+        // `each_already_disabled`: disabled by an earlier directive, whether
+        // or not there are offenses.
+        for (n, r, i) in judged.clone() {
+            if n == 0 || ranges[n - 1].last != r.first || records[i].disabled_all() {
+                continue;
+            }
+            if !named[i].by_department(cop) {
+                redundant.add(i, Cow::Owned(cop.to_owned()));
+            } else if without_offense(first_part, r) {
+                redundant.add(i, department());
+            }
+        }
+        // `each_line_range`
+        for (n, r, i) in judged {
+            if off && r.last == u32::MAX {
+                continue;
+            }
+            if records[i].disabled_all() {
+                let followed = ranges.get(n + 1).is_some_and(|next| next.first == r.last);
+                if !followed && without_offense("", r) {
+                    redundant.add(i, "all".into());
+                }
+            } else if named[i].by_department(cop) {
+                if without_offense(first_part, r) {
+                    redundant.add(i, department());
+                }
+            } else if known && !has_offense(cx, r, |name| name == cop) {
+                redundant.add(i, Cow::Owned(cop.to_owned()));
+            }
+        }
+    }
+    redundant.found
+}
+
+/// Whether one of the cops that `of` accepts has an offense in the range.
+fn has_offense(cx: &PostInvestigation<'_>, r: &DisabledRange, of: impl Fn(&str) -> bool) -> bool {
+    let corrected = cx.corrected.iter().map(|(offense, _)| offense);
+    (cx.raw_offenses.iter().chain(corrected))
+        .any(|o| o.line <= r.last && o.end_line >= r.first && of(o.cop))
+        || r.first <= 1 && cx.raw_global_offenses.iter().any(|o| of(o.cop))
+}
+
+/// `unknown_cop?`
+fn unknown(cop: &str, index: &CopIndex) -> bool {
+    cop != "all" && !cop.starts_with(DEPARTMENT) && !index.has_cop(cop)
+}
+
+fn describe(cop: &str, index: &CopIndex) -> String {
+    if cop == "all" {
+        return "all cops".to_owned();
+    }
+    if let Some(department) = cop.strip_prefix(DEPARTMENT) {
+        return format!("`{department}` department");
+    }
+    if index.has_cop(cop) {
+        return format!("`{cop}`");
+    }
+    let similar = (index.names().iter())
+        .find(|name| base(name) == base(cop))
+        .copied()
+        .or_else(|| name_similarity::find_similar_name(cop, index.names()));
+    similar.map_or_else(
+        || format!("`{cop}` (unknown cop)"),
+        |similar| format!("`{cop}` (did you mean `{similar}`?)"),
+    )
+}
+
+/// `cop_range`: where the comment names the cop, in full or by the last part
+/// of its name.
+fn cop_range(file: &SourceFile, d: &DirectiveComment, cop: &str) -> Option<Range<usize>> {
+    let text = &file.bytes[d.range.clone()];
+    let name = cop.strip_prefix(DEPARTMENT).unwrap_or(cop);
+    let badge = badge(name);
+    let (start, len) = [name, base(&badge)]
+        .into_iter()
+        .find_map(|name| Some((find_name(text, name)?, name.len())))?;
+    Some(d.range.start + start..d.range.start + start + len)
 }
 
 /// RuboCop's `remove_entire_comment`: the directive with its `--` reason and
 /// the space before it, or after it below a blank line. Other text stays, as
 /// a comment.
-fn comment_removal(file: &SourceFile, d: &DirectiveComment, m: &syntax::Match<'_>) -> Correction {
+fn comment_removal(file: &SourceFile, d: &DirectiveComment) -> Correction {
     let bytes = &file.bytes;
     let text = &bytes[d.range.clone()];
     let text = text.strip_suffix(b"\r").unwrap_or(text);
-    let start = d.range.start + m.start;
-    let end = if text[m.end..].trim_ascii_start().starts_with(b"--") {
-        d.range.start + text.len()
-    } else {
-        d.range.start + m.end
-    };
+    let Range { start, mut end } = d.directive.clone();
+    if text[end - d.range.start..]
+        .trim_ascii_start()
+        .starts_with(b"--")
+    {
+        end = d.range.start + text.len();
+    }
     let directive = bytes[start..end].trim_ascii();
     // RuboCop's buffer has the last line before the first.
     let previous = if d.line == 1 {
@@ -349,7 +300,7 @@ fn comment_removal(file: &SourceFile, d: &DirectiveComment, m: &syntax::Match<'_
     } else {
         &bytes[file.line_start(d.line - 1)..file.line_start(d.line)]
     };
-    let range = if previous.trim_ascii().is_empty() && d.standalone && m.start == 0 {
+    let range = if previous.trim_ascii().is_empty() && d.standalone && !d.embedded {
         start..blank_end(bytes, end)
     } else {
         let first = matches!(&bytes[..start], b"" | b"\xef\xbb\xbf");
@@ -383,9 +334,11 @@ fn list_removal(file: &SourceFile, ranges: &[Range<usize>], index: usize) -> Ran
     let last = &ranges[ranges.len() - 1];
     let rest = &bytes[last.end..file.line_start(file.line_of(last.start) + 1)];
     if rest.trim_ascii().is_empty()
-        && ranges[index..]
-            .windows(2)
-            .all(|pair| bytes[pair[0].end..pair[1].start].trim_ascii() == b",")
+        && ranges[index..].windows(2).all(|pair| {
+            // Two names can overlap: `Style` is found in `Style/For`.
+            let (a, b) = (pair[0].end, pair[1].start);
+            bytes[a.min(b)..a.max(b)].trim_ascii() == b","
+        })
     {
         start = blank_start(bytes, start);
         while bytes[..start].ends_with(b",") {
@@ -410,17 +363,14 @@ mod tests {
         let file = SourceFile::new("supplied.rb".into(), source.as_bytes().to_vec());
         let parsed = crate::parser::parse(&file.bytes);
         assert_eq!(parsed.errors().count(), 0, "{row}");
-        let disabled: Vec<_> = row["disabled"]
+        let disabled: Vec<&'static str> = row["disabled"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|n| n.as_str().unwrap())
+            .map(|n| &*Box::leak(n.as_str().unwrap().to_owned().into_boxed_str()))
             .collect();
-        file.record_directive_disabled(
-            &disabled.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>(),
-        );
-        let directives =
-            crate::directives::Directives::parse_with_disabled(&parsed, &file, &disabled);
+        file.record_directive_config(crate::directives::DirectiveConfig::without(&disabled).into());
+        let directives = crate::directives::Directives::parse(&parsed, &file);
         let cops: Vec<_> = names
             .iter()
             .map(|n| {
@@ -460,6 +410,8 @@ mod tests {
         let cx = PostInvestigation {
             raw_offenses: &raw,
             raw_global_offenses: &[],
+            corrected: &[],
+            applied: false,
             directives: &directives,
             cops: &cops,
             corrections_requested: fixes,
@@ -965,6 +917,17 @@ mod tests {
     }
 
     #[test]
+    fn a_disable_in_a_block_comment_counts() {
+        let found = offenses("=begin\n# rubocop:disable Lint/Debugger\n=end\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].line, 2);
+        assert_eq!(
+            found[0].message,
+            "Unnecessary disabling of `Lint/Debugger`."
+        );
+    }
+
+    #[test]
     fn no_offense_lexical_lookalikes() {
         for source in [
             "",
@@ -972,7 +935,6 @@ mod tests {
             "value = '# rubocop:disable Lint/Debugger'\n",
             "value = <<~DOC\n# rubocop:disable Lint/Debugger\nDOC\n",
             "__END__\n# rubocop:disable Lint/Debugger\n",
-            "=begin\n# rubocop:disable Lint/Debugger\n=end\n",
             "# rubocop:disable Lint/Syntax\n",
         ] {
             assert!(offenses(source).is_empty(), "{source}");

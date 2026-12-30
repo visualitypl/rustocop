@@ -1,12 +1,12 @@
 //! `Style/DirectiveScope`: prefer statement-scoped directives; unsafe correction.
 use crate::{
     cops::{Cop, NodeContext},
-    directives::{comment_attachments, comments::DirectiveComment, statement_ends},
+    directives::{Directives, comments::DirectiveComment, statement_ends},
     offense::Offense,
     source::SourceFile,
 };
 use ruby_prism::Node;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 pub struct DirectiveScope;
 impl Cop for DirectiveScope {
     fn name(&self) -> &'static str {
@@ -30,6 +30,9 @@ impl Cop for DirectiveScope {
             return;
         }
         let records = file.directive_records();
+        let Some(directives) = file.read_directives() else {
+            return;
+        };
         // Ordinary files do no secondary AST/range analysis at all.
         if !records.iter().any(|d| {
             d.standalone
@@ -50,8 +53,13 @@ impl Cop for DirectiveScope {
         )
         .into_iter()
         .collect();
-        let analysis =
-            Analysis::build(records, &ends, &comment_attachments(file), file.cop_names());
+        // `ranges_opened_by`: the last lines of the ranges of each directive.
+        let mut closings = vec![BTreeSet::new(); records.len()];
+        for range in directives.all_ranges().flat_map(|(_, ranges)| ranges) {
+            if let Some(directive) = range.directive {
+                closings[directive].insert(range.last);
+            }
+        }
         let by_line: HashMap<_, _> = records
             .iter()
             .enumerate()
@@ -73,11 +81,9 @@ impl Cop for DirectiveScope {
             let text = String::from_utf8_lossy(&file.bytes[d.range.clone()]).into_owned();
             let mut replacement = None;
             let message = if d.disabled()
-                && !d.embedded
-                && !d.names.is_empty()
-                && close.mode == "enable"
+                && matches!(close.mode, "enable" | "enable-next")
                 && d.same_names(close)
-                && analysis.uninterrupted[i]
+                && closings[i].iter().eq([&close.line])
             {
                 replacement = sub_word(&text, d.mode, &format!("{}-next", d.mode));
                 Some(format!(
@@ -91,13 +97,10 @@ impl Cop for DirectiveScope {
                     d.replacement_mode()
                 ))
             } else if d.mode == "enable"
-                && !d.embedded
-                && d.names != ["all"]
-                && !d.names.is_empty()
+                && !d.all_cops()
                 && close.disabled()
-                && !close.embedded
                 && d.same_names(close)
-                && analysis.closed_all[i]
+                && closed_open_disables(directives, file, d, closing)
             {
                 replacement = sub_word(&text, "enable", "enable-next");
                 Some("Use `enable-next` instead of an `enable`/`disable` pair around a single statement.".into())
@@ -130,7 +133,7 @@ impl Cop for DirectiveScope {
                     message,
                     line,
                     col,
-                    end_line: file.line_of(d.range.end.saturating_sub(1).max(d.range.start)),
+                    end_line: file.line_of(d.range.end),
                     correction,
                 });
             }
@@ -186,273 +189,23 @@ fn push_replacement(text: &str, d: &DirectiveComment) -> String {
     }
 }
 
-/// Query continuity at candidate closing boundaries instead of retaining every
-/// target/range ever closed. Wildcards are intervals, not target cross-products.
-struct Analysis {
-    uninterrupted: Vec<bool>,
-    closed_all: Vec<bool>,
-    #[cfg(test)]
-    allocated_nodes: usize,
-}
-impl Analysis {
-    fn build(
-        records: &[DirectiveComment],
-        ends: &HashMap<u32, u32>,
-        attachments: &HashMap<u32, u32>,
-        names: &[&str],
-    ) -> Self {
-        let selectors = Selectors::new(records, names);
-        let mut tree = RangeTree::new(selectors.len);
-        // State stores 0 for disabled, 1 for enabled; touches store the most
-        // recent potential interruption's source index. Both use persistent
-        // range assignment; an epoch tracks pops that split every open range.
-        let mut state = tree.leaf(1);
-        let mut touched = tree.leaf(0);
-        let mut stack = Vec::new();
-        let mut restored_at = 0;
-        let mut a = Self {
-            uninterrupted: vec![false; records.len()],
-            closed_all: vec![false; records.len()],
-            #[cfg(test)]
-            allocated_nodes: 0,
+/// `closed_open_disables?`: each cop of the pair has a range that the
+/// `enable` ends and one that the `disable` after it, `closing`, opens.
+fn closed_open_disables(
+    directives: &Directives,
+    file: &SourceFile,
+    d: &DirectiveComment,
+    closing: usize,
+) -> bool {
+    let index = file.cop_index();
+    index.cop_names(d).into_iter().all(|name| {
+        let Ok(cop) = index.qualify(name.trim_ascii()) else {
+            return false;
         };
-        let by_line: HashMap<_, _> = records
-            .iter()
-            .enumerate()
-            .map(|(i, d)| (d.line, i))
-            .collect();
-        let mut closing = vec![Vec::new(); records.len()];
-        for (i, d) in records.iter().enumerate() {
-            if d.disabled()
-                && d.standalone
-                && let Some(end) = ends.get(&(d.line + 1))
-                && let Some(&close) = by_line.get(&(end + 1))
-            {
-                closing[close].push(i);
-            }
-        }
-        for (i, d) in records.iter().enumerate() {
-            for &open in &closing[i] {
-                let names = &records[open].names;
-                a.uninterrupted[open] = !names.is_empty()
-                    && names.iter().all(|n| {
-                        selectors
-                            .get(n)
-                            .iter()
-                            .all(|&range| tree.max(touched, range).max(restored_at) == open + 1)
-                    });
-            }
-            if d.mode == "pop" {
-                if let Some(saved) = stack.pop() {
-                    state = saved;
-                    // Pop closes and reopens every saved disable, even for
-                    // targets untouched by the push. One global epoch marks
-                    // that split without replaying ranges or copying state.
-                    restored_at = i + 1;
-                }
-                continue;
-            }
-            if d.mode == "push" {
-                stack.push(state);
-            }
-            let plain =
-                d.standalone && !d.embedded && matches!(d.mode, "disable" | "todo" | "enable");
-            if plain {
-                a.closed_all[i] = !d.names.is_empty()
-                    && d.names.iter().all(|n| {
-                        selectors
-                            .get(n)
-                            .iter()
-                            .all(|&range| tree.max(state, range) == 0)
-                    });
-            }
-            let temporary = d.standalone
-                && attachments.contains_key(&d.line)
-                && matches!(d.mode, "enable-next" | "next");
-            let ops: Vec<_> = if d.mode == "push" || (temporary && d.mode == "next") {
-                d.signed
-                    .iter()
-                    .map(|(enable, name)| (*enable, name))
-                    .collect()
-            } else if plain || temporary {
-                d.names.iter().map(|name| (!d.disabled(), name)).collect()
-            } else {
-                Vec::new()
-            };
-            for (enable, name) in ops {
-                // A temporary enable punches a hole and restores the same owner
-                // below its statement (RuboCop's suspend_disable). Mark the
-                // interruption without replacing that persistent owner/state.
-                if temporary && !enable {
-                    continue;
-                }
-                let ranges = if matches!(d.mode, "push" | "next") {
-                    selectors.get_signed(name)
-                } else {
-                    selectors.get(name)
-                };
-                for &range in ranges {
-                    // A negative push preserves already-disabled owners. Newly
-                    // disabled targets cannot break an outer disable either:
-                    // any intervening enable/pop already marked its split.
-                    // Keep the whole interval assignment (including mixed
-                    // departments) rather than expanding it into target leaves.
-                    if d.mode != "push" || enable {
-                        touched = tree.set(touched, range, i + 1);
-                    }
-                    if !temporary {
-                        state = tree.set(state, range, usize::from(enable));
-                    }
-                }
-            }
-        }
-        #[cfg(test)]
-        {
-            a.allocated_nodes = tree.nodes.len();
-        }
-        a
-    }
-}
-
-type Interval = (usize, usize);
-
-/// Lexically sorted qualified names make every department contiguous. Short
-/// aliases resolve against the bounded registry, not arbitrary source names.
-/// Each vocabulary entry contributes only a constant number of index entries.
-struct Selectors {
-    ranges: HashMap<String, Vec<Interval>>,
-    len: usize,
-}
-impl Selectors {
-    /// The selectors of `records`, among `names`, RuboCop's registry for
-    /// the file's config.
-    fn new(records: &[DirectiveComment], names: &[&str]) -> Self {
-        let registered: std::collections::HashSet<&str> = names.iter().copied().collect();
-        let mut vocabulary: std::collections::BTreeSet<String> =
-            names.iter().map(|n| (*n).to_owned()).collect();
-        for d in records {
-            for n in d.names.iter().chain(d.signed.iter().map(|(_, n)| n)) {
-                if n != "all" {
-                    vocabulary.insert(n.clone());
-                }
-            }
-        }
-        let len = vocabulary.len().max(1);
-        let mut indices: HashMap<String, Vec<usize>> = HashMap::new();
-        for (id, name) in vocabulary.into_iter().enumerate() {
-            // A cop's department is all but its last part, as an
-            // extension's `Capybara/RSpec`.
-            if let Some((department, short)) = name.rsplit_once('/') {
-                indices.entry(department.into()).or_default().push(id);
-                if registered.contains(name.as_str()) {
-                    indices.entry(short.into()).or_default().push(id);
-                }
-            }
-            indices.entry(name).or_default().push(id);
-        }
-        let mut ranges = HashMap::new();
-        for (name, mut ids) in indices {
-            ids.sort_unstable();
-            ids.dedup();
-            let mut spans: Vec<Interval> = Vec::new();
-            for id in ids {
-                if let Some(last) = spans.last_mut()
-                    && last.1 == id
-                {
-                    last.1 += 1;
-                } else {
-                    spans.push((id, id + 1));
-                }
-            }
-            ranges.insert(name, spans);
-        }
-        ranges.insert("all".into(), vec![(0, len)]);
-        Self { ranges, len }
-    }
-    fn get(&self, name: &str) -> &[Interval] {
-        self.ranges.get(name).map(Vec::as_slice).unwrap_or(&[])
-    }
-    fn get_signed(&self, name: &str) -> &[Interval] {
-        if name == "all" {
-            // The pinned reference treats signed `all` as an unknown literal,
-            // not a wildcard. No ordinary selector addresses that literal, so
-            // it cannot interrupt a pair or change its disabled state.
-            &[]
-        } else {
-            self.get(name)
-        }
-    }
-}
-
-/// Persistent, lazily uniform segment tree. Assignment and maximum queries
-/// cost O(log vocabulary); a wildcard assignment costs O(1). Push saves a root
-/// index, so restoring even a large mixed state never copies its vocabulary.
-struct RangeTree {
-    nodes: Vec<RangeNode>,
-    len: usize,
-}
-struct RangeNode {
-    max: usize,
-    children: Option<(usize, usize)>,
-}
-impl RangeTree {
-    fn new(len: usize) -> Self {
-        Self {
-            nodes: Vec::new(),
-            len,
-        }
-    }
-    fn leaf(&mut self, value: usize) -> usize {
-        let id = self.nodes.len();
-        self.nodes.push(RangeNode {
-            max: value,
-            children: None,
-        });
-        id
-    }
-    fn set(&mut self, root: usize, range: Interval, value: usize) -> usize {
-        self.assign(root, (0, self.len), range, value)
-    }
-    fn assign(&mut self, root: usize, bounds: Interval, range: Interval, value: usize) -> usize {
-        if range.0 <= bounds.0 && bounds.1 <= range.1 {
-            return self.leaf(value);
-        }
-        let (mut left, mut right) = self.nodes[root].children.unwrap_or((root, root));
-        let mid = (bounds.0 + bounds.1) / 2;
-        if range.0 < mid {
-            left = self.assign(left, (bounds.0, mid), range, value);
-        }
-        if range.1 > mid {
-            right = self.assign(right, (mid, bounds.1), range, value);
-        }
-        let id = self.nodes.len();
-        self.nodes.push(RangeNode {
-            max: self.nodes[left].max.max(self.nodes[right].max),
-            children: Some((left, right)),
-        });
-        id
-    }
-    fn max(&self, root: usize, range: Interval) -> usize {
-        self.query(root, (0, self.len), range)
-    }
-    fn query(&self, root: usize, bounds: Interval, range: Interval) -> usize {
-        let node = &self.nodes[root];
-        let Some((left, right)) = node.children else {
-            return node.max;
-        };
-        if range.0 <= bounds.0 && bounds.1 <= range.1 {
-            return node.max;
-        }
-        let mid = (bounds.0 + bounds.1) / 2;
-        let mut max = 0;
-        if range.0 < mid {
-            max = self.query(left, (bounds.0, mid), range);
-        }
-        if range.1 > mid {
-            max = max.max(self.query(right, (mid, bounds.1), range));
-        }
-        max
-    }
+        let ranges = directives.disabled_ranges(&cop);
+        ranges.iter().any(|range| range.last == d.line)
+            && ranges.iter().any(|range| range.directive == Some(closing))
+    })
 }
 
 #[cfg(test)]
@@ -460,7 +213,6 @@ mod tests {
     //! Ported from RuboCop's style/directive_scope_spec.rb (MIT,
     //! Copyright (c) 2012-26 Bozhidar Batsov).
     use super::*;
-    use crate::directives::comments::registered_names;
     fn offenses(s: &str) -> Vec<Offense> {
         crate::pipeline::lint_str(s)
             .into_iter()
@@ -560,80 +312,6 @@ mod tests {
             "# mention rubocop:disable Metrics/AbcSize\nfoo\n# rubocop:enable Metrics/AbcSize\n",
         ] {
             assert!(offenses(source).is_empty(), "{source}");
-        }
-    }
-    #[test]
-    fn nested_push_restoration_does_not_replay_inner_changes_at_outer_pop() {
-        let source = format!(
-            "{}# rubocop:disable Metrics/AbcSize\nwork\n{}# rubocop:enable Metrics/AbcSize\n",
-            "# rubocop:push\n".repeat(3000),
-            "# rubocop:pop\n".repeat(3000)
-        );
-        let file = SourceFile::new("test.rb".into(), source.as_bytes().to_vec());
-        let parse = ruby_prism::parse(&file.bytes);
-        file.record_comments(&parse);
-        let a = Analysis::build(
-            file.directive_records(),
-            &HashMap::new(),
-            &HashMap::new(),
-            registered_names(),
-        );
-        assert!(!a.closed_all.last().unwrap());
-        assert!(a.allocated_nodes < 1000);
-    }
-    #[test]
-    fn wildcard_work_does_not_multiply_source_named_vocabulary() {
-        for tail in [
-            "# rubocop:disable all\n",
-            "# rubocop:push -all\n# rubocop:pop\n",
-            "# rubocop:push -Metrics\n# rubocop:pop\n",
-        ] {
-            let mut previous = None;
-            // Keep the vocabulary's tree shape stable as cops are registered:
-            // otherwise midpoint rounding alone changes allocation ratios.
-            // The department tail introduces one extra literal selector.
-            let fixed = registered_names().len() + usize::from(tail.contains("Metrics"));
-            // Keep the generated source vocabulary dominant as registration
-            // grows: otherwise doubling capacity more than doubles n, and a
-            // fixed 2.5x n-log-n bound can fail on a new cop alone.
-            let base = (fixed * 8).next_power_of_two();
-            for capacity in [base, 2 * base, 4 * base] {
-                let n = capacity - fixed;
-                let mut source = String::new();
-                for i in 0..n {
-                    let mode = if i % 2 == 0 { "disable" } else { "enable" };
-                    source.push_str(&format!("# rubocop:{mode} Metrics/Cop{i}\n"));
-                }
-                source.push_str(&tail.repeat(n));
-                source.push_str("work\n");
-                let file = SourceFile::new("test.rb".into(), source.into_bytes());
-                let parse = ruby_prism::parse(&file.bytes);
-                file.record_comments(&parse);
-                let a = Analysis::build(
-                    file.directive_records(),
-                    &HashMap::new(),
-                    &HashMap::new(),
-                    registered_names(),
-                );
-                // Structural work bound, not a flaky wall-clock assertion:
-                // logarithmic point updates, constant-size wildcard transitions
-                // and root snapshots (even when repeatedly restoring mixed state).
-                // The registry reaching 257 names doubles the base capacity;
-                // bound n*log(capacity), not the old fixed tree height.
-                assert!(
-                    a.allocated_nodes < 6 * capacity.ilog2() as usize * n,
-                    "{}",
-                    a.allocated_nodes
-                );
-                if let Some(previous) = previous {
-                    assert!(
-                        a.allocated_nodes * 2 < previous * 5,
-                        "tail={tail:?}, n={n}, previous={previous}, current={}",
-                        a.allocated_nodes
-                    );
-                }
-                previous = Some(a.allocated_nodes);
-            }
         }
     }
     #[test]

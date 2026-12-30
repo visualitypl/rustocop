@@ -242,7 +242,7 @@ fn actual_metadata_defaults_selectors_toml_precedence_excludes_and_strict_keys()
 }
 
 #[test]
-fn configured_disabled_exemption_is_independent_of_selection_path_and_version() {
+fn cops_that_the_config_turns_off_need_no_enable() {
     let d = project_with_lib();
     let path = d.path().join("lib/a.rb");
     for (target, default) in [
@@ -288,9 +288,13 @@ fn configured_disabled_exemption_is_independent_of_selection_path_and_version() 
                 fs::write(&path, &source).unwrap();
                 let old = fs::metadata(&path).unwrap();
                 let forced = format!("{COP},{target}");
-                for args in [
-                    vec!["--only", COP, "--fix", "lib/a.rb"],
-                    vec!["--only", &forced, "--except", target, "lib/a.rb"],
+                for (args, enabled) in [
+                    (vec!["--only", COP, "--fix", "lib/a.rb"], enabled),
+                    // A cop named in `--only` counts as enabled.
+                    (
+                        vec!["--only", &forced, "--except", target, "lib/a.rb"],
+                        true,
+                    ),
                 ] {
                     cli(d.path(), &args, i32::from(enabled));
                     unchanged(&path, source.as_bytes(), &old);

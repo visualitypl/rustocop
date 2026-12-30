@@ -259,16 +259,15 @@ fn departments_all_and_valid_content_tokens() {
     // Only departments of the actual registry, never spec-only ones.
     assert_held("# rubocop:disable Test\n", &[(1, 19)]);
     assert_held("# rubocop:disable Rails\n", &[(1, 19)]);
-    // `all` after a name still checks the name before it. Upstream reports
-    // (and qualifies) `Alias` here; rustocop's existing directive scopes
-    // read a listed `all` as every cop, which disables this cop on its own
-    // line (a known deviation).
-    assert_no_offenses("# rubocop:disable Alias, all\n");
-    assert_correction(
-        &DepartmentName,
-        "# rubocop:enable Alias, all\n",
-        "# rubocop:enable Style/Alias, all\n",
-    );
+    // `all` after a name still checks the name before it, and disables
+    // nothing itself.
+    for mode in ["disable", "enable"] {
+        assert_correction(
+            &DepartmentName,
+            &format!("# rubocop:{mode} Alias, all\n"),
+            &format!("# rubocop:{mode} Style/Alias, all\n"),
+        );
+    }
 }
 
 #[test]
@@ -395,21 +394,10 @@ fn misaligned_and_empty_ranges_keep_upstream_positions_without_edits() {
 }
 
 #[test]
-fn ambiguous_names_are_reported_but_never_qualified() {
-    // Upstream raises AmbiguousCopName from its corrector (a cop error that
-    // drops every finding of the file); the name selects two cops here.
-    assert_held("# rubocop:disable MultipleComparison\n", &[(1, 19)]);
-    assert_eq!(
-        positions("# rubocop:disable SelfAssignment, Alias\n"),
-        [(1, 19), (1, 35)]
-    );
-    let found = correction_offenses(&DepartmentName, "# rubocop:disable SelfAssignment, Alias\n");
-    // The unambiguous name in the same list is still qualified.
-    assert!(found[0].correction.is_none());
-    assert_eq!(
-        found[1].correction.as_ref().unwrap().replacement,
-        "Style/Alias"
-    );
+fn an_ambiguous_name_stops_the_run() {
+    // RuboCop raises AmbiguousCopName when it reads the directives.
+    assert_no_offenses("# rubocop:disable MultipleComparison\n");
+    assert_no_offenses("# rubocop:disable SelfAssignment, Alias\n");
 }
 
 #[test]

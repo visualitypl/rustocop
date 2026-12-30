@@ -245,7 +245,13 @@ fn both_prefixes_multiline_next_push_scopes_and_selection_boundaries() {
             count(&unchanged(
                 d.path(),
                 source.as_bytes(),
-                &["--only", "Lint", "--except", COP, "lib/a.rb"],
+                &[
+                    "--only",
+                    "Lint",
+                    "--except",
+                    &format!("{COP},Lint/RedundantCopEnableDirective"),
+                    "lib/a.rb"
+                ],
                 0
             )),
             0

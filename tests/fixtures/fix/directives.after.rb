@@ -1,7 +1,7 @@
 before # rubocop:disable Style/SafeFix
-# rustocop:disable Style
+# rustocop:disable Style/SafeFix
 before
-# rustocop:enable Style
+# rustocop:enable Style/SafeFix
 # rubocop:disable-next Style/SafeFix
 before(
   before

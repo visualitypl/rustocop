@@ -61,7 +61,7 @@ fn safe_fixes_compose_with_signed_and_restored_scopes() {
                     .replace("fail 'two'", "raise 'two'")
             );
         }
-        for mode in ["enable-next StringLiterals", "next +StringLiterals"] {
+        for mode in ["enable-next Style/StringLiterals", "next +StringLiterals"] {
             let source = format!("# {prefix}:{mode}\n'one'\n'other'\n");
             fs::write(
                 dir.path().join("rustocop.toml"),
@@ -96,6 +96,8 @@ fn explicit_ban_remains_immune_to_all_new_suppression_forms() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     let ban = "Style/DisableCopsWithinSourceCodeDirective";
+    let config = format!("[cops.\"{ban}\"]\nenabled = true\n");
+    fs::write(dir.path().join("rustocop.toml"), config).unwrap();
     for prefix in ["rubocop", "rustocop"] {
         for mode in [
             format!("todo-next {ban}"),
@@ -125,7 +127,7 @@ fn explicit_ban_remains_immune_to_all_new_suppression_forms() {
 }
 
 #[test]
-fn source_only_ban_activation_preserves_scope_and_self_disable_immunity() {
+fn a_ban_that_only_the_source_turns_on_can_be_disabled() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join(".git")).unwrap();
     fs::write(
@@ -139,8 +141,9 @@ fn source_only_ban_activation_preserves_scope_and_self_disable_immunity() {
             for (body, expected) in [
                 ("foo\n".to_owned(), vec![]),
                 ("\nfoo\n".to_owned(), vec![]),
+                (format!("foo( # {prefix}:disable {ban}\n  bar\n)\n"), vec![]),
                 (
-                    format!("foo( # {prefix}:disable {ban}\n  bar\n)\n"),
+                    format!("foo( # {prefix}:disable Style/For\n  bar\n)\n"),
                     vec![4],
                 ),
             ] {
@@ -234,11 +237,157 @@ fn disabled_cops_opt_in_only_for_the_enabling_scope() {
             let source = format!("# {prefix}:{mode}\nbinding.pry\n");
             assert!(debugger_lines(&source, &[]).is_empty(), "{source}");
         }
-        let source = format!("binding.pry\n# {prefix}:enable Debugger\nbinding.pry\n");
+        let source = format!("binding.pry\n# {prefix}:enable Lint/Debugger\nbinding.pry\n");
         assert_eq!(debugger_lines(&source, &[]), [3]);
+        // Without its department the name does not run the cop.
+        let source = format!("binding.pry\n# {prefix}:enable Debugger\nbinding.pry\n");
+        assert!(debugger_lines(&source, &[]).is_empty());
         for target in ["Lint", "all"] {
             let source = format!("# {prefix}:enable {target}\nbinding.pry\n");
             assert!(debugger_lines(&source, &[]).is_empty());
         }
+    }
+}
+
+/// The offenses of the directive cops, as RuboCop 1.92 gives them.
+#[test]
+fn directive_cops_follow_the_config_and_the_selection() {
+    const DEBUGGER_OFF: &str = "Lint/Debugger:\n  Enabled: false\n";
+    const REDUNDANT_ENABLE: &str = "Lint/RedundantCopEnableDirective";
+    let enable = "foo\n# rubocop:enable Lint/Debugger\n";
+    let unnecessary =
+        "x.rb:2:18: W: Unnecessary enabling of Lint/Debugger. (Lint/RedundantCopEnableDirective)";
+    let size = "foo\n# rubocop:enable Style/ZeroLengthPredicate\n";
+    let cases: [(&str, &[&str], &str, &[&str]); 12] = [
+        (DEBUGGER_OFF, &[], enable, &[]),
+        ("", &[], enable, &[unnecessary]),
+        // Only the cops of the run count as disabled.
+        (
+            DEBUGGER_OFF,
+            &["--only", REDUNDANT_ENABLE],
+            enable,
+            &[unnecessary],
+        ),
+        (
+            DEBUGGER_OFF,
+            &["--except", "Lint/Debugger"],
+            enable,
+            &[unnecessary],
+        ),
+        (
+            DEBUGGER_OFF,
+            &["--only", "Lint/RedundantCopEnableDirective,Lint/Debugger"],
+            enable,
+            &[unnecessary],
+        ),
+        // `--safe` turns the unsafe cops off.
+        ("", &["--safe"], size, &[]),
+        (
+            "",
+            &[],
+            size,
+            &[
+                "x.rb:2:18: W: Unnecessary enabling of Style/ZeroLengthPredicate. (Lint/RedundantCopEnableDirective)",
+            ],
+        ),
+        (
+            "Naming:\n  Enabled: false\n",
+            &[],
+            "foo\n# rubocop:enable Naming\n",
+            &[],
+        ),
+        // The name itself, not the longer one before it.
+        (
+            "",
+            &["--except", "Lint/CopDirectiveSyntax"],
+            "# rubocop:disable Lint/DebuggerX\nfoo\n# rubocop:enable Lint/DebuggerX, Lint/Debugger\n",
+            &[
+                "x.rb:1:1: W: Unnecessary disabling of `Lint/DebuggerX` (did you mean `Lint/Debugger`?). (Lint/RedundantCopDisableDirective)",
+                "x.rb:3:34: W: Unnecessary enabling of Lint/Debugger. (Lint/RedundantCopEnableDirective)",
+            ],
+        ),
+        (
+            "Style/DirectiveScope:\n  Enabled: true\nStyle/Alias:\n  Enabled: false\n",
+            &[],
+            "# rubocop:enable Style/Alias\nfoo\n# rubocop:disable Style/Alias\n",
+            &[
+                "x.rb:1:1: C: Use `enable-next` instead of an `enable`/`disable` pair around a single statement. (Style/DirectiveScope)",
+            ],
+        ),
+        (
+            "",
+            &[],
+            "foo # rubocop:disable Metrics, Lint/Debugger, Layout/LineLength, Bundler\n",
+            &[
+                "x.rb:1:5: W: Unnecessary disabling of `Bundler` department, `Metrics` department, `Layout/LineLength`, `Lint/Debugger`. (Lint/RedundantCopDisableDirective)",
+            ],
+        ),
+        (
+            "",
+            &[],
+            "# rubocop:disable-next-line Lint/Debugger\nfoo\n",
+            &[
+                "x.rb:1:1: W: Malformed directive comment detected. The mode name must be one of `enable`, `disable`, `disable-next`, `enable-next`, `todo`, `todo-next`, `next`, `push`, or `pop`. (Lint/CopDirectiveSyntax)",
+            ],
+        ),
+    ];
+    for (config, args, source, expected) in cases {
+        let config = format!("AllCops:\n  NewCops: disable\n{config}");
+        let dir = crate::support::cli::bare_project(&[(".rubocop.yml", &config), ("x.rb", source)]);
+        let out = crate::support::cli::run(dir.path(), &[args, &["x.rb"]].concat());
+        let out = String::from_utf8(out.stdout).unwrap();
+        let found: Vec<_> = out.lines().filter(|l| l.contains("Directive")).collect();
+        assert_eq!(found, expected, "{args:?} {config} {source}");
+    }
+}
+
+#[test]
+fn an_ambiguous_cop_name_stops_the_run() {
+    let source = "# rubocop:disable SelfAssignment\nfoo\n";
+    let dir = crate::support::cli::bare_project(&[("x.rb", source)]);
+    let out = crate::support::cli::run(dir.path(), &["x.rb"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("Ambiguous cop name `SelfAssignment` used in"),
+        "{error}"
+    );
+}
+
+#[test]
+fn redundant_disables_with_corrections_follow_rubocop() {
+    let layout = "disable Layout/TrailingWhitespace";
+    for (source, corrected, corrections) in [
+        // An offense that an earlier pass corrected still counts, on the line
+        // that it had then: removing line 1 moves the directive to that line.
+        (
+            format!("\nfoo\nbar  \n# rubocop:{layout}\nbaz\n"),
+            format!("foo\nbar\n# rubocop:{layout}\nbaz\n"),
+            "2 corrections",
+        ),
+        (
+            format!("foo\nbar  \n# rubocop:{layout}\nbaz\n"),
+            "foo\nbar\nbaz\n".to_owned(),
+            "2 corrections",
+        ),
+        // The second correction clashes with the first, and is not reported.
+        (
+            "foo\n\n# rubocop:disable Style/For\n# rubocop:disable Style/Not text\nfoo\n".into(),
+            "foo\n\n# rubocop:disable Style/Not text\nfoo\n".into(),
+            "1 correction",
+        ),
+    ] {
+        let dir = crate::support::cli::bare_project(&[("x.rb", &source)]);
+        let out = crate::support::cli::run(dir.path(), &["-a", "x.rb"]);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("x.rb")).unwrap(),
+            corrected,
+            "{out:?}"
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains(&format!("{corrections} applied")),
+            "{source} {out:?}"
+        );
     }
 }

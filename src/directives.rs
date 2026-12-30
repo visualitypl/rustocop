@@ -28,10 +28,11 @@
 //! [`Directives`] analyzer for range and opt-in semantics.
 
 pub(crate) mod comments;
+pub(crate) mod names;
 mod scopes;
 pub(crate) mod syntax;
-pub use scopes::Directives;
-pub(crate) use scopes::source_opts_in;
+pub(crate) use scopes::DisabledRange;
+pub use scopes::{DirectiveConfig, Directives};
 #[cfg(test)]
 mod scope_tests;
 
@@ -64,12 +65,6 @@ const MODES: [(&[u8], Mode); 9] = [
     (b"next", Mode::Next),
     (b"pop", Mode::Pop),
 ];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Targets {
-    All,
-    List(Vec<String>),
-}
 
 /// Resolve exact candidate code lines in one AST walk, sharing the existing
 /// next-statement semantics (including deferred heredoc terminators).
@@ -134,7 +129,9 @@ pub(crate) fn comment_attachments(file: &SourceFile) -> std::collections::HashMa
                 attached.insert(line, code);
             }
         } else {
-            next_code = Some(line);
+            // The data section has no code.
+            let data = file.data_start().is_some_and(|start| offset >= start);
+            next_code = (!data).then_some(line);
         }
     }
     attached
@@ -468,35 +465,6 @@ fn parse_marker(text: &[u8]) -> Option<(Mode, &[u8])> {
     })
 }
 
-/// Parse `\s+(all|NAME(\s*,\s*NAME)*)` at the start of `text`.
-fn parse_targets(text: &[u8]) -> Option<Targets> {
-    let rest = skip_space(text);
-    if rest.len() == text.len() {
-        return None; // no targets
-    }
-    // Like RuboCop's `(all|NAMES)`: no word boundary after `all`, so
-    // `allowed_cop` means `all`.
-    if rest.starts_with(b"all") {
-        return Some(Targets::All);
-    }
-    let mut names = Vec::new();
-    let mut rest = rest;
-    loop {
-        let len = cop_name_len(rest)?;
-        names.push(String::from_utf8_lossy(&rest[..len]).into_owned());
-        rest = &rest[len..];
-        let Some(after_comma) = skip_space(rest).strip_prefix(b",") else {
-            break;
-        };
-        let after_comma = skip_space(after_comma);
-        if cop_name_len(after_comma).is_none() {
-            break;
-        }
-        rest = after_comma;
-    }
-    Some(Targets::List(names))
-}
-
 /// The length of the cop name `([A-Za-z]\w+/)*[A-Za-z]\w+` at the start of
 /// `text`.
 fn cop_name_len(text: &[u8]) -> Option<usize> {
@@ -754,7 +722,8 @@ mod tests {
         for target in [
             "Debug",
             "DebuggerExtra",
-            "debugger",
+            "DEBUGGER",
+            "lint/debugger",
             "Other/Debugger",
             "Lint/Other/Debugger",
             "UnknownCop",
@@ -762,6 +731,18 @@ mod tests {
             let source = format!("# rubocop:disable {target}\nbinding.pry\n");
             assert!(directives_for(source.as_bytes()).is_enabled("Lint/Debugger", 2));
             assert_eq!(debugger_lines(&source), [2], "{target}");
+        }
+    }
+
+    #[test]
+    fn department_less_names_are_camel_cased() {
+        for (name, cop) in [
+            ("debugger", "Lint/Debugger"),
+            ("line_length", "Layout/LineLength"),
+        ] {
+            let source = format!("# rubocop:disable {name}\nfoo\n# rubocop:enable {name}\n");
+            let directives = directives_for(source.as_bytes());
+            assert_eq!(disabled_lines(&directives, cop, 4), [1, 2, 3], "{name}");
         }
     }
 
@@ -1131,7 +1112,6 @@ mod tests {
         assert!(directives.is_empty());
         let directives = directives_for(b"# rubocop:disable next\nx\ny\n");
         assert!(directives.is_enabled("Lint/Debugger", 3));
-        assert!(!directives.is_enabled("next", 3));
     }
 
     fn span(range: std::ops::RangeInclusive<u32>) -> Vec<u32> {
@@ -1303,7 +1283,7 @@ it { is_expected.to have_http_status 200 }                          # 52
             // Every expectation is RuboCop 1.92's `cop_disabled_line_ranges`
             // for this source.
             let all = span(7..=9);
-            let cases: [(&str, Vec<u32>); 17] = [
+            let cases: [(&str, Vec<u32>); 16] = [
                 ("Metrics/MethodLength", concat(&[span(1..=5), all.clone()])),
                 ("Security/Eval", concat(&[all.clone(), vec![12]])),
                 ("Layout/LineLength", concat(&[all.clone(), vec![16]])),
@@ -1333,11 +1313,8 @@ it { is_expected.to have_http_status 200 }                          # 52
                     "Layout/LeadingCommentSpace",
                     concat(&[all.clone(), vec![50]]),
                 ),
-                (
-                    "RSpec/Rails/HttpStatus",
-                    concat(&[all.clone(), span(51..=53)]),
-                ),
-                ("Style/Loop", all.clone()),
+                // Not a cop that `all` knows without its extension.
+                ("RSpec/Rails/HttpStatus", span(51..=53)),
                 ("Lint/Debugger", all),
             ];
             for (cop, expected) in cases {

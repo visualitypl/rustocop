@@ -180,7 +180,7 @@ pub struct Correction {
 }
 
 /// A single reported offense.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Offense {
     /// Optional correction, applied only when its cop declares safe fixes.
     pub correction: Option<Correction>,

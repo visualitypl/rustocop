@@ -3,11 +3,7 @@
 //! Bozhidar Batsov).
 use crate::{
     cops::{Cop, NodeContext, style::correction::blank_end},
-    directives::{
-        self,
-        comments::{department, hits, suppression_records},
-        syntax,
-    },
+    directives::comments::{DirectiveComment, DirectiveNames, find_name},
     offense::{Correction, Offense},
     source::SourceFile,
 };
@@ -32,151 +28,74 @@ impl Cop for RedundantCopEnableDirective {
         file: &SourceFile,
         out: &mut Vec<Offense>,
     ) {
-        if node.as_program_node().is_none() {
+        let records = file.directive_records();
+        // RuboCop skips a file without code.
+        if records.is_empty()
+            || (node.as_program_node()).is_none_or(|program| program.statements().body().is_empty())
+        {
             return;
         }
-        let mobilized: HashSet<_> = file
-            .directive_disabled()
-            .iter()
-            .filter(|cop| directives::source_opts_in(suppression_records(file), cop))
-            .map(String::as_str)
-            .collect();
+        self.check_orphan_pops(records, cx, file, out);
+        if !records.iter().any(|d| d.standalone && d.mode == "enable") {
+            return;
+        }
+        let index = file.cop_index();
         let mut counts = Pairing::default();
-        for cop in &mobilized {
+        for cop in &file.directive_config().disabled {
             counts.disable(cop);
         }
-        let mut depth = 0usize;
-        for d in file.directive_records() {
-            if file.bytes[d.range.start] != b'#' {
+        for d in records {
+            // The scopes that close themselves take no part in the pairing.
+            if !d.standalone || !(d.disabled() || d.mode == "enable") {
                 continue;
             }
-            if d.mode == "push" {
-                depth += 1;
-                continue;
-            }
-            if d.mode == "pop" {
-                if depth > 0 {
-                    depth -= 1;
-                    continue;
+            if d.disabled() {
+                for name in index.cop_names(d) {
+                    counts.disable(name);
                 }
-                let text = &file.bytes[d.range.clone()];
-                let Some(m) = syntax::matches(text).into_iter().next() else {
-                    continue;
-                };
-                self.report(
-                    file,
-                    d.range.start + m.start,
-                    d.range.start + m.end,
-                    "Unnecessary `rubocop:pop` without a matching `rubocop:push`.".into(),
-                    cx.corrections_requested().then(|| {
-                        whole_removal(file, d.range.start + m.start, d.range.start + m.end, None)
-                    }),
-                    out,
-                );
                 continue;
             }
-            // Self-closing scopes and trailing enables do not participate in
-            // ordinary disable/enable pairing, exactly as in CommentConfig.
-            if !d.standalone
-                || !d.signed.is_empty()
-                || !matches!(d.mode, "disable" | "todo" | "enable")
-            {
-                continue;
-            }
-            let mut redundant = HashSet::new();
-            if d.mode == "enable" && d.names == ["all"] {
-                if counts.enable_all() {
-                    redundant.insert("all".to_owned());
-                }
+            let (redundant, whole) = if d.all_cops() {
+                (Vec::from_iter(counts.enable_all().then_some("all")), true)
             } else {
-                for raw in &d.names {
-                    let expanded = expand(raw, file.cop_names());
-                    for name in expanded {
-                        if d.disabled() {
-                            counts.disable(name);
-                        } else if counts.enable(name) {
-                            redundant.insert(name.to_owned());
-                        }
-                    }
-                }
-            }
-            if redundant.is_empty() {
-                continue;
-            }
-            // Attribute expanded identities after pairing the whole list:
-            // explicitly named cops override their department regardless of
-            // which selector produced the redundant occurrence.
-            // RuboCop's `directive.match?`: every cop the directive names,
-            // departments expanded, is redundant.
-            let all = redundant.contains("all")
-                || d.names
-                    .iter()
-                    .flat_map(|raw| expand(raw, file.cop_names()))
-                    .all(|name| redundant.contains(name));
-            let selectors: HashSet<_> = d.names.iter().map(String::as_str).collect();
-            let redundant: HashSet<_> = redundant
-                .into_iter()
-                .map(|name| {
-                    if selectors.contains(name.as_str()) {
-                        return name;
-                    }
-                    let department = department(&name);
-                    if selectors.contains(department) {
-                        department.to_owned()
-                    } else {
-                        name
-                    }
-                })
-                .collect();
-            let text = &file.bytes[d.range.clone()];
-            let Some(m) = syntax::matches(text).into_iter().next() else {
-                continue;
+                let names = index.cop_names(d);
+                let redundant: Vec<_> = (names.iter().copied())
+                    .filter(|name| counts.enable(name))
+                    .collect();
+                // `directive.match?`
+                let set: HashSet<_> = redundant.iter().collect();
+                let whole = names.iter().all(|name| set.contains(name));
+                (redundant, whole)
             };
-            // Syntax names borrow their exact token, avoiding substring/prefix
-            // collisions and quadratic searches in very long selector lists.
-            let tokens: Vec<_> = d
-                .names
-                .iter()
-                .zip(&m.names)
-                .map(|(name, parsed)| {
-                    let start = if *parsed == "all" {
-                        m.end - 3
-                    } else {
-                        parsed.as_ptr() as usize - text.as_ptr() as usize
-                    };
-                    (name, start)
-                })
-                .collect();
+            let named = DirectiveNames::new(d, index);
+            let text = &file.bytes[d.range.clone()];
             let mut seen = HashSet::new();
-            for (name, start) in tokens {
-                if !redundant.contains(name) || !seen.insert(name) {
-                    continue;
-                }
-                // RuboCop names and highlights a department by its first
-                // part: `Fake` of an extension's `Fake/Sub`.
-                let shown = if file.cop_names().iter().any(|cop| department(cop) == name) {
+            for name in redundant {
+                let name = if named.by_department(name) {
                     name.split('/').next().unwrap_or(name)
                 } else {
                     name
                 };
+                if !seen.insert(name) {
+                    continue;
+                }
+                // RuboCop fails on a name it does not find: `all` of
+                // `allowed`.
+                let Some(start) = find_name(text, name) else {
+                    break;
+                };
                 self.report(
                     file,
-                    d.range.start + start,
-                    d.range.start + start + shown.len(),
+                    d.range.start + start..d.range.start + start + name.len(),
                     format!(
                         "Unnecessary enabling of {}.",
-                        if name == "all" { "all cops" } else { shown }
+                        if name == "all" { "all cops" } else { name }
                     ),
                     cx.corrections_requested().then(|| {
-                        if all {
-                            whole_removal(
-                                file,
-                                d.range.start + m.start,
-                                d.range.start + m.end,
-                                Some(d.range.end),
-                            )
+                        if whole {
+                            whole_removal(file, d, Some(d.range.end))
                         } else {
-                            comma_removal(file, d.range.clone(), name)
+                            comma_removal(file, d.range.clone(), start, name)
                         }
                     }),
                     out,
@@ -186,23 +105,47 @@ impl Cop for RedundantCopEnableDirective {
     }
 }
 impl RedundantCopEnableDirective {
+    fn check_orphan_pops(
+        &self,
+        records: &[DirectiveComment],
+        cx: &NodeContext<'_, '_>,
+        file: &SourceFile,
+        out: &mut Vec<Offense>,
+    ) {
+        let mut depth = 0usize;
+        for d in records {
+            if d.mode == "push" {
+                depth += 1;
+            } else if d.mode == "pop" && depth > 0 {
+                depth -= 1;
+            } else if d.mode == "pop" {
+                self.report(
+                    file,
+                    d.directive.clone(),
+                    "Unnecessary `rubocop:pop` without a matching `rubocop:push`.".into(),
+                    (cx.corrections_requested()).then(|| whole_removal(file, d, None)),
+                    out,
+                );
+            }
+        }
+    }
+
     fn report(
         &self,
         file: &SourceFile,
-        start: usize,
-        end: usize,
+        range: std::ops::Range<usize>,
         message: String,
         correction: Option<Correction>,
         out: &mut Vec<Offense>,
     ) {
-        let (line, col) = file.line_col(start);
+        let (line, col) = file.line_col(range.start);
         out.push(Offense {
             cop: self.name(),
             severity: self.severity(),
             message,
             line,
             col,
-            end_line: file.line_of(end.saturating_sub(1).max(start)),
+            end_line: file.line_of(range.end.saturating_sub(1).max(range.start)),
             correction,
         });
     }
@@ -245,30 +188,13 @@ impl Pairing {
     }
 }
 
-fn expand<'a>(name: &'a str, names: &[&'static str]) -> Vec<&'a str> {
-    // DirectiveComment#parsed_cop_names excludes mandatory parser diagnostics.
-    // This is diagnostic pairing only, not registration or suppression policy.
-    if name == "Lint/Syntax" {
-        return vec![];
-    }
-    if name == "all" || names.iter().any(|cop| department(cop) == name) {
-        names
-            .iter()
-            .filter(|cop| hits(name, cop))
-            .copied()
-            .collect()
-    } else {
-        vec![name]
-    }
-}
 /// `range_with_surrounding_space(directive.range_with_reason, side: :right)`.
 fn whole_removal(
     file: &SourceFile,
-    start: usize,
-    end: usize,
+    d: &DirectiveComment,
     comment_end: Option<usize>,
 ) -> Correction {
-    let mut end = end;
+    let std::ops::Range { start, mut end } = d.directive.clone();
     if let Some(comment_end) = comment_end
         && file.bytes[end..comment_end]
             .trim_ascii_start()
@@ -282,20 +208,17 @@ fn whole_removal(
     }
 }
 
-/// RuboCop's `range_with_comma`.
-fn comma_removal(file: &SourceFile, comment: std::ops::Range<usize>, name: &str) -> Correction {
+/// RuboCop's `range_with_comma` for the name at `begin` of the comment.
+fn comma_removal(
+    file: &SourceFile,
+    comment: std::ops::Range<usize>,
+    mut begin: usize,
+    name: &str,
+) -> Correction {
     let text = &file.bytes[comment.clone()];
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let found = (0..text.len()).find(|&i| {
-        text[i..].starts_with(name.as_bytes())
-            && !text.get(i + name.len()).is_some_and(|&b| word(b))
-    });
     let remove = |range| Correction {
         range,
         replacement: String::new(),
-    };
-    let Some(mut begin) = found else {
-        return remove(comment);
     };
     let mut end = begin + name.len();
     while begin > 0 && matches!(text[begin - 1], b' ' | b'\t') {
@@ -332,29 +255,32 @@ mod tests {
     fn pairing_departments_all_lists_and_prefixes() {
         for prefix in ["rubocop", "rustocop"] {
             for (source, names) in [
-                ("# P:enable all\n", vec!["all cops"]),
+                // Cops that the default config leaves off count as disabled.
+                ("foo\n# P:enable all\n", vec![]),
+                // A file without code is not checked.
+                ("# P:enable Layout/LineLength\n", vec![]),
                 (
                     "# P:disable Layout/LineLength\nfoo\n# P:enable all\n",
                     vec![],
                 ),
                 (
-                    "# P:disable Layout/LineLength\n# P:enable Lint/EmptyBlock, Layout/LineLength\n",
+                    "foo\n# P:disable Layout/LineLength\n# P:enable Lint/EmptyBlock, Layout/LineLength\n",
                     vec!["Lint/EmptyBlock"],
                 ),
                 (
-                    "# P:disable Layout\n# P:enable Layout, Layout/LineLength\n",
+                    "foo\n# P:disable Layout\n# P:enable Layout, Layout/LineLength\n",
                     vec!["Layout/LineLength"],
                 ),
                 (
-                    "# P:disable Layout/LineLength\n# P:enable Layout\n",
+                    "foo\n# P:disable Layout/LineLength\n# P:enable Layout\n",
                     vec!["Layout"],
                 ),
                 (
-                    "# P:disable Layout/LineLength\n# P:enable Layout/LineLength\n# P:enable Layout/LineLength\n",
+                    "foo\n# P:disable Layout/LineLength\n# P:enable Layout/LineLength\n# P:enable Layout/LineLength\n",
                     vec!["Layout/LineLength"],
                 ),
                 (
-                    "# P:disable Layout/LineLength\n# P:disable Layout/LineLength\n# P:enable Layout/LineLength\n# P:enable Layout/LineLength\n",
+                    "foo\n# P:disable Layout/LineLength\n# P:disable Layout/LineLength\n# P:enable Layout/LineLength\n# P:enable Layout/LineLength\n",
                     vec![],
                 ),
             ] {
@@ -371,21 +297,13 @@ mod tests {
         }
     }
     #[test]
-    fn block_comment_pseudo_opt_ins_do_not_seed_disabled_counters() {
+    fn enabling_again_what_a_block_comment_enabled_is_redundant() {
         for prefix in ["rubocop", "rustocop"] {
-            for directive in [
-                "enable Style/IpAddresses",
-                "enable-next Style/IpAddresses",
-                "push +Style/IpAddresses",
-                "next +Style/IpAddresses",
-            ] {
-                let source =
-                    format!("=begin\n# {prefix}:{directive}\n=end\n# {prefix}:enable all\n0\n");
-                let found = offenses(&source);
-                assert_eq!(found.len(), 1, "{source}: {found:?}");
-                assert_eq!((found[0].line, found[0].col), (4, 11 + prefix.len() as u32));
-                assert_eq!(found[0].message, "Unnecessary enabling of all cops.");
-            }
+            let enable = format!("# {prefix}:enable Style/IpAddresses\n");
+            assert!(offenses(&format!("{enable}0\n")).is_empty());
+            let found = offenses(&format!("=begin\n{enable}=end\n{enable}0\n"));
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].line, 4);
         }
     }
     #[test]
@@ -429,16 +347,16 @@ mod tests {
             ),
             ("foo = 1\n# rubocop:pop\n", "foo = 1\n"),
             (
-                "# rubocop:disable Layout/LineLength\n# rubocop:enable Lint/EmptyBlock,Layout/LineLength\n",
-                "# rubocop:disable Layout/LineLength\n# rubocop:enable Layout/LineLength\n",
+                "foo\n# rubocop:disable Layout/LineLength\n# rubocop:enable Lint/EmptyBlock,Layout/LineLength\n",
+                "foo\n# rubocop:disable Layout/LineLength\n# rubocop:enable Layout/LineLength\n",
             ),
             (
-                "# rubocop:disable Layout/LineLength, Lint/Debugger\n# rubocop:enable Layout/LineLength,  Lint/EmptyBlock,  Lint/Debugger\n",
-                "# rubocop:disable Layout/LineLength, Lint/Debugger\n# rubocop:enable Layout/LineLength,  Lint/Debugger\n",
+                "foo\n# rubocop:disable Layout/LineLength, Lint/Debugger\n# rubocop:enable Layout/LineLength,  Lint/EmptyBlock,  Lint/Debugger\n",
+                "foo\n# rubocop:disable Layout/LineLength, Lint/Debugger\n# rubocop:enable Layout/LineLength,  Lint/Debugger\n",
             ),
             (
-                "# rubocop:disable Layout/LineLength\n# rubocop:enable Layout/LineLength, Lint/EmptyBlock\n",
-                "# rubocop:disable Layout/LineLength\n# rubocop:enable Layout/LineLength\n",
+                "foo\n# rubocop:disable Layout/LineLength\n# rubocop:enable Layout/LineLength, Lint/EmptyBlock\n",
+                "foo\n# rubocop:disable Layout/LineLength\n# rubocop:enable Layout/LineLength\n",
             ),
         ] {
             assert_correction(&RedundantCopEnableDirective, before, after);
@@ -477,10 +395,10 @@ mod tests {
             .map(|i| format!("Unknown/Cop{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let source = format!("# rustocop:enable {list}\n");
+        let source = format!("# rustocop:enable {list}\nfoo\n");
         assert_eq!(offenses(&source).len(), n);
         let source = format!(
-            "{}# rubocop:enable Layout/LineLength\n{}# rubocop:pop\n",
+            "{}# rubocop:enable Layout/LineLength\n{}# rubocop:pop\nfoo\n",
             "# rubocop:push\n".repeat(n),
             "# rubocop:pop\n".repeat(n)
         );
@@ -490,29 +408,15 @@ mod tests {
         assert_eq!(found[1].line, 2 * n as u32 + 2);
     }
     #[test]
-    fn version_inactive_defaults_do_not_seed_configured_off_pairing() {
+    fn cops_of_other_ruby_versions_are_not_disabled() {
         for target in ["Style/ReverseFind", "Security/YAMLLoad"] {
             for prefix in ["rubocop", "rustocop"] {
-                let source = format!("# {prefix}:enable all\n# {prefix}:enable {target}\n0\n");
+                let source = format!("# {prefix}:enable {target}\n0\n");
                 let found = offenses(&source);
+                assert_eq!(found.len(), 1, "{source}: {found:?}");
                 assert_eq!(
-                    found
-                        .iter()
-                        .map(|o| (o.line, o.col, o.message.as_str()))
-                        .collect::<Vec<_>>(),
-                    vec![
-                        (
-                            1,
-                            11 + prefix.len() as u32,
-                            "Unnecessary enabling of all cops."
-                        ),
-                        (
-                            2,
-                            11 + prefix.len() as u32,
-                            format!("Unnecessary enabling of {target}.").as_str()
-                        ),
-                    ],
-                    "{source}"
+                    found[0].message,
+                    format!("Unnecessary enabling of {target}.")
                 );
             }
         }
@@ -525,7 +429,7 @@ mod tests {
                 assert!(offenses(&source).is_empty(), "{source}");
             }
             for selector in ["Lint/UnknownCop", "Lint/SyntaxError", "Unknown/Syntax"] {
-                let source = format!("# {prefix}:enable Lint/Syntax, {selector}\n");
+                let source = format!("# {prefix}:enable Lint/Syntax, {selector}\n0\n");
                 let found = offenses(&source);
                 assert_eq!(found.len(), 1, "{source}: {found:?}");
                 assert_eq!((found[0].line, found[0].col), (1, 24 + prefix.len() as u32));
