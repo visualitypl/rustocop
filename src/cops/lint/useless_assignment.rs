@@ -30,6 +30,7 @@ use crate::{
         Cop, NodeContext,
         name_similarity::Dictionary,
         variables::{Assignment, AssignmentKind, ScopeAnalysis, ScopeId},
+        walk::{NodeVisitor, walk},
     },
     offense::{Correction, Offense},
     source::SourceFile,
@@ -62,10 +63,10 @@ impl Cop for UselessAssignment {
             return;
         };
         let analysis = ScopeAnalysis::for_useless_assignments(&program, file);
-        let sequential = if cx.corrections_requested() {
-            sequential_writes(node)
+        let kept = if cx.corrections_requested() {
+            kept_writes(node)
         } else {
-            Vec::new()
+            KeptWrites::default()
         };
         // Assignments whose nested assignments are not reported (RuboCop's
         // `ignore_node`), across scopes, in RuboCop's checking order.
@@ -136,7 +137,7 @@ impl Cop for UselessAssignment {
                     let (line, col) = file.reference_line_col(assignment.name_range.start);
                     let correction = cx
                         .corrections_requested()
-                        .then(|| correction(assignment, variable.name, &extent, &sequential, file))
+                        .then(|| correction(assignment, variable.name, &extent, &kept, file))
                         .flatten();
                     out.push(Offense {
                         correction,
@@ -174,20 +175,20 @@ fn reference_name(name: &[u8], file: &SourceFile) -> String {
 /// The range of the assignment node in RuboCop's AST: an operator
 /// assignment's is just the variable name.
 /// RuboCop's corrector, by the kind of assignment. A write inside the
-/// array value of another write (`x = 1, y = 2`) and `||=`/`&&=` stay.
+/// array value of another write (`x = 1, y = 2`), `||=`/`&&=` and the write
+/// that is their value stay.
 fn correction(
     assignment: &Assignment<'_>,
     name: &[u8],
     extent: &Range<usize>,
-    sequential: &[Range<usize>],
+    kept: &KeptWrites,
     file: &SourceFile,
 ) -> Option<Correction> {
     let bytes = &file.bytes;
     let node = &assignment.node;
     let location = node.location();
-    if sequential
-        .iter()
-        .any(|r| r.start <= extent.start && extent.end <= r.end)
+    if kept.values.contains(extent)
+        || (kept.sequential.iter()).any(|r| r.start <= extent.start && extent.end <= r.end)
     {
         return None;
     }
@@ -285,41 +286,79 @@ fn correction(
     }
 }
 
-/// RuboCop's `sequential_assignment?`: writes whose value is an array that
-/// holds an assignment.
-fn sequential_writes(root: &Node<'_>) -> Vec<Range<usize>> {
-    use crate::cops::walk::{NodeVisitor, walk};
-    struct Writes(Vec<Range<usize>>);
-    struct HasAssignment(bool);
-    impl<'pr> NodeVisitor<'pr> for HasAssignment {
-        fn enter(&mut self, node: Node<'pr>) {
-            self.0 |= crate::cops::ast::is_assignment(&node)
-                || matches!(node, Node::ForNode { .. })
-                || node
-                    .as_call_node()
-                    .is_some_and(|call| call.is_attribute_write())
-                || node
-                    .as_rescue_node()
-                    .is_some_and(|rescue| rescue.reference().is_some());
+/// RuboCop's `uncorrectable_assignment?`.
+#[derive(Default)]
+struct KeptWrites {
+    /// `sequential_assignment?`: writes whose value is an array that holds an
+    /// assignment.
+    sequential: Vec<Range<usize>>,
+    /// The values of `||=` and `&&=`.
+    values: HashSet<Range<usize>>,
+}
+
+impl<'pr> NodeVisitor<'pr> for KeptWrites {
+    fn enter(&mut self, node: Node<'pr>) {
+        if is_or_and_write(&node)
+            && let Some(value) = crate::cops::ast::assignment_value(&node)
+        {
+            self.values
+                .insert(value.location().start_offset()..value.location().end_offset());
         }
-    }
-    impl<'pr> NodeVisitor<'pr> for Writes {
-        fn enter(&mut self, node: Node<'pr>) {
-            if let Some(write) = node.as_local_variable_write_node()
-                && let Some(array) = write.value().as_array_node()
-            {
-                let mut found = HasAssignment(false);
-                walk(&mut found, &array.as_node());
-                if found.0 {
-                    self.0
-                        .push(node.location().start_offset()..node.location().end_offset());
-                }
+        if let Some(write) = node.as_local_variable_write_node()
+            && let Some(array) = write.value().as_array_node()
+        {
+            let mut found = HasAssignment(false);
+            walk(&mut found, &array.as_node());
+            if found.0 {
+                self.sequential
+                    .push(node.location().start_offset()..node.location().end_offset());
             }
         }
     }
-    let mut writes = Writes(Vec::new());
+}
+
+struct HasAssignment(bool);
+
+impl<'pr> NodeVisitor<'pr> for HasAssignment {
+    fn enter(&mut self, node: Node<'pr>) {
+        self.0 |= crate::cops::ast::is_assignment(&node)
+            || matches!(node, Node::ForNode { .. })
+            || node
+                .as_call_node()
+                .is_some_and(|call| call.is_attribute_write())
+            || node
+                .as_rescue_node()
+                .is_some_and(|rescue| rescue.reference().is_some());
+    }
+}
+
+fn kept_writes(root: &Node<'_>) -> KeptWrites {
+    let mut writes = KeptWrites::default();
     walk(&mut writes, root);
-    writes.0
+    writes
+}
+
+/// `or_asgn` or `and_asgn`.
+fn is_or_and_write(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::LocalVariableOrWriteNode { .. }
+            | Node::LocalVariableAndWriteNode { .. }
+            | Node::InstanceVariableOrWriteNode { .. }
+            | Node::InstanceVariableAndWriteNode { .. }
+            | Node::ClassVariableOrWriteNode { .. }
+            | Node::ClassVariableAndWriteNode { .. }
+            | Node::GlobalVariableOrWriteNode { .. }
+            | Node::GlobalVariableAndWriteNode { .. }
+            | Node::ConstantOrWriteNode { .. }
+            | Node::ConstantAndWriteNode { .. }
+            | Node::ConstantPathOrWriteNode { .. }
+            | Node::ConstantPathAndWriteNode { .. }
+            | Node::CallOrWriteNode { .. }
+            | Node::CallAndWriteNode { .. }
+            | Node::IndexOrWriteNode { .. }
+            | Node::IndexAndWriteNode { .. }
+    )
 }
 
 fn extent(assignment: &Assignment<'_>) -> Range<usize> {
@@ -478,6 +517,8 @@ mod tests {
             "def f\n  x = [1, a.b = 2]\nend\n",
             "def f\n  x = [1, a += 1]\nend\n",
             "def f\n  x = 1, a[0] = 2\nend\n",
+            "def f\n  a ||= x = 1\n  a\nend\n",
+            "def f\n  a[1] &&= /(?<x>.)/ =~ b\nend\n",
             // The regexp still calls the group.
             "/(?<s>a)\\g<s>/ =~ b\n",
         ] {
