@@ -7,8 +7,9 @@
 
 **A fast Ruby linter and autocorrector written in Rust, compatible with RuboCop.**
 
-rustocop runs all 613 standard cops of RuboCop 1.92, with RuboCop's cop names,
-disable comments and corrections. It is a single binary that needs no Ruby
+rustocop runs all 613 standard cops of RuboCop 1.92 and the 52 of
+rubocop-performance, with RuboCop's cop names, disable comments and
+corrections. It is a single binary that needs no Ruby
 installation, and it lints RuboCop's own 1,793 source files in under 0.4
 seconds.
 
@@ -25,7 +26,7 @@ app/order.rb:8:17: C: Favor `format` over `String#%`. (Style/FormatString)
 ## Highlights
 
 - **RuboCop's cops.** All nine standard departments, 613 cops, tested
-  against RuboCop's own spec examples.
+  against RuboCop's own spec examples, and all 52 of rubocop-performance.
 - **RuboCop's corrections.** `-a` applies what `rubocop -a` applies, and
   `-A` what `rubocop -A` applies.
 - **Fast.** Parses with [Prism](https://github.com/ruby/prism) and lints files
@@ -121,9 +122,9 @@ rustocop, and the known deviations are listed in
 - **Ruby 3.4 and 4.0** syntax. Older target versions are checked as 3.4.
 - **Each file is linted on its own**, and there is no result cache or server
   mode.
-- **Extensions:** the cops of rubocop-performance are being ported, and run
-  when the config loads the plugin; those of other extension gems, such as
-  rubocop-rails and rubocop-rspec, do not.
+- **Extensions:** the cops of rubocop-performance run when the config loads the
+  plugin; those of other extension gems, such as rubocop-rails and
+  rubocop-rspec, do not.
 
 The [migration guide](docs/migrating-from-rubocop.md#differences-from-rubocop)
 has the details.

@@ -1581,12 +1581,9 @@ mod tests {
             .filter_map(|rest| rest.split(',').next())
             .map(|name| format!("Performance/{name}"))
             .collect();
-        assert_eq!(crate::cops::performance::NAMES, required);
-        let mut names: Vec<&str> = cops.iter().map(|(name, _)| name.as_str()).collect();
-        names.sort_unstable();
-        let mut sorted = crate::cops::performance::NAMES.to_vec();
-        sorted.sort_unstable();
-        assert_eq!(names, sorted);
+        let ported = crate::cops::performance::cops();
+        let ported: Vec<&str> = ported.iter().map(|cop| cop.name()).collect();
+        assert_eq!(ported, required);
     }
 
     #[test]

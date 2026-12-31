@@ -48,8 +48,8 @@ copy of RuboCop's own `config/default.yml`, as RuboCop does:
 - **Extensions.** The default config of each gem that `plugins` or `require`
   names joins RuboCop's, as it does in RuboCop: rubocop-rails' default
   excludes apply, for example. rustocop has its own copy of
-  rubocop-performance's, so that gem need not be installed, and runs the
-  Performance cops it has ported. The cops of other extensions do not run,
+  rubocop-performance's, and all of its cops, so that gem need not be
+  installed. The cops of other extensions do not run,
   but directives may name them, as in RuboCop. Since rustocop cannot tell
   whether such a cop would find something, a disable of one that RuboCop runs is reported as
   unnecessary only when the cop is already disabled there; a disable of
@@ -128,9 +128,8 @@ ActiveSupportExtensionsEnabled` (`false` by default), and
 (unset by default).
 
 `plugins` loads RuboCop plugins whose cops rustocop has; so far that is
-rubocop-performance. Its `Performance` department and the cops rustocop has
-ported then run with the plugin's defaults, as in a `.rubocop.yml` that loads
-it; a table for one of its cops not ported yet is an error.
+rubocop-performance. The cops of its `Performance` department then run with the
+plugin's defaults, as in a `.rubocop.yml` that loads it.
 
 Validation is strict: unknown keys, plugins, cops or departments, invalid
 globs and unsupported Ruby versions are errors before any linting. Department

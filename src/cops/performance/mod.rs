@@ -114,64 +114,6 @@ pub use zip_without_block::ZipWithoutBlock;
 /// The plugin's name, as `plugins` and `require` give it.
 pub const PLUGIN: &str = "rubocop-performance";
 
-/// All the plugin's cops, ported or not, in the order its
-/// `lib/rubocop/cop/performance.rb` registers them: the order of RuboCop's
-/// registry, which its name suggestions keep.
-pub const NAMES: &[&str] = &[
-    "Performance/AncestorsInclude",
-    "Performance/ArraySemiInfiniteRangeSlice",
-    "Performance/BigDecimalWithNumericArgument",
-    "Performance/BindCall",
-    "Performance/BlockGivenWithExplicitBlock",
-    "Performance/Caller",
-    "Performance/CaseWhenSplat",
-    "Performance/Casecmp",
-    "Performance/CollectionLiteralInLoop",
-    "Performance/CompareWithBlock",
-    "Performance/ConcurrentMonotonicTime",
-    "Performance/ConstantRegexp",
-    "Performance/Count",
-    "Performance/DeletePrefix",
-    "Performance/DeleteSuffix",
-    "Performance/Detect",
-    "Performance/DoubleStartEndWith",
-    "Performance/EndWith",
-    "Performance/FixedSize",
-    "Performance/FlatMap",
-    "Performance/InefficientHashSearch",
-    "Performance/MapCompact",
-    "Performance/MapMethodChain",
-    "Performance/MethodObjectAsBlock",
-    "Performance/OpenStruct",
-    "Performance/RangeInclude",
-    "Performance/IoReadlines",
-    "Performance/RedundantBlockCall",
-    "Performance/RedundantEqualityComparisonBlock",
-    "Performance/RedundantMatch",
-    "Performance/RedundantMerge",
-    "Performance/RedundantSortBlock",
-    "Performance/RedundantSplitRegexpArgument",
-    "Performance/RedundantStringChars",
-    "Performance/RegexpMatch",
-    "Performance/ReverseEach",
-    "Performance/ReverseFirst",
-    "Performance/SelectMap",
-    "Performance/Size",
-    "Performance/SortReverse",
-    "Performance/Squeeze",
-    "Performance/StringBytesize",
-    "Performance/StartWith",
-    "Performance/StringIdentifierArgument",
-    "Performance/StringInclude",
-    "Performance/StringReplacement",
-    "Performance/Sum",
-    "Performance/TimesMap",
-    "Performance/UnfreezeString",
-    "Performance/UriDefaultParser",
-    "Performance/ChainArrayAllocation",
-    "Performance/ZipWithoutBlock",
-];
-
 /// `Enumerable.instance_methods + [:each]` of the Ruby RuboCop runs on
 /// (3.2, with `set` loaded).
 const ENUMERABLE_METHODS: &[&str] = &[
@@ -239,7 +181,8 @@ const ENUMERABLE_METHODS: &[&str] = &[
     "zip",
 ];
 
-/// The department's cops.
+/// The department's cops, in the order its `lib/rubocop/cop/performance.rb`
+/// registers them, which the name suggestions keep.
 pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
     vec![
         Box::new(AncestorsInclude),
@@ -248,9 +191,8 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(BindCall),
         Box::new(BlockGivenWithExplicitBlock),
         Box::new(Caller),
-        Box::new(ChainArrayAllocation),
-        Box::new(Casecmp),
         Box::new(CaseWhenSplat),
+        Box::new(Casecmp),
         Box::new(CollectionLiteralInLoop::default()),
         Box::new(CompareWithBlock),
         Box::new(ConcurrentMonotonicTime),
@@ -264,12 +206,12 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(FixedSize),
         Box::new(FlatMap::default()),
         Box::new(InefficientHashSearch),
-        Box::new(IoReadlines),
         Box::new(MapCompact),
         Box::new(MapMethodChain),
         Box::new(MethodObjectAsBlock),
         Box::new(OpenStruct),
         Box::new(RangeInclude),
+        Box::new(IoReadlines),
         Box::new(RedundantBlockCall),
         Box::new(RedundantEqualityComparisonBlock::default()),
         Box::new(RedundantMatch),
@@ -284,8 +226,8 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(Size),
         Box::new(SortReverse),
         Box::new(Squeeze),
-        Box::new(StartWith::default()),
         Box::new(StringBytesize),
+        Box::new(StartWith::default()),
         Box::new(StringIdentifierArgument),
         Box::new(StringInclude),
         Box::new(StringReplacement),
@@ -293,6 +235,7 @@ pub(crate) fn cops() -> Vec<Box<dyn Cop>> {
         Box::new(TimesMap),
         Box::new(UnfreezeString),
         Box::new(UriDefaultParser),
+        Box::new(ChainArrayAllocation),
         Box::new(ZipWithoutBlock),
     ]
 }

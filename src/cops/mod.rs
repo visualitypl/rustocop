@@ -1153,13 +1153,8 @@ impl Registry {
     pub fn suggest_name(&self, name: &str) -> Option<&'static str> {
         let mut names = self.cop_names();
         names.extend(self.departments());
-        // A loaded plugin's cops that rustocop has not ported are names too.
-        if self.plugins.contains(&performance::PLUGIN) {
-            names.extend(performance::NAMES);
-        }
         // Stable tie-breaking independent of registration order.
         names.sort_unstable();
-        names.dedup();
         name_similarity::find_similar_name(name, &names)
     }
 
@@ -1168,15 +1163,10 @@ impl Registry {
     pub fn config_suggestion(&self, name: &str) -> Option<String> {
         let departments = self.departments();
         let mut names = departments.clone();
-        // A plugin's cops, ported or not, follow RuboCop's.
-        names.extend(
-            self.cop_names()
-                .into_iter()
-                .filter(|name| !name.starts_with("Performance/")),
-        );
-        if self.plugins.contains(&performance::PLUGIN) {
-            names.extend(performance::NAMES);
-        }
+        // A plugin's cops follow RuboCop's.
+        let of_plugin = |cop: &str| cop.starts_with("Performance/");
+        names.extend(self.cop_names().into_iter().filter(|cop| !of_plugin(cop)));
+        names.extend((self.cops.iter().map(|cop| cop.name())).filter(|cop| of_plugin(cop)));
         let similar = name_similarity::find_similar_names(name, &names);
         if !similar.is_empty() {
             return Some(format!("Did you mean `{}`?", similar.join("`, `")));

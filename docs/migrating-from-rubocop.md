@@ -186,10 +186,9 @@ when the project declares Ruby 4.0. Older target versions are checked as Ruby
 
 - **File-local analysis.** Every file is linted on its own and in parallel.
   Checks that look across files in RuboCop work within one file.
-- **RuboCop's cops, and rubocop-performance's as they are ported.** A
-  config that loads rubocop-performance (`plugins` or `require`) runs the
-  Performance cops rustocop has; directives may name the others. The cops of
-  other extension gems, such as rubocop-rails and rubocop-rspec, do not run.
+- **RuboCop's cops and rubocop-performance's.** The Performance cops run when
+  the config loads the plugin (`plugins` or `require`). The cops of other
+  extension gems, such as rubocop-rails and rubocop-rspec, do not run.
 - **No server mode or result cache.** Every run is a full lint.
 - **JSON output** follows RuboCop's schema with a few
   [differences](usage.md#output-formats).

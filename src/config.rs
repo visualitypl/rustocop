@@ -656,21 +656,11 @@ impl ResolvedConfig {
         for (key, raw) in raw.cops {
             let is_cop = registry.has_cop(&key);
             // A plugin's department is one when the config loads the plugin.
-            let loaded = |name: &str| {
-                Department::parse(name).is_some_and(|department| {
-                    department
-                        .plugin()
-                        .is_none_or(|plugin| registry.plugins().contains(&plugin))
-                })
-            };
-            let is_department = loaded(&key);
-            let department = key.split('/').next().unwrap_or(&key);
-            if !is_cop && loaded(department) && rubocop::plugin_cop_enabled(&key).is_some() {
-                bail!(
-                    "`{key}` in {} is a cop that rustocop has not ported yet",
-                    shown()
-                );
-            }
+            let is_department = Department::parse(&key).is_some_and(|department| {
+                department
+                    .plugin()
+                    .is_none_or(|plugin| registry.plugins().contains(&plugin))
+            });
             if !is_cop && !is_department {
                 let suggestion = registry
                     .suggest_name(&key)

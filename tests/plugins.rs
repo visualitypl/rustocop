@@ -113,10 +113,6 @@ fn a_rustocop_toml_loads_the_plugin() {
             "[cops.Performance]\nenabled = true\n",
             "unknown cop or department `Performance`",
         ),
-        (
-            "plugins = [\"rubocop-performance\"]\n[cops.\"Performance/ChainArrayAllocation\"]\nenabled = true\n",
-            "rustocop.toml is a cop that rustocop has not ported yet",
-        ),
     ] {
         std::fs::write(dir.path().join("rustocop.toml"), toml).unwrap();
         let out = run_unforced(dir.path(), &[]);
